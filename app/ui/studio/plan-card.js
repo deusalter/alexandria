@@ -113,9 +113,13 @@ export function makePlanCards(o) {
   const knownChapters = new Set();
   const deferredReads = new Map();
   const returnSpots = new Map();
+  const pendingFocus = new Set();
   let revTick = 0;
   let dead = false;
-  let loaded = false;
+  let loadState = 'idle'; // 'idle' | 'loading' | 'loaded' | 'failed'
+  let loadInFlight = null;
+  let loadSeq = 0;
+  let wantReload = false;
   let knownEmptyRev = '';
   let pendingPlan = null;
 
@@ -126,6 +130,7 @@ export function makePlanCards(o) {
   }
 
   function startPendingPlan(num) {
+    if (pendingPlan?.num === num) return;
     clearPendingPlan();
     const keys = [];
     const onKey = (e) => {
@@ -134,11 +139,16 @@ export function makePlanCards(o) {
         e.preventDefault();
         e.stopImmediatePropagation();
         clearPendingPlan();
+        pendingFocus.delete(num);
         close(num, true);
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      if (document.activeElement !== document.body) return;
+      const cur = domByN.get(num);
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== cur?.sheet && active !== cur?.wrap) {
+        if (active.matches('input, textarea, select, button, a, [contenteditable]')) return;
+      }
       if (e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); keys.pop(); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); keys.push('\n'); }
       else if (e.key.length === 1) { e.preventDefault(); e.stopImmediatePropagation(); keys.push(e.key); }
@@ -172,7 +182,7 @@ export function makePlanCards(o) {
   // promotes a conflict instead of silently overwriting the unseen server plan.
   function ensureChapterKnown(n, { forEdit = false } = {}) {
     const num = Number(n);
-    if (!loaded || !knownEmptyRev || knownChapters.has(num)) return null;
+    if (loadState !== 'loaded' || !knownEmptyRev || knownChapters.has(num)) return null;
     knownChapters.add(num);
     const hasDeferred = deferredReads.has(num);
     const deferred = hasDeferred ? deferredReads.get(num) : null;
@@ -201,27 +211,40 @@ export function makePlanCards(o) {
     const entry = domByN.get(n);
     if (!entry) return;
     const isOpen = opened.has(n);
+    const ready = loadState === 'loaded';
+    const failed = loadState === 'failed';
+    const waiting = !ready && !failed;
     const plan = planOf(n);
     const sum = summaryOf(n);
-    const has = hasPlanContent(plan, sum);
-    const conflict = planKeeper.conflictOf(msId, n);
+    const has = ready && hasPlanContent(plan, sum);
+    const conflict = ready ? planKeeper.conflictOf(msId, n) : null;
 
     entry.wrap.classList.toggle('is-open', isOpen);
     entry.wrap.classList.toggle('has-plan', has);
+    entry.wrap.classList.toggle('is-loading', isOpen && waiting);
+    entry.wrap.classList.toggle('is-error', isOpen && failed);
     entry.tabBtn.setAttribute('aria-expanded', String(isOpen));
-    const snip = planSnippet(plan, sum);
+    const snip = ready ? planSnippet(plan, sum) : '';
     entry.tabSnippet.textContent = snip;
     entry.tabSnippet.hidden = !snip;
     entry.sheet.hidden = !isOpen;
 
     if (isOpen) {
-      if (!entry.seeded || (document.activeElement !== entry.area && !planKeeper.isDirty(msId, n))) {
-        const nextText = planToText(plan, sum);
-        if (entry.area.value !== nextText) entry.area.value = nextText;
-        entry.seeded = true;
+      entry.waitEl.hidden = !waiting;
+      entry.errEl.hidden = !failed;
+      entry.area.hidden = !ready;
+      entry.area.disabled = !ready;
+      if (ready) {
+        if (!entry.seeded || (document.activeElement !== entry.area && !planKeeper.isDirty(msId, n))) {
+          const nextText = planToText(plan, sum);
+          if (entry.area.value !== nextText) entry.area.value = nextText;
+          entry.seeded = true;
+        }
+        entry.conflictBar.hidden = !conflict;
+        requestAnimationFrame(() => autoHeight(entry.area));
+      } else {
+        entry.conflictBar.hidden = true;
       }
-      entry.conflictBar.hidden = !conflict;
-      requestAnimationFrame(() => autoHeight(entry.area));
     }
   }
 
@@ -330,10 +353,52 @@ export function makePlanCards(o) {
       )
     );
 
+    const waitEl = h('div', {
+      class: 'ch-plan-wait',
+      hidden: true,
+      'aria-busy': 'true',
+      'aria-label': 'Reading plan',
+    });
+
+    const retryBtn = h(
+      'button',
+      {
+        type: 'button',
+        onclick: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pendingFocus.add(n);
+          startPendingPlan(n);
+          load();
+        },
+      },
+      'Try again'
+    );
+
+    const errEl = h(
+      'div',
+      { class: 'ch-plan-error', role: 'alert', hidden: true },
+      h('span', null, 'Could not read this plan.'),
+      retryBtn
+    );
+
     const sheet = h(
       'div',
-      { class: 'ch-plan-sheet', hidden: true },
+      {
+        class: 'ch-plan-sheet',
+        hidden: true,
+        tabindex: '-1',
+        onkeydown: (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            close(n, true);
+          }
+        },
+      },
       h('div', { class: 'ch-plan-head' }, h('span', { class: 'ch-plan-title' }, 'Plan'), foldBtn),
+      waitEl,
+      errEl,
       area,
       conflictBar
     );
@@ -342,7 +407,7 @@ export function makePlanCards(o) {
     wrap.addEventListener('mousedown', (e) => e.stopPropagation());
     wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
 
-    entry = { wrap, tabBtn, tabSnippet, sheet, area, conflictBar, seeded: false };
+    entry = { wrap, tabBtn, tabSnippet, sheet, waitEl, errEl, retryBtn, area, conflictBar, seeded: false };
     domByN.set(n, entry);
     syncCardDom(n);
     return wrap;
@@ -368,11 +433,12 @@ export function makePlanCards(o) {
 
   function widgetSig(n) {
     const isOpen = opened.has(n);
+    const ready = loadState === 'loaded';
     const plan = planOf(n);
     const sum = summaryOf(n);
-    const has = hasPlanContent(plan, sum);
-    const conflict = Boolean(planKeeper.conflictOf(msId, n));
-    return `${isOpen ? 1 : 0}:${has ? 1 : 0}:${conflict ? 1 : 0}:${planSnippet(plan, sum)}`;
+    const has = ready && hasPlanContent(plan, sum);
+    const conflict = Boolean(ready && planKeeper.conflictOf(msId, n));
+    return `${isOpen ? 1 : 0}:${loadState}:${has ? 1 : 0}:${conflict ? 1 : 0}:${ready ? planSnippet(plan, sum) : ''}`;
   }
 
   function buildDecos(state) {
@@ -399,35 +465,26 @@ export function makePlanCards(o) {
     provide: (f) => EditorView.decorations.from(f),
   });
 
-  function open(n, focus = true) {
-    const num = Number(n);
-    const wasOpen = opened.has(num);
+  function revealAndFocus(num, { focus = true, scrollIntoView = true } = {}) {
     const view = o.view?.();
-    if (focus && !wasOpen && view) {
-      const pos = view.state.selection.main.head;
-      const cr = view.coordsAtPos(pos), b = view.scrollDOM.getBoundingClientRect();
-      returnSpots.set(num, {
-        pos,
-        snap: view.scrollSnapshot(),
-        offset: cr ? Math.max(0, Math.min(b.height - 24, cr.top - b.top)) : null,
-      });
-    }
-    ensureChapterKnown(num);
-    opened.add(num);
-    ensureCardDom(num);
-    syncCardDom(num);
-    revTick++;
-    o.onOpen?.();
-
     const margin = 20;
     const topEdgeOf = (b) => Math.max(b.top, headSpace().top) + margin;
+    const ready = () => loadState === 'loaded';
     const focusNow = () => {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
-      if (!cur?.area.isConnected) return false;
+      if (!ready()) {
+        if (cur?.sheet?.isConnected) {
+          cur.sheet.focus({ preventScroll: true });
+          return true;
+        }
+        return false;
+      }
+      if (!cur?.area.isConnected || cur.area.hidden || cur.area.disabled) return false;
       cur.area.focus({ preventScroll: true });
       cur.area.setSelectionRange(cur.area.value.length, cur.area.value.length);
       if (document.activeElement !== cur.area) return false;
+      pendingFocus.delete(num);
       flushPendingPlan(num, cur.area);
       autoHeight(cur.area);
       return true;
@@ -445,12 +502,17 @@ export function makePlanCards(o) {
       }
       return true;
     };
-    // Take the caret off the manuscript in this very press before any dispatch or next frame can see a key.
-    const focusedAtOnce = focus && focusNow();
+
+    const focusedAtOnce = focus && ready() && focusNow();
     if (focus && !focusedAtOnce) {
       if (view?.hasFocus) view.contentDOM.blur();
-      startPendingPlan(num);
+      if (loadState !== 'failed') startPendingPlan(num);
+      if (!ready()) {
+        pendingFocus.add(num);
+        focusNow();
+      }
     }
+
     if (view && !dead) {
       const s = focus ? sectionOf(view.state, 'chapter', num) : null;
       const curWrap = domByN.get(num)?.wrap;
@@ -459,7 +521,7 @@ export function makePlanCards(o) {
       const inView = Boolean(r0 && r0.height > 0 && r0.top >= topEdgeOf(b0) && r0.bottom <= b0.bottom - margin);
       const yMargin = Math.min(380, Math.max(margin + 180, Math.round(view.scrollDOM.clientHeight * 0.45)));
       const effects = [UPDATE_PLANS.of(revTick)];
-      const scrollViaCm = Boolean(focus && !inView && s);
+      const scrollViaCm = Boolean(scrollIntoView && focus && !inView && s);
       if (scrollViaCm) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin }));
       view.dispatch({ effects });
       if (focus) {
@@ -482,11 +544,11 @@ export function makePlanCards(o) {
               return;
             }
           }
-          if (tries === 4 && s) {
+          if (tries === 4 && s && scrollIntoView) {
             view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin })] });
           }
           if (tries < 30) requestAnimationFrame(() => settle(tries + 1));
-          else clearPendingPlan();
+          else if (ready()) clearPendingPlan();
         };
         if (scrollViaCm) {
           requestAnimationFrame(() => settle(0));
@@ -520,11 +582,36 @@ export function makePlanCards(o) {
         view.requestMeasure();
       }
     }
+  }
+
+  function open(n, focus = true) {
+    const num = Number(n);
+    const wasOpen = opened.has(num);
+    const view = o.view?.();
+    if (focus && !wasOpen && view) {
+      const pos = view.state.selection.main.head;
+      const cr = view.coordsAtPos(pos), b = view.scrollDOM.getBoundingClientRect();
+      returnSpots.set(num, {
+        pos,
+        snap: view.scrollSnapshot(),
+        offset: cr ? Math.max(0, Math.min(b.height - 24, cr.top - b.top)) : null,
+      });
+    }
+    if (loadState === 'idle' || loadState === 'failed') load();
+    ensureChapterKnown(num);
+    opened.add(num);
+    ensureCardDom(num);
+    syncCardDom(num);
+    revTick++;
+    o.onOpen?.();
+
+    revealAndFocus(num, { focus, scrollIntoView: true });
     o.onPlansChange?.();
   }
 
   function closeAll() {
     clearPendingPlan();
+    pendingFocus.clear();
     if (!opened.size) return;
     returnSpots.clear();
     for (const num of [...opened]) {
@@ -539,6 +626,7 @@ export function makePlanCards(o) {
   function close(n, returnFocus = false) {
     const num = Number(n);
     if (pendingPlan?.num === num) clearPendingPlan();
+    pendingFocus.delete(num);
     if (!opened.has(num)) return;
     const spot = returnSpots.get(num);
     returnSpots.delete(num);
@@ -585,49 +673,121 @@ export function makePlanCards(o) {
     else open(num, focus);
   }
 
+  function focusOpen() {
+    const first = [...opened][0];
+    if (first == null) return false;
+    const cur = domByN.get(first);
+    if (!cur) return false;
+    if (loadState === 'loaded' && cur.area.isConnected && !cur.area.hidden && !cur.area.disabled) {
+      cur.area.focus({ preventScroll: true });
+      return true;
+    }
+    if (cur.sheet.isConnected) {
+      cur.sheet.focus({ preventScroll: true });
+      return true;
+    }
+    return false;
+  }
+
+  function resetIfClean() {
+    if (planKeeper.hasUnsaved(msId)) return;
+    loadSeq++;
+    loadInFlight = null;
+    wantReload = false;
+    loadState = 'idle';
+    knownChapters.clear();
+    deferredReads.clear();
+    pendingFocus.clear();
+    clearPendingPlan();
+    for (const entry of domByN.values()) entry.seeded = false;
+  }
+
   async function load() {
-    const epochs = planKeeper.snapshotEpochs(msId);
-    try {
-      const res = await api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`);
-      if (dead || !res) return;
-      const emptyRev = res.emptyRev || '';
-      if (emptyRev) { knownEmptyRev = emptyRev; planKeeper.setEmptyRev(msId, emptyRev); }
-      const plans = res.plans || {};
-      const seen = new Set();
-      const prevSigs = new Map();
-      for (const n of domByN.keys()) prevSigs.set(n, widgetSig(n));
-      let changed = false;
-      for (const [k, p] of Object.entries(plans)) {
-        const n = Number(p?.n ?? k);
-        if (!Number.isInteger(n) || n < 1) continue;
-        seen.add(n);
-        const focused = domByN.get(n)?.area === document.activeElement;
-        const obs = planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
-        if (obs.adopted || obs.promotedConflict || obs.retried) { knownChapters.add(n); deferredReads.delete(n); }
-        else if (focused) deferredReads.set(n, p);
-        if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
-      }
-      const view = o.view?.();
-      if (view) {
-        for (const s of sections(view.state)) {
-          if (s.kind !== 'chapter' || seen.has(Number(s.n))) continue;
-          const n = Number(s.n);
-          const focused = domByN.get(n)?.area === document.activeElement;
-          const obs = planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+    if (dead) return false;
+    if (loadInFlight) {
+      if (loadState === 'loaded') wantReload = true;
+      return loadInFlight;
+    }
+    const mySeq = ++loadSeq;
+    const wasLoaded = loadState === 'loaded';
+    if (!wasLoaded) {
+      loadState = 'loading';
+      for (const n of domByN.keys()) syncCardDom(n);
+    }
+    const run = (async () => {
+      const epochs = planKeeper.snapshotEpochs(msId);
+      try {
+        const res = await api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`);
+        if (dead || mySeq !== loadSeq) return false;
+        if (!res || typeof res !== 'object' || !res.plans || typeof res.plans !== 'object') {
+          throw new Error('Could not read chapter plans.');
+        }
+        const emptyRev = res.emptyRev || '';
+        if (emptyRev) { knownEmptyRev = emptyRev; planKeeper.setEmptyRev(msId, emptyRev); }
+        const plans = res.plans;
+        const seen = new Set();
+        const prevSigs = new Map();
+        for (const n of domByN.keys()) prevSigs.set(n, widgetSig(n));
+        let changed = false;
+        for (const [k, p] of Object.entries(plans)) {
+          const n = Number(p?.n ?? k);
+          if (!Number.isInteger(n) || n < 1) continue;
+          seen.add(n);
+          const focused = wasLoaded && domByN.get(n)?.area === document.activeElement;
+          const obs = planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
           if (obs.adopted || obs.promotedConflict || obs.retried) { knownChapters.add(n); deferredReads.delete(n); }
-          else if (focused) deferredReads.set(n, null);
+          else if (focused) deferredReads.set(n, p);
           if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
         }
+        const view = o.view?.();
+        if (view) {
+          for (const s of sections(view.state)) {
+            if (s.kind !== 'chapter' || seen.has(Number(s.n))) continue;
+            const n = Number(s.n);
+            const focused = wasLoaded && domByN.get(n)?.area === document.activeElement;
+            const obs = planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+            if (obs.adopted || obs.promotedConflict || obs.retried) { knownChapters.add(n); deferredReads.delete(n); }
+            else if (focused) deferredReads.set(n, null);
+            if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
+          }
+        }
+        loadState = 'loaded';
+        for (const n of domByN.keys()) {
+          syncCardDom(n);
+          if (prevSigs.get(n) !== widgetSig(n)) changed = true;
+        }
+        if (changed) notifyEditor();
+        for (const num of [...pendingFocus]) {
+          pendingFocus.delete(num);
+          if (opened.has(num)) revealAndFocus(num, { focus: true, scrollIntoView: true });
+        }
+        return true;
+      } catch {
+        if (dead || mySeq !== loadSeq) return false;
+        if (!wasLoaded) {
+          loadState = 'failed';
+          clearPendingPlan();
+          for (const n of domByN.keys()) syncCardDom(n);
+          notifyEditor();
+          for (const num of [...pendingFocus]) {
+            pendingFocus.delete(num);
+            if (opened.has(num)) {
+              const cur = domByN.get(num);
+              if (cur?.sheet?.isConnected) cur.sheet.focus({ preventScroll: true });
+            }
+          }
+        }
+        return false;
+      } finally {
+        if (loadInFlight === run) loadInFlight = null;
+        if (!dead && wantReload && mySeq === loadSeq) {
+          wantReload = false;
+          load();
+        }
       }
-      loaded = true;
-      for (const n of domByN.keys()) {
-        syncCardDom(n);
-        if (prevSigs.get(n) !== widgetSig(n)) changed = true;
-      }
-      if (changed) notifyEditor();
-    } catch {
-      /* plans stay usable when reachable */
-    }
+    })();
+    loadInFlight = run;
+    return run;
   }
 
   const unsub = planKeeper.subscribe((ev) => {
@@ -645,14 +805,20 @@ export function makePlanCards(o) {
     close,
     closeAll,
     toggle,
+    focusOpen,
+    resetIfClean,
     isOpen: (n) => opened.has(Number(n)),
     anyOpen: () => opened.size > 0,
     planOf,
     snippetOf: (n) => planSnippet(planOf(n), summaryOf(n)),
-    get loaded() { return loaded; },
+    get loaded() { return loadState === 'loaded'; },
     settle: () => planKeeper.settle(msId, sendPlan),
     destroy() {
       dead = true;
+      loadSeq++;
+      loadInFlight = null;
+      wantReload = false;
+      pendingFocus.clear();
       clearPendingPlan();
       unsub();
       planKeeper.flush(msId, null, sendPlan);

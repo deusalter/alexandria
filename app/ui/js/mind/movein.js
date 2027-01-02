@@ -70,13 +70,22 @@ export function closeOne() {
   }
   if (S?.unsent && !S.report) {
     S.unsent = false;
-    if (document.activeElement && document.activeElement !== document.body && document.activeElement.id !== 'main') {
-      document.activeElement.blur();
+    const ae = document.activeElement;
+    if (ae && ae.closest?.('#main .mv')) {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable) {
+        const next = document.querySelector('#main .mv .mv-go:not([hidden]), #main .mv .mv-choose:not([hidden])');
+        (next || document.getElementById('main'))?.focus({ preventScroll: true });
+      }
+      return true;
     }
-    return true;
   }
   S = null;
   return false;
+}
+
+/** Clears transient unsent-input state when leaving #human-memory/movein via navigation. */
+export function leave() {
+  if (S) S.unsent = false;
 }
 
 /** Esc: one step back. A copy goes on until you stop it. */

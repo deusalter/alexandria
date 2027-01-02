@@ -250,6 +250,13 @@ export function openBook(ctx, id) {
     return cached?.blocks?.length ? cached.blocks : null;
   }
 
+  function shapedOf(tid) {
+    const blocks = blocksOf(tid);
+    if (!blocks) return null;
+    const raw = A.get(tid) || chapters.find((c) => c.id === tid) || { id: tid };
+    return shapeChapter(tid, { ...raw, blocks });
+  }
+
   function blockFraction(tid, blockId, at = 0) {
     if (!blockId) return 0;
     const blocks = blocksOf(tid);
@@ -295,7 +302,7 @@ export function openBook(ctx, id) {
     headingIndexAt: (place) => headingIndexAt(work, place, { textOrder, blocksOf }),
     headingAt: (place) => headingAt(work, place, { textOrder, blocksOf }),
     first: hit.workId ? hit.id : null,
-    load, marks, named, find, met, further, share, page, words, blocksOf, blockFraction, blockPrintPage, hasPrintPages,
+    load, marks, named, find, met, further, share, page, words, blocksOf, shapedOf, blockFraction, blockPrintPage, hasPrintPages,
     chapter: (tid) => chapters.find((c) => c.id === tid),
   };
 }

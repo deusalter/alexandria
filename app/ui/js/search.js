@@ -63,9 +63,7 @@ function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
-  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id);
-  const breaksCount = c?.breaks ? Object.keys(c.breaks).length : 0;
-  const key = `${make.keyOf ? make.keyOf(w) : currentGlobalPageKey()}|b${breaksCount}`;
+  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
   let info = workPageInfo.get(w);
   if (!info || info.key !== key) {
     const pm = make(w);

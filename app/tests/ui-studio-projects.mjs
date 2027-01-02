@@ -4,6 +4,9 @@
 // - a press on the strokes, or Left, Right and Enter, opens that chapter
 // - what rests and what is finished lies folded beneath, and unfolded where there is nothing else
 // - with no project at all it is the Studio’s blank first page
+import fs from 'node:fs';
+import path from 'node:path';
+import { anchor } from '../ui/desk/passage.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -196,6 +199,77 @@ await check('with only resting and finished ones they are unfolded, and with non
   equal(await q.evaluate(() => location.hash), '#studio');
   equal(await q.locator('.page.studio-projects').count(), 0);
   await q.close();
+});
+
+// A second work beside the archive's own, with these chapters' texts.
+async function another(a, title, texts) {
+  const id = (await a.api('POST', '/api/manuscripts', { title })).manuscript.id;
+  const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
+  await a.api('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])), orderRev: d0.orderRev, order: texts.map((_, i) => ({ n: i + 1, title: `Chapter ${i + 1}` })), texts: Object.fromEntries(texts.map((x, i) => [String(i + 1).padStart(2, '0'), x])) });
+  return id;
+}
+const sentences = (n) => Array.from({ length: n }, (_, i) => `The tide came ${'in and '.repeat(i % 4)}in.`).join(' ');
+// What is painted in a work's canvas: how far right and how far down it begins, in the page's pixels.
+const painted = (p, title) => p.locator('.sp-item', { hasText: title }).evaluate((li) => {
+  const c = li.querySelector('canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, dpr = c.width / c.clientWidth;
+  let far = 0, top = c.height;
+  for (let i = 3; i < d.length; i += 4) if (d[i]) { far = Math.max(far, ((i - 3) / 4) % c.width); top = Math.min(top, Math.floor((i - 3) / 4 / c.width)); }
+  const strip = li.querySelector('.sp-strokes').getBoundingClientRect(), name = li.querySelector('.sp-row').getBoundingClientRect();
+  return { wide: (far + 1) / dpr - 12, far: far / c.width, gap: strip.top + top / dpr - name.bottom, height: strip.height };
+});
+
+await check('the strokes of a very short work stand under its own title, not at the foot of a tall strip', async () => {
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: sentences(900) }] });
+  await another(a, 'Short Essay', ['One sentence.']);
+  const p = await open(a);
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  const essay = await painted(p, 'Short Essay'), long = await painted(p, 'Long Work');
+  ok(essay.gap >= 0 && essay.gap < 16 && essay.height < 40 && essay.wide >= 8, `the essay: ${JSON.stringify(essay)}`);
+  ok(long.gap >= 0 && long.gap < 16 && long.height > 120, `the long one keeps its height: ${JSON.stringify(long)}`);
+  await p.close();
+});
+
+await check('a letter’s new remarks show on the page without a change to the text, while it stands and on coming back', async () => {
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: 'Ines counted the barrels twice. Hale did not wait for her.' }] });
+  await another(a, 'Winter Ferry', ['The ferry was late.']);
+  const p = await open(a);
+  // A remark's mark is the only bar seven pixels high.
+  await p.evaluate(() => {
+    const proto = Object.getPrototypeOf(document.createElement('canvas').getContext('2d')), fill = proto.fillRect;
+    window.marks = new Set();
+    proto.fillRect = function (x, y, w, h) { if (h === 7) window.marks.add(this.canvas.closest('.sp-item').querySelector('.sp-name').textContent); return fill.call(this, x, y, w, h); };
+  });
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  equal(await p.evaluate(() => window.marks.size), 0, 'no letter yet');
+  const letter = (id) => {
+    fs.mkdirSync(path.join(a.at, 'letters'), { recursive: true });
+    const raw = fs.readFileSync(a.file(1), 'utf8');
+    fs.writeFileSync(path.join(a.at, 'letters', `${id}.json`), JSON.stringify({ id, date: id.slice(2, 12), at: new Date().toISOString(), ended: new Date().toISOString(), agent: 'claude', state: 'done', about: { chapters: [1] }, cold: false, seen: true, letter: 'The count is right.', read: {}, reading: { remarks: [{ id: 'r1', kind: 'fails', state: 'open', says: 'Twice?', n: 1, place: anchor(raw, 0, 5, false) }], laws: [], dropped: [] } }));
+  };
+  letter('l-2026-12-30-1a2b3c');
+  await p.waitForFunction(() => window.marks.has('Long Work'));
+  await p.evaluate(() => { location.hash = '#studio/new'; });
+  await p.waitForSelector('.page.studio-projects', { state: 'detached' });
+  await p.evaluate(() => { window.marks.clear(); location.hash = '#studio/projects'; });
+  await p.waitForFunction(() => window.marks.has('Long Work'));
+  await p.close();
+});
+
+await check('a work of three hundred chapters gives up its gaps, and does not press the others to nothing', async () => {
+  const a = await t.archive({ title: 'Many Small', chapters: Array.from({ length: 300 }, (_, i) => ({ n: i + 1, title: `${i + 1}`, text: sentences(12) })) });
+  await another(a, 'A Normal Novel', Array.from({ length: 5 }, () => sentences(600)));
+  const p = await open(a);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2, null, { timeout: 30000 });
+  const many = await painted(p, 'Many Small'), normal = await painted(p, 'A Normal Novel');
+  ok(normal.far > 0.5, `the novel keeps its length: ${JSON.stringify(normal)}`);
+  ok(many.far > 0.5 && many.far <= 1, `the three hundred fit: ${JSON.stringify(many)}`);
+  // The last chapter is drawn inside the page, not past its edge.
+  await p.locator(".sp-item", { hasText: "Many Small" }).locator(".sp-row").focus();
+  for (let i = 0; i < 300; i += 1) await p.keyboard.press('ArrowRight');
+  equal(await p.locator('.sp-item', { hasText: 'Many Small' }).locator('.sp-words').textContent(), '300 · 300');
+  ok((await p.evaluate(() => { const r = document.querySelector('.page.studio-projects'); return r.scrollWidth - r.clientWidth; })) <= 1, 'no sideways scroll');
+  await p.close();
 });
 
 await t.finish();

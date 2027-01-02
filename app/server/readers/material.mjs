@@ -135,7 +135,8 @@ async function saidAfter(archiveDir, ms, n) {
   const says = meant.length ? meantNow(ms, at, await closedNow(archiveDir, ms, [], at.allow), meant).map((m) => m.says) : [];
   return says.length || words.length ? { says, left: words } : null;
 }
-const ASIDE = 'Set aside:'; // from here on a line is words of the chapter, and not what the writer said
+const ASIDE = '---'; // non-word mark (never matches a note to yourself); from here on a line is words of the chapter, and not what the writer said
+const LEGACY_ASIDE = 'Set aside:';
 /** The same as one thing that goes along, as far as there is room for it: whole statements only. -> { ref, kind, title, says, setAside, text, … } or null */
 export async function afterNow(archiveDir, ms, n, room) {
   const got = await saidAfter(archiveDir, ms, n).catch(() => null); if (!got) return null;
@@ -158,7 +159,8 @@ export async function afterStands(archiveDir, ms, told) {
     const head = `- Of chapter ${m.n}`; if (!m.n || !l.startsWith(head) || !l.endsWith(m.rest)) return false;
     return /^(?: \(“(.*?)”\))?(?:, at “(.*)”)?$/.exec(l.slice(head.length, -m.rest.length))?.slice(1).every((w) => w === undefined || open(w)) ?? false;
   };
-  const from = lines.includes(ASIDE) ? lines.indexOf(ASIDE) : lines.length;
+  const atAside = lines.findIndex((l) => l === ASIDE || l === LEGACY_ASIDE);
+  const from = atAside < 0 ? lines.length : atAside;
   return lines.every((l, i) => (i < from ? today.some((m) => m.says === l || same(l, m)) : i === from || open(/^- “(.*)”$/.exec(l)?.[1])));
 }
 
@@ -224,7 +226,10 @@ export async function gather(archiveDir, ms, about) {
     const say = async (l, ...all) => { const may = await cleanOf(l), its = all.filter((s) => may(s)); if (its.length) used.add(l); return its; };
     for (const l of same) lines.push(...await say(l, `On ${l.date.slice(0, 10)} ${l.agent === 'you' ? '' : 'the judgement was: '}${l.reading.standing} ${l.reading.chief}`, ...l.reading.remarks.map((r) => sayOf(r, l.talk || []))));
     const down = [];
-    for (const l of before.filter((l) => l.reading && !same.includes(l))) if (down.length < TURNED_DOWN) down.push(...await say(l, ...l.reading.remarks.filter((r) => r.state === 'left' || r.state === MEANT).map((r) => `- “${cut(line(r.place.words), 100)}”: ${cut(r.says, 220)} ${r.state === MEANT ? 'It is meant.' : 'Set aside.'}`)));
+    for (const l of before.filter((l) => l.reading && !same.includes(l))) if (down.length < TURNED_DOWN) {
+      const may = await cleanOf(l), kept = l.reading.remarks.filter((r) => (r.state === 'left' || r.state === MEANT) && may(`- “${cut(line(r.place.words), 100)}”: ${cut(r.says, 220)}`)).map((r) => `- “${cut(line(r.place.words), 100)}”: ${cut(r.says, 220)} ${r.state === MEANT ? 'It is meant.' : 'Set aside.'}`);
+      if (kept.length) { used.add(l); down.push(...kept); }
+    }
     if (down.length) lines.push('Of other chapters they have turned these down. Learn from it what they are about; do not grow tame from it:', ...down.slice(0, TURNED_DOWN));
     let left = EARLIER;
     const earlier = lines.filter((s) => (left -= s.length) > 0);

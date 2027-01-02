@@ -138,6 +138,133 @@ try {
     await page.unroute('**/api/notes/file');
   });
 
+  await runner.check('brand-new note given a taken title keeps that title as "Name 2" instead of its first words when the tab closes', async () => {
+    await createNote(archiveDir, { path: 'Harbour Log.md', content: 'Earlier harbour log.\n' });
+
+    // Case 1: new note given a taken title + body words, then tab closes right away.
+    const p1 = await ctx.newPage();
+    p1.setDefaultTimeout(20000);
+    p1.on('pageerror', (e) => errors.push(e.message));
+    await p1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/new`, { timeout: 45000 });
+    await p1.waitForSelector('.ns-title');
+    await p1.click('.ns-title');
+    await p1.keyboard.type('Harbour Log');
+    await p1.keyboard.press('Enter');
+    await p1.locator('.ns-body textarea.md-edit').waitFor();
+    await p1.keyboard.type('Gulls over the breakwater');
+    await p1.close({ runBeforeUnload: true });
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 2.md'), 'utf8').catch(() => '');
+      return text.includes('Gulls over the breakwater');
+    }, 'new note with taken title did not save as Harbour Log 2.md with its body words', 8000);
+    const files1 = await listNoteFiles();
+    assert.equal(files1.includes('Gulls over the breakwater.md'), false, `note was named after its first words instead of Harbour Log 2.md: ${JSON.stringify(files1)}`);
+    assert.equal(files1.includes('Untitled.md'), false, `Untitled.md should not remain: ${JSON.stringify(files1)}`);
+
+    // Case 2: untitled note autosaved with body words, then given a taken title, then tab closes right away.
+    const p2 = await ctx.newPage();
+    p2.setDefaultTimeout(20000);
+    p2.on('pageerror', (e) => errors.push(e.message));
+    await p2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/new`, { timeout: 45000 });
+    await p2.waitForSelector('.ns-title');
+    await p2.click('.sheet');
+    await p2.keyboard.type('Lantern oil by the pier');
+    await waitForCondition(async () => (await listNoteFiles()).some((f) => f === 'Untitled.md' || f === 'Lantern oil by the pier.md'), 'untitled draft did not autosave', 8000);
+    await p2.click('.ns-title');
+    await p2.keyboard.type('Harbour Log');
+    await p2.close({ runBeforeUnload: true });
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 3.md'), 'utf8').catch(() => '');
+      return text.includes('Lantern oil by the pier');
+    }, 'untitled note given taken title did not become Harbour Log 3.md', 8000);
+    const files2 = await listNoteFiles();
+    assert.equal(files2.includes('Lantern oil by the pier.md'), false, `temporary first-words file remained: ${JSON.stringify(files2)}`);
+    assert.equal(await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log.md'), 'utf8'), 'Earlier harbour log.\n');
+  });
+
+  await runner.check('Ctrl+S in the title box updates to the real saved name without false conflicts or moving the caret out of a word being typed', async () => {
+    await createNote(archiveDir, { path: 'Tides.md', content: 'First tides note.\n' });
+    const moves = [];
+    await page.route('**/api/notes/move', async (route) => {
+      if (route.request().method() === 'POST') moves.push(route.request().postDataJSON());
+      await route.continue();
+    });
+
+    try {
+      // 1. Brand-new note with taken title + Ctrl+S: box updates to "Tides 2", then Enter + typing saves cleanly with no 409 toast.
+      await go('human-memory/new');
+      await page.waitForSelector('.ns-title');
+      await page.click('.ns-title');
+      await page.keyboard.type('Tides');
+      await page.keyboard.press('Control+s');
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'Tides 2', 'title box did not update to Tides 2 after Ctrl+S', 8000);
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ns-title')), true, 'focus stayed in title box');
+      assert.equal(await page.evaluate(() => document.querySelector('.ns-title').selectionStart), 'Tides 2'.length, 'caret stayed at end');
+      await page.keyboard.press('Enter');
+      await page.locator('.ns-body textarea.md-edit').waitFor();
+      await page.keyboard.type('Spring tide at noon.');
+      await waitForCondition(async () => (await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Tides 2.md'), 'utf8').catch(() => '')).includes('Spring tide at noon.'), 'body words were not saved to Tides 2.md', 8000);
+      assert.equal(moves.length, 0, `Enter after Ctrl+S should not try a second rename: ${JSON.stringify(moves)}`);
+      const toastText = await page.locator('#toast:not([hidden])').textContent().catch(() => '');
+      assert.doesNotMatch(toastText || '', /already a note called Tides/i, `unexpected conflict toast: ${toastText}`);
+
+      // 2. Untitled note autosaved first, then given taken title + Ctrl+S with caret inside the word: box updates to "Tides 3" and keeps caret offset.
+      await go('human-memory/new');
+      await page.waitForSelector('.ns-title');
+      await page.click('.sheet');
+      await page.keyboard.type('Neap tide at dusk.');
+      await waitForCondition(async () => (await listNoteFiles()).some((f) => f === 'Untitled.md' || f === 'Neap tide at dusk.md'), 'untitled draft did not autosave', 8000);
+      await page.click('.ns-title');
+      await page.keyboard.type('Tides');
+      await page.evaluate(() => document.querySelector('.ns-title').setSelectionRange(2, 2));
+      await page.keyboard.press('Control+s');
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'Tides 3', 'title box did not update to Tides 3 after Ctrl+S on untitled note', 8000);
+      const caret = await page.evaluate(() => {
+        const el = document.querySelector('.ns-title');
+        return [el.selectionStart, el.selectionEnd];
+      });
+      assert.deepEqual(caret, [2, 2], `caret moved away from offset 2: ${JSON.stringify(caret)}`);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(250);
+      const toastText2 = await page.locator('#toast:not([hidden])').textContent().catch(() => '');
+      assert.doesNotMatch(toastText2 || '', /already a note called Tides/i, `unexpected conflict toast after untitled Ctrl+S: ${toastText2}`);
+
+      // 3. Typing more while a Ctrl+S save is in flight keeps what is being typed and does not move the caret.
+      let releasePost = null;
+      const postHeld = new Promise((r) => { releasePost = r; });
+      let sawPost = null;
+      const postArrived = new Promise((r) => { sawPost = r; });
+      await page.route('**/api/notes/file', async (route) => {
+        if (route.request().method() === 'POST') {
+          sawPost?.();
+          await postHeld;
+        }
+        await route.continue();
+      });
+      try {
+        await go('human-memory/new');
+        await page.waitForSelector('.ns-title');
+        await page.click('.ns-title');
+        await page.keyboard.type('Tides');
+        await page.keyboard.press('Control+s');
+        await postArrived;
+        await page.keyboard.type(' of May');
+        releasePost();
+        await waitForCondition(async () => (await listNoteFiles()).includes('Tides 4.md'), 'held Ctrl+S did not create Tides 4.md', 8000);
+        await page.waitForTimeout(200);
+        assert.equal(await page.inputValue('.ns-title'), 'Tides of May', 'in-progress title after Ctrl+S must not be overwritten');
+        await page.keyboard.press('Enter');
+        await waitForCondition(async () => (await listNoteFiles()).includes('Tides of May.md'), 'final title after Enter did not rename note', 8000);
+      } finally {
+        await page.unroute('**/api/notes/file');
+      }
+    } finally {
+      await page.unroute('**/api/notes/move');
+    }
+  });
+
   await runner.check('existing note: late body save does not take a half-written name when you return to the title', async () => {
     let releasePut = null;
     const putHeld = new Promise((r) => { releasePut = r; });
@@ -827,6 +954,7 @@ try {
       await page.keyboard.press('Enter');
       await waitForCondition(async () => (await listNoteFiles()).includes('Two spaces Renamed.md'), 'edited title did not rename note', 8000);
       assert.equal(moves.length, 1, 'explicit title edit should send one move');
+      await waitForCondition(async () => (await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8')).includes('[[Two spaces Renamed]]'), 'link did not follow explicit rename', 8000);
       const updatedLinks = await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8');
       assert.ok(updatedLinks.includes('[[Two spaces Renamed]]'), `expected link to follow explicit rename, got: ${updatedLinks}`);
       assert.ok(updatedLinks.includes('[[Wait...]]') && updatedLinks.includes('[[Chapter #1]]'), `other untidy links must stay untouched, got: ${updatedLinks}`);

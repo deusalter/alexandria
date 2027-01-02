@@ -135,9 +135,151 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u, stopRows = Infinity, stopWidth = Infinity) {
     const top = Math.min(limit, rowH - growth - base), k = top / 250;
-    let row = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false }, x = 0, named = -Infinity;
+    const metaByRow = new WeakMap();
+    const newRow = () => {
+      const r = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false };
+      metaByRow.set(r, []);
+      return r;
+    };
+    let row = newRow(), x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
-    const layGroup = (g) => {
+    const measureSpine = (b) => {
+      let label = false, h = Math.min(top, tall(b.mm || 200) * k);
+      let px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u;
+      let lines = 1;
+      const words = wordsOf(b);
+      const avail = () => h - Math.max(26 * u, h * .092);
+      const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); };
+      let maxW = 0; for (const word of words) { const m = measure(word.text, px); if (m > maxW) maxW = m; }
+      const long = maxW * 1.07;
+      if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
+      if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
+      fit();
+      if (lines > 2) { h = top; fit(); }
+      if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
+      if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
+        const inField = linesOfWords(words, px, h * .36, measure);
+        if (inField <= 3) { label = true; lines = inField; }
+      }
+      lines = Math.min(12, lines);
+      const minW = px * (.62 + 1.12 * lines) + (journal ? 5 : 3) * u;
+      const w = Math.max((b.thick || 20) * k * 1.02 * big, minW);
+      return { h, px, lines, label, w, minW };
+    };
+    // Re-lay a single row cleanly within W by using safe slack (tighter inter-book gaps, non-text spine thickness
+    // padding, and optional non-Reading decorative face-out covers) while keeping every shelf name >= 14u apart.
+    const tightenRow = (r, maxOverflow = Math.min(W * .14, 150 * u)) => {
+      const ms = metaByRow.get(r);
+      if (!ms || !r.books.length || (r.end || 0) <= W && (r.wide || 0) <= W) return true;
+      const overBy = Math.max((r.end || 0) - W, (r.wide || 0) - W);
+      if (overBy > maxOverflow) return false;
+      const simulate = (widths, spineGap, faceGap, grpGap) => {
+        const xs = [];
+        const newNames = [];
+        const newRuns = [];
+        let cx = 0, cNamed = -Infinity, cWide = 0, prevIdx = -1, stackBase = 0;
+        for (let idx = 0; idx < r.books.length; idx++) {
+          const bk = r.books[idx], m = ms[idx], bw = widths[idx];
+          if (bk.flat && m.stackOffset > 0) {
+            xs.push(stackBase + m.stackOffset);
+            continue;
+          }
+          const prev = prevIdx >= 0 ? r.books[prevIdx] : null;
+          let g0 = 0;
+          if (prev) {
+            if (m.start) g0 = Math.max(mode === 'faces' ? faceGap : 0, m.lean ? Math.max(grpGap, bk.h * .055) : grpGap, cNamed + 1 - cx);
+            else g0 = bk.face || prev.face ? faceGap : spineGap;
+          }
+          cx += g0;
+          if (m.start && m.gName) {
+            newNames.push({ x: cx, name: m.gName });
+            cNamed = cx + m.wideName + 14 * u;
+            cWide = Math.max(cWide, cx + m.wideName);
+          }
+          if (m.start || prevIdx < 0) newRuns.push({ x: cx, end: cx + bw });
+          if (bk.flat) stackBase = cx;
+          xs.push(cx);
+          cx += bw;
+          newRuns.at(-1).end = cx;
+          prevIdx = idx;
+        }
+        return { xs, newNames, newRuns, end: cx, wide: cWide, named: cNamed };
+      };
+      const baseW = r.books.map((bk) => bk.w);
+      const tryCommit = (widths, spineGap, faceGap, grpGap, demotions = null) => {
+        const res = simulate(widths, spineGap, faceGap, grpGap);
+        if (res.end > W + .01 || res.wide > W + .01) return false;
+        // Verify no two shelf names on this row ever touch (< 14u clearance).
+        for (let ni = 1; ni < res.newNames.length; ni++) {
+          const prevN = res.newNames[ni - 1], curN = res.newNames[ni];
+          const pw = groups.length > 1 ? nameWide(prevN.name) : 0;
+          if (curN.x < prevN.x + pw + 13.5 * u) return false;
+        }
+        if (demotions) {
+          for (const [idx, sp] of demotions) {
+            const bk = r.books[idx];
+            bk.face = false; bk.pocket = false; bk.h = sp.h; bk.px = sp.px; bk.lines = sp.lines; bk.label = sp.label;
+            ms[idx].minW = sp.minW; ms[idx].decor = false;
+          }
+        }
+        for (let idx = 0; idx < r.books.length; idx++) {
+          r.books[idx].x = res.xs[idx];
+          r.books[idx].w = widths[idx];
+        }
+        r.names = res.newNames;
+        r.runs = res.newRuns;
+        r.end = res.end;
+        r.wide = res.wide;
+        return res;
+      };
+      const sGap = 1.5 * u, fGap = Math.max(7 * u, wide * .65), gGap = Math.max(10 * u, apart * u * .75);
+      // Pass 1: tighten inter-book gaps only (down to 1.5u, then 1u hairline between adjacent spines).
+      let ok = tryCommit(baseW, sGap, fGap, gGap);
+      if (ok) return ok;
+      ok = tryCommit(baseW, 1 * u, fGap, gGap);
+      if (ok) return ok;
+      // Pass 2: trim non-text thickness padding on spines (never below lettering floor minW, never > 12%).
+      const resGap = simulate(baseW, 1 * u, fGap, gGap);
+      const need = Math.max(resGap.end - W, resGap.wide - W);
+      const slacks = r.books.map((bk, idx) => (!bk.face && !bk.flat ? Math.max(0, bk.w - Math.max(ms[idx].minW, bk.w * .88)) : 0));
+      const totalSlack = slacks.reduce((s, v) => s + v, 0);
+      if (need > 0 && totalSlack >= need) {
+        const frac = Math.min(1, (need + .5) / totalSlack);
+        const trimmed = baseW.map((bw, idx) => bw - slacks[idx] * frac);
+        ok = tryCommit(trimmed, 1 * u, fGap, gGap);
+        if (ok) return ok;
+      }
+      // Pass 3: demote optional non-Reading decorative feature face-out cover(s) back to spines.
+      const decors = [];
+      for (let idx = r.books.length - 1; idx >= 0; idx--) if (ms[idx].decor) decors.push(idx);
+      if (decors.length) {
+        const demotedW = [...baseW], demotions = [];
+        for (const idx of decors) {
+          const sp = measureSpine(ms[idx].raw);
+          demotedW[idx] = sp.w;
+          demotions.push([idx, sp]);
+          ok = tryCommit(demotedW, 3 * u, wide, apart * u, demotions);
+          if (ok) return ok;
+          ok = tryCommit(demotedW, sGap, fGap, gGap, demotions);
+          if (ok) return ok;
+          const r2 = simulate(demotedW, sGap, fGap, gGap);
+          const n2 = Math.max(r2.end - W, r2.wide - W);
+          const sl2 = r.books.map((bk, j) => {
+            const isSp = (!bk.face && !bk.flat) || demotions.some(([di]) => di === j);
+            const mw = demotions.find(([di]) => di === j)?.[1].minW ?? ms[j].minW;
+            return isSp ? Math.max(0, demotedW[j] - Math.max(mw, demotedW[j] * .88)) : 0;
+          });
+          const tot2 = sl2.reduce((s, v) => s + v, 0);
+          if (n2 > 0 && tot2 >= n2) {
+            const f2 = Math.min(1, (n2 + .5) / tot2);
+            ok = tryCommit(demotedW.map((bw, j) => bw - sl2[j] * f2), sGap, fGap, gGap, demotions);
+            if (ok) return ok;
+          }
+        }
+      }
+      return false;
+    };
+    const layGroup = (g, noWrap = false) => {
       const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true, headRow = 0;
       let stack;
       const firstFace = room && mode === 'case' ? g.books.findIndex(b => !b.least) : -1, feature = firstFace < 0 ? 3 : firstFace;
@@ -147,60 +289,92 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       for (const [i, b] of g.books.entries()) {
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
-        const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        const readingFace = caseBook && !flat && g.name === 'Reading' && i < 4;
+        const decorFace = caseBook && !flat && !readingFace && i % 19 === feature && top * FACE >= b.least;
+        const face = mode === 'faces' || facing.has(b.id) || readingFace || decorFace;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE, minW = w;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
           if (stack) {
             row.books.push({ id: b.id, x: stack.x + i * 4 * u, w, h, px, face, flat, rise: stack.rise });
+            metaByRow.get(row).push({ start: false, gName: '', wideName: 0, minW: w, decor: false, lean: false, stackOffset: i * 4 * u, raw: b });
             stack.rise += h + 2 * u; continue;
           }
         } else if (caseBook && face) {
-          h = top; w = h * FACE;
+          h = top; w = h * FACE; minW = w;
         } else if (!face) {
-          const words = wordsOf(b);
-          const avail = () => h - Math.max(26 * u, h * .092);
-          const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
-          // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
-          let maxW = 0; for (const word of words) { const m = measure(word.text, px); if (m > maxW) maxW = m; }
-          const long = maxW * 1.07;
-          if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
-          if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
-          fit();
-          if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
-          if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
-          // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
-            const inField = linesOfWords(words, px, h * .36, measure);
-            if (inField <= 3) { label = true; lines = inField; }
-          }
-          lines = Math.min(12, lines);
-          w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + (journal ? 5 : 3) * u);
+          const sp = measureSpine(b);
+          h = sp.h; px = sp.px; lines = sp.lines; label = sp.label; w = sp.w; minW = sp.minW;
         }
         const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
         const start = i === 0;
         const lean = caseBook && first && last && !flat && !face && start;
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, lean ? Math.max(apart * u, h * .07) : apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
-        if (mode !== 'row' && last && x + gap + Math.max(w, start ? wideName : 0) > W) {
-          row = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false }; rows.push(row); x = 0; named = -Infinity; first = true;
+        if (!noWrap && mode !== 'row' && last && x + gap + Math.max(w, start ? wideName : 0) > W) {
+          row = newRow(); rows.push(row); x = 0; named = -Infinity; first = true;
           if (rows.length > stopRows) return false;
         } else x += gap;
         // A group is named once, over its first row; a continuation row reads as one shelf.
-        if (start && g.name) { headRow = rows.length - 1; row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
+        if (start && g.name) { headRow = rows.length - 1; row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = Math.max(row.wide || 0, x + wideName); }
         if (!row.books.length && g.name) { row.group = g.name; row.groupRow = headRow; row.continued = !start; }
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
         row.books.push({ id: b.id, x, w, h, px, lines, face, flat, label, lean: lean && x > 0, pocket: face && caseBook && w < b.least });
+        metaByRow.get(row).push({ start, gName: start ? g.name : '', wideName: start ? wideName : 0, minW, decor: decorFace && !facing.has(b.id), lean: lean && x > 0, stackOffset: 0, raw: b });
         x += w; row.end = row.runs.at(-1).end = x;
         if (mode === 'row' && x > stopWidth) return false;
       }
       return true;
     };
+    const restoreSnap = (snap) => {
+      rows.length = snap.rowsLen;
+      row = rows[snap.rowsLen - 1];
+      row.books.length = snap.booksLen;
+      metaByRow.get(row).length = snap.booksLen;
+      row.names.length = snap.namesLen;
+      row.runs.length = snap.runsLen;
+      row.end = snap.end;
+      row.wide = snap.wide;
+      x = snap.x;
+      named = snap.named;
+    };
+    const rescueSingleOrphan = () => {
+      if (mode === 'row' || rows.length < 2) return;
+      const tail = rows.at(-1), prev = rows.at(-2);
+      if (!tail.continued || tail.names.length || tail.books.length !== 1) return;
+      const bk = tail.books[0], bm = metaByRow.get(tail)[0];
+      if (bk.face || bk.flat) return;
+      const prevLen = prev.books.length, prevEnd = prev.end, prevWide = prev.wide;
+      const prevNames = prev.names.map((n) => ({ ...n })), prevRuns = prev.runs.map((rn) => ({ ...rn }));
+      const prevBooksSnap = prev.books.map((b) => ({ ...b })), prevMetaSnap = metaByRow.get(prev).map((m) => ({ ...m }));
+      const gap = prev.books.at(-1)?.face ? wide : 3 * u;
+      const nx = (prev.end || 0) + gap;
+      prev.books.push({ ...bk, x: nx });
+      metaByRow.get(prev).push({ ...bm });
+      prev.end = prev.runs.at(-1).end = nx + bk.w;
+      const fit = tightenRow(prev, Math.min(W * .14, 150 * u));
+      if (fit) {
+        rows.pop();
+        row = prev;
+        x = fit.end;
+        named = fit.named;
+      } else {
+        prev.books.splice(0, prev.books.length, ...prevBooksSnap);
+        metaByRow.get(prev).splice(0, metaByRow.get(prev).length, ...prevMetaSnap);
+        prev.books.length = prevLen;
+        metaByRow.get(prev).length = prevLen;
+        prev.names = prevNames;
+        prev.runs = prevRuns;
+        prev.end = prevEnd;
+        prev.wide = prevWide;
+      }
+    };
     for (const g of sets) {
-      // If a named group starts mid-row and wraps onto a second row, start it on its own row instead so its wrapped books
-      // never stand beneath another group's heading without a heading of their own.
+      // If a named group starts mid-row and wraps onto a second row, first see if the short group fits cleanly
+      // on the same row using safe slack (never touching another shelf name). Otherwise start it on its own row
+      // so wrapped books never stand beneath another group's heading without a heading of their own.
       const midRow = mode !== 'row' && g.name && row.books.length > 0;
       const snap = midRow ? {
         rowsLen: rows.length,
@@ -214,21 +388,26 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       } : null;
       const ok = layGroup(g);
       if (snap && rows.length > snap.rowsLen) {
-        rows.length = snap.rowsLen;
-        row = rows[snap.rowsLen - 1];
-        row.books.length = snap.booksLen;
-        row.names.length = snap.namesLen;
-        row.runs.length = snap.runsLen;
-        row.end = snap.end;
-        row.wide = snap.wide;
-        row = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false };
-        rows.push(row);
-        x = 0;
-        named = -Infinity;
-        if (rows.length > stopRows) break;
-        if (!layGroup(g)) break;
+        restoreSnap(snap);
+        const flatOk = layGroup(g, true);
+        const fit = flatOk && tightenRow(row, Math.min(W * .14, 150 * u));
+        if (fit) {
+          x = fit.end;
+          named = fit.named;
+        } else {
+          restoreSnap(snap);
+          row = newRow();
+          rows.push(row);
+          x = 0;
+          named = -Infinity;
+          if (rows.length > stopRows) break;
+          if (!layGroup(g)) break;
+          rescueSingleOrphan();
+        }
       } else if (!ok) {
         break;
+      } else {
+        rescueSingleOrphan();
       }
     }
     return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
@@ -314,7 +493,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       const baseCount = countFaces(baseRes);
       let bestRes = baseRes;
       // A row may only grow taller while every book being read (and at least as many covers as baseCap) still faces you.
-      if (rowCap > baseCap) {
+      // When <= 6 books already fell back from all-faces (e.g. narrowed beside open details), keep baseCap so covers do not jump taller.
+      if (rowCap > baseCap && books.length > 6) {
         for (let lim = rowCap; lim > baseCap + 12 * u; lim -= 20 * u) {
           const tallRow = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, lim, Infinity, stopWidth);
           if (tallRow(undefined, W).width > W) continue;
@@ -358,6 +538,54 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         }
       }
     }
+    // When a shelf overflows `shown` rows (e.g. 40+ books at 1280x800 where shown=2) and one more row still
+    // keeps top >= 145u (preserving every Reading cover face-out) AND keeps every facing cover that shows its
+    // whole title in two rows whole in three rows too, prefer the denser 3-row bookcase.
+    if (p.rows.length > shown && shown < 3 && caseH / (shown + 1) >= 220 * u) {
+      const more = shown + 1, hm = drawn(caseH / more), gm = Math.max(38 * u, hm * .13), bm = 37 * u;
+      if (hm - gm - bm >= 145 * u) {
+        const coverWhole = (bk) => {
+          const item = by.get(bk.id);
+          if (!item || item.pic) return true;
+          if (item.least && bk.w < item.least) return false;
+          const room = bk.w - 62 * u, high = bk.h - 110 * u;
+          if (room <= 24 * u || high <= 24 * u) return false;
+          const px = 16 * u; // strictly above onBoard's 14*u truncation threshold
+          const words = wordsOf(item);
+          if (words.some((wd) => measure(wd, px) > room * .94)) return false;
+          return linesOfWords(words, px, room * .94, measure) * px * 1.15 <= high;
+        };
+        const wholeInP = new Set();
+        for (const r of p.rows) for (const bk of r.books) if (bk.face && !bk.flat && coverWhole(bk)) wholeInP.add(bk.id);
+        const pm = lay('case', hm, gm, bm);
+        const keepsWhole = pm.rows.every((r) => r.books.every((bk) => {
+          if (!bk.face || bk.flat) return true;
+          if (coverWhole(bk)) return true;
+          return !wholeInP.has(bk.id) && !(by.get(bk.id)?.least && bk.w < by.get(bk.id).least);
+        }));
+        const visP = p.rows.slice(0, shown).reduce((s, r) => s + r.books.length, 0);
+        const visM = pm.rows.slice(0, more).reduce((s, r) => s + r.books.length, 0);
+        if (keepsWhole && (pm.rows.length <= more || visM >= visP * 1.25)) {
+          // If the books fit in fewer than `more` rows (e.g. 2 rows instead of 3), fill caseH across those rows
+          // instead of leaving an empty bottom band on a non-scrolling shelf.
+          if (pm.rows.length < more) {
+            const k = Math.max(1, pm.rows.length), hk = drawn(caseH / k), bk = 37 * u;
+            const minTop = hm - gm - bm, maxTop = Math.min((air < 100 ? 560 : 480) * u, hk - Math.max(38 * u, hk * .13) - bk);
+            let filled = null;
+            for (let top = maxTop; top >= minTop - 1; top -= 12 * u) {
+              const t = Math.max(minTop, top);
+              const q = lay('case', hk, hk - bk - t, bk, undefined, 1, t);
+              if (q.rows.length <= k) { filled = q; break; }
+            }
+            if (filled) {
+              if (filled.rows.length === 1) return { ...liftRow(filled), over: 0, scrolls: false, shown: 1 };
+              return { ...filled, over: 0, scrolls: false, shown: k };
+            }
+          }
+          return { ...pm, over: 0, scrolls: pm.rows.length > more, shown: more };
+        }
+      }
+    }
     return { ...p, over: 0, scrolls: p.rows.length > shown, shown };
   }
   const over = 20 * u; // the plants of the first row need air above them
@@ -369,7 +597,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     const high = h - base - padTop * u;
     if (high < low) break;
     const at = (top, big, stopRows = Infinity) => lay('case', h, h - base - top, base, undefined, big, undefined, stopRows);
-    if (at(low, 1, n + 1).rows.length > n + 1) continue; // one row too many may still go: a little taller, a title takes fewer lines
+    if (at(low, 1, n + 2).rows.length > n + 2 && at(high, 1, n + 1).rows.length > n + 1) continue; // taller spines can wrap onto fewer lines and save shelf breaks
     for (let top = high; top >= low; top -= 6 * u) {
       p = at(top, 1, n); if (p.rows.length > n) continue;
       // Books that will not grow taller may be thicker, with larger titles.
@@ -378,6 +606,19 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       break;
     }
     if (best && air >= 100) break;
+  }
+  if (!best) {
+    // Before forcing a shelf that nearly fits to scroll, allow a gentle spine slimming on 3–4 rows.
+    for (const n of [3, 4]) {
+      const h = (caseH - over) / n, base = 30 * u, low = 112 * u;
+      const padTop = air < 100 ? 24 : 30, high = h - base - padTop * u;
+      if (high < low) break;
+      for (const f of [0.94, 0.88]) {
+        const q = lay('case', h, h - base - low, base, undefined, f, undefined, n);
+        if (q.rows.length <= n) { best = { size: low * f, p: q }; break; }
+      }
+      if (best) break;
+    }
   }
   if (best) {
     // If a flat stack compressed a small shelf onto a single case row, let that row grow tall instead of sitting in a thin top strip.
@@ -536,21 +777,32 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     let res = slotCache.get(c);
     if (res) return res;
     const starts = [];
+    const rowLens = [];
+    const rowCont = [];
     let i = 0;
     for (const g of sets) {
       const col = i % c;
       if (named && col > 0 && g.name && col + g.ids.length > c) i += c - col;
       starts.push(i);
-      i += g.ids.length;
+      for (let k = 0; k < g.ids.length; k++) {
+        const r = Math.floor(i / c);
+        if (rowLens[r] == null) { rowLens[r] = 0; rowCont[r] = k > 0; }
+        rowLens[r]++;
+        i++;
+      }
     }
-    res = { starts, total: i, count: Math.max(1, Math.ceil(i / c)) };
+    let orphans = 0;
+    for (let r = 0; r < rowLens.length; r++) {
+      if (rowCont[r] && rowLens[r] === 1) orphans++;
+    }
+    res = { starts, total: i, count: Math.max(1, Math.ceil(i / c)), rowLens, orphans };
     slotCache.set(c, res);
     return res;
   };
   // What is left over goes between the columns, up to a limit.
   const pitch = (c, w) => w + (slotsOf(c).count > 1 && c > 1 ? Math.max(gx, Math.min(w * .7, (W - c * w) / (c - 1))) : gx);
   // A name has the width up to the next one in its row, or up to the edge and a little of the margin.
-  const wide = (j, c, w) => { const starts = slotsOf(c).starts, s = starts[j], next = starts[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u; };
+  const wide = (j, c, w) => { const starts = slotsOf(c).starts, s = starts[j], next = starts[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 12 * u : W - (s % c) * pitch(c, w) + 10 * u; };
   const lines = (name, room) => (name ? linesIn(partsOf(name), room - .5) : 1); // half a pixel: letters stand a hair apart on another line
   const linesOver = (c, w) => Math.min(3, Math.max(1, ...sets.map((g, j) => lines(g.name, wide(j, c, w)))));
   const topMin = head * u + (named ? 4 * u + line : 0);
@@ -563,21 +815,28 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   };
   const high = (c, w, room) => Math.min(tall(w / u) * grow * u, (room - under(c) + gy) / slotsOf(c).count - gy - top(c, w));
   const tallLeast = tall(least) * u;
-  function best(room) {
-    let at = { w: 0, c: 1, worth: 0 };
+  function best(room, minScale = 1) {
+    let at = { w: 0, c: 1, worth: 0, orphans: Infinity, count: Infinity };
+    const minW = least * minScale * u, tallMin = tall(least * minScale) * u;
     for (let c = 1; c <= Math.max(1, n); c++) {
       let w = Math.min(most * u, (W - gx * (c - 1)) / c);
-      if (w < least * u && c > 1) break;
-      if (slotsOf(c).count * (topMin + Math.min(tallLeast, tall(w / u) * u) + gy) - gy > room - under(c)) continue;
-      while (w >= least * u && !fits(c, w, room)) w -= 2 * u;
-      if (w < least * u) continue;
-      const worth = good ? good(w / u, high(c, w, room) / u) * u : w; if (worth > at.worth * 1.05) at = { w, c, worth }; // a column more only when it makes them larger, so that the rows stay even
+      if (w < minW && c > 1) break;
+      const sl = slotsOf(c);
+      if (sl.count * (topMin + Math.min(tallLeast, tallMin, tall(w / u) * u) + gy) - gy > room - under(c)) continue;
+      while (w >= minW && !fits(c, w, room)) w -= 2 * u;
+      if (w < minW) continue;
+      const worth = good ? good(w / u, high(c, w, room) / u) * u : w;
+      const better = worth > at.worth * 1.05
+        || (worth >= at.worth * .99 && sl.count < at.count)
+        || (named && sl.orphans < at.orphans && worth >= at.worth * .94);
+      if (better) at = { w, c, worth, orphans: sl.orphans, count: sl.count }; // a column more when it makes them larger, takes fewer rows, or removes an orphan row
     }
     return at;
   }
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
-  if (at.w && slotsOf(at.c).count > 1) { foot = 14 * u; const clear = best(room); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
+  if (!at.w) at = best(room, .90);
+  if (at.w && slotsOf(at.c).count > 1) { foot = 14 * u; const clear = best(room, at.w < least * u ? .90 : 1); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
   const worthOf = (w, h) => (good ? good(w / u, h / u) * u : w);
   let lockedCols = false, keptH = 0, keptWhole = 0, keptScrolls = false;
   if (preferCellW > 0 && preferCellH > 0 && n > 0) {
@@ -585,10 +844,10 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const minWorth = targetWorth * 0.85;
     const targetRoom = caseH - over;
 
-    // Keep the same column count only when covers still stay >= 85% of their pre-flap size.
+    // Keep the same column count only when covers still stay >= 85% of their pre-flap size (never growing past preferCellW/H).
     if (preferCols > 0 && preferCols <= n) {
       const minLocked = least * .92 * u;
-      let pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+      let pw = Math.min(most * u, preferCellW, (W - gx * (preferCols - 1)) / preferCols);
       if (pw >= minLocked) {
         const savedFoot = foot;
         foot = slotsOf(preferCols).count > 1 ? 14 * u : 0;
@@ -599,17 +858,18 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
         }
         if (!fitsLocked && foot) {
           foot = 0;
-          pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+          pw = Math.min(most * u, preferCellW, (W - gx * (preferCols - 1)) / preferCols);
           while (pw >= minLocked) {
             if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
             pw -= 2 * u;
           }
         }
         if (fitsLocked) {
-          const ph = grow === 1 ? tall(pw / u) * u : high(preferCols, pw, targetRoom);
+          const ph = Math.min(preferCellH, grow === 1 ? tall(pw / u) * u : high(preferCols, pw, targetRoom));
           if (worthOf(pw, ph) >= minWorth) {
             at = { w: pw, c: preferCols, worth: worthOf(pw, ph) };
             room = targetRoom;
+            keptH = ph;
             lockedCols = true;
           } else {
             foot = savedFoot;
@@ -620,19 +880,20 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
       }
     }
 
-    // Otherwise prefer fewer columns over shrinking covers below 85%, keeping whole rows without wide empty gaps;
+    // Otherwise prefer fewer columns over changing cover size (never shrinking below 85% or growing past pre-flap size);
     // never fall to a single column where there were two or more as long as two columns keep covers >= 60%.
     const curH = at.w ? (grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)) : 0;
     const curWorth = at.w ? worthOf(at.w, curH) : 0;
-    if (!lockedCols && (curWorth < minWorth || (preferCols >= 2 && at.c < 2))) {
+    const drifted = !at.w || curWorth < minWorth || at.w > preferCellW * 1.02 || curH > preferCellH * 1.02;
+    if (!lockedCols && (drifted || (preferCols >= 2 && at.c < 2))) {
       const maxCols = Math.min(n, preferCols > 0 ? preferCols : n);
       const tryPick = (minCols, ratio, minCellFactor = 1) => {
         const floorWorth = targetWorth * ratio;
         for (let c = maxCols; c >= minCols; c--) {
-          const w = Math.min(most * u, (W - gx * (c - 1)) / c);
+          const w = Math.min(most * u, preferCellW, (W - gx * (c - 1)) / c);
           if (w < least * minCellFactor * u && c > 1) continue;
           const airC = top(c, w);
-          const hMax = Math.min(tall(w / u) * grow * u, preferCellH * 1.04);
+          const hMax = Math.min(tall(w / u) * grow * u, preferCellH);
           if (worthOf(w, hMax) < floorWorth && c > 1) continue;
           const countC = slotsOf(c).count;
           const needRow = airC + hMax + gy;
@@ -673,23 +934,42 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   let whole = keptWhole; // how many rows go into the window when not all do
   if (tight) {
     // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the
-    // least between them. Cells a little smaller than the least are better than a window half empty.
+    // least between them. When shelves are grouped, also reward filling the first screen and avoiding single-book orphan rows.
     const c0 = Math.max(1, Math.floor((W + gx) / (least * u + gx))), cell = (c) => (W - gx * (c - 1)) / c; let found = Infinity;
     at = { c: c0, w: cell(c0) };
-    for (let c = Math.ceil(c0 * 1.1); c >= c0 * .7; c--) {
-      if (cell(c) < least * .92 * u && c > c0) continue;
+    const hiC = Math.min(Math.max(1, n), Math.max(c0 + 1, Math.ceil(c0 * 1.15)));
+    const loC = Math.max(1, Math.floor(c0 * .7));
+    for (let c = hiC; c >= loC; c--) {
+      if (cell(c) < least * .94 * u && c > c0) continue;
+      if (cell(c) > least * 1.18 * u && c < c0) continue;
       const row = top(c, cell(c)) + tall(cell(c) / u) * u, k = Math.floor(caseH / (row + Math.max(gy * .5, over))); if (!k) continue; // the gap under a row holds the room above the first
-      const cost = Math.abs(caseH / k - row - gy) / u + Math.max(0, c0 - c) * 5 + Math.max(0, 1 - cell(c) / (least * u)) * 500; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
+      let cost;
+      if (named) {
+        const sl = slotsOf(c);
+        const vis = sl.rowLens.slice(0, k).reduce((s, v) => s + v, 0);
+        const fill = n / Math.max(1, sl.count * c);
+        cost = Math.abs(caseH / k - row - gy) / u * .6 - vis * 4.5 - fill * 35 + sl.orphans * 12 + Math.max(0, c0 - c) * 8 + Math.max(0, 1 - cell(c) / (least * u)) * 220;
+      } else {
+        cost = Math.abs(caseH / k - row - gy) / u + Math.max(0, c0 - c) * 5 + Math.max(0, 1 - cell(c) / (least * u)) * 500;
+      }
+      if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
     }
   }
   const slots = slotsOf(at.c);
-  const h = keptH || (tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)), count = slots.count, rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
+  const count = slots.count, rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
+  const baseH = tall(at.w / u) * u;
+  const rowAvailH = whole ? Math.max(0, caseH / whole - air - gy) : 0;
+  const h = keptH || (
+    tight
+      ? (grow > 1 && rowAvailH > baseH ? Math.min(baseH * grow, rowAvailH) : baseH)
+      : (grow === 1 ? baseH : high(at.c, at.w, room))
+  );
   const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
   const rowH = drawn(
     whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)
     : tight ? air + h + gy
-    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.2 + gy, Math.max(air + h + gy, preferRowH)))
-    : Math.min(air + h * 1.3 + gy, maxRowH)
+    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.14 + gy, Math.max(air + h + gy, preferRowH)))
+    : Math.min(air + h * 1.14 + gy, maxRowH)
   );
   sets.forEach((g, j) => {
     let headRow = 0;
