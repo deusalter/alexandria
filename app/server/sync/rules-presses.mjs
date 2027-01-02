@@ -1061,7 +1061,7 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
   const mtime = Number.isFinite(mtimeMs) && mtimeMs > 0 ? Math.trunc(mtimeMs) : 0;
 
   if (Array.isArray(doc.presses)) {
-    const base = compactPresses(doc.presses);
+    const base = markLegacyAutoAllows(compactPresses(doc.presses)).presses;
     const projected = replayPressesWithMeta(base, { alreadyCompacted: true });
 
     // Exclude temporary crash-safety staging (`rulesAtBothNames`) from hand-edit diff detection.

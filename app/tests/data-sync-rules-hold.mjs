@@ -2493,6 +2493,143 @@ try {
       }
     }
   });
+
+  await check('reading a rules file with an unmarked scope press and marked allowances adds no press and holds against deliberate settings', async () => {
+    const stripScopeAutoOnly = (doc) => ({
+      ...doc,
+      presses: (doc.presses || []).map((p) => {
+        if (p.op === 'close' && p.ref === 'all:linked-notes' && p.auto) {
+          const copy = { ...p };
+          delete copy.auto;
+          return copy;
+        }
+        return p;
+      }),
+    });
+
+    const setupShared = async (tag) => {
+      const dir = path.join(root, `unmarked-scope-${tag}`);
+      const app = path.join(root, `app-unmarked-scope-${tag}`);
+      await fs.mkdir(app, { recursive: true });
+      await fs.mkdir(dir, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = app;
+      await ensureArchiveLayout(dir);
+      await atomicWriteJson(path.join(dir, '.alexandria', 'peers', 'peer.json'), { computer: `peer-${tag}` });
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Work', 'plan.md'), '# Work\n\nWork words.\n', 'utf8');
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Diary', 'entry.md'), '# Diary\n\nDiary words.\n', 'utf8');
+      return { dir, app };
+    };
+
+    // (1) Alone on one computer: reading back a fixture with an unmarked scope press and marked allowances adds no press.
+    {
+      const { dir: srcDir, app: srcApp } = await setupShared('alone-src');
+      process.env.ALEXANDRIA_APP_DATA = srcApp;
+      await setFolderAgentAccess(srcDir, 'Work', false);
+      const fixtureDoc = stripScopeAutoOnly(JSON.parse(await fs.readFile(path.join(srcDir, 'privacy', 'exclusions.json'), 'utf8')));
+      closeNoteIndex(srcDir);
+
+      assert.equal(
+        fixtureDoc.presses.some((p) => p.op === 'close' && p.ref === 'all:linked-notes' && !p.auto),
+        true,
+        'fixture has unmarked scope press'
+      );
+      assert.equal(
+        fixtureDoc.presses.some((p) => p.op === 'allow' && p.ref === 'note-folder:Diary' && p.auto === true),
+        true,
+        'fixture has marked Diary allowance'
+      );
+
+      // Pure pressesFromDoc check: must not invent any unmarked allow press.
+      const extracted = pressesFromDoc(fixtureDoc, { mtimeMs: Date.now(), computer: 'ext' });
+      assert.equal(extracted.length, fixtureDoc.presses.length, 'alone/pressesFromDoc: press count unchanged');
+      assert.equal(
+        extracted.filter((p) => p.op === 'allow' && p.ref === 'note-folder:Diary' && !p.auto).length,
+        0,
+        'alone/pressesFromDoc: no unmarked Diary allow invented'
+      );
+      assert.equal(
+        extracted.some((p) => p.op === 'close' && p.ref === 'all:linked-notes' && p.auto === true),
+        true,
+        'alone/pressesFromDoc: scope press upgraded to auto'
+      );
+
+      // End-to-end single-computer reconcile check: reading back adds no press to exclusions.json.
+      const { dir, app } = await setupShared('alone-dst');
+      process.env.ALEXANDRIA_APP_DATA = app;
+      const rulesPath = path.join(dir, 'privacy', 'exclusions.json');
+      await atomicWriteFile(rulesPath, `${JSON.stringify(fixtureDoc, null, 2)}\n`, 'utf8');
+      await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+      const after = JSON.parse(await fs.readFile(rulesPath, 'utf8'));
+      assert.equal(after.presses.length, fixtureDoc.presses.length, 'alone/reconcile: press count unchanged');
+      assert.equal(
+        after.presses.filter((p) => p.op === 'allow' && p.ref === 'note-folder:Diary' && !p.auto).length,
+        0,
+        'alone/reconcile: no unmarked Diary allow added'
+      );
+      assert.equal(await isFolderAllowedForAgents(dir, 'Work'), false, 'alone/reconcile: Work stays set');
+      assert.equal(await isFolderAllowedForAgents(dir, 'Diary'), true, 'alone/reconcile: Diary stays open');
+      closeNoteIndex(dir);
+    }
+
+    // (2) Together with a deliberate setting from another computer (folder or root, both orders, all 3 forms).
+    const deliveries = [
+      { label: 'onedrive', fileName: 'exclusions-DESKTOP-AB12CDE.json' },
+      { label: 'dropbox', fileName: "exclusions (Mac's conflicted copy 2027-01-01).json" },
+      { label: 'main', fileName: 'exclusions.json' },
+    ];
+    for (const target of ['folder', 'root']) {
+      for (const order of ['A-first', 'B-first']) {
+        for (const { label, fileName } of deliveries) {
+          const tag = `${target}-${order}-${label}`;
+          const { dir: dirA, app: appA } = await setupShared(`${tag}-A`);
+          const { dir: dirB, app: appB } = await setupShared(`${tag}-B`);
+          const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+          const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+          const doA = async () => {
+            process.env.ALEXANDRIA_APP_DATA = appA;
+            await setFolderAgentAccess(dirA, 'Work', false);
+          };
+          const doB = async () => {
+            process.env.ALEXANDRIA_APP_DATA = appB;
+            await setFolderAgentAccess(dirB, target === 'root' ? '' : 'Diary', false);
+          };
+          if (order === 'A-first') {
+            await doA();
+            await new Promise((r) => setTimeout(r, 15));
+            await doB();
+          } else {
+            await doB();
+            await new Promise((r) => setTimeout(r, 15));
+            await doA();
+          }
+
+          const fixtureDoc = stripScopeAutoOnly(JSON.parse(await fs.readFile(rulesA, 'utf8')));
+          const fixtureText = `${JSON.stringify(fixtureDoc, null, 2)}\n`;
+
+          process.env.ALEXANDRIA_APP_DATA = appB;
+          await atomicWriteFile(path.join(dirB, 'privacy', fileName), fixtureText, 'utf8');
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Diary'), false, `${tag}/B: Diary stays set`);
+          assert.equal(await isNoteAllowedForAgents(dirB, 'Diary/entry.md'), false, `${tag}/B: Diary/entry.md stays set`);
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Work'), false, `${tag}/B: Work stays set`);
+
+          const mergedBText = await fs.readFile(rulesB, 'utf8');
+          process.env.ALEXANDRIA_APP_DATA = appA;
+          await atomicWriteFile(path.join(dirA, 'privacy', fileName), mergedBText, 'utf8');
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Diary'), false, `${tag}/A: Diary stays set`);
+          assert.equal(await isNoteAllowedForAgents(dirA, 'Diary/entry.md'), false, `${tag}/A: Diary/entry.md stays set`);
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Work'), false, `${tag}/A: Work stays set`);
+
+          closeNoteIndex(dirA);
+          closeNoteIndex(dirB);
+        }
+      }
+    }
+  });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = prevAppData;
