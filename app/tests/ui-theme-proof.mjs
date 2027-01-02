@@ -753,6 +753,83 @@ try {
     }
   });
 
+  await runner.check('Proof Library renders bound books with page-proportional thickness, spine hinge, halftone shadows, crisp square edges, and stationary hit-boxes', async () => {
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
+      const extra = [
+        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185 },
+        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235 },
+      ];
+      A.works.push(...extra);
+      A.get = (id) => extra.find((w) => w.id === id) || get(id);
+    })();`;
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+    await p.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + inject }));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+    await shelf(p);
+    await p.waitForSelector('#book-w-thin-essay .p-pages');
+    await p.waitForSelector('#book-w-long-novel .p-pages');
+
+    const info = await p.evaluate(() => {
+      const measure = (id) => {
+        const b = document.getElementById('book-' + id);
+        const pg = b.querySelector('.p-pages'), hd = b.querySelector('.p-head'), hg = b.querySelector('.p-hinge'), cs = b.querySelector('.p-cast');
+        const face = b.querySelector('.p-face');
+        return {
+          hasParts: Boolean(pg && hd && hg && cs && face),
+          pagesW: pg ? pg.getBoundingClientRect().width : 0,
+          headH: hd ? hd.getBoundingClientRect().height : 0,
+          radius: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).borderRadius),
+          filter: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).filter),
+          box: b.getBoundingClientRect(),
+        };
+      };
+      return {
+        thin: measure('w-thin-essay'),
+        thick: measure('w-long-novel'),
+        rails: document.querySelectorAll('.p-rail').length,
+        hasMs: Boolean(document.querySelector('.p-vol.is-ms')),
+      };
+    });
+    assert.equal(info.thin.hasParts, true, 'thin book missing bound parts');
+    assert.equal(info.thick.hasParts, true, 'thick book missing bound parts');
+    assert.ok(info.rails >= 1, 'shelf rows should carry a galley rail');
+    assert.ok(info.thick.pagesW >= info.thin.pagesW + 8, `long novel must be visibly thicker than short essay: thick=${info.thick.pagesW} thin=${info.thin.pagesW}`);
+    assert.ok(info.thick.headH > info.thin.headH, `long novel head-edge must be deeper than short essay: thick=${info.thick.headH} thin=${info.thin.headH}`);
+    assert.ok([...info.thin.radius, ...info.thick.radius].every((r) => r === '0px'), 'no rounded corners on Proof books');
+    assert.ok([...info.thin.filter, ...info.thick.filter].every((f) => f === 'none'), 'no blur filter on Proof books');
+
+    // First click selects and opens the details flap without leaving Library; clicking another book does not shift its hit-box under the pointer.
+    await p.locator('#book-w-thin-essay').click();
+    await p.waitForSelector('#book-w-thin-essay[aria-selected=true]');
+    await p.waitForSelector('.lib-flap:not([hidden])');
+    const beforeSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, pagesW: b.querySelector('.p-pages').getBoundingClientRect().width };
+    });
+    await p.locator('#book-w-long-novel').click();
+    await p.waitForSelector('#book-w-long-novel[aria-selected=true]');
+    await p.waitForTimeout(200);
+    const afterSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      return {
+        hash: location.hash,
+        x: r.x, y: r.y, w: r.width, h: r.height,
+        pagesW: b.querySelector('.p-pages').getBoundingClientRect().width,
+        cropsVisible: getComputedStyle(b.querySelector('.p-crops')).display !== 'none',
+      };
+    });
+    assert.equal(afterSelect.hash, '#library', 'first click must stay in Library');
+    assert.equal(afterSelect.cropsVisible, true, 'chosen book shows registration crop brackets');
+    assert.ok(afterSelect.pagesW > beforeSelect.pagesW, `chosen book should open slightly toward you: ${afterSelect.pagesW} vs ${beforeSelect.pagesW}`);
+    assert.ok(Math.abs(afterSelect.x - beforeSelect.x) <= 1 && Math.abs(afterSelect.y - beforeSelect.y) <= 1, `book hit-box moved under pointer: ${JSON.stringify(beforeSelect)} -> ${JSON.stringify(afterSelect)}`);
+    await p.context().close();
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
