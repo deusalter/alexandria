@@ -450,8 +450,10 @@ function matchesAllowRule(existing, press, { forClose = false } = {}) {
     return isChapterRuleRef(existing.ref) && sameChapterRule(existing, press);
   }
   if (press.ref.startsWith('h-')) {
+    if (forClose && !press.files?.length && !press.id) {
+      return existing.ref === press.ref || existing.ref.startsWith(`${press.ref}-`);
+    }
     if (existing.ref !== press.ref) return false;
-    if (forClose && !press.files?.length) return true;
     return isOneEntry(existing, press);
   }
   if (isFiled(press.ref)) {
