@@ -585,12 +585,6 @@ export function mount(main, r, app) {
 
   // ----- keys -----
   app.onKey(['e', 'E'], () => { const id = ctx.selected || ctx.cursor; if (id && A.get(id) && !isManuscript(A.get(id))) app.go(aboutHref(id)); });
-  app.onKey(['Escape'], () => {
-    if (ctx.selected) {
-      ctx.clear();
-      shelf.focus({ preventScroll: true });
-    }
-  });
   return {
     snapshot: () => ({ state: { selected: ctx.selected || ctx.cursor, chosen: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
     closeOne: () => {

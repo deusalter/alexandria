@@ -6,10 +6,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, closeArchiveIndex } from '../server/archive.mjs';
+import { handleArrange, resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
+import { saveDiscovery } from '../server/connections/store.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
 import { graphForAgents, stateForAgents } from '../server/graph-private.mjs';
 import { importEpubBuffer } from '../server/import/epub.mjs';
-import { getExclusions, setExclusion } from '../server/memory/index.mjs';
+import { getExclusions, setExclusion, setUnisolatedAgentAllowance } from '../server/memory/index.mjs';
 import { createAnnotation } from '../server/writes.mjs';
 import { createSampleEpub } from './ui-harness.mjs';
 
@@ -325,6 +327,117 @@ try {
     assert.equal(agNoBooks.clusters[booksIdx].name, '', 'withheld Books cluster name must be scrubbed');
     assert.equal(agNoBooks.clusters[booksIdx].workIds, undefined, 'withheld Books workIds must be scrubbed');
     assert.ok(agNoBooks.lands.some((l) => l.id === 'Fieldwork'), 'open Fieldwork must still survive when all books are closed');
+  });
+
+  await check('open parts of the Atlas omit nodes and links anchored on closed items in both shapes and arrange state', async () => {
+    await clearExclusions(dir);
+
+    // Seed one saved question on the book we will close, one discovery spanning open and closed books,
+    // and one mark whose target is a note we will close while its workId is an open book.
+    const summonGloss = 'Harbour foghorn lantern question';
+    const discTitle = 'Breakwater soundings bridge';
+    const noteMarkText = 'Quiet estuary margin remark';
+    await fs.mkdir(path.join(dir, 'summons'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'summons', 's-901.json'),
+      JSON.stringify({
+        id: 's-901',
+        date: '2026-12-20',
+        agent: 'claude',
+        prompt: summonGloss,
+        anchor: { ref: closedBook.textIds[0], workId: closedBook.work.id, textId: closedBook.textIds[0], quote: 'Velvet Mire' },
+        response: ['Answer text.'],
+        residue: { gloss: summonGloss },
+      }, null, 2),
+      'utf8',
+    );
+    const savedDisc = await saveDiscovery(dir, {
+      agent: 'claude',
+      kind: 'echo',
+      title: discTitle,
+      thesis: 'Two passages share coastal measurements.',
+      explanation: 'Measured markings beside the breakwater.',
+      nodes: [
+        { ref: openBook.textIds[0], quote: 'beside the breakwater' },
+        { ref: closedBook.textIds[0], quote: 'hollow-velvet-mire' },
+      ],
+      strength: 0.8,
+      status: 'kept',
+    });
+    const createdNoteMark = await createAnnotation(dir, {
+      workId: openBook.work.id,
+      block: 'note:Fieldwork/Estuary/Quiet Tide.md',
+      kind: 'note',
+      quote: 'Quiet Tide',
+      note: noteMarkText,
+    });
+    assert.equal(createdNoteMark.annotation.target, 'note:Fieldwork/Estuary/Quiet Tide.md', 'precondition: mark targets the note');
+
+    const freshAtlas = await getCachedGraph(dir, { shape: 'atlas' });
+    const freshClassic = await getCachedGraph(dir);
+    assert.ok(freshAtlas.nodes.some((n) => n.id === 's-901'), 'precondition: question node is on full Atlas');
+    assert.ok(freshAtlas.nodes.some((n) => n.id === savedDisc.id), 'precondition: discovery node is on full Atlas');
+
+    await setExclusion(dir, closedBook.work.id, true, { label: closedBook.title });
+    await setExclusion(dir, 'note:Fieldwork/Estuary/Quiet Tide.md', true, { label: 'Quiet Tide' });
+    await setUnisolatedAgentAllowance(dir, 'claude', true);
+
+    const { graph: ag } = await graphForAgents(dir, freshAtlas);
+    const { graph: cg } = await graphForAgents(dir, freshClassic);
+    for (const [shapeName, g] of [['Atlas', ag], ['classic', cg]]) {
+      const json = JSON.stringify(g);
+      assert.ok(!g.nodes.some((n) => n.id === 's-901'), `${shapeName} must drop question node anchored on closed book`);
+      assert.ok(!json.includes(summonGloss), `${shapeName} must not include gloss of question on closed book`);
+      assert.ok(!g.nodes.some((n) => n.id === savedDisc.id), `${shapeName} must drop discovery touching closed book`);
+      assert.ok(!json.includes(discTitle), `${shapeName} must not include title of discovery touching closed book`);
+      assert.ok(!g.edges.some((e) => e.discovery === savedDisc.id), `${shapeName} must drop edges of discovery touching closed book`);
+      assert.ok(!json.includes(noteMarkText), `${shapeName} must not include mark whose target note is closed`);
+    }
+
+    // Verify stateForAgents and handleArrange on Atlas with stand-in runner never pass those labels in the prompt.
+    const seenPrompts = [];
+    setAgentRunner(async ({ prompt }) => {
+      seenPrompts.push(prompt);
+      return JSON.stringify({ say: 'Kept open items.', do: [] });
+    });
+    const fakeReq = { on() {}, off() {} };
+    const chunks = [];
+    const fakeRes = {
+      writableEnded: false,
+      destroyed: false,
+      on() {},
+      off() {},
+      writeHead() {},
+      flushHeaders() {},
+      write(c) { chunks.push(String(c)); },
+      end(c) { if (c) chunks.push(String(c)); this.writableEnded = true; },
+    };
+    try {
+      await handleArrange(fakeReq, fakeRes, dir, {
+        agent: 'claude',
+        place: 'graph',
+        graph: 'atlas',
+        request: 'Show my open notes and books',
+        state: {
+          theme: 'mordant',
+          light: 'day',
+          graphName: 'Atlas',
+          lands: freshAtlas.lands.map((l) => ({ id: l.id, name: l.name, notes: l.notes, parent: l.parent ?? null })),
+          notes: [
+            { id: 's-901', title: summonGloss },
+            { id: savedDisc.id, title: discTitle },
+            { id: 'note:Fieldwork/Estuary/Open Tide.md', title: 'Open Tide' },
+          ],
+          supportedVerbs: ['graph.direct'],
+        },
+      });
+    } finally {
+      resetAgentRunner();
+    }
+    assert.ok(seenPrompts.length >= 1, 'stand-in arrange runner received prompt');
+    assert.ok(!seenPrompts[0].includes(summonGloss), 'arrange prompt must omit question gloss anchored on closed book');
+    assert.ok(!seenPrompts[0].includes(discTitle), 'arrange prompt must omit discovery title touching closed book');
+    assert.ok(seenPrompts[0].includes('Open Tide'), 'arrange prompt keeps open note');
   });
 } finally {
   try { closeArchiveIndex(dir); } catch {}

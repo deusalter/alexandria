@@ -45,7 +45,6 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishAllRenames },
@@ -54,7 +53,6 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
-  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./manuscripts/draft.mjs'),
@@ -398,7 +396,12 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
           : 'Internal server error.';
 
       if (!res.headersSent) {
-        sendJson(res, statusCode, { error: message, ...(err?.private ? { private: err.private } : {}) }); // what can be opened to agents where you asked
+        sendJson(res, statusCode, {
+          error: message,
+          ...(err?.private ? { private: err.private } : {}),
+          ...(err?.code ? { code: err.code } : {}),
+          ...(err?.leftOut ? { leftOut: err.leftOut } : {}),
+        }); // what can be opened to agents where you asked
       } else if (!res.writableEnded) {
         res.end();
       }
@@ -452,7 +455,6 @@ export async function startServer({
     recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
     finishAllRenames(resolvedArchiveDir).catch(() => {}),
     finishMove(resolvedArchiveDir).catch(() => {}),
-    noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes = null;
