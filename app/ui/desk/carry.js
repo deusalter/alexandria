@@ -4,6 +4,9 @@
 import { NOTES, struck } from './withheld.js';
 
 const RULE_LINE = /^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$/;
+const LIST_ITEM_PRE = /^[ \t]*(?:[-*+•](?:[ \t]+\[[ xX]\])?)[ \t]+$/;
+const NOTE_AFTER_ITEM = /^(?:\.\s+\S|[。！？]\S|;\s+\S|\s+[—–]\s+\S|\s+\(\S)/;
+const NOTE_AFTER_STOP = /^(?:\s+\S|;\s+\S|\s+[—–]\s+\S|\s+\(\S)/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const TOKEN_RE = /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+)|([\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*)/gu;
 const HOOD_MAX = 6;
@@ -407,9 +410,17 @@ export function buildTrace(text, from, to, otherText = null) {
     if (rToks.length) out.rw = tHash(salt, rToks[0]);
     const otherToks = sampleTokens([...lToks, ...rToks]);
     if (otherToks.length) out.tk = otherToks.map((t) => tHash(salt, t));
+    if (!otherToks.length && leftVis && LIST_ITEM_PRE.test(leftVis)) out.lip = 1;
     if (vc0 > 0 && WORD_CHAR.test(singleVis[vc0 - 1])) out.wlw = 1;
     if (vc1 < singleVis.length && WORD_CHAR.test(singleVis[vc1])) out.wrw = 1;
     if (rightVis && /^[^\p{L}\p{N}\s]/u.test(rightVis)) out.rp = sHash(salt, rightVis[0]);
+    const rTrim = !rToks.length ? rightVis.trimEnd() : '';
+    if (rTrim) {
+      out.sp = sHash(salt, rTrim);
+      out.spl = rTrim.length;
+      if (/\.$/.test(rTrim)) out.ses = 1;
+      else if (/[。！？]$/.test(rTrim)) out.ses = 2;
+    }
     if (wordsVis && /[.!?…]["”’»)\]*_]*$/.test(wordsVis)) out.wes = 1;
   }
 
@@ -443,7 +454,7 @@ function resolveSameResult(now, hits, len, rep) {
  *   around `words` are intact and >= 60% of the line's other tokens/bigrams survive in order.
  */
 function matchEditedLine(tr, line, words, rep, now) {
-  if (!words || (!tr.tk?.length && !tr.pre)) return -1;
+  if (!words || (!tr.tk?.length && !tr.lip)) return -1;
   const salt = tr.s;
   const vis = line.vis;
   const wantLeftWord = Boolean(tr.wlw);
@@ -480,15 +491,25 @@ function matchEditedLine(tr, line, words, rep, now) {
       if (!endOk) continue;
     }
     if (tr.rp && afterVis && sHash(salt, afterVis[0]) !== tr.rp) continue;
+    if (tr.sp && tr.spl > 0 && (!afterVis || afterVis.length < tr.spl || sHash(salt, afterVis.slice(0, tr.spl)) !== tr.sp)) continue;
     if (!tr.pre && beforeVis && !/(?:^|[.!?…]["”’»)\]*_]*)\s+$/.test(beforeVis)) continue;
 
     let ok = false;
     const tkLen = tr.tk?.length || 0;
-    if (preExact && rightAdjOk && (tkLen === 0 || lToks.length >= 2 || lToks.length >= tkLen)) {
+    if (tkLen === 0) {
+      if (preExact && tr.lip && rightAdjOk && afterVis) {
+        const tail = tr.sp && tr.spl > 0 ? afterVis.slice(tr.spl) : afterVis;
+        if (tr.sp && tr.spl > 0) {
+          ok = tr.ses === 2 ? /^\S/.test(tail) : tr.ses === 1 ? NOTE_AFTER_STOP.test(tail) : NOTE_AFTER_ITEM.test(tail);
+        } else {
+          ok = NOTE_AFTER_ITEM.test(tail) || (Boolean(tr.wes) && /^\s+\S/.test(tail));
+        }
+      }
+    } else if (preExact && rightAdjOk && (lToks.length >= 2 || lToks.length >= tkLen)) {
       ok = true;
-    } else if (sufExact && leftAdjOk && tkLen > 0 && (rToks.length >= 2 || rToks.length >= tkLen)) {
+    } else if (sufExact && leftAdjOk && (rToks.length >= 2 || rToks.length >= tkLen)) {
       ok = true;
-    } else if (tkLen > 0 && leftAdjOk && rightAdjOk) {
+    } else if (leftAdjOk && rightAdjOk) {
       const otherB = [...lToks, ...rToks].map((t) => tHash(salt, t));
       const need = tkLen <= 2 ? tkLen : Math.max(2, Math.ceil(tkLen * 0.6));
       if (lcsLen(tr.tk, otherB) >= need) ok = true;
@@ -571,8 +592,22 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep, altTr = n
 
   const enriched = candidates.map((c) => {
     const h = hoodOf(lines, c.l0, c.l1, stopAt, salt);
-    const rawAb = (useAbIn && (h.abIn > 0 || tr.col)) ? h.ab.slice(0, h.abIn) : h.ab;
-    const rawBl = (useBlIn && (h.blIn > 0 || tr.col)) ? h.bl.slice(0, h.blIn) : h.bl;
+    const hasAbIn = h.abIn > 0 && (() => {
+      for (let i = 0; i < h.abIn; i++) {
+        if (oabSet.has(h.ab[i])) return false;
+        if (thenAbSet.has(h.ab[i])) return true;
+      }
+      return false;
+    })();
+    const hasBlIn = h.blIn > 0 && (() => {
+      for (let i = 0; i < h.blIn; i++) {
+        if (oblSet.has(h.bl[i])) return false;
+        if (thenBlSet.has(h.bl[i])) return true;
+      }
+      return false;
+    })();
+    const rawAb = (useAbIn && (h.abIn > 0 || tr.col || !hasBlIn)) ? h.ab.slice(0, h.abIn) : h.ab;
+    const rawBl = (useBlIn && (h.blIn > 0 || tr.col || !hasAbIn)) ? h.bl.slice(0, h.blIn) : h.bl;
     // Scan outward from the candidate: any distinguishing line of another original copy (`oab`/`obl`)
     // encountered before our own lines vetoes the candidate (and cuts off walking past another block).
     const abEff = [], blEff = [];
