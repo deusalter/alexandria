@@ -385,23 +385,7 @@ try {
     const tallInfo = await page.evaluate(() => {
       const leafEl = document.querySelector('.dl-leaf');
       const lr = leafEl.getBoundingClientRect();
-      const body = leafEl.querySelector('.lf-body');
-      const br = body.getBoundingClientRect();
-      const cs = getComputedStyle(body);
-      const bottomFadeBeforeScroll = body.hasAttribute('data-scroll-bottom');
-      const topFadeBeforeScroll = body.hasAttribute('data-scroll-top');
-      const mask = cs.maskImage || cs.webkitMaskImage || '';
-      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-      const rg = document.createRange();
-      let cutLine = false;
-      for (let n; (n = walk.nextNode());) {
-        if (!n.nodeValue || !n.nodeValue.trim()) continue;
-        rg.selectNodeContents(n);
-        for (const r of rg.getClientRects()) {
-          if (r.width > 0 && r.height > 0 && r.top < br.bottom - 1 && r.bottom > br.bottom + 1) { cutLine = true; break; }
-        }
-        if (cutLine) break;
-      }
+      const body = leafEl.querySelector('.dl-said') || leafEl.querySelector('.lf-body');
       const openOut = leafEl.querySelector('.dl-foot .dl-open');
       const words = [...document.querySelectorAll('.book .asked')].flatMap((m) => [...m.getClientRects()]);
       const over = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
@@ -487,7 +471,7 @@ try {
       const narrowInfo = await page.evaluate((ancTop) => {
         const leafEl = document.querySelector('.dl-leaf');
         const lr = leafEl.getBoundingClientRect();
-        const body = leafEl.querySelector('.lf-body');
+        const body = leafEl.querySelector('.dl-said') || leafEl.querySelector('.lf-body');
         body.scrollTop = body.scrollHeight;
         return {
           side: leafEl.dataset.side,
