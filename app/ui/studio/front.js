@@ -263,21 +263,29 @@ function resolveColor(css, raw) {
 function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
   const words = String(title || '').trim().split(/\s+/).filter(Boolean);
   if (!words.length || maxW <= 8) return [];
-  const lines = [''];
-  for (const w of words) {
-    const cand = lines.at(-1) ? `${lines.at(-1)} ${w}` : w;
+  const lines = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!lines.length) {
+      lines.push(w);
+      continue;
+    }
+    const cand = `${lines.at(-1)} ${w}`;
     if (ctx2d.measureText(cand).width <= maxW) {
       lines[lines.length - 1] = cand;
     } else if (lines.length < maxLines) {
       lines.push(w);
     } else {
-      // Ellipsize last line cleanly without breaking mid-word when possible
+      // More words remain beyond maxLines: ellipsize cleanly at a word boundary when possible.
       let cur = lines.at(-1);
       while (cur && ctx2d.measureText(cur + '…').width > maxW) {
         const sp = cur.lastIndexOf(' ');
-        cur = sp > 0 ? cur.slice(0, sp) : cur.slice(0, -1);
+        if (sp > 0) cur = cur.slice(0, sp);
+        else break;
       }
-      lines[lines.length - 1] = cur ? `${cur}…` : '';
+      if (cur && ctx2d.measureText(cur + '…').width <= maxW) {
+        lines[lines.length - 1] = `${cur}…`;
+      }
       break;
     }
   }
@@ -398,7 +406,20 @@ export function mountFront(host, route, ctx) {
         else switcher.closeSwitcher();
         switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
       },
-    }, '▾');
+    },
+      (() => {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', '9');
+        svg.setAttribute('height', '6');
+        svg.setAttribute('viewBox', '0 0 9 6');
+        svg.setAttribute('aria-hidden', 'true');
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
+        p.setAttribute('fill', 'currentColor');
+        svg.append(p);
+        return svg;
+      })()
+    );
 
     const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
       h('h1', { class: 'sf-title' }, title),
@@ -564,11 +585,23 @@ export function mountFront(host, route, ctx) {
         label: `Earlier in ${chapterTitleOf(openCh, openIdx)}`,
       });
       leftPlaceholder.replaceWith(left.pageEl);
+      let leftDroppedHeading = false;
       fitProseToBottom(left.proseEl, {
         onDropHeader: () => {
-          if (left.headingEl && left.headingEl.isConnected) left.headingEl.hidden = true;
+          if (left.headingEl && left.headingEl.isConnected) {
+            left.headingEl.hidden = true;
+            leftDroppedHeading = true;
+          }
         },
       });
+      if (leftDroppedHeading) {
+        left.pageEl.prepend(
+          h('div', { class: 'sf-running', 'aria-hidden': 'true' },
+            h('span', { class: 'sf-running-no' }, String(openIdx + 1)),
+            h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
+        );
+        fitProseToBottom(left.proseEl);
+      }
       return;
     }
 
@@ -713,11 +746,11 @@ export function mountFront(host, route, ctx) {
       ? Math.min(190, (W - gap * (n - 1)) / n)
       : Math.min(190, (W - gap * (perRow - 1)) / perRow);
     const dense = rows === 2 || cw < 68;
-    const labelH = dense ? 24 : 54;
+    const labelH = dense ? 24 : 52;
     const rowGap = rows === 2 ? 12 : 0;
     const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
     const strokeAreaH = Math.max(40, rowTotalH - labelH);
-    const baseLh = rows === 2 ? 2.6 : (H_avail < 195 ? 3.0 : 3.6);
+    const baseLh = rows === 2 ? 2.5 : (H_avail < 205 ? 2.85 : 3.5);
     const strokeH = theme === 'legenda' ? (rows === 2 ? 1.2 : 1.4) : (rows === 2 ? 1.4 : 1.7);
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
@@ -824,7 +857,7 @@ export function mountFront(host, route, ctx) {
       if (isNow) {
         g.save();
         g.fillStyle = accent;
-        g.fillRect(x, baselineY + 1, 2, 12);
+        g.fillRect(x, baselineY + 2, 2, 8);
         g.restore();
       }
 
@@ -840,29 +873,37 @@ export function mountFront(host, route, ctx) {
       // Chapter number and (when not dense) up to two wrapped lines of chapter title.
       const numStr = String(i + 1);
       const showNum = !dense || cw >= 18 || isNow || isFocusedCh || i === 0 || i === n - 1 || (i + 1) % 5 === 0;
+      const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
+      const titlePx = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
+      const labelBaseY = baselineY + (dense ? 18 : 23);
+
+      g.save();
+      g.beginPath();
+      g.rect(x - 1, baselineY, cw + Math.min(gap * 0.55, 10), labelH + 2);
+      g.clip();
+
+      let numW = 0;
       if (showNum) {
-        g.save();
-        g.font = `400 ${dense ? 11 : 12}px ${fLabel}`;
+        g.font = `400 ${numPx}px ${fLabel}`;
         g.fillStyle = isNow || isFocusedCh ? accent : soft;
         g.textBaseline = 'alphabetic';
-        g.fillText(numStr, x, baselineY + (dense ? 17 : 24));
-        g.restore();
+        g.fillText(numStr, x, labelBaseY);
+        numW = Math.ceil(g.measureText(numStr).width);
       }
 
       if (!dense) {
         const title = ch.title?.trim() || '';
         if (title) {
-          g.save();
-          g.font = `400 15px ${fText}`;
-          g.fillStyle = isNow || isFocusedCh ? ink : ink;
+          g.font = `400 ${titlePx}px ${fText}`;
+          g.fillStyle = ink;
           g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
           g.textBaseline = 'alphabetic';
-          const numPad = Math.max(20, numStr.length * 9 + 10);
-          const lines = wrapTitleLines(g, title, cw - numPad, 2);
-          lines.forEach((ln, li) => g.fillText(ln, x + numPad, baselineY + 24 + li * 18));
-          g.restore();
+          const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
+          const lines = wrapTitleLines(g, title, cw - numPad + Math.min(gap * 0.35, 6), 2);
+          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * (titlePx + 3.5)));
         }
       }
+      g.restore();
 
       layoutBoxes.push({
         chIdx: i,
