@@ -150,7 +150,7 @@ function referenceOneComputerReplay(rawPresses) {
         kind: p.kind || (p.ref.startsWith('note-folder:') ? 'note-folder' : p.ref.startsWith('note:') ? 'linked-note' : p.ref.startsWith('all:') ? 'scope' : p.ref.startsWith('ms-') ? 'chapter' : p.ref.startsWith('a-') ? 'note' : 'block'),
         label: p.label !== undefined ? p.label : (isFiled(p.ref) ? p.ref.slice(p.ref.indexOf(':') + 1) : ''),
         added: p.added || new Date(p.stamp).toISOString().slice(0, 10),
-        ...(p.numbered || prev?.numbered ? { numbered: { ...(prev?.numbered || {}), ...(p.numbered || {}) } } : {}),
+        ...(p.numbered !== undefined ? { numbered: p.numbered } : prev?.numbered !== undefined ? { numbered: prev.numbered } : {}),
         ...(p.shared || prev?.shared ? { shared: p.shared || prev.shared } : {}),
         ...(p.fromRename ? { fromRename: p.fromRename } : {}),
       };
@@ -172,7 +172,7 @@ function referenceOneComputerReplay(rawPresses) {
         kind: p.kind || (p.ref.startsWith('note-folder:') ? 'note-folder' : p.ref.startsWith('note:') ? 'linked-note' : p.ref.startsWith('ms-') ? 'chapter' : 'item'),
         label: p.label !== undefined ? p.label : (isFiled(p.ref) ? p.ref.slice(p.ref.indexOf(':') + 1) : ''),
         added: p.added || new Date(p.stamp).toISOString().slice(0, 10),
-        ...(p.numbered || prev?.numbered ? { numbered: { ...(prev?.numbered || {}), ...(p.numbered || {}) } } : {}),
+        ...(p.numbered !== undefined ? { numbered: p.numbered } : prev?.numbered !== undefined ? { numbered: prev.numbered } : {}),
         ...(p.shared || prev?.shared ? { shared: p.shared || prev.shared } : {}),
       };
       if (idx >= 0) allow[idx] = entry;
