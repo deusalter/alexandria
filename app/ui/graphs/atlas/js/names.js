@@ -81,7 +81,7 @@ export function createNames(canvas, init) {
     };
     for (let k = 0; k < lands.length; k++) if (lands[k].parent < 0) visitEuler(k);
     bookIdx = [];
-    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'work') bookIdx.push(i);
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'work' || nodes[i].type === 'manuscript' || nodes[i].type === 'scene') bookIdx.push(i);
     wantMark = new Uint8Array(nodes.length);
     wantStamp = 0;
     worldGeom = null; worldGeomGen = -1; worldGeomAt = null;
@@ -100,6 +100,11 @@ export function createNames(canvas, init) {
   const NCELL = 12;
   let ntw = 1, nth = 1, noteGridTop = new Uint16Array(1), noteGridLand = new Uint16Array(1), bookGrid = new Uint8Array(1);
   let bookCellHead = new Int32Array(1);
+  const ECELL = 10;
+  let etw = 1, eth = 1, edgeGrid = new Uint16Array(1), edgeGridSig = '';
+  const DCELL = 24;
+  let dtw = 1, dth = 1, dotHead = new Int32Array(1), dotNext = new Int32Array(0);
+  let dotBox = new Float32Array(0); // 4 floats per node: l, t, r, b in screen px (NaN if off-screen)
   const block = (l, t, r, b) => {
     for (let y = Math.max(0, t / CELL | 0); y <= Math.min(th - 1, b / CELL | 0); y++) taken.fill(1, y * tw + Math.max(0, l / CELL | 0), y * tw + Math.min(tw - 1, r / CELL | 0) + 1);
   };
@@ -306,6 +311,7 @@ export function createNames(canvas, init) {
   /** The names of the lands at this zoom, each right above what lies on its land: { px, x, y } in the world, y the middle of the
       line. A land's name stands above the names in it. */
   function lay(at, k, n0, posGen = null) {
+    if (!look) return null;
     if (!worldGeom || posGen == null || posGen !== worldGeomGen || at !== worldGeomAt) {
       worldGeom = computeWorldGeom(at, n0);
       worldGeomGen = posGen ?? -1;
@@ -377,13 +383,17 @@ export function createNames(canvas, init) {
       noteGridTop = new Uint16Array(ntw * nth); noteGridLand = new Uint16Array(ntw * nth);
       bookGrid = new Uint8Array(ntw * nth);
       bookCellHead = new Int32Array(ntw * nth);
+      etw = Math.ceil(W / ECELL) + 1; eth = Math.ceil(H / ECELL) + 1;
+      edgeGrid = new Uint16Array(etw * eth); edgeGridSig = '';
+      dtw = Math.ceil(W / DCELL) + 1; dth = Math.ceil(H / DCELL) + 1;
+      dotHead = new Int32Array(dtw * dth);
       sprites.clear(); landSprites.clear(); landSpriteByLand.clear();
     },
     fontsCame() { sprites.clear(); clearLandCaches(); },
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [], reduced = false, posGen = null, zooming = false, hereLand = -1, wholeK = 0 }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [], reduced = false, posGen = null, zooming = false, hereLand = -1, wholeK = 0, straitBends = null, straitBendsGen = 0 }) {
       let moving = false;
       freshLimit = zooming ? 10 : 36;
       const freshLands = { count: 0, limit: zooming ? 6 : 16 };
@@ -685,15 +695,29 @@ export function createNames(canvas, init) {
       const visT = cam.y - (h / 2 + 40) * invK, visB = cam.y + (h / 2 + 40) * invK;
 
       // Screen-space note occupancy grid (so no land name lies over another group's notes)
-      // and exact screen bounding boxes of visible book marks (so no title lies over a book mark).
+      // and exact screen bounding boxes of every visible node mark (so no title lies over another note, manuscript or book icon).
       noteGridTop.fill(0);
       noteGridLand.fill(0);
+      if (dotNext.length < n0) dotNext = new Int32Array(n0);
+      if (dotBox.length < n0 * 4) dotBox = new Float32Array(n0 * 4);
+      dotHead.fill(-1);
       for (let i = 0; i < n0; i++) {
+        dotBox[4 * i] = NaN;
         if (seen[i] < 0.35) continue;
         const wx = at[2 * i], wy = at[2 * i + 1];
         if (wx < visL || wx > visR || wy < visT || wy > visB) continue;
         const sx = (wx - cam.x) * cam.k + w / 2, sy = (wy - cam.y) * cam.k + h / 2;
         if (sx < -20 || sx > end + 20 || sy < -20 || sy > h + 20) continue;
+        const tp = nodes[i].type;
+        const br = Math.max(size[i] * near, 0.95) * (i === focus ? 1.22 : 1);
+        const dhw = (tp === 'work' ? br * 0.74 : tp === 'manuscript' || tp === 'scene' ? br * 0.8 : br) + 3;
+        const dhh = br + 3;
+        dotBox[4 * i] = sx - dhw; dotBox[4 * i + 1] = sy - dhh; dotBox[4 * i + 2] = sx + dhw; dotBox[4 * i + 3] = sy + dhh;
+        const dcx = Math.max(0, Math.min(dtw - 1, (sx / DCELL) | 0));
+        const dcy = Math.max(0, Math.min(dth - 1, (sy / DCELL) | 0));
+        const dIdx = dcy * dtw + dcx;
+        dotNext[i] = dotHead[dIdx];
+        dotHead[dIdx] = i;
         const nr = Math.max(size[i] * near, 2.2) + 3;
         const nl = landOf ? landOf[i] : -1;
         const tl = nl >= 0 ? topIdx[nl] : -1;
@@ -714,6 +738,25 @@ export function createNames(canvas, init) {
           }
         }
       }
+      const hitsOtherDot = (l, t, r, b, selfIdx = -1) => {
+        const gx0 = Math.max(0, ((l - 22) / DCELL) | 0), gx1 = Math.min(dtw - 1, ((r + 22) / DCELL) | 0);
+        const gy0 = Math.max(0, ((t - 22) / DCELL) | 0), gy1 = Math.min(dth - 1, ((b + 22) / DCELL) | 0);
+        let solid = 0, passage = 0;
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * dtw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            for (let j = dotHead[row + gx]; j >= 0; j = dotNext[j]) {
+              if (j === selfIdx) continue;
+              const dl = dotBox[4 * j];
+              if (l < dotBox[4 * j + 2] && r > dl && t < dotBox[4 * j + 3] && b > dotBox[4 * j + 1]) {
+                if (nodes[j].type === 'passage') passage++;
+                else solid++;
+              }
+            }
+          }
+        }
+        return { solid, passage };
+      };
       const bookMarks = [];
       bookGrid.fill(0);
       bookCellHead.fill(-1);
@@ -726,7 +769,7 @@ export function createNames(canvas, init) {
         if (wx < visL || wx > visR || wy < visT || wy > visB) continue;
         const bx = (wx - cam.x) * cam.k + w / 2, by = (wy - cam.y) * cam.k + h / 2;
         const br = Math.max(size[i] * near, 0.95) * (i === focus ? 1.22 : 1);
-        const hw = br * 0.74 + 3, hh = br + 3;
+        const hw = br * (nodes[i].type === 'work' ? 0.74 : 0.8) + 3.5, hh = br + 3.5;
         if (bx + hw < 0 || bx - hw > end || by + hh < 0 || by - hh > h) continue;
         const ml = bx - hw, mt = by - hh, mr = bx + hw, mb = by + hh;
         const mi = bookMarks.length;
@@ -745,7 +788,7 @@ export function createNames(canvas, init) {
           }
         }
       }
-      const hitsBookMark = (l, t, r, b) => {
+      const hitsBookMark = (l, t, r, b, selfIdx = -1) => {
         if (!bookMarks.length) return false;
         const gx0 = Math.max(0, (l / NCELL) | 0), gx1 = Math.min(ntw - 1, (r / NCELL) | 0);
         const gy0 = Math.max(0, (t / NCELL) | 0), gy1 = Math.min(nth - 1, (b / NCELL) | 0);
@@ -756,11 +799,85 @@ export function createNames(canvas, init) {
             if (!bookGrid[cIdx]) continue;
             for (let eIdx = bookCellHead[cIdx]; eIdx >= 0; eIdx = bookEntryNext[eIdx]) {
               const m = bookMarks[bookEntryMark[eIdx]];
+              if (m[0] === selfIdx) continue;
               if (l < m[3] && r > m[1] && t < m[4] && b > m[2]) return true;
             }
           }
         }
         return false;
+      };
+      // Cached screen-space edge density grid (10 px cells) so names choose their quietest side away from crossing lines.
+      const eSig = `${posGen ?? -1}|${Math.round(cam.x * 2)}|${Math.round(cam.y * 2)}|${Math.round(cam.k * 200)}|${w}|${h}|${straitBendsGen}`;
+      if (eSig !== edgeGridSig && !zooming) {
+        edgeGridSig = eSig;
+        edgeGrid.fill(0);
+        const E = edges.length;
+        const stride = E > 480 ? Math.max(1, Math.floor(E / 480)) : 1;
+        for (let ei = 0; ei < E; ei += stride) {
+          const e = edges[ei];
+          if (e.source === e.target || seen[e.source] < 0.35 || seen[e.target] < 0.35) continue;
+          const ax = (at[2 * e.source] - cam.x) * cam.k + w / 2, ay = (at[2 * e.source + 1] - cam.y) * cam.k + h / 2;
+          const bx = (at[2 * e.target] - cam.x) * cam.k + w / 2, by = (at[2 * e.target + 1] - cam.y) * cam.k + h / 2;
+          if (Math.max(ax, bx) < -60 || Math.min(ax, bx) > end + 60 || Math.max(ay, by) < -60 || Math.min(ay, by) > h + 60) continue;
+          const ta = landOf ? topIdx[landOf[e.source]] ?? -1 : -1;
+          const tb = landOf ? topIdx[landOf[e.target]] ?? -1 : -1;
+          const far = ta >= 0 && tb >= 0 && ta !== tb;
+          const guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+          if (guessed && far && (!lands[ta]?.name || !lands[tb]?.name)) continue;
+          const wt = guessed ? 1 : far ? 6 : 3;
+          const spanPx = Math.hypot(bx - ax, by - ay);
+          if (far) {
+            const pairKey = ta < tb ? `${ta} ${tb}` : `${tb} ${ta}`;
+            const rawBend = straitBends?.get(pairKey) ?? 0.10;
+            const howX = ta < tb ? rawBend : -rawBend;
+            const laX = (at[2 * (n0 + ta)] - cam.x) * cam.k + w / 2, laY = (at[2 * (n0 + ta) + 1] - cam.y) * cam.k + h / 2;
+            const lbX = (at[2 * (n0 + tb)] - cam.x) * cam.k + w / 2, lbY = (at[2 * (n0 + tb) + 1] - cam.y) * cam.k + h / 2;
+            const gx = lbX - laX, gy = lbY - laY, gl = Math.max(Math.hypot(gx, gy), 0.001);
+            const sx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+            const sy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+            const samples = Math.max(12, Math.min(56, Math.ceil(spanPx / 8)));
+            for (let st = 1; st < samples; st++) {
+              const t = st / samples, u = 1 - t;
+              const spx = u * u * laX + 2 * u * t * sx + t * t * lbX;
+              const spy = u * u * laY + 2 * u * t * sy + t * t * lbY;
+              const wA = 1 - step(0, 0.42, t);
+              const wB = step(0.58, 1, t);
+              const px = spx + (ax - laX) * wA + (bx - lbX) * wB;
+              const py = spy + (ay - laY) * wA + (by - lbY) * wB;
+              if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
+              const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
+              const idx = gyi * etw + gxi;
+              if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;
+            }
+          } else {
+            const dx = bx - ax, dy = by - ay, len = Math.max(spanPx, 0.001);
+            const bend = 0.035 * (ei % 2 ? 1 : -1) * Math.min(len, 900);
+            const mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
+            const my = (ay + by) * 0.5 + (dx / len) * bend * 2;
+            const samples = Math.max(8, Math.min(40, Math.ceil(spanPx / 8)));
+            for (let st = 1; st < samples; st++) {
+              const t = st / samples, u = 1 - t;
+              const px = u * u * ax + 2 * u * t * mx + t * t * bx;
+              const py = u * u * ay + 2 * u * t * my + t * t * by;
+              if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
+              const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
+              const idx = gyi * etw + gxi;
+              if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;
+            }
+          }
+        }
+      }
+      const edgeScore = (l, t, r, b) => {
+        const gx0 = Math.max(0, (l / ECELL) | 0), gx1 = Math.min(etw - 1, (r / ECELL) | 0);
+        const gy0 = Math.max(0, (t / ECELL) | 0), gy1 = Math.min(eth - 1, (b / ECELL) | 0);
+        let sum = 0;
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * etw;
+          for (let gx = gx0; gx <= gx1; gx++) sum += edgeGrid[row + gx];
+        }
+        return sum;
       };
       const otherNotesScore = (k, l, t, r, b) => {
         const gx0 = Math.max(0, (l / NCELL) | 0), gx1 = Math.min(ntw - 1, (r / NCELL) | 0);
@@ -1060,8 +1177,15 @@ export function createNames(canvas, init) {
               cands.push([clampX(landL + m.wide / 2), botEdgeY]);
               cands.push([clampX(landR - m.wide / 2), botEdgeY]);
             }
+            if (landB - landT > 40) {
+              cands.push([landR + padX + m.wide / 2, clampY(landT + m.high / 2)]);
+              cands.push([landR + padX + m.wide / 2, clampY(landB - m.high / 2)]);
+              cands.push([landL - padX - m.wide / 2, clampY(landT + m.high / 2)]);
+              cands.push([landL - padX - m.wide / 2, clampY(landB - m.high / 2)]);
+            }
             if (landVisible) cands.push([clampX(visCx), clampY(visCy)]);
           }
+          let bestClear = null, bestClearScore = Infinity;
           let bestFallback = null, bestScore = Infinity;
           for (let ci = 0; ci < cands.length; ci++) {
             const [cx, cy] = cands[ci];
@@ -1070,12 +1194,17 @@ export function createNames(canvas, init) {
             if (!ownsSpot(k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNeighbour, isEdgeSignpost)) continue;
             const bm = hitsBookMark(bl, bt, br, bb);
             const ns = otherNotesScore(k, bl, bt, br, bb);
-            if (!bm && ns === 0) return { x: cx, y: cy, ...m };
-            if (!strictNotes) {
-              const sc = ns + (bm ? 100 : 0);
+            const es = edgeScore(bl, bt, br, bb);
+            if (!bm && ns === 0) {
+              const sc = es * 15 + ci * 0.4;
+              if (sc < bestClearScore) { bestClearScore = sc; bestClear = { x: cx, y: cy, ...m }; }
+              if (es === 0 && ci === 0) return bestClear;
+            } else if (!strictNotes) {
+              const sc = ns * 4 + (bm ? 100 : 0) + es * 3 + ci * 0.2;
               if (sc < bestScore) { bestScore = sc; bestFallback = { x: cx, y: cy, ...m }; }
             }
           }
+          if (bestClear) return bestClear;
           return strictNotes ? null : bestFallback;
         };
 
@@ -1180,32 +1309,46 @@ export function createNames(canvas, init) {
         const px = titlePx(i), s = sprite(i, full, px, strong), r = size[i] * near;
         if (!s) return (moving = true), false;
         const isBook = nodes[i].type === 'work';
+        const isMs = nodes[i].type === 'manuscript' || nodes[i].type === 'scene';
         let left = inside(x, s), top = y + r + (isBook ? 4 : 1);
-        if (isBook || trySides) {
-          // Place book titles and standout hub-note titles cleanly around their mark so they never overlap a land name or book mark.
-          const gapY = isBook ? 4 : 2;
-          const gapX = isBook ? r * 0.74 + 5 : r + 4;
+        if (isBook || isMs || trySides || !zooming) {
+          // Pick the quietest mark-free, line-free side around the node so connections and neighbouring marks never cross letters.
+          const gapY = isBook || isMs ? 4 : 2;
+          const gapX = isBook ? r * 0.74 + 5 : isMs ? r * 0.8 + 5 : r + 4;
+          const sh = s.h - 4;
           const cands = [
-            [inside(x, s), y + r + gapY],
-            [inside(x, s), y - r - gapY - (s.h - 4)],
-            [x + gapX - 2, y - (s.h - 4) / 2],
-            [x - gapX - (s.w - 2), y - (s.h - 4) / 2],
+            [inside(x, s), y + r + gapY, 0],
+            [x + gapX - 2, y - sh / 2, 0.3],
+            [x - gapX - (s.w - 2), y - sh / 2, 0.5],
+            [inside(x, s), y - r - gapY - sh, 0.7],
+            [x + gapX - 2, y + r * 0.55, 6],
+            [x - gapX - (s.w - 2), y + r * 0.55, 6.2],
+            [x + gapX - 2, y - r * 0.55 - sh, 6.4],
+            [x - gapX - (s.w - 2), y - r * 0.55 - sh, 6.6],
           ];
-          let picked = null;
+          let picked = null, bestSc = Infinity;
+          let strongFallback = null, strongBest = Infinity;
           for (let ci = 0; ci < cands.length; ci++) {
-            const [cl, ct] = cands[ci];
-            const bl = cl + 2, bt = ct, br = cl + s.w - 2, bb = ct + s.h - 4;
+            const [cl, ct, sidePen] = cands[ci];
+            const bl = cl + 2, bt = ct, br = cl + s.w - 2, bb = ct + sh;
             if (bl < 4 || br > end - 4 || bt < 4 || bb > h - 4) continue;
-            if (hitsBookMark(bl, bt, br, bb)) continue;
+            const dh = hitsOtherDot(bl, bt, br, bb, i);
+            const es = edgeScore(bl, bt, br, bb);
+            if (strong) {
+              const sc = dh.solid * 500 + es * 25 + dh.passage * 4 + sidePen;
+              if (sc < strongBest) { strongBest = sc; strongFallback = [cl, ct]; }
+            }
+            if (dh.solid > 0 || hitsBookMark(bl, bt, br, bb, i)) continue;
             if (!strong && !firsts.has(i) && !free(cl + 5, ct + 3, cl + s.w - 5, ct + s.h - 6)) continue;
-            picked = [cl, ct];
-            break;
+            const sc = es * 25 + dh.passage * 4 + sidePen;
+            if (sc < bestSc) { bestSc = sc; picked = [cl, ct]; }
+            if (sc <= 0.1) break;
           }
-          if (!picked && strong) picked = cands[0];
+          if (!picked && strong) picked = strongFallback || [cands[0][0], cands[0][1]];
           if (!picked) return false;
           left = picked[0]; top = picked[1];
         } else {
-          if (!strong && hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4)) return false;
+          if (!strong && (hitsOtherDot(left + 2, top, left + s.w - 2, top + s.h - 4, i).solid > 0 || hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4, i))) return false;
           if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
         }
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);

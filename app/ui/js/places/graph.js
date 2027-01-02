@@ -251,7 +251,16 @@ function wire(f, rec) {
 // ---------- what the drawing says ----------
 let card = null,
   days = null, // on #graph/days
-  find = null; // while the place is open
+  find = null, // while the place is open
+  orphansOn = false;
+export const orphansActive = () => orphansOn;
+export const toggleOrphans = (on = !orphansOn) => {
+  if (!G.shown || !G.ready) return false;
+  if (on && state.route?.arg === 'days') go('#graph');
+  orphansOn = Boolean(on);
+  emit('graph:orphans', { on: orphansOn });
+  return tell({ op: 'orphans', on: orphansOn });
+};
 const tell = message => {
   if (G.frames[G.gid]) G.frames[G.gid].asked = true; // it no longer looks as it opens
   return G.post({ type: 'graph.control', ...message });
@@ -283,7 +292,12 @@ export const closeGraphSelection = () => {
   return false;
 };
 const putDown = () => {
-  if (!card || !card.close()) return false;
+  const wasOrphans = orphansOn;
+  if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
+  if (!card || !card.close()) {
+    if (wasOrphans) { tell({ op: 'clear', back: true }); return true; }
+    return false;
+  }
   state.about = null;
   tell({ op: 'clear', back: true });
   if (old && !askOpen()) scheduleChange(null);
@@ -398,6 +412,7 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     if (m.node) {
       let stageAt = null;
       if (m.at && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) && G.frame) {
@@ -405,18 +420,32 @@ window.addEventListener('message', ev => {
         const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
         if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
       }
-      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt });
+      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt, localDepth: m.localDepth || 0 });
     } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     const { source, target } = m.link;
     card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   } else if (m.type === 'graph.strait') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     card.strait(m.strait, { refresh: Boolean(m.refresh) });
     state.about = { title: `${m.strait.a.name}, ${m.strait.b.name}` };
+  } else if (m.type === 'graph.orphans') {
+    orphansOn = Boolean(m.nodes);
+    emit('graph:orphans', { on: orphansOn });
+    if (m.nodes) {
+      card.orphans(m.nodes, m.total, { refresh: Boolean(m.refresh) });
+      state.about = { title: 'Standing alone' };
+    } else {
+      card.close();
+      state.about = null;
+    }
+  } else if (m.type === 'graph.local') {
+    card.setLocalDepth?.(m.id || null, m.depth || 0);
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
@@ -1057,6 +1086,7 @@ export function mount(main, route, app) {
   if (gid !== 'atlas' || made) all().catch(() => {}); // an agent may be asked to put one of them on
   card = parts.graphCard(stage, tell, {
     openNode,
+    canLocal: () => G.gid === 'atlas',
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
     onSide: () => room(),
@@ -1137,6 +1167,7 @@ export function mount(main, route, app) {
       grown.disconnect();
       window.removeEventListener('resize', onStageResize);
       line.remove();
+      if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
       tell({ op: 'clear' });
       left = days && state.theme !== theme ? days.now() : null;
       days?.destroy();

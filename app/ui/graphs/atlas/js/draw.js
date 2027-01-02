@@ -92,20 +92,49 @@ function landFrag(lay) {
 const WAY_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in ivec4 ends; layout(location=2) in vec4 how; layout(location=3) in vec3 ca; layout(location=4) in vec3 cb;
 out vec3 col; out float side, wide, lit, t, far, seen, soft; flat out float kind, phase; uniform float uWay; uniform int uFocus;
+vec2 bundleAt(float tt, vec2 A, vec2 B, vec2 a, vec2 b, vec2 S) {
+  float uu = 1. - tt;
+  vec2 sp = uu * uu * a + 2. * uu * tt * S + tt * tt * b;
+  float wA = 1. - smoothstep(0., .42, tt);
+  float wB = smoothstep(.58, 1., tt);
+  return sp + (A - a) * wA + (B - b) * wB;
+}
 void main() {
   vec4 ma = mark(ends.x), mb = mark(ends.y);
   seen = ma.g * mb.g;
   if (seen < .01) { gl_Position = vec4(2.); return; }
   vec2 A = seenAt(at(ends.x)), B = seenAt(at(ends.y)), d = B - A; float len = max(length(d), .001); vec2 n = vec2(-d.y, d.x) / len;
-  float bend = how.x * min(len, 900.); vec2 M = (A + B) * .5 + n * bend * 2.;
-  if (ends.z >= 0) { vec2 a = seenAt(at(ends.z)), b = seenAt(at(ends.w)), g = b - a; float l = max(length(g), .001); M = mix(M, (a + b) * .5 + vec2(-g.y, g.x) / l * how.x * min(l, 900.) * 1.6, .8); }
-  float pad = 16.;
-  if (max(max(A.x, B.x), M.x) < -pad || min(min(A.x, B.x), M.x) > uSize.x + pad
-      || max(max(A.y, B.y), M.y) < -pad || min(min(A.y, B.y), M.y) > uSize.y + pad) {
-    gl_Position = vec4(2.); return;
+  float bend = how.x * min(len, 900.);
+  vec2 p, g;
+  if (ends.z >= 0) {
+    vec2 a = seenAt(at(ends.z)), b = seenAt(at(ends.w)), gd = b - a; float l = max(length(gd), .001);
+    vec2 S = (a + b) * .5 + vec2(-gd.y, gd.x) / l * how.x * min(l, 900.) * 1.6;
+    // Converge cross-land bundles into one calm curved band through the strait, opening softly near both ends.
+    float pad = 40.;
+    float minX = min(min(A.x, B.x), min(min(a.x, b.x), S.x));
+    float maxX = max(max(A.x, B.x), max(max(a.x, b.x), S.x));
+    float minY = min(min(A.y, B.y), min(min(a.y, b.y), S.y));
+    float maxY = max(max(A.y, B.y), max(max(a.y, b.y), S.y));
+    if (maxX < -pad || minX > uSize.x + pad || maxY < -pad || minY > uSize.y + pad) {
+      gl_Position = vec4(2.); return;
+    }
+    t = q.x;
+    p = bundleAt(t, A, B, a, b, S);
+    vec2 p0 = bundleAt(max(0., t - .01), A, B, a, b, S);
+    vec2 p1 = bundleAt(min(1., t + .01), A, B, a, b, S);
+    g = normalize(p1 - p0 + 1e-5);
+  } else {
+    vec2 M = (A + B) * .5 + n * bend * 2.;
+    float pad = 16.;
+    if (max(max(A.x, B.x), M.x) < -pad || min(min(A.x, B.x), M.x) > uSize.x + pad
+        || max(max(A.y, B.y), M.y) < -pad || min(min(A.y, B.y), M.y) > uSize.y + pad) {
+      gl_Position = vec4(2.); return;
+    }
+    t = q.x;
+    p = mix(mix(A, M, t), mix(M, B, t), t);
+    g = normalize(mix(M - A, B - M, t) + 1e-5);
   }
-  t = q.x;
-  vec2 p = mix(mix(A, M, t), mix(M, B, t), t), g = normalize(mix(M - A, B - M, t) + 1e-5); n = vec2(-g.y, g.x);
+  n = vec2(-g.y, g.x);
   lit = min(ma.r, mb.r); soft = how.w; bool own = uFocus < 0 || ends.x == uFocus || ends.y == uFocus; if (!own) lit *= .25;
   kind = how.z; wide = (how.y + lit * (kind > 1.5 ? .1 : .8)) * uWay; side = q.y * (wide * .5 + 1.); far = len;
   if (uFocus == ends.y) t = 1. - t; phase = fract(float(gl_InstanceID) * .61803);
@@ -190,7 +219,7 @@ export function createDraw(canvas) {
     return prog;
   };
   let P, landProgs = new Map(), quad, strip, notes, ways, waysVao, notesVao, fullVao, places, marks, fieldTiers = [], broadTiers = [], grid = [0, 0], placesRows = 0, marksRows = 0, n = 0, m = 0, look = null, rows = 1, buffers = null;
-  const STEPS = 16;
+  const STEPS = 20;
   const FIELD_DIVS = [3, 6, 12];
   const BROAD_DIVS = [9, 18];
   const ensureLand = lay => {

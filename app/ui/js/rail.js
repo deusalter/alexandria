@@ -17,7 +17,7 @@ import { plainLine } from './plain-markdown.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
-import { readLegend } from './places/graph.js';
+import { orphansActive, readLegend, toggleOrphans } from './places/graph.js';
 import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
@@ -2252,6 +2252,7 @@ function drawGraphRail(host) {
     ...(!bare ? [
       h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
       h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
+      h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
     ] : []),
     h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
   );
@@ -2897,6 +2898,9 @@ export function initRail() {
   }, true);
   on('route', () => {
     for (const f of document.querySelectorAll('iframe.graph-frame')) bridgeIframe(f);
+  });
+  on('graph:orphans', () => {
+    if (isLeft() && state.route?.surface === 'graph') drawRailContext();
   });
 
   document.documentElement.addEventListener('mouseleave', (e) => {
