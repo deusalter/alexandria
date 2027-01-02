@@ -86,14 +86,17 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
   /** What was given for it, word for word as it was written down when it went out: [{ ref, text, own: it was fetched by the agent itself }]; null when that is not known any more. */
   async function given(b) {
     const here = (x) => x.threadId === `${ms}/${b.id}`, lists = await Promise.all([...new Set([b.agent, ...(b.agents || [])])].map((a) => went(a))), until = b.ended || (b.state === 'running' ? '~' : b.at || ''); let own = lists.flat().filter(here); if (!own.length) own = await listOutbound(archiveDir, { threadId: `${ms}/${b.id}` });
-    if ((!own.length && (b.calls || !b.within.known)) || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null; const items = (l, more) => l.flatMap((x) => x.items || []).map((i) => ({ ref: i.ref || '', kind: i.kind, text: i.text || '', ...more })), known = [];
+    if ((!own.length && (b.calls || !b.within.known)) || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null; const items = (l, more) => l.flatMap((x) => x.items || []).map((i) => ({ ref: i.ref || '', ...(i.workId ? { workId: i.workId } : {}), kind: i.kind, text: i.text || '', ...more })), known = [];
     for (const [id, keys] of Object.entries(b.within.known || {})) { const l = items(await listOutbound(archiveDir, { threadId: `${ms}/${id}`, limit: 1000 })).filter((i) => keys.includes(keyOf(i.ref, i.text))); if (keys.some((k) => !l.some((i) => keyOf(i.ref, i.text) === k))) return null; known.push(...l); }       // what an earlier reading was given, whose notes went into this one
     return [...items(own), ...known, ...items(lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until), { own: true })];
   }
   async function decide(b) {
     if (b.source && !await answerOpen(archiveDir, b.source)) return false;
     const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
-    const got = await given(b); if (!got) return false; for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
+    const got = await given(b); if (!got) return false;
+    const gotCheck = got.filter((i) => (i.ref || i.workId) && i.kind !== 'request' && i.kind !== 'work' && !/^a-\d+:/.test(i.ref || ''));
+    if (gotCheck.length && (await filterOutboundItems(archiveDir, gotCheck.map((i) => ({ ref: i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref, ...(i.workId ? { workId: i.workId } : {}), ...(i.kind ? { kind: i.kind } : {}) })))).excluded.length) return false;
+    for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
     const mine = []; for (const i of got) { const ref = i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref.split('/').slice(0, 2).join('/'), text = i.kind === 'request' || i.kind === 'work' || TOLD.test(i.text) ? null : await textOf(ref); if (text !== null || (ref.startsWith('note:') && i.kind !== 'work')) mine.push({ ...i, ref, now: text }); }       // of your own texts, and not of a book
     // Both sides can appear in a signed comparison, including the words since taken back.
     for (const c of b.changes) {

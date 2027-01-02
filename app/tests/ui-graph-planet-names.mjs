@@ -29,6 +29,11 @@ let srv = null,
   browser = null;
 try {
   srv = await startRealServer({ archiveDir: dir });
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'graph.of.habitus', value: 'planet' }),
+  });
   browser = await launchBrowser();
   const errors = [];
   for (const [width, height] of [
