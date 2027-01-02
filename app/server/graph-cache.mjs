@@ -1297,6 +1297,35 @@ async function assembleGraph(idx, plan, prepared, keep) {
           booksKey,
         };
       }
+      return { corpus, rel, noteTermLinks, noteMentionLinks, isLarge };
+    };
+
+    if (shape === 'atlas') {
+      const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
+      const prevPositions = extractPrevPositions(prevAtlas);
+      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const atlasGraph = buildRealGraph(corpus, {
+        shape: 'atlas',
+        seed: 1,
+        precomputedRelations: rel,
+        noteTermLinks,
+        noteMentionLinks,
+        totalLinkedNotes: noteData.linkedNotes.length,
+        prevPositions,
+        maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + noteMentionLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
+      });
+      keep(cacheKey, atlasGraph);
+      return atlasGraph;
+    }
+
+    let defaultGraph = readCachedJson(idx, defaultKey, rev);
+
+    if (!defaultGraph || !cachedRelations) {
+      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
+      const prevPositions = extractPrevPositions(prevDefault);
+      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
