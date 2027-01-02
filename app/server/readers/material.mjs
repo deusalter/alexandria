@@ -14,7 +14,7 @@ import { closedNow } from '../team/last-look.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { closed, given } from '../../ui/desk/withheld.js';
 import { closedSince, momentOf, openIn, standing } from './closed-since.mjs';
-import { lookAgain, ofChapter, PLANNED, restsOf, sameNumbers, together } from './rests.mjs';
+import { afterIt, lookAgain, ofChapter, PLANNED, restsOf, sameNumbers, together } from './rests.mjs';
 import { getPoetics, listLetters, MEANT } from './store.mjs';
 
 const plain = (t) => String(t || '').replace(/\r\n?/g, '\n'), line = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -95,6 +95,40 @@ async function look(archiveDir, ms) {
 }
 
 /**
+ * What you said the work is after, as it may be told at this moment: [{ n?, says }]. at: see look; entries: those to go through.
+ * Nothing of a chapter that is closed or has another number since, and nothing that says what you have closed.
+ */
+function meantNow(ms, at, hits, entries) {
+  if (!at.allow.mayGo(afterIt(ms).ref, 'after')) return [];
+  const { draft, list, readable, all } = at, today = momentOf(all.filter((c) => c.open)).open, out = [];
+  for (const e of entries) {
+    const c = e.n && list.find((x) => x.n === e.n);
+    if (e.kind !== MEANT || (e.n && !(c && sameNumbers(draft.manuscript, e) && readable(c)))) continue;
+    const words = e.n && e.place?.words, says = `- ${c ? `Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words ? `, at “${cut(line(words), 200)}”` : ''}: ` : ''}${line(e.says)}`;
+    if (hits(says).size || (words && standing(closedSince(momentOf([{ raw: words, open: true }]), momentOf(all.filter((x) => x.open && x.n === e.n)), today), says, today).length)) continue;
+    out.push({ ...(c && { n: c.n }), says });
+  }
+  return out;
+}
+
+/**
+ * For a question that is asked in passing, about the whole work or about a chapter (n): what you said it is after, and the words
+ * an editor remarked on and you set the remark aside. Not what the editor said of them: that is for its own pages.
+ */
+export async function afterNow(archiveDir, ms, n = null) {
+  const [entries, letters] = await Promise.all([getPoetics(archiveDir, ms), n ? listLetters(archiveDir, ms) : []]);
+  const meant = entries.filter((e) => e.kind === MEANT && (!e.n || e.n === n)), left = letters.flatMap((l) => (l.state === 'done' && l.reading?.remarks || []).filter((r) => r.state === 'left' && r.n === n).map((r) => ({ l, r })));
+  if (!meant.length && !left.length) return null;
+  const at = await look(archiveDir, ms), c = at.list.find((x) => x.n === n);
+  if (!at.allow.mayGo(afterIt(ms).ref, 'after') || (n && !(c && at.readable(c)))) return null;
+  const raw = c ? at.text(c) : '', open = c ? openIn(raw) : '';
+  // Words that stand in the chapter today, where agents may read them.
+  const words = [...new Set(left.filter(({ l }) => sameNumbers(at.draft.manuscript, l)).map(({ r }) => { const i = locate(raw, r.place), its = i < 0 ? '' : open.slice(i, i + r.place.words.length); return its && !its.includes('\0') ? cut(line(its), 160) : ''; }).filter(Boolean))];
+  const says = meant.length ? meantNow(ms, at, await closedNow(archiveDir, ms, [], at.allow), meant).map((m) => m.says) : [];
+  return says.length || words.length ? { says, left: words } : null;
+}
+
+/**
  * about: { chapters: [n] }. Throws what there is to say when nothing of it may be read.
  * -> { title, chapters: [{ n, ref, title, raw, rev }], paragraphs: [{ n, chapter, from, to, text }], told(letterId): what the editor knows besides,
  *      as it may be told at the moment you ask, and what that rests on; shutIn(words): what of them is closed by now }
@@ -116,7 +150,7 @@ export async function gather(archiveDir, ms, about) {
 
   /** Only the editor and the doubter hear this. What rests on words that are closed by now is not in it. */
   async function told(letterId = null) {
-    const [{ draft, allow, list, readable, text, all: now }, entries, letters] = await Promise.all([look(archiveDir, ms), getPoetics(archiveDir, ms), listLetters(archiveDir, ms)]), ownLast = lookAgain(archiveDir, ms);
+    const [at, entries, letters] = await Promise.all([look(archiveDir, ms), getPoetics(archiveDir, ms), listLetters(archiveDir, ms)]), { draft, allow, list, readable, text, all: now } = at, ownLast = lookAgain(archiveDir, ms);
     const hits = await closedNow(archiveDir, ms, [], allow), clean = (s) => !hits(s).size, plans = allow.mayGo('kind:plan', 'plan'), today = momentOf(now.filter((c) => c.open)).open;
     /** What was closed since these texts of chapters were read: [{ n, raw }]. */
     const since = (texts) => closedSince(momentOf(texts.map((c) => ({ ...c, open: true }))), momentOf(now.filter((c) => c.open && texts.some((t) => t.n === c.n))), today);
@@ -133,13 +167,7 @@ export async function gather(archiveDir, ms, about) {
     const before = [];
     for (const l of letters) if (l.id !== letterId && l.state === 'done' && sameNumbers(draft.manuscript, l) && await ownLast(restsOf(ms, l))) before.push(l);
 
-    const meant = [], meantOf = [];
-    for (const e of entries) {
-      if (e.kind !== MEANT || (e.n && !(sameNumbers(draft.manuscript, e) && byN.has(e.n) && readable(list.find((c) => c.n === e.n))))) continue;
-      const at = e.n && e.place?.words, s = `- ${e.n ? `Of ${nameOf(byN.get(e.n))}${at ? `, at “${cut(line(at), 200)}”` : ''}: ` : ''}${line(e.says)}`;
-      if (!clean(s) || (at && standing(since([{ n: e.n, raw: at }]), s, today).length)) continue;
-      meant.push(s); if (e.n) meantOf.push(ofChapter(ms, e.n));
-    }
+    const said = meantNow(ms, at, hits, entries), meant = said.map((m) => m.says), meantOf = [...(said.length ? [afterIt(ms)] : []), ...said.filter((m) => m.n).map((m) => ofChapter(ms, m.n))];
     if (plans) for (const c of list.filter((x) => mine.has(x.n) && readable(x))) if (c.summary && clean(given(c.summary))) planned = meant.push(`- Planned for ${nameOf(byN.get(c.n))} before or while it was written: ${cut(line(given(c.summary)), 1500)}`);
 
     // Around: what a reader of the other chapters took each of them to be doing, the nearest first when there is not room for all.
@@ -181,7 +209,7 @@ export async function gather(archiveDir, ms, about) {
       if (diff.added) changes.push(`${diff.added} paragraph${diff.added === 1 ? ' is' : 's are'} new.`);
     }
     return { poetics: meant.join('\n'), meantOf: together(meantOf, planned ? [PLANNED] : []), around: placed, earlier: earlier.join('\n'), since: changes.join('\n\n'), heard: [...used].flatMap(versionsOf),
-      rests: together(list.filter(readable).map((c) => ofChapter(ms, c.n)), planned ? [PLANNED] : [], [...used].flatMap((l) => l.rests || [])) };
+      rests: together(list.filter(readable).map((c) => ofChapter(ms, c.n)), said.length ? [afterIt(ms)] : [], planned ? [PLANNED] : [], [...used].flatMap((l) => l.rests || [])) };
   }
   /**
    * What of these words is closed to agents at this moment, as signs. You may have gone on writing since this was gathered, and put

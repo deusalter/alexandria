@@ -546,6 +546,8 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
   } else if (anchor?.ref && anchor.ref.includes(':')) {
     mat.push(`Paragraph the person is on ("this" / "it" / "him" / "her" refers here): [${anchor.ref}]`);
   }
+  if (knowsCtx.after?.says?.length) mat.push('', 'What the writer has said this work is after:', ...knowsCtx.after.says);
+  if (knowsCtx.after?.setAside?.length) mat.push('', 'Places in this chapter that an editor remarked on, and the writer set the remark aside (say nothing against them unasked):', ...knowsCtx.after.setAside);
   if (Array.isArray(knowsCtx.earlierThreads) && knowsCtx.earlierThreads.length > 0) {
     mat.push('', 'Earlier questions and answers in this draft (build on these, do not start over):');
     for (const pt of knowsCtx.earlierThreads) mat.push(pt.text);
