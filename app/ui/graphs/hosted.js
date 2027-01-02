@@ -414,7 +414,7 @@ export function hosted(g) {
         });
       }
     }
-    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), to: about(otherIdx) });
+    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), ...(edges[k].kind === 'mentions' && edges[k].source !== i ? { named: true } : {}), to: about(otherIdx) });
     const allTies = [...list.map(tie), ...extraTies];
     say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
   }

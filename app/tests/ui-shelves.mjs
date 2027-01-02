@@ -20,11 +20,12 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
 
 /** What is wrong with the shelf as it stands, in words. */
 const wrong = (page) => page.evaluate(() => {
-  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), books = [...shelf.querySelectorAll('.st-book')];
+  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), books = [...shelf.querySelectorAll('.st-book')];
+  const flap = document.querySelector('.lib-flap:not([hidden])');
   if (!books.length) return ['no books'];
-  if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
+  if (flap) { const F = box(flap); if (F.right > innerWidth + 1 || F.bottom > innerHeight + 1 || (S.right > F.left + 2 && S.bottom > F.top + 2)) out.push('the shelf runs into the book flap'); }
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
-  const it = shelf.querySelector('[aria-selected=true]'), chosen = it && box(it); if (!it || chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight' + (it ? '' : ', and not drawn'));
+  const it = shelf.querySelector('[aria-selected=true]') || shelf.querySelector('[data-cursor=true]'), chosen = it && box(it); if (!it || chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight' + (it ? '' : ', and not drawn'));
   // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit; the frame of the keyboard lies over the first pixels.
   for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 5, S.top + 5], [B.bottom > S.bottom + 3 && B.top < S.bottom - 5, S.bottom - 5]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
@@ -80,9 +81,9 @@ try {
       return { page, width };
     }));
     for (const theme of themes) await Promise.all(pages.map(({ page, width }) => runner.check(`${theme}: ${n} books at ${width}`, async () => {
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.st-book[aria-selected=true]');
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.st-book[data-cursor=true]');
       await page.evaluate(() => document.fonts.ready); const first = await wrong(page); ok(!first.length, first.slice(0, 5).join('; '));
-      const id = () => page.locator('.shelf [aria-selected=true]').getAttribute('id');
+      const id = () => page.evaluate(() => (document.querySelector('.shelf [aria-selected=true]') || document.querySelector('.shelf [data-cursor=true]'))?.id || null);
       await page.locator('.shelf').focus(); await page.keyboard.press('Home'); const start = await id(); await page.keyboard.press('End'); ok(await id() !== start, 'End did nothing');
       let left = []; await waitForCondition(async () => !(left = await wrong(page)).length, 'after End', 3000).catch(() => { throw new Error('after End: ' + left.slice(0, 5).join('; ')); });
       if (n > 10) { const end = await id(); await page.keyboard.press('ArrowUp'); ok(await id() !== end, 'up did nothing'); await page.keyboard.press('ArrowDown'); await waitForCondition(async () => !(await wrong(page)).length, 'after up and down'); }

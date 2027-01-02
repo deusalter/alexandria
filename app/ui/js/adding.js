@@ -143,7 +143,7 @@ async function show() {
 /** Draws the shelf with what has come. first: the book that is taken in hand, if one is. */
 export async function bring(first) {
   const from = state.route.arg, leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
-  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
+  if (first) { store.set('libSel', first); store.set('libShow', 'all'); emit('library:choose', first); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
   while (menuOpen() || pressing(PAGE)) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
@@ -152,11 +152,11 @@ export async function bring(first) {
   if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary, .lib-hand .lib-about, .shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-flap .primary, .lib-hand .primary, .lib-flap .lib-about, .lib-hand .lib-about, .shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   redraw();
   const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
   // Never put a pending press on another book's Still reading.
-  (same === '.lib-hand .still-reading' && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
+  ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {
   if (!h.files) return '';

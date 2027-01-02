@@ -124,6 +124,7 @@ export function httpError(statusCode, message) {
 
 export function stripSoftHyphens(text) {
   return String(text || '')
+    .replace(/\uFEFF/g, '')
     .replace(/(?<=\p{L})\u00AD[ \t]*(?:\r\n|\r|\n)[ \t]*(?=\p{L})/gu, '')
     .replace(/(?<=\p{L})\u00AD[ \t]+(?=\p{Ll})/gu, '')
     .replace(/(?<=\p{Lu}{2})\u00AD[ \t]+(?=\p{Lu})/gu, '')
@@ -229,25 +230,63 @@ export function countTextWords(textOrArr) {
   return latinWords + Math.ceil(cjkCount / 2);
 }
 
+const MARC_DATE_PART_RE = /^(?:\(?\d{3,4}\??\s*[-–—]\s*\d{0,4}\??\)?\.?|(?:active|fl\.?|b\.|d\.|born|died|ca?\.|approximately|circa)\s+(?:\d{1,4}(?:st|nd|rd|th)?\s+century|\d{3,4}(?:\??\s*[-–—]\s*\d{0,4}\??)?|approximately\s+\d{3,4}).*)$/i;
+const MARC_LOWER_TITLE_RE = /^(?:graf|freiherr|fürst|baron|comte|duc|marquis|kniaz|knyaz|conte|conde)$/;
+const MEDIEVAL_EPITHET_RE = /^(?:of|de|von|da|di|del|della|van|af)\s+/i;
+
 export function parseAuthor(rawCreator, explicitSort = '') {
-  let clean = collapseProseWhitespace(rawCreator || '');
-  if (!clean) return { author: 'Unknown', authorSort: 'Unknown' };
+  const rawClean = collapseProseWhitespace(rawCreator || '');
+  if (!rawClean) return { author: 'Unknown', authorSort: 'Unknown' };
+  const sortOverride = collapseProseWhitespace(explicitSort || '');
+
+  // Project Gutenberg's ebookmaker reverses comma-separated MARC `file-as` headings into `<dc:creator>`
+  // (e.g. "Tolstoy, Leo, graf" -> "graf Leo Tolstoy"; "Gautier, of Metz, active 1245" -> "active 1245 of Metz Gautier").
+  // When `rawCreator` is the exact reverse of a multi-part `file-as` containing a MARC date or lowercase
+  // nobiliary qualifier, reconstruct from `file-as` instead.
+  let clean = rawClean;
+  if (sortOverride && sortOverride.includes(',')) {
+    const sortParts = sortOverride.split(/\s*,\s*/).filter(Boolean);
+    if (
+      sortParts.length >= 3 &&
+      sortParts.slice().reverse().join(' ').toLowerCase() === rawClean.toLowerCase() &&
+      sortParts.some((p) => MARC_DATE_PART_RE.test(p) || MARC_LOWER_TITLE_RE.test(p))
+    ) {
+      clean = sortOverride;
+    }
+  }
+
   clean = clean
     .replace(/,?\s*\(?\b\d{3,4}\??\s*[-–—]\s*\d{0,4}\??\)?\s*\.?$/g, '')
-    .replace(/,?\s*\b(?:fl\.|b\.|d\.|ca?\.)\s*\d{3,4}.*$/i, '')
+    .replace(/,?\s*\b(?:active|fl\.?|b\.|d\.|born|died|ca?\.|approximately|circa)\s+(?:\d{1,4}(?:st|nd|rd|th)?\s+century|\d{3,4}(?:\??\s*[-–—]\s*\d{0,4}\??)?|approximately\s+\d{3,4}).*$/i, '')
+    .replace(/^(?:active|fl\.?)\s+(?:\d{1,4}(?:st|nd|rd|th)?\s+century|\d{3,4}(?:\s*[-–—]\s*\d{0,4})?)\s+/i, '')
     .replace(/,\s*$/, '')
     .trim();
 
-  const sortOverride = collapseProseWhitespace(explicitSort || '');
-  const commaIdx = clean.indexOf(',');
-  if (commaIdx > 0) {
-    const last = clean.slice(0, commaIdx).trim();
-    const rest = clean.slice(commaIdx + 1).trim();
-    if (rest && !/^(Jr\.?|Sr\.?|II|III|IV|Esq\.?)$/i.test(rest)) {
-      return {
-        author: `${rest} ${last}`.replace(/\s+/g, ' ').trim(),
-        authorSort: sortOverride || `${last}, ${rest}`,
-      };
+  if (clean.includes(',')) {
+    const parts = clean.split(/\s*,\s*/).filter(Boolean);
+    while (parts.length > 1 && (MARC_DATE_PART_RE.test(parts[parts.length - 1]) || MARC_LOWER_TITLE_RE.test(parts[parts.length - 1]))) {
+      parts.pop();
+    }
+    if (parts.length === 1) {
+      clean = parts[0];
+    } else if (parts.length >= 2) {
+      const last = parts[0];
+      const rest = parts.slice(1).join(', ');
+      if (MEDIEVAL_EPITHET_RE.test(rest)) {
+        return {
+          author: `${last} ${rest}`.replace(/\s+/g, ' ').trim(),
+          authorSort: `${last}, ${rest}`,
+        };
+      }
+      if (rest && !/^(Jr\.?|Sr\.?|II|III|IV|Esq\.?)$/i.test(rest)) {
+        const cleanSort = sortOverride && !sortOverride.split(/\s*,\s*/).some((p) => MARC_DATE_PART_RE.test(p) || MARC_LOWER_TITLE_RE.test(p))
+          ? sortOverride
+          : `${last}, ${rest}`;
+        return {
+          author: `${rest} ${last}`.replace(/\s+/g, ' ').trim(),
+          authorSort: cleanSort,
+        };
+      }
     }
   }
 
@@ -553,6 +592,9 @@ export function mergePreservedUserMeta(existingMeta, freshMeta) {
     }
   }
 
+  if (!merged.description && typeof existingMeta.description === 'string' && existingMeta.description.trim()) {
+    merged.description = existingMeta.description;
+  }
   if (!hasOwn(existingMeta, 'addedAt')) delete merged.addedAt; // it came before moments were kept, and has only its day
   merged.fingerprint = computeFingerprint(merged.title, merged.author);
   return merged;

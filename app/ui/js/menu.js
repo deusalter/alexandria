@@ -55,7 +55,13 @@ function shut({ focus = true, immediate = false } = {}) {
     el.remove();
   } else {
     leaving?.finish();
-    leaving = leaveAndRemove(el, () => { leaving = null; });
+    let done = false;
+    let next = null;
+    next = leaveAndRemove(el, () => {
+      done = true;
+      if (next && leaving === next) leaving = null;
+    });
+    leaving = done ? null : next;
   }
   return true;
 }

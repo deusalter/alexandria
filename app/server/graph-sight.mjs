@@ -7,7 +7,7 @@ import { httpError } from './http.mjs';
 import { INDEX_DIR_NAME } from './index-db.mjs';
 
 export const MOST_BYTES = 4 * 1024 * 1024;
-const GRAPHS = new Set(['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
+const GRAPHS = new Set(['atlas', 'celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
 
 function fileOf(archiveDir, graph, light) {
   if (!GRAPHS.has(graph) || !['day', 'night'].includes(light)) throw httpError(400, 'There is no such graph.');
