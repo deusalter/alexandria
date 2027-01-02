@@ -663,9 +663,27 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
   await ensurePages(q, true, { spread: true });
   await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
-  // The opening chapter was counted while scrolled by the quicker box; facing pages set it again, a moment after they come.
-  await q.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith('ax.sides.') && localStorage.getItem(key).includes('t-moby-dick-pre-1')), null, { timeout: 25000 });
-  const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
+  // Switching to Facing Pages in the middle of the book uses the shared counter for every chapter (including the opening
+  // chapter), so the page number in the foot, the spread folios, and Contents all agree right away.
+  const afterSwitch = await q.evaluate(() => {
+    const bp = AX.state.page.bookPages, fl = AX.state.page.flow;
+    const pos = bp.position(fl.active);
+    const counted0 = bp.countedPages('t-moby-dick-pre-1');
+    const foot = document.querySelector('.read-n')?.textContent?.trim() || '';
+    const hasApprox = Boolean(document.querySelector('.read-n .read-approx'));
+    const folios = [...document.querySelectorAll('.leaf-folio .folio-num')].map(e => e.textContent.trim()).filter(Boolean);
+    const chLabel = bp.chapterLabel('t-moby-dick-42');
+    return { page: pos.page, total: pos.total, counted0, foot, hasApprox, folios, chLabel };
+  });
+  ok(afterSwitch.counted0 >= 1, `opening chapter counted (${afterSwitch.counted0})`);
+  equal(afterSwitch.hasApprox, false, `foot has no ~ after switching to Facing Pages (${afterSwitch.foot})`);
+  equal(afterSwitch.foot, `${afterSwitch.page.toLocaleString('en-US')} of ${afterSwitch.total.toLocaleString('en-US')}`,
+    `foot matches exact position right after switch (${JSON.stringify(afterSwitch)})`);
+  ok(afterSwitch.folios.includes(afterSwitch.page.toLocaleString('en-US')),
+    `spread folios show the same page number (${JSON.stringify(afterSwitch)})`);
+  equal(afterSwitch.chLabel, afterSwitch.page.toLocaleString('en-US'),
+    `Contents agrees with the foot right after switch (${JSON.stringify(afterSwitch)})`);
+  const facingTotal = afterSwitch.total;
   const facingStr = facingTotal.toLocaleString('en-US');
   await waitForCondition(() => JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
     r.id === 'w-moby-dick' && r.exact.every(Boolean) && r.exact.reduce((a, b) => a + b, 0) === facingTotal), 'facing count persisted');
@@ -784,6 +802,56 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   const diskReconciled = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
   equal(diskReconciled?.exact?.[ch42Idx], realCh42, `live Facing Pages reconciled cached count (${diskReconciled?.exact?.[ch42Idx]} vs ${realCh42})`);
   await q3.close();
+});
+
+await check('opening chapter count matches live pages across themes in single-page and facing layouts', async () => {
+  const cases = [
+    ['mordant', 'day', 1920, 1080, true],
+    ['mordant', 'day', 960, 800, false],
+    ['proof', 'night', 1920, 1080, true],
+    ['proof', 'night', 960, 800, false],
+    ['legenda', 'day', 1920, 1080, true],
+    ['legenda', 'day', 960, 800, false],
+    ['habitus', 'day', 1920, 1080, true],
+    ['habitus', 'day', 960, 800, false],
+  ];
+  for (const [theme, light, w, h, wantSpread] of cases) {
+    const label = `${theme}/${light} ${w}x${h} (${wantSpread ? 'facing' : 'single'})`;
+    const p = await t.page('#reader/t-moby-dick-pre-2', { w, h, query: `?theme=${theme}&light=${light}&fresh=1` });
+    await ensurePages(p, true, { spread: wantSpread });
+    await p.waitForFunction(() => AX.state.page?.bookPages?.countedPages?.('t-moby-dick-pre-1') != null, null, { timeout: 20000 });
+    const before = await p.evaluate(() => {
+      const fl = AX.state.page.flow, bp = AX.state.page.bookPages;
+      return {
+        spread: Boolean(fl.geo?.spread),
+        counted0: bp.countedPages('t-moby-dick-pre-1'),
+      };
+    });
+    equal(before.spread, wantSpread, `${label}: layout spread mode`);
+    ok(before.counted0 >= 1, `${label}: opening chapter counted (${before.counted0})`);
+
+    // In facing pages, jumping to chapter 2 (pre-2 -> ch 1) must already know chapter 1's side from the counted opening chapter.
+    if (wantSpread) {
+      await p.evaluate(() => { location.hash = '#reader/t-moby-dick-1'; });
+      await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-1' && !AX.state.page.flow.leafBusy, null, { timeout: 15000 });
+      const sideCheck = await p.evaluate(() => {
+        const fl = AX.state.page.flow, bp = AX.state.page.bookPages;
+        const c0 = bp.countedPages('t-moby-dick-pre-1');
+        const c1 = bp.countedPages('t-moby-dick-pre-2');
+        return { c0, c1, lead: fl.leadOf(fl.active) };
+      });
+      if (sideCheck.c1 != null) {
+        equal(sideCheck.lead, (sideCheck.c0 + sideCheck.c1) & 1, `${label}: chapter 1 side matches counted chapters before it (${JSON.stringify(sideCheck)})`);
+      }
+    }
+
+    // Open the opening chapter itself and verify the live wordPages equals the background counter's exact count.
+    await p.evaluate(() => { location.hash = '#reader/t-moby-dick-pre-1'; });
+    await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-pre-1' && AX.state.page.flow.active?.wordPages >= 1 && !AX.state.page.flow.leafBusy, null, { timeout: 15000 });
+    const live0 = await p.evaluate(() => AX.state.page.flow.active.wordPages);
+    equal(live0, before.counted0, `${label}: opening chapter live pages (${live0}) must equal counted pages (${before.counted0})`);
+    await p.close();
+  }
 });
 
 await t.finish();
