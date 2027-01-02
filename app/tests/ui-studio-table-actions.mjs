@@ -98,7 +98,15 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('Enter');
   await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForSelector('.ch-plan-text[aria-label="Plan for chapter 2"]:not([hidden]):not([disabled])');
   ok(p.url().includes(`#studio/${t.MS}/02?panel=plan`), 'planned chapter opens directly into its plan panel');
+  const planVal = await p.inputValue('.ch-plan-text[aria-label="Plan for chapter 2"]');
+  ok(
+    planVal.includes('Opening beat on the salt marsh.') &&
+    planVal.includes('Arrival at the weir') &&
+    planVal.includes('Who left the gate unlocked?'),
+    'planned chapter box displays the existing plan text: ' + planVal
+  );
   const savedPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   equal(savedPlan.scenes, ['Arrival at the weir', 'Opening the brass ledger'], 'existing scenes preserved');
   equal(savedPlan.questions, ['Who left the gate unlocked?'], 'existing questions preserved');
