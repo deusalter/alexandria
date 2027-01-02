@@ -64,5 +64,51 @@ const checks = [
     const a = await t.archive(), p = await open(a), l = Array.from({ length: 1800 }, (_, i) => day(new Date(Date.UTC(2022, 0, 5 + i)).toISOString().slice(0, 10), 300 + i % 700, { out: i % 3 ? 0 : 400 })); await answer(p, l); await p.keyboard.press('Alt+j'); await at(p, '9 December 2026'); equal(await p.$$eval('.days-names text', (l) => l.map((x) => x.textContent)), ['2022', '2023', '2024', '2025', '2026']);
     const ms = await p.evaluate(() => { const l = document.querySelector('.days-list'), t = performance.now(); for (let i = 0; i < 40; i++) l.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); return (performance.now() - t) / 40; }); console.log(`  a step: ${ms.toFixed(1)} ms`); ok(ms < 60, `${ms} ms for a step`); await at(p, '30 October 2026');
   }),
+  () => check('Days shows dressed words without raw signs and ends softly on long lines', async () => {
+    const a = await t.archive(), p = await open(a);
+    const dressed = [
+      day('2026-12-19', 420, { began: { n: 1, words: '*Ines* stood by the **brass** <u>winter tide</u> with the ==lantern== and ~~old~~ <span class="smallcaps">mole</span> near the *far…' } }),
+      day('2026-12-20', 310, { began: { n: 1, words: 'Ines stood beside the *harbour* mole checking the **brass rule** against the <u>winter tide</u> while Hale set down the ==lantern== along the outer stone weighbridge and counted every timber along the sea-wall…' } }),
+    ];
+    await answer(p, dressed);
+    await p.keyboard.press('Alt+j');
+    await at(p, '20 December');
+    const longInfo = await p.evaluate(() => {
+      const el = document.querySelector('.days-words');
+      return {
+        text: el.textContent,
+        long: el.classList.contains('long'),
+        em: el.querySelector('em')?.textContent,
+        strong: el.querySelector('strong')?.textContent,
+        u: el.querySelector('u')?.textContent,
+        mark: el.querySelector('mark')?.textContent,
+      };
+    });
+    ok(longInfo.long, 'overflowing line gets soft fade class');
+    equal([longInfo.em, longInfo.strong, longInfo.u, longInfo.mark], ['harbour', 'brass rule', 'winter tide', 'lantern'], 'inline formatting rendered as HTML');
+    ok(!/[*=~<>]/.test(longInfo.text), 'no raw signs shown: ' + longInfo.text);
+
+    await p.keyboard.press('ArrowLeft');
+    await at(p, '19 December');
+    const cutInfo = await p.evaluate(() => {
+      const el = document.querySelector('.days-words');
+      const opt = document.querySelector('.days-list [aria-selected=true]')?.textContent || '';
+      return {
+        text: el.textContent,
+        opt,
+        ems: [...el.querySelectorAll('em')].map((x) => x.textContent),
+        strong: el.querySelector('strong')?.textContent,
+        u: el.querySelector('u')?.textContent,
+        mark: el.querySelector('mark')?.textContent,
+        s: el.querySelector('s')?.textContent,
+        sc: el.querySelector('.sc')?.textContent,
+      };
+    });
+    equal(cutInfo.ems, ['Ines', 'far'], 'both closed and cut-mid-span italics are dressed');
+    equal([cutInfo.strong, cutInfo.u, cutInfo.mark, cutInfo.s, cutInfo.sc], ['brass', 'winter tide', 'lantern', 'old', 'mole'], 'all inline dress kinds rendered');
+    ok(cutInfo.text.endsWith('…'), 'ends softly with ellipsis: ' + cutInfo.text);
+    ok(!/[*=~<>]/.test(cutInfo.text) && !/[*=~<>]/.test(cutInfo.opt), 'no raw signs in visual line or accessible option');
+    await p.keyboard.press('Escape');
+  }),
 ];
 const only = process.argv[2], todo = only ? [checks[only - 1]] : checks; await Promise.all(Array.from({ length: 3 }, async () => { while (todo.length) await todo.shift()(); })); await t.finish();

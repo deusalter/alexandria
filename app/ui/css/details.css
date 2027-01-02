@@ -493,6 +493,11 @@
 .det-book.light { color: #1D1814; } .det-book b { font: var(--title-style) var(--title-weight) var(--t-5)/1.15 var(--f-display); text-wrap: balance; } .det-book span { font-size: var(--t-2); }
 .det-book img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
+@media (max-width: 86em) {
+  html[data-nav="left"]:not([data-rail="over"], [data-rail-folded="true"]) .det-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 68.6875em) {
   .det-fields { left: var(--edge); }
   .det-body .shelf { visibility: hidden; }

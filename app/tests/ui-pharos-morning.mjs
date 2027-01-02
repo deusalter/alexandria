@@ -495,8 +495,15 @@ try {
       await authenticateContext(leftCtx, freshSrv);
       const lp = await leftCtx.newPage();
       lp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await lp.route('**/api/agents', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'claude', name: 'Claude Code', installed: true, signedIn: true },
+          { id: 'codex', name: 'Codex', installed: false, signedIn: false },
+        ]),
+      }));
       await lp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
-      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left#pharos?station=1`);
+      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?fresh&nohint&nav=left#pharos?station=1`);
       await lp.waitForSelector('.ph-s1 .ph-spread .ph-sent');
       const leftNight = await lp.evaluate(() => {
         const mr = document.getElementById('main').getBoundingClientRect();
@@ -509,25 +516,37 @@ try {
       await lp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left#pharos?station=4`);
       await lp.waitForSelector('.ph-sunrise .ph-sunrise-next');
       await lp.locator('.ph-sunrise-next').click();
-      await lp.waitForSelector('.ph-setup .ph-open-lib');
+      await lp.waitForSelector('.ph-setup .ph-ag-toggle');
       const leftSetup = await lp.evaluate(() => {
-        const hr = document.getElementById('head').getBoundingClientRect();
+        const headEl = document.getElementById('head');
+        const hr = headEl.getBoundingClientRect();
         const mr = document.getElementById('main').getBoundingClientRect();
         const or = document.querySelector('.ph-open-lib').getBoundingClientRect();
-        return { headW: Math.round(hr.width), mainLeft: Math.round(mr.left), openInView: or.bottom <= window.innerHeight + 1 };
+        const br = document.querySelector('.ph-back-setup')?.getBoundingClientRect();
+        const dawnOnBar = getComputedStyle(headEl, '::after').backgroundImage || '';
+        return {
+          headW: Math.round(hr.width),
+          mainLeft: Math.round(mr.left),
+          openInView: or.bottom <= window.innerHeight + 1,
+          backInFoot: Boolean(br && br.top > window.innerHeight * 0.5),
+          dawnOnBar: dawnOnBar.includes('radial-gradient'),
+        };
       });
-      if (leftSetup.headW < 200 || leftSetup.mainLeft < 200 || !leftSetup.openInView) {
+      if (leftSetup.headW < 200 || leftSetup.mainLeft < 200 || !leftSetup.openInView || !leftSetup.backInFoot || !leftSetup.dawnOnBar) {
         throw new Error('Left bar Setup landing broken at 1920x1080: ' + JSON.stringify(leftSetup));
       }
-      await lp.locator('.ph-open-lib').click();
+      // Leaving Setup via the left bar's Library link commits agent defaults and marks Welcome done
+      await lp.locator('#places a[href="#library"]').click();
       await lp.waitForSelector('.page.library', { timeout: 10000 });
       const leftLib = await lp.evaluate(() => ({
         nav: document.documentElement.dataset.nav,
         headW: Math.round(document.getElementById('head').getBoundingClientRect().width),
         inPharos: document.body.classList.contains('in-pharos') || document.body.classList.contains('in-pharos-setup'),
+        done: window.AX?.store?.get('pharos.done', false),
+        yours: window.AX?.store?.get('agents.yours', null),
       }));
-      if (leftLib.nav !== 'left' || leftLib.headW < 200 || leftLib.inPharos) {
-        throw new Error('Library arrival with left bar broken: ' + JSON.stringify(leftLib));
+      if (leftLib.nav !== 'left' || leftLib.headW < 200 || leftLib.inPharos || !leftLib.done || JSON.stringify(leftLib.yours) !== '["claude"]') {
+        throw new Error('Library arrival via left bar broken: ' + JSON.stringify(leftLib));
       }
       await leftCtx.close();
     } finally {

@@ -4,7 +4,7 @@ import { h, bookOn, setBlock, setOpening, theirs, setNote, cutVerse, markOpening
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
-import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
+import { offsetAt, rangeOf, headOf } from './offsets.js';
 import { marksByBlock } from './annotation-ranges.js';
 import { makeLeaf } from './leaf.js';
 
@@ -193,7 +193,15 @@ export function makeFlow(scroller, o) {
     evenHead(P);
   }
   function evenHead(P) {
-    const g = geo, head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
+    const g = geo, head = P.col.querySelector('.text-head');
+    if (!P.page.isConnected) { P._evenHead = ''; head.style.marginBottom = ''; return; }
+    const key = `${g.letters},${g.line},${g.measure},${g.pageH},${P.page.classList.contains('close') ? 1 : 0},${type.turned ? 1 : 0},${fontGen}`;
+    if (P._evenHead === key) return;
+    P._evenHead = key;
+    if (head.style.display === 'none') return;
+    head.style.marginBottom = '';
+    const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line;
+    if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px';   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
 
   // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. What
@@ -204,20 +212,47 @@ export function makeFlow(scroller, o) {
   function compose(P, { defer = false } = {}) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el));
-    if (!setting) { P.setting = ''; lines.free(all); for (const el of todo) el._late = false; return; }
+    if (!setting) { P.setting = ''; lines.free(all); for (const el of todo) el._late = false; return false; }
     if (defer && lines.steps && todo.length && prose(todo).reduce((n, el) => n + el._text.length, 0) >= 8000) {
       lines.free(todo);
       P.setting = null;
-      composePending = true;
-      return;
+      if (P === active) composePending = true;
+      return true;
     }
     P.setting = setting;
     set(P, todo);
     for (const el of todo) el._late = false;
+    return false;
   }
   const prose = els => els.filter(el => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl');
   const set = (P, els) => lines.set(P.col, prose(els), geo.letters + ',' + fontGen);
-  const yieldSlice = () => globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0));
+  // Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
+  const yieldSlice = (() => {
+    if (typeof MessageChannel !== 'function') return () => new Promise((resolve) => setTimeout(resolve, 0));
+    const ch = new MessageChannel(), q = [];
+    ch.port1.onmessage = () => { const fn = q.shift(); if (fn) fn(); };
+    return () => new Promise((resolve) => { q.push(resolve); ch.port2.postMessage(null); });
+  })();
+
+  // Composes a mounted off-screen neighbour chapter in small slices so scrolled beside() never stalls.
+  async function composeBeside(P, activeId, aboveActive = false) {
+    if (dead || suspended || type.turned || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
+    const g = geo, setting = g.letters + g.measure;
+    if (P.setting === setting) return;
+    const todo = proseOf(P).filter((el) => el._late || el._held === undefined || P.setting !== setting);
+    if (todo.length) {
+      for (const _ of lines.steps(P.col, todo, g.letters + ',' + fontGen)) {
+        if (aboveActive) pin();
+        await yieldSlice();
+        if (dead || suspended || type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) return;
+      }
+    }
+    if (dead || suspended || type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) return;
+    P.setting = setting;
+    for (const el of todo) el._late = false;
+    if (aboveActive) pin();
+    settle(P);
+  }
 
   // Refines justification and hyphenation of a long chapter in < 15ms slices after paint or resize settles,
   // so neither chapter switches nor window resizes stall the main thread.
@@ -254,31 +289,45 @@ export function makeFlow(scroller, o) {
   }
 
   // The first spread can contain thousands of words beyond its visible edge.
-  // Measure in the actual column, but keep the page out of reach until its lines are ready.
+  // Measure in the actual column width without multi-column fragmentation until its lines are ready.
   async function prepare(P, move) {
     if (dead || move !== moving || active || !type.turned || type.edge === 'ragged' || !lines.steps || P.own.dir === 'rtl') return P;
     const els = prose([...P.blocks.values()].map(x => x.el).filter(el => el.matches('p.blk, .blk-quote') && !folded(el)));
     if (els.reduce((n, el) => n + el._text.length, 0) < 12000) return P;
     const g = geo;
-    const pause = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+    const pause = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield().then(yieldSlice) : yieldSlice());
     await pause();
     if (dead || active || g !== geo || move !== moving) return P;
     dress(P);
     P.page.inert = true;
     P.page.style.visibility = 'hidden';
     P.page.classList.add('reading-now');
+    P.col.style.columnWidth = 'auto';
+    P.col.style.width = g.measure + 'px';
+    P.col.style.height = 'auto';
     scroller.append(P.page);
     let ready = false;
     try {
-      evenHead(P);
       for (const _ of lines.steps(P.col, els, g.letters + ',' + fontGen)) {
         await pause();
         if (dead || active || g !== geo || move !== moving) return P;
       }
       await pause();
-      if (g === geo) P.setting = g.letters + g.measure;
+      if (dead || active || g !== geo || move !== moving) return P;
+      P.setting = g.letters + g.measure;
+      for (const el of els) el._late = false;
+      P.col.style.removeProperty('column-width');
+      P.col.style.removeProperty('width');
+      P.col.style.height = g.pageH + 'px';
+      await pause();
+      if (dead || active || g !== geo || move !== moving) return P;
+      evenHead(P);
+      await pause();
       ready = !dead && !active && move === moving;
     } finally {
+      P.col.style.removeProperty('column-width');
+      P.col.style.removeProperty('width');
+      P.col.style.height = type.turned ? geo.pageH + 'px' : '';
       if (!ready) P.page.remove();
       P.page.inert = false;
       P.page.style.removeProperty('visibility');
@@ -539,10 +588,12 @@ export function makeFlow(scroller, o) {
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
+    P.progress = progress(P);
     for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
     if (!geo.narrow) {
+      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
@@ -582,19 +633,21 @@ export function makeFlow(scroller, o) {
       // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
       for (const it of P.items.right) {
         if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
-        if (!it._shown && !it.el.contains(document.activeElement)) it.open = false;
+        if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
         if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
       }
+      P._narrowOverlay = true;
       P.tethers.replaceChildren();
     }
     else {
+      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
       }
       P.tethers.replaceChildren();
     }
-    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); o.opens?.(P); P.end?.placed();
+    P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
     if (P === active) leafBed.sync();
@@ -612,7 +665,8 @@ export function makeFlow(scroller, o) {
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
   // Pages of a text written from right to left lie the other way, and the browser counts them below nothing.
-  const rtl = (P) => getComputedStyle(P.col).direction === 'rtl', to = (P, n) => (rtl(P) ? -1 : 1) * n * stride();
+  // page.css sets .book[dir=rtl] .column { direction: rtl } from P.own.dir, so no getComputedStyle recalc is needed.
+  const rtl = (P) => P.own?.dir === 'rtl' || P.page?.dir === 'rtl', to = (P, n) => (rtl(P) ? -1 : 1) * n * stride();
   // No word is divided over the turn of a page, as in a well-printed book: the places where that word could be broken are taken out, and it goes over whole.
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
   // A paragraph set as a whole is chosen anew instead, with a divided word at the end of a page costing more: all its lines make room for it.
@@ -721,7 +775,17 @@ export function makeFlow(scroller, o) {
     return sheets;
   }
   const words = (P) => P.sheets - (P.tail || 0), high = (P) => P.page.offsetHeight - (P.end?.isConnected ? P.end.offsetHeight + geo.line * 3 : 0);   // what the chapter itself takes, in sheets or in pixels
-  const progress = (P) => type.turned ? (words(P) > 1 ? Math.min(1, sheet / (words(P) - 1)) : sheet ? 1 : 0) : clamp((scroller.scrollTop - P.page.offsetTop) / Math.max(1, high(P) - geo.H), 0, 1);
+  const progress = (P) => {
+    if (type.turned) return words(P) > 1 ? Math.min(1, sheet / (words(P) - 1)) : sheet ? 1 : 0;
+    const viewH = scroller.clientHeight || geo.H;
+    const span = high(P) - viewH;
+    if (span <= 1) {
+      if (scroller.scrollTop > P.page.offsetTop + 1) return 1;
+      return P.id === order.at(-1) && scroller.scrollTop + viewH >= P.page.offsetTop + P.page.offsetHeight - 2 ? 1 : 0;
+    }
+    if (P === active && scroller.scrollTop + viewH >= scroller.scrollHeight - 2) return 1;
+    return clamp((scroller.scrollTop - P.page.offsetTop) / span, 0, 1);
+  };
   // Which page of the chapter, and of how many. While the text scrolls, a page is as far as Page Down goes.
   const pageStep = () => Math.max(geo.line, geo.H - geo.line * 3);
   function leaf() {
@@ -742,8 +806,34 @@ export function makeFlow(scroller, o) {
   async function beside() {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
-    if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); if (held && short > 1) shift(short); short = 0; } }
-    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { steady(() => { active.page.before(P.page); dress(P); settle(P); }); settle(active); } }
+    if (next) {
+      const P = await open(next); if (dead || suspended || type.turned || active?.id !== id) return;
+      if (!P.page.isConnected) {
+        dress(P, { deferCompose: true });
+        active.page.after(P.page);
+        const deferred = compose(P, { defer: true });
+        evenHead(P);
+        settle(P);
+        if (held && short > 1) shift(short); short = 0;
+        if (deferred) { await yieldSlice(); await composeBeside(P, id, false); }
+      }
+    }
+    if (prev) {
+      if (dead || suspended || type.turned || active?.id !== id) return;
+      await yieldSlice();
+      if (dead || suspended || type.turned || active?.id !== id) return;
+      const P = await open(prev); if (dead || suspended || type.turned || active?.id !== id) return;
+      if (!P.page.isConnected) {
+        dress(P, { deferCompose: true });
+        let deferred = false;
+        steady(() => { active.page.before(P.page); deferred = compose(P, { defer: true }); evenHead(P); settle(P); });
+        await yieldSlice();
+        if (dead || suspended || type.turned || active?.id !== id) return;
+        settle(active);
+        if (deferred) { await yieldSlice(); await composeBeside(P, id, true); }
+      }
+    }
+    if (dead || suspended || type.turned || active?.id !== id) return;
     for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
@@ -802,7 +892,7 @@ export function makeFlow(scroller, o) {
     if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
     const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, ...leaf(), book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
-    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8), x = rtl(active) ? r.right - 4 : r.left + 4;
+    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8);
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
     const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
@@ -810,12 +900,66 @@ export function makeFlow(scroller, o) {
     let i = type.turned ? 0 : Math.max(0, Math.min(active.near || 0, all.length - 1));   // while you scroll it is close to where it was, however long the chapter
     for (let b; i > 0 && (!(b = [...all[i - 1].el.getClientRects()]).length || b.some(under)); i--);
     for (; i < all.length; i++) if ([...all[i].el.getClientRects()].some(under)) { block = all[i].el; active.near = i; break; }
-    // Of a paragraph that is all but gone at the top the next one is told, or it would be told from its beginning.
-    if (block) { const w = wordsAt(x, Math.max(y, 0) + geo.line * .6), el = w && active.blocks.get(w.block)?.el; if (el && (el === block || block.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) { block = el; at = w.at; } }
+    // Find the first visible words geometrically (never caretPositionFromPoint), so overlays such as the left rail or
+    // panels never mask the page and fall back to offset 0 of a continuing paragraph.
+    // Of a paragraph that is all but gone at the top in scrolled mode the next one is told.
+    if (block) {
+      const w = wordsFrom(all, i, type.turned ? y : Math.max(y, 0) + geo.line * .6, { onSheet: type.turned });
+      if (w) { block = w.el; at = w.at; }
+    }
     if (!block && active.end) { const last = all.findLast((b) => b.el._text); if (last) return { ...told, block: last.el.dataset.block, at: Math.max(0, last.el._text.length - 1), behind: true }; }   // behind the last words you are still at them
-    return { ...told, block: block?.dataset.block || null, at, ...(type.turned && block && { mid: wordsAt(x, r.top + r.height / 2) }) };   // mid: words in the middle of the page
+    const mid = type.turned && block ? wordsFrom(all, i, r.top + r.height / 2, { onSheet: true }) : null;
+    return { ...told, block: block?.dataset.block || null, at, ...(mid && { mid: { block: mid.block, at: mid.at } }) };   // mid: words in the middle of the page
   }
-  const wordsAt = (x, y) => { const p = document.caretPositionFromPoint?.(x, y), el = p && active.col.contains(p.offsetNode) && blockAt(p.offsetNode); return el?._text ? { block: el.dataset.block, at: offsetAt(el, p.offsetNode, p.offset) } : null; };
+  const colStride = () => geo.measure + geo.fold;
+  const colOf = (P, q) => {
+    const c = P.col.getBoundingClientRect();
+    const from = rtl(P) ? c.right - q.right - P.col.scrollLeft : q.left - c.left + P.col.scrollLeft;
+    return Math.floor((from + 2) / colStride());
+  };
+  const firstOffset = (el, past) => {
+    const text = el._text;
+    if (!text) return 0;
+    const len = text.length;
+    const boxAt = (k) => { const rg = rangeOf(el, k, k + 1), q = rg && headOf(rg); return q && (q.width > 0 || q.height > 0) ? q : null; };
+    let lo = 0, hi = len - 1, found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      let k = mid;
+      while (k < hi && /\s|\u00ad/.test(text[k])) k++;
+      let q = boxAt(k);
+      if (!q) {
+        let j = mid - 1;
+        while (j >= lo && /\s|\u00ad/.test(text[j])) j--;
+        if (j >= lo) { k = j; q = boxAt(k); }
+      }
+      if (!q) { lo = mid + 1; continue; }
+      if (past(q)) { found = k; hi = Math.min(mid, k) - 1; }
+      else { lo = Math.max(mid, k) + 1; }
+    }
+    if (found < 0) return -1;
+    while (found < len - 1 && /\s|\u00ad/.test(text[found])) found++;
+    return found;
+  };
+  const wordsFrom = (all, fromIdx, targetY, { onSheet = false } = {}) => {
+    const firstCol = geo.spread ? sheet * 2 : sheet;
+    const past = type.turned
+      ? (q) => { const c = colOf(active, q); return c > firstCol || (c === firstCol && q.bottom > targetY); }
+      : (q) => q.bottom > targetY;
+    for (let k = fromIdx; k < all.length; k++) {
+      const el = all[k].el;
+      if (![...el.getClientRects()].some(past)) continue;
+      if (!el._text) return { el, block: el.dataset.block, at: 0 };
+      const off = firstOffset(el, past);
+      if (off < 0) continue;
+      if (onSheet) {
+        const rg = rangeOf(el, off, off + 1), q = rg && headOf(rg);
+        if (!q || sheetOf(active, q) !== sheet) return null;
+      }
+      return { el, block: el.dataset.block, at: off };
+    }
+    return null;
+  };
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
   // How far below the top the words of a place stand, in pixels, while the text scrolls: a face that arrives later puts them back there.
   let stood = null;
@@ -823,21 +967,28 @@ export function makeFlow(scroller, o) {
   const know = () => { pin(); known = place(); stood = standing(known); still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
   function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
-  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
+  let told = 0;
+  function tellNow() {
+    cancelAnimationFrame(told); told = 0;
+    if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
+    const went = strayed(); know(); o.onPlace?.(known, went);
+    if (type.turned) leafBed.sync();
+  }
+  const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
 
   function sheetOf(P, r) { const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft; return clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); }
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
-    if (P === active) know(); tell();
+    if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
-    if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
+    if (switched) { for (const [, Q] of pages) Q.page?.remove(); dress(P); scroller.append(P.page); compose(P); evenHead(P); }
     active = null; setActive(P);
     if (localPage > 1 && !block) {
       if (type.turned) {
@@ -871,7 +1022,7 @@ export function makeFlow(scroller, o) {
     arrive();
     const next = sheet + d;
     if (next < 0 || next >= words(active)) return false;
-    held = null; endCarry(); sheet = next; rejoin(); settle(active); know(); tell();
+    held = null; endCarry(); sheet = next; rejoin(); settle(active); tellNow();
     return true;
   }
   async function turn(d) {
@@ -879,7 +1030,7 @@ export function makeFlow(scroller, o) {
     if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return still ? new Promise(requestAnimationFrame) : rested; }   // without motion the scroll is told of with the next frame
     arrive();
     const next = sheet + d;
-    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
+    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(); return; }
     const from = sheet;
     leafBed.animate(P, from, next, d);
   }
@@ -887,7 +1038,7 @@ export function makeFlow(scroller, o) {
   function edge(end) {
     const P = active; if (!P) return; held = null; endCarry();
     if (type.turned) { const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; leafBed.animate(P, from, next, next > from ? 1 : -1); }
-    else scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) });
+    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.
@@ -940,9 +1091,19 @@ export function makeFlow(scroller, o) {
     setActive(P, true, { deferCompose, composeDelay }); o.onReflow?.(P);
     if (!type.turned) {
       const activeId = P.id;
-      afterPaint(() => {
+      afterPaint(async () => {
         if (active?.id !== activeId || type.turned) return;
-        for (const [, Q] of pages) if (Q.page && Q !== active && Q.page.isConnected && !Q.setting) { steady(() => dress(Q)); settle(Q); }
+        for (const [, Q] of pages) {
+          if (dead || suspended || type.turned || active?.id !== activeId) return;
+          if (Q.page && Q !== active && Q.page.isConnected && !Q.setting) {
+            const aboveActive = Boolean(active.page.compareDocumentPosition(Q.page) & Node.DOCUMENT_POSITION_PRECEDING);
+            let deferred = false;
+            steady(() => { dress(Q, { deferCompose: true }); deferred = Q.setting === null; });
+            settle(Q);
+            if (deferred) { await yieldSlice(); await composeBeside(Q, activeId, aboveActive); }
+            await yieldSlice();
+          }
+        }
         surround();
       });
     }
@@ -1017,10 +1178,9 @@ export function makeFlow(scroller, o) {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
     const family = name => name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
     const loaded = new Set(e?.fontfaces?.map(f => family(f.family)));
-    // In scrolling mode one event used to compose the neighbouring
-    // chapters too. Inspect the actual stacks, including headings, initials,
-    // inline styles and margins. An unnamed event still gets a full pass.
-    if (!type.turned && active?.page.isConnected && loaded.size) {
+    // One event can arrive for a UI or another-theme font not used in the book.
+    // Inspect the actual stacks (headings, column, inline styles, initials, margins); an unnamed event still gets a full pass.
+    if (active?.page.isConnected && loaded.size) {
       // Idle loading asks for regular and italic together. A different
       // style can still be the fallback, unless a matching cut already
       // covers the same weight, stretch and characters.
@@ -1036,10 +1196,17 @@ export function makeFlow(scroller, o) {
           (c.style === style.fontStyle || !c.alternatives.some(f => f.style === style.fontStyle)));
       });
       const inBook = () => {
-        for (const el of scroller.querySelectorAll('.book, .book *')) {
+        const seen = new Set();
+        const check = (el) => {
+          const area = el.closest('.margin, .text-head, .column, .furniture')?.getAttribute('class') || '';
+          const k = area + '|' + el.tagName + '|' + (el.getAttribute('class') || '') + '|' + (el.lang || '') + '|' + (el.style?.fontFamily || '');
+          if (seen.has(k)) return false;
+          seen.add(k);
           if (uses(getComputedStyle(el))) return true;
           if (el.classList.contains('drop') && uses(getComputedStyle(el, '::first-letter'))) return true;
-        }
+          return false;
+        };
+        for (const el of scroller.querySelectorAll('.book, .book *')) if (check(el)) return true;
         return false;
       };
       if (!inBook()) {
@@ -1051,8 +1218,9 @@ export function makeFlow(scroller, o) {
     for (const P of pages.values()) {
       if (!P.page) continue;
       if (P !== active || !type.turned || !loaded.size) { P.setting = null; continue; }
+      const colUses = getComputedStyle(P.col).fontFamily.split(',').some(s => loaded.has(family(s)));
       for (const { el } of P.blocks.values()) {
-        if (el.querySelector(':scope > :not(.pn)') || el.classList.contains('drop') || getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
+        if (colUses || el.querySelector(':scope > :not(.pn)') || el.classList.contains('drop') || (el.tagName !== 'P' || el.lang || el.style.fontFamily) && getComputedStyle(el).fontFamily.split(',').some(s => loaded.has(family(s)))) el._late = true;
       }
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already

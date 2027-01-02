@@ -42,13 +42,24 @@ export function makePeople(o) {
   function follow() {
     if (!open || waits) return; const at = document.activeElement;
     if (down || making || (el.contains(at) && at.value)) { waits = true; afterYou(700, () => { waits = false; follow(); }); return; }
-    turn = turn.then(() => (open ? load() : null));
+    const next = (turn || Promise.resolve()).then(() => (open ? load() : null));
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
   // back: when people.json has been changed since by another hand, that stands.
-  let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
+  let turn = null;
+  const tell = (says, what, fresh) => {
+    const run = () => keep(says(data.said), what, false, fresh);
+    const next = turn ? turn.then(run) : run();
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+  };
   async function keep(said, what, undoing, fresh) {
-    const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
+    const was = data.said, mine = ++asked;
+    const payload = { rev: data.rev, said };
+    const ka = JSON.stringify(payload).length < 60000 ? { keepalive: true } : undefined;
+    let r; try { r = await o.api('PUT', url, payload, ka); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
     data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); else o.hush(); /* an Undo that still stood there was for the change before */ } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
   }
   let making = null;   // a thread you have just named: it stays open while its line is looked for
@@ -56,7 +67,11 @@ export function makePeople(o) {
     try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; meet(); if (!fresh || fresh === making) making = null; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
   }
   function back() {
-    turn = turn.then(() => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); }); list.focus({ preventScroll: true });
+    const run = () => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); };
+    const next = turn ? turn.then(run) : Promise.resolve().then(run);
+    turn = next;
+    next.finally(() => { if (turn === next) turn = null; });
+    list.focus({ preventScroll: true });
   }
 
   // The name that is open is never cut short: smaller where the page is narrow, then over two lines.
@@ -118,7 +133,29 @@ export function makePeople(o) {
     if (r.run === 'threads') { r.el.append(naming('Another thread', 'threads')); }
     if (!items.length) r.el.style.paddingLeft = geo.left + 'px'; r.high = Math.max(high, 1); list.append(r.el);
   }
-  const naming = (word, kind) => { const f = h('input', { type: 'text', class: 'pl-new', 'aria-label': word, placeholder: word, autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key === 'Enter' && f.value.trim()) { e.preventDefault(); e.stopPropagation(); take(f.value.trim(), kind); } } }); return f; };
+  const DRAFT_KEY = 'people.draft.' + o.id;
+  const readDraft = () => { const d = o.store?.get(DRAFT_KEY, null); return d && typeof d === 'object' ? d : {}; };
+  const writeDraft = (patch) => {
+    const next = { ...readDraft(), ...patch };
+    for (const k of Object.keys(next)) if (!next[k]) delete next[k];
+    o.store?.set(DRAFT_KEY, Object.keys(next).length ? next : null);
+  };
+  const naming = (word, kind) => {
+    const saved = readDraft().newText || '';
+    const f = h('input', {
+      type: 'text', class: 'pl-new', 'aria-label': word, placeholder: word, autocomplete: 'off', maxlength: '120',
+      oninput: () => writeDraft({ newText: f.value }),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && f.value.trim()) {
+          e.preventDefault(); e.stopPropagation();
+          writeDraft({ newText: '' });
+          take(f.value.trim(), kind);
+        }
+      },
+    });
+    if (saved) f.value = saved;
+    return f;
+  };
   // Something that is no line yet becomes a thread, or somebody, because you say so.
   function take(name, kind = 'threads') { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } making = name; tell((said) => isA(said, { name, also: [], kind }, kind), '', name); list.focus({ preventScroll: true }); }
 
@@ -151,7 +188,18 @@ export function makePeople(o) {
     const index = h('div', { class: 'pl-index' }, ...(geo.chapters.length > 1 ? runsOf(r).flatMap(([a, b], i, all) => { const comma = i < all.length - 1 ? ',' : ''; return b > a + 1 ? [h('span', null, num(a), '–', num(b), comma), ' '] : b > a ? [h('span', null, num(a), ','), ' ', h('span', null, num(b), comma), ' '] : [h('span', null, num(a), comma), ' ']; }) : [])); const inside = runsOf(r).some(([a, b]) => k > a && k < b); if (inside) index.append(' ', h('span', { class: 'here' }, `(${k})`));
     for (const s of hung) if (s.p) { const title = o.nameOf(s.p.s); s.el = h('button', { type: 'button', class: 'pl-passage', title: s === hung[0] ? 'Go there (Enter)' : 'Go there', onclick: () => leave(s.p) }, h('span', { class: 'pl-where' }, o.essay || title === 'Chapter ' + s.k ? title : s.k + '  ' + title), h('span', { class: 'pl-words', dir: 'auto' })); }
     const kinds = h('div', { class: 'pl-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, ...KINDS.map((kind) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === l.kind), onclick: () => { if (kind !== l.kind) { on = l.name; drawn.add(on); tell((said) => isA(said, l, kind), `${l.name}: a ${ONE[kind].toLowerCase()}.`); } } }, ONE[kind])));
-    const add = h('input', { type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key !== 'Enter' || !add.value.trim()) return; e.preventDefault(); e.stopPropagation(); joined(l, add.value.trim()); } });
+    const draftAdd = readDraft();
+    const add = h('input', {
+      type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120',
+      oninput: () => writeDraft(add.value ? { addFor: l.name, addText: add.value } : { addFor: '', addText: '' }),
+      onkeydown: (e) => {
+        if (e.key !== 'Enter' || !add.value.trim()) return;
+        e.preventDefault(); e.stopPropagation();
+        writeDraft({ addFor: '', addText: '' });
+        joined(l, add.value.trim());
+      },
+    });
+    if (draftAdd.addFor === l.name && draftAdd.addText) add.value = draftAdd.addText;
     const maybe = data.perhaps.filter((x) => x.includes(l.name)).map((x) => x.find((n) => n !== l.name)), also = h('div', { class: 'pl-also' }, ...l.also.map((n) => h('span', { class: 'pl-other' }, n, h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), ...maybe.map((n) => h('span', { class: 'pl-other maybe' }, h('button', { type: 'button', class: 'yes', 'aria-label': `${n} is ${l.name}`, title: 'The same', onclick: () => joined(l, n) }, n + '?'), h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), add);
     const never = h('button', { type: 'button', class: 'pl-never', onclick: () => { on = null; tell((said) => noName(said, l), `${l.name} is left out.`); list.focus({ preventScroll: true }); } }, 'Not a name'), acts = h('div', { class: 'pl-acts' }, also, !known && o.newNote && l.kind !== 'threads' ? h('button', { type: 'button', onclick: () => o.newNote(l.name, l.kind) }, 'New note') : null, kinds, never), ask = pair ? signed(pair, l) : asks(r) ? asking(l) : null;
     const plate = known ? h('a', { class: 'pl-face', href: toNote(known), 'aria-label': `${l.name}, your note` }, face(known.title || l.name, known.picture)) : null;
@@ -205,5 +253,23 @@ export function makePeople(o) {
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
+  // Keep unfinished names/aliases as local drafts on hide or unload; never commit them until Enter.
+  function saveDraftFields() {
+    if (!open) return;
+    const addEl = more.querySelector('.pl-add');
+    const newEl = list.querySelector('.pl-new');
+    const patch = {};
+    if (newEl) patch.newText = newEl.value || '';
+    if (addEl && on) {
+      patch.addFor = addEl.value ? on : '';
+      patch.addText = addEl.value || '';
+    }
+    if (Object.keys(patch).length) writeDraft(patch);
+  }
+  const onPageHide = () => saveDraftFields();
+  const onVis = () => { if (document.visibilityState === 'hidden') saveDraftFields(); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
+
+  return { el, show, close, resize, get open() { return open; }, destroy() { removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); reg.destroy(); asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }

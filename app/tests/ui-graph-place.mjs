@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage, nav } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -32,11 +32,10 @@ try {
   await runner.check('with nothing in the archive: each drawing waits without a book, and there is a way to add one', async () => {
     await at('graph');
     must((await page.textContent('#main h1')) === 'Graph', 'wrong words');
-    for (const name of [null, 'Uranographia', 'Pixelfield', 'Murmuration', 'Planet', 'Cloisonné']) {
+    for (const [name, id] of [[null, null], ['Uranographia', 'celestial'], ['Pixelfield', 'pixelfield'], ['Murmuration', 'murmuration'], ['Planet', 'planet'], ['Cloisonné', 'cloisonne']]) {
       if (name) {
-        await page.click('.gfoot-which');
-        await page.locator('.mind-menu').getByText(name, { exact: true }).click();
-        await page.waitForFunction(x => document.querySelector('.gfoot-which .gn')?.textContent === x, name);
+        await nav.graph(page, name);
+        await page.waitForSelector(`#graph-host[data-graph=${id}]`, { state: 'attached' });
       }
       await ready();
       must(!(await page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])').contentDocument.querySelector('#fail')?.offsetHeight > 0)), `${name} cannot be drawn`);
@@ -102,19 +101,17 @@ try {
   });
 
   await at('graph');
-  await page.click('.gfoot-which');
-  await page.click('.mind-menu >> text=Uranographia');
+  await nav.graph(page, 'Uranographia');
   await ready();
-  await runner.check('Back and Forward revisit the graph chosen in the menu', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Planet');
+  await runner.check('Settings chooses the graph style and Back returns to your new choice', async () => {
     const shown = id => page.waitForSelector('#graph-host[data-state=ready][data-graph=' + id + ']', { state: 'attached' });
-    await shown('planet');
-    await page.goBack();
     await shown('celestial');
-    await page.goForward();
-    await shown('planet');
+    await nav.clickHead(page, '#to-settings');
+    await page.waitForSelector('.set-graphs [role="radio"]');
+    await page.locator('.set-graphs [role="radio"][data-id="planet"]').click();
     await page.goBack();
+    await shown('planet');
+    await nav.graph(page, 'Uranographia');
     await shown('celestial');
   });
   const book = await page.evaluate(() => {
@@ -124,7 +121,7 @@ try {
 
   await runner.check('at rest there is one line over it, and nothing else', async () => {
     const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
-    must(/^Uranographia/i.test(said[0]) && said.length <= 5, `over the graph: ${said}`);
+    must(said.length <= 4 && !said.some(s => /Uranographia|Cloisonné|Murmuration|Pixelfield|Planet/.test(s)), `over the graph: ${said}`);
     must(!(await card.isVisible()), 'a card is open');
   });
 
@@ -374,7 +371,7 @@ try {
           at: document.activeElement.className,
         };
       });
-    await page.focus('.gfoot-which');
+    await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
     const closed = await heard();
     await key('l');
     await opens(true);
@@ -383,13 +380,13 @@ try {
     must(open.called === 'dialog What the marks mean' && !open.others, JSON.stringify(open));
     await key('Escape');
     await opens(false);
-    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    await page.waitForFunction(() => document.activeElement.classList.contains('graph-stage'));
     must((await heard()).hidden === 'true,true', 'the closed legend is still heard');
     await page.evaluate(async () => (await import('/ui/js/commands.js')).run('legend')); // chosen by its name in Search, it does the same
     await opens(true);
     await key('Escape');
     await opens(false);
-    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    await page.waitForFunction(() => document.activeElement.classList.contains('graph-stage'));
     // Asked for in Search, it gives the keyboard to the Graph; and what agents changed lies before it, and closes first.
     const sees = (what, it) =>
       page.waitForFunction(it).catch(async () => {
@@ -408,27 +405,26 @@ try {
     await opens(true);
     await key('Escape');
     await opens(false);
-    await sees('the keyboard did not come back', () => document.activeElement.classList.contains('gfoot-which'));
+    await sees('the keyboard did not come back', () => document.activeElement.classList.contains('graph-stage'));
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);
-    await page.click('#places a[href^="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
-    await page.click('#places a[href^="#graph"]');
+    await nav.place(page, '#graph');
+    await nav.hide(page);
     await ready();
     await opens(false);
   });
 
   await runner.check('the key names only what is in the graph', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Pixelfield');
+    await nav.graph(page, 'Pixelfield');
     await ready();
     const names = await page.evaluate(() =>
       [...document.querySelector('#graph-host iframe').contentDocument.querySelectorAll('#legend li')].map(l => l.textContent),
     );
     must(names.includes('book') && !names.some(n => /agent|discover|your notes/.test(n)), `a book and nothing else has: ${names}`);
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Uranographia');
+    await nav.graph(page, 'Uranographia');
     await ready();
   });
 
@@ -438,7 +434,7 @@ try {
     await page.waitForSelector('.gfoot-hits button');
     await page.keyboard.press('Enter');
     await card.waitFor();
-    await page.click('#ask');
+    await nav.clickHead(page, '#ask');
     await page.waitForSelector('.dlg');
     must((await page.locator('.dl-title').textContent()) === book.title, 'it is not about what you chose');
     must(!(await card.isVisible()), 'the card lies under the question');
@@ -464,9 +460,8 @@ try {
     await key('l');
     await legend(true);
     for (const name of ['Planet', 'Uranographia']) {
-      await page.click('.gfoot-which');
-      await page.click(`.mind-menu >> text=${name}`);
-      await page.waitForSelector(`.gfoot-which >> text=${name}`);
+      await nav.graph(page, name);
+      await page.waitForFunction((n) => document.querySelector('.gfoot-which .gn')?.textContent?.trim() === n, name);
       await ready();
       await legend(false);
     }
@@ -481,16 +476,14 @@ try {
         { agent: 'codex', verb: 'layout.arrange', target: { region: 'graph' }, params: { graph: 'planet' }, reason: 'A globe.' },
       ]);
     });
-    await page.waitForSelector('.gfoot-which >> text=Planet');
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Uranographia');
-    await page.waitForSelector('.gfoot-which >> text=Uranographia');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { state: 'attached' });
+    await nav.graph(page, 'Uranographia');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=celestial]', { state: 'attached' });
     await page.waitForSelector('#stamp', { state: 'hidden' });
   });
 
   await runner.check('the window of Cloisonné ends above the line at the foot, whatever the size', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Cloisonné');
+    await nav.graph(page, 'Cloisonné');
     await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]', { state: 'attached' });
     const apart = () =>
       page.evaluate(() => {
@@ -522,7 +515,7 @@ try {
 
   await runner.check('Search lets the covered graph rest, then the same drawing wakes up', async () => {
     const frame = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
-    await page.click('#to-search');
+    await nav.clickHead(page, '#to-search');
     await page.waitForSelector('#finder input');
     const stopped = await frame.evaluate(async f => {
       const w = f.contentWindow, { state } = w.__cloisonne, before = state.time;
@@ -587,10 +580,9 @@ try {
       await page.waitForSelector('.gfoot-hits button');
     };
     // One is the same by day and by night, the other has a plate for each.
-    for (const name of ['Uranographia', 'Pixelfield']) {
-      await page.click('.gfoot-which');
-      await page.click(`.mind-menu >> text=${name}`);
-      await ready();
+    for (const [name, id] of [['Uranographia', 'celestial'], ['Pixelfield', 'pixelfield']]) {
+      await nav.graph(page, name);
+      await page.waitForSelector(`#graph-host[data-state=ready][data-graph=${id}]`, { state: 'attached' });
       await find();
       await page.keyboard.press('ArrowUp');
       const listed = () => page.evaluate(() => !!document.activeElement.closest('.gfoot-hits'));
