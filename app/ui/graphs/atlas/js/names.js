@@ -20,10 +20,8 @@ export function createNames(canvas, init) {
   let look = null, inks = null, w = 1, h = 1, dpr = 1, unit = 1;
   // Precompute inter-land outgoing edges per top-level land so titles sit on the side with fewest lines.
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  const isAncOf = (anc, k) => {
-    for (let a = k; a >= 0; a = lands[a].parent) if (a === anc) return true;
-    return false;
-  };
+  let landTin = new Int32Array(0), landTout = new Int32Array(0);
+  const isAncOf = (anc, k) => anc >= 0 && k >= 0 && landTin[anc] <= landTin[k] && landTout[k] <= landTout[anc];
   let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [], noteOrder = [];
   let topIdx = new Int32Array(0), bookIdx = [];
   let worldGeom = null, worldGeomGen = -1, worldGeomAt = null;
@@ -72,6 +70,16 @@ export function createNames(canvas, init) {
     noteOrder.sort((a, b) => rank[b] - rank[a] || a - b);
     topIdx = new Int32Array(lands.length);
     for (let k = 0; k < lands.length; k++) topIdx[k] = topOf(k);
+    landTin = new Int32Array(lands.length);
+    landTout = new Int32Array(lands.length);
+    let eulerClock = 1;
+    const visitEuler = k => {
+      landTin[k] = eulerClock++;
+      const kids = lands[k].kids;
+      for (let ki = 0; ki < kids.length; ki++) visitEuler(kids[ki]);
+      landTout[k] = eulerClock++;
+    };
+    for (let k = 0; k < lands.length; k++) if (lands[k].parent < 0) visitEuler(k);
     bookIdx = [];
     for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'work') bookIdx.push(i);
     wantMark = new Uint8Array(nodes.length);
@@ -90,7 +98,8 @@ export function createNames(canvas, init) {
   const titleBoxes = new Map(); // node index -> [left, top, right, bottom]
   let taken = new Uint8Array(1), tw = 1, th = 1;
   const NCELL = 12;
-  let ntw = 1, nth = 1, noteGridTop = new Uint16Array(1), noteGridLand = new Uint16Array(1);
+  let ntw = 1, nth = 1, noteGridTop = new Uint16Array(1), noteGridLand = new Uint16Array(1), bookGrid = new Uint8Array(1);
+  let bookCellHead = new Int32Array(1);
   const block = (l, t, r, b) => {
     for (let y = Math.max(0, t / CELL | 0); y <= Math.min(th - 1, b / CELL | 0); y++) taken.fill(1, y * tw + Math.max(0, l / CELL | 0), y * tw + Math.min(tw - 1, r / CELL | 0) + 1);
   };
@@ -366,6 +375,8 @@ export function createNames(canvas, init) {
       tw = Math.ceil(W / CELL) + 1; th = Math.ceil(H / CELL) + 1; taken = new Uint8Array(tw * th);
       ntw = Math.ceil(W / NCELL) + 1; nth = Math.ceil(H / NCELL) + 1;
       noteGridTop = new Uint16Array(ntw * nth); noteGridLand = new Uint16Array(ntw * nth);
+      bookGrid = new Uint8Array(ntw * nth);
+      bookCellHead = new Int32Array(ntw * nth);
       sprites.clear(); landSprites.clear(); landSpriteByLand.clear();
     },
     fontsCame() { sprites.clear(); clearLandCaches(); },
@@ -704,6 +715,10 @@ export function createNames(canvas, init) {
         }
       }
       const bookMarks = [];
+      bookGrid.fill(0);
+      bookCellHead.fill(-1);
+      const bookEntryMark = [];
+      const bookEntryNext = [];
       for (let bi = 0; bi < bookIdx.length; bi++) {
         const i = bookIdx[bi];
         if (seen[i] < 0.35) continue;
@@ -713,12 +728,37 @@ export function createNames(canvas, init) {
         const br = Math.max(size[i] * near, 0.95) * (i === focus ? 1.22 : 1);
         const hw = br * 0.74 + 3, hh = br + 3;
         if (bx + hw < 0 || bx - hw > end || by + hh < 0 || by - hh > h) continue;
-        bookMarks.push([i, bx - hw, by - hh, bx + hw, by + hh]);
+        const ml = bx - hw, mt = by - hh, mr = bx + hw, mb = by + hh;
+        const mi = bookMarks.length;
+        bookMarks.push([i, ml, mt, mr, mb]);
+        const gx0 = Math.max(0, (ml / NCELL) | 0), gx1 = Math.min(ntw - 1, (mr / NCELL) | 0);
+        const gy0 = Math.max(0, (mt / NCELL) | 0), gy1 = Math.min(nth - 1, (mb / NCELL) | 0);
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * ntw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const cIdx = row + gx;
+            bookGrid[cIdx] = 1;
+            const eIdx = bookEntryMark.length;
+            bookEntryMark.push(mi);
+            bookEntryNext.push(bookCellHead[cIdx]);
+            bookCellHead[cIdx] = eIdx;
+          }
+        }
       }
       const hitsBookMark = (l, t, r, b) => {
-        for (let bi = 0; bi < bookMarks.length; bi++) {
-          const m = bookMarks[bi];
-          if (l < m[3] && r > m[1] && t < m[4] && b > m[2]) return true;
+        if (!bookMarks.length) return false;
+        const gx0 = Math.max(0, (l / NCELL) | 0), gx1 = Math.min(ntw - 1, (r / NCELL) | 0);
+        const gy0 = Math.max(0, (t / NCELL) | 0), gy1 = Math.min(nth - 1, (b / NCELL) | 0);
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * ntw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const cIdx = row + gx;
+            if (!bookGrid[cIdx]) continue;
+            for (let eIdx = bookCellHead[cIdx]; eIdx >= 0; eIdx = bookEntryNext[eIdx]) {
+              const m = bookMarks[bookEntryMark[eIdx]];
+              if (l < m[3] && r > m[1] && t < m[4] && b > m[2]) return true;
+            }
+          }
         }
         return false;
       };
@@ -801,66 +841,86 @@ export function createNames(canvas, init) {
         islandRectByLand.set(ib[0], { l: ib[1], t: ib[2], r: ib[3], b: ib[4], w: Math.max(1, ib[3] - ib[1]), h: Math.max(1, ib[4] - ib[2]), shut: true });
       }
       const landBounds = new Array(lands.length);
+      const activeBounds = [];
+      const activeTopBounds = [];
       for (let j = 0; j < lands.length; j++) {
         const ib = islandRectByLand.get(j);
-        if (ib) { landBounds[j] = ib; continue; }
-        if (lands[j].there < 0.05) continue;
-        const g = laying[j];
-        const l = (g.left - cam.x) * cam.k + w / 2, r = (g.right - cam.x) * cam.k + w / 2;
-        const t = (g.topMin - cam.y) * cam.k + h / 2, b = (g.botMax - cam.y) * cam.k + h / 2;
-        landBounds[j] = { l, t, r, b, w: Math.max(1, r - l), h: Math.max(1, b - t), shut: false };
+        let rb = null;
+        if (ib) {
+          rb = ib;
+        } else if (lands[j].there >= 0.05) {
+          const g = laying[j];
+          const l = (g.left - cam.x) * cam.k + w / 2, r = (g.right - cam.x) * cam.k + w / 2;
+          const t = (g.topMin - cam.y) * cam.k + h / 2, b = (g.botMax - cam.y) * cam.k + h / 2;
+          rb = { l, t, r, b, w: Math.max(1, r - l), h: Math.max(1, b - t), shut: false };
+        }
+        if (rb) {
+          landBounds[j] = rb;
+          activeBounds.push(j);
+          if (lands[j].depth === 0 || rb.shut) activeTopBounds.push(j);
+        }
       }
-      const ptToRect = (px, py, R) => {
+      const ptToRectSq = (px, py, R) => {
         const dx = px < R.l ? R.l - px : px > R.r ? px - R.r : 0;
         const dy = py < R.t ? R.t - py : py > R.b ? py - R.b : 0;
-        return Math.hypot(dx, dy);
+        return dx * dx + dy * dy;
       };
-      const rectToRect = (bl, bt, br, bb, R) => {
+      const rectToRectSq = (bl, bt, br, bb, R) => {
         const dx = br < R.l ? R.l - br : bl > R.r ? bl - R.r : 0;
         const dy = bb < R.t ? R.t - bb : bt > R.b ? bt - R.b : 0;
-        return Math.hypot(dx, dy);
+        return dx * dx + dy * dy;
       };
       const ownsSpot = (k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNb, isEdgeSignpost = false) => {
         const ownR = landBounds[k];
         if (!ownR) return true;
-        const ownCenterD = ptToRect(cx, cy, ownR);
-        const ownEdgeD = rectToRect(bl, bt, br, bb, ownR);
         // Edge signposts for partially or wholly off-screen neighbours stand at the viewport edge pointing toward them;
         // do not reject them for their off-screen distance or for standing beside the viewport-filling land you are inside.
         if (isEdgeSignpost) {
-          const ownDepth = lands[k].depth;
-          for (let j = 0; j < lands.length; j++) {
+          const checkList = lands[k].depth === 0 ? activeTopBounds : activeBounds;
+          const kTin = landTin[k], kTout = landTout[k];
+          for (let ai = 0; ai < checkList.length; ai++) {
+            const j = checkList[ai];
             if (j === k || j === standing || isAncOf(standing, j)) continue;
+            const jTin = landTin[j], jTout = landTout[j];
+            if ((kTin <= jTin && jTout <= kTout) || (jTin <= kTin && kTout <= jTout)) continue;
             const otherR = landBounds[j];
-            if (!otherR) continue;
-            if (ownDepth === 0 && lands[j].depth > 0 && !otherR.shut) continue;
-            if (isAncOf(k, j) || isAncOf(j, k)) continue;
             // Only guard against sitting directly on top of another visible neighbour's contour.
-            if (rectToRect(bl, bt, br, bb, otherR) <= 2) return false;
+            if (rectToRectSq(bl, bt, br, bb, otherR) <= 4) return false;
           }
           return true;
         }
+        const ownEdgeSq = rectToRectSq(bl, bt, br, bb, ownR);
         // Never float detached in empty space away from own land.
-        if (ownEdgeD > maxEdgeGap) return false;
+        if (ownEdgeSq > maxEdgeGap * maxEdgeGap) return false;
+        const ownCenterSq = ptToRectSq(cx, cy, ownR);
         const maxCenterReach = isNb
           ? Math.max(96, Math.max(ownR.w, ownR.h) * 0.65 + 48)
           : Math.max(68, Math.max(ownR.w, ownR.h) * 0.52 + 30);
-        if (ownCenterD > maxCenterReach) return false;
+        if (ownCenterSq > maxCenterReach * maxCenterReach) return false;
         // Never drift diagonally off a corner of own land when not clamped for an off-screen neighbour.
         if (!isNb && (cx < ownR.l - 18 || cx > ownR.r + 18) && (cy < ownR.t - 18 || cy > ownR.b + 18)) return false;
-        const ownDepth = lands[k].depth;
-        for (let j = 0; j < lands.length; j++) {
+        const ownCenterD = Math.sqrt(ownCenterSq);
+        const ownEdgeD = Math.sqrt(ownEdgeSq);
+        const cLim = ownCenterD + 4, cLimSq = cLim * cLim;
+        const eLim = Math.max(2, ownEdgeD + 2), eLimSq = eLim * eLim;
+        const checkList = lands[k].depth === 0 ? activeTopBounds : activeBounds;
+        const kTin = landTin[k], kTout = landTout[k];
+        for (let ai = 0; ai < checkList.length; ai++) {
+          const j = checkList[ai];
           if (j === k) continue;
           if (isNb && (j === standing || isAncOf(standing, j))) continue;
+          const jTin = landTin[j], jTout = landTout[j];
+          if ((kTin <= jTin && jTout <= kTout) || (jTin <= kTin && kTout <= jTout)) continue;
           const otherR = landBounds[j];
-          if (!otherR) continue;
-          if (ownDepth === 0 && lands[j].depth > 0 && !otherR.shut) continue;
-          if (isAncOf(k, j) || isAncOf(j, k)) continue;
-          const otherCenterD = ptToRect(cx, cy, otherR);
-          const otherEdgeD = rectToRect(bl, bt, br, bb, otherR);
-          if (otherCenterD <= ownCenterD + 4) return false;
-          if (otherEdgeD <= ownEdgeD + 2) return false;
-          if (otherEdgeD <= 2) return false;
+          // Quick axis reject before squared distance computation
+          const edx = br < otherR.l ? otherR.l - br : bl > otherR.r ? bl - otherR.r : 0;
+          if (edx > eLim) {
+            const cdx = cx < otherR.l ? otherR.l - cx : cx > otherR.r ? cx - otherR.r : 0;
+            if (cdx > cLim) continue;
+          }
+          const edy = bb < otherR.t ? otherR.t - bb : bt > otherR.b ? bt - otherR.b : 0;
+          if (edx * edx + edy * edy <= eLimSq) return false;
+          if (ptToRectSq(cx, cy, otherR) <= cLimSq) return false;
         }
         return true;
       };
