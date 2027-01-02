@@ -1347,7 +1347,7 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools
 .rh-notes-leaf-item:hover,
 .rh-notes-leaf-item:focus-visible {
   background: var(--wash-1);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .rh-notes-leaf-form {
   display: flex;
@@ -1368,7 +1368,7 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools
   border-bottom: 1px solid var(--rule);
 }
 .rh-notes-leaf-input:focus-visible {
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--focus, var(--accent));
   outline: none;
 }
 .rh-notes-leaf-btn {
@@ -1376,7 +1376,7 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools
   height: calc(30 * var(--u));
   padding: 0 var(--s-2);
   font: 400 max(12.5px, var(--t-1))/1 var(--f-label);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .rh-notes-leaf-btn:hover,
 .rh-notes-leaf-btn:focus-visible {
@@ -1384,7 +1384,7 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools
 }
 .rh-notes-leaf-err {
   font: 400 max(12px, var(--t-1))/1.35 var(--f-label);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .rh-notes-leaf-all {
   align-self: flex-start;
