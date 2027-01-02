@@ -145,6 +145,10 @@ try {
       reply = 'PRIVATE_NOTE_CLAUDE_ANS SPOILER_PRIVATE_NOTE_SECRET should never appear anywhere in Studio or Reader.';
     } else if (tail.includes('HIDDENZEBRA_Q')) {
       reply = 'The compass points toward HIDDENZEBRA across the harbour.';
+    } else if (tail.includes('LANTERN_Q')) {
+      reply = 'A lantern lights the pier. The second line says that Orrin Vale carries the brass key.';
+    } else if (tail.includes('PLAIN_Q')) {
+      reply = 'A plain harbour evening with one light.';
     } else if (tail.includes('BERRY_Q')) {
       reply = 'A sweet wild berry along the dike.';
     } else if (tail.includes('WEATHER_Q')) {
@@ -404,6 +408,18 @@ try {
         const call = captured[idx];
         assert.ok(!call.prompt.includes('HIDDENZEBRA'), `${label}: earlier answer must not leak hidden/deleted words`);
         assert.ok(!call.prompt.includes('HIDDENZEBRA_Q'), `${label}: affected thread is omitted`);
+      }
+    });
+
+    await check('An earlier answer goes along only as long as the note still gives an agent what it tells', async () => {
+      const LINE = 'Orrin Vale carries the brass key at dusk.', note = async (second) => { writeFile(tmpRoot, 'memory/notes/Lantern.md', `---\ntitle: Lantern\n---\nVisible lantern light.\n\n${second}\n`); await ensureNoteIndexReady(tmpRoot, { force: true }); };
+      const ask = async (agent, prompt, more = {}) => { const idx = captured.length; assert.equal((await srv2.postJson('/api/conversations', { agent, place: 'notes', prompt, anchor: { ref: 'note:Lantern.md', quote: 'Visible lantern light.' }, ...more })).status, 200); return captured[idx].prompt; };
+      await note(LINE); await ask('claude', 'LANTERN_Q What about the lantern?'); await ask('claude', 'PLAIN_Q What about the light?');
+      assert.ok((await ask('codex', 'Again, the lantern light?')).includes('LANTERN_Q'), 'it goes along while the line is open');
+      for (const [label, second] of [['in a comment', `%%${LINE}%%`], ['in a comment, with other words', '<!-- Orrin Vale, and the key: a harbour matter -->']]) for (const quick of [false, true]) {
+        await note(second); const prompt = await ask('codex', 'And the lantern light?', { quick });
+        for (const word of ['Orrin', 'Vale', 'brass', 'LANTERN_Q']) assert.ok(!prompt.includes(word), `${label}${quick ? ', quick' : ''}: ${word}`);
+        if (label === 'in a comment' && !quick) assert.ok(prompt.includes('PLAIN_Q'), 'an answer that only shares a plain word with it still goes along');   // later there are newer ones before it
       }
     });
 

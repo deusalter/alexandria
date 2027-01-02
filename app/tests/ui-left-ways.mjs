@@ -300,6 +300,37 @@ try {
     letGo();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
     await page.unroute('**/api/state');
+    // The archive is asked before it has been told of "third", is told while its answer is on the way, and the old answer comes last.
+    let tell, told, came, ask; const telling = new Promise(done => { tell = done; }), after = new Promise(done => { told = done; }), asked = new Promise(done => { came = done; }), answers = new Promise(done => { ask = done; });
+    await page.route('**/api/state', async route => {
+      if (route.request().method() !== 'GET') { if (!/"test\.words"/.test(route.request().postData() || '')) return route.continue(); await telling; await route.continue(); return told(); }
+      const answer = await route.fetch(); came(); await answers;
+      await route.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); window.said = store.set('test.words', 'third', { immediate: true }); await Promise.resolve(); window.refreshed = store.refresh(); });
+    await asked; tell(); await after; await page.evaluate(() => window.said); ask();
+    assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'third');
+    await page.unroute('**/api/state');
+  });
+
+  await runner.check('the bar waits under the pointer after Back, until you go on by keyboard', async () => {
+    const p = await ctx.newPage(); p.setDefaultTimeout(15000); await p.setViewportSize({ width: 1024, height: 700 });
+    p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1#library`); await p.waitForSelector('.page.library .shelf');
+    const out = () => p.evaluate(() => { const r = document.getElementById('head').getBoundingClientRect(); return document.documentElement.dataset.railPeek === 'true' && r.right > 100; });
+    const away = () => p.waitForFunction(() => !document.documentElement.dataset.railPeek);
+    const back = async () => {
+      await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
+      await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
+      if (!await p.isVisible('#back') || !await p.evaluate(() => document.getElementById('back').getBoundingClientRect().left >= 0)) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
+      await p.click('#back'); await p.waitForSelector('.writing-page .cm-content'); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'); await p.waitForTimeout(300);
+      assert.ok(await out(), 'the bar is still under the pointer');
+    };
+    await back(); await p.keyboard.press('Escape'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Esc it stays away');
+    await back(); await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl \\ it stays away');
+    await p.evaluate(() => { document.querySelector('.writing-page .cm-content').focus(); });
+    await back(); await p.keyboard.type('Dusk. '); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'what you write is not under it');
+    assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept'); await p.close();
   });
 
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {

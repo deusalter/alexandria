@@ -2957,14 +2957,14 @@ yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
   wear: async (composition) => { const ok = await wear(composition); sched.wake(); return ok; },
-  direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
+  direct: (list, opt) => { sched.wake(); return mine.direct(list, (sub, o) => choreo.direct(sub, o), opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
   request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
   requests: () => choreo.REQUESTS.map((r) => r.id),
-  verbs: VERBS, untouched: (on) => { sched.wake(); return choreo.toggleUntouched(on); },
-  revert: () => { sched.wake(); return choreo.revertAll(); },
+  verbs: VERBS, untouched: (on) => { sched.wake(); return mine.untouched(on, (v) => choreo.toggleUntouched(v)); },
+  revert: () => { sched.wake(); return mine.revert(() => choreo.revertAll()); },
   step: (n) => { sched.wake(); return choreo.setCursor(n); },
-  stepBack: () => { sched.wake(); return choreo.stepBack(); },
+  stepBack: () => { sched.wake(); return mine.stepBack(() => choreo.stepBack()); },
   stepForward: () => { sched.wake(); return choreo.stepForward(); },
   json: () => choreo.json(),
   propose: (agent, req, flock) => { sched.wake(); return choreo.propose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
@@ -3051,7 +3051,7 @@ window.addEventListener('message', (ev) => {
   const origin = ev.origin && ev.origin !== 'null' ? ev.origin : '*';
   const instant = choreo.revertedRecently(1000);
   sched.wake();
-  choreo.direct(msg.list, { instant }).then((res) => {
+  mine.direct(msg.list, (sub) => choreo.direct(sub, { instant }), { instant }).then((res) => {
     const refused = res && Array.isArray(res.refused)
       ? res.refused.map((r) => ({ index: r.index, verb: String(r.verb || ''), reason: String(r.reason || '') }))
       : [];
@@ -3073,7 +3073,7 @@ window.addEventListener('message', (e) => {
   try {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.untouched(!!m.on); ok = true; }
-    else if (m.op === 'stepBack') { ok = choreo.stepBack(); sched.wake(); }
+    else if (m.op === 'stepBack') { ok = !!window.graph.stepBack(); sched.wake(); }
     else if (m.op === 'legend') {
       ui.legend = m.on === undefined ? !ui.legend : !!m.on;
       $('#legend').classList.toggle('on', ui.legend);

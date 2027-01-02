@@ -122,7 +122,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -313,7 +313,10 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
-html[data-nav="left"] body.only-page #rail-edge svg {
+html[data-nav="left"].reader-full #rail-edge svg,
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden])) #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {

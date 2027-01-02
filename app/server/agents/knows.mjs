@@ -19,7 +19,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
-import { pointedAtNow, stillQuoted } from '../memory/as-given.mjs';
+import { pointedAtNow, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -1380,6 +1380,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
       if (!kept || !kept.evidence?.[0]?.quote) return null;
       out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
+    // The question and the answer may speak of other words of it than the ones you chose.
+    if (await tellsWithheld(archiveDir, out.ref, [out.question, out.rawAnswer]).catch(() => true)) return null;
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);

@@ -19,12 +19,12 @@ export function backup(host, o) {
   const chooser = window.alexandriaDesktop?.chooseFolder;
   const when = h('span', { class: 'back-when', role: 'status' }), say = h('p', { class: 'back-say', role: 'alert' }), go = h('button', { type: 'button', class: 'primary', hidden: true, onclick: () => broken ? mend() : run(now) }, 'Back up now');
   const now = async () => { const made = await o.api('POST', '/api/backup', { save: true, timestamped: true }); set.lastBackupAt = new Date().toISOString(); return made; };
-  const path = h('span', { class: 'set-path' }), pick = h('button', { type: 'button', class: 'word', onclick: ask });
+  const pathInner = h('bdi', { dir: 'ltr' }), path = h('span', { class: 'set-path set-path-trim' }, pathInner), pick = h('button', { type: 'button', class: 'word', onclick: ask });
   const typed = h('input', { type: 'text', class: 'back-path', 'aria-label': 'Backup folder', placeholder: 'Folder', autocomplete: 'off', spellcheck: 'false' });
   const form = h('form', { class: 'back-form', hidden: true, onsubmit: (e) => { e.preventDefault(); const to = typed.value.trim(); if (/^([a-z]:[\\/]|\/)/i.test(to)) use(to); else if (to) say.textContent = 'Write the whole path of the folder.'; }, onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } } }, typed, h('button', { type: 'submit', class: 'word' }, 'Use'));
   const days = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Daily' }, [[true, 'On'], [false, 'Off']].map(([v, name]) => h('button', { type: 'button', role: 'radio', 'data-on': String(v), onclick: () => daily(v) }, name)));
   days.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); daily(!set.enabled); days.querySelector('[tabindex="0"]').focus(); });
-  const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what)), kept = h('ol', { class: 'back-list', 'aria-label': 'Backups' }), place = line('Folder', path, pick, form), every = line('Daily', days), restore = line('Restore', kept); restore.classList.add('back-restore');
+  const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what)), kept = h('ol', { class: 'back-list', 'aria-label': 'Backups' }), place = line('Folder', path, pick, form), every = line('Daily', days), restore = line('Restore', kept); place.classList.add('set-path-line'); restore.classList.add('back-restore');
   const see = h('a', { class: 'word', href: '#settings/backup', hidden: true }, 'See backups');
   const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go, see)), say, place, every, restore); host.append(root);
 
@@ -51,7 +51,7 @@ export function backup(host, o) {
   const AWAY = 'The folder is not there.'; let unread = false, gone = false;
   async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = o.summary || !list.length;
+    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; pathInner.textContent = set.folder || ''; path.title = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = o.summary || !list.length;
     // Before the first backup, the choice belongs beside ?Never?.
     place.hidden = !set.folder && form.hidden && !broken;
     if (place.hidden && pick.parentNode !== when.parentNode) when.after(pick);

@@ -368,7 +368,7 @@ try {
     const failures = [];
     for (const [w, h] of [[1280, 800], [1920, 1080], [2560, 1440]]) {
       await page.setViewportSize({ width: w, height: h });
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-arabic-survey-1`);
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&window=${w}#reader/t-arabic-survey-1`);   // another address, so that the page is loaded anew, in this theme and scrolled
       await page.waitForSelector('.book .gloss');
       await setPrintPages(page, true);
       await page.waitForSelector('.book .leaf-no');

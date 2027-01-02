@@ -93,12 +93,13 @@ try {
   });
   await runner.check('every word of the foot is whole in the smallest window and with letters twice as large, with a page kept and an edit waiting', async () => {
     const wrong = [];
-    await Promise.all(['proof', 'fairsheet', 'habitus'].map(async (theme) => {
+    await Promise.all(['proof', 'fairsheet', 'habitus'].map(async (theme, i) => {
+      const READ = `reader/t-${WALDEN}-${3 + i}`;   // a chapter for each: what one window keeps, the others show at once
       const p = await open([350, 320], theme);
       const foot = async (what) => { await still(p); wrong.push(...await p.evaluate((what) => { const f = document.querySelector('.read-foot'), host = f.parentElement.getBoundingClientRect(); return [...f.querySelectorAll('button')].filter((b) => b.checkVisibility() && b.getBoundingClientRect().width).filter((b) => { const r = b.getBoundingClientRect(); return r.right > Math.min(innerWidth, host.right) + 1 || r.left < host.left - 1; }).map((b) => what + ': ' + b.textContent); }, what)); };
-      await go(p, `reader/t-${WALDEN}-3`); await foot(`${theme} Reader`); await p.locator('.read-foot').getByRole('button', { name: 'Bookmark', exact: true }).click(); await foot(`${theme} Reader, a page kept`);
+      await go(p, READ); await foot(`${theme} Reader`); await p.locator('.read-foot').getByRole('button', { name: 'Bookmark', exact: true }).click(); await foot(`${theme} Reader, a page kept`);
       await go(p, DRAFT); await foot(`${theme} Studio`);
-      await p.setViewportSize({ width: 700, height: 640 }); await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await foot(`${theme} Studio at 200%`); await go(p, `reader/t-${WALDEN}-3`); await foot(`${theme} Reader at 200%`);
+      await p.setViewportSize({ width: 700, height: 640 }); await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; dispatchEvent(new Event('resize')); }); await foot(`${theme} Studio at 200%`); await go(p, READ); await foot(`${theme} Reader at 200%`);
       await p.context().close();
     }));
     assert.deepEqual(wrong, []);
@@ -106,7 +107,7 @@ try {
 
   await runner.check('while a voice reads, the foot keeps its buttons and never cuts the page number', async () => {
     const wrong = [];
-    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme) => {
+    await Promise.all(['mordant', 'proof', 'fairsheet'].map(async (theme, i) => {
       const p = await open([350, 320], theme), foot = p.locator('.read-foot'), button = (name) => foot.getByRole('button', { name, exact: true });
       const whole = async (what) => {
         await still(p);
@@ -117,7 +118,8 @@ try {
           return bad;
         }, what));
       };
-      await go(p, `reader/t-${WALDEN}-3`); await whole(`${theme}, with a voice`); await button('Bookmark').click(); await whole(`${theme}, a page kept`);
+      await go(p, `reader/t-${WALDEN}-${6 + i}`); await whole(`${theme}, with a voice`); await button('Bookmark').click(); await whole(`${theme}, a page kept`);
+      await p.evaluate(() => { window.__hold = true; });   // the voice stays at the page you kept
       await p.keyboard.press('l'); await button('Pause').waitFor(); await whole(`${theme}, listening`);
       for (const name of ['Pause', 'Slower', 'Faster', 'Type']) if (!await button(name).isVisible()) wrong.push(`${theme}, listening: ${name} is not there`);
       await button('Pause').click(); await button('Bookmarked').waitFor(); await p.setViewportSize({ width: 700, height: 640 });
