@@ -101,8 +101,10 @@ export function makeContents(o) {
   const scroller = () => (endInList ? el : list);
   function placeEndBar() {
     if (dead || !open || tab === 'notes' || !el.isConnected) return;
-    const hList = endInList ? el.clientHeight - (top.offsetHeight || 0) : list.clientHeight;
-    if (!hList) return;
+    // What the list may have of the drawer, told in the same way whether the list turns in itself or the whole drawer does.
+    const er = el.getBoundingClientRect(), footH = drawerFoot.offsetHeight || 0, endH = endBar.offsetHeight || 42;
+    if (!er.height) return;
+    const room = el.clientHeight - Math.round(list.getBoundingClientRect().top - er.top + el.scrollTop) - endH - footH;
     const mainRows = rows.filter((r) => !r.inner);
     const minRows = Math.min(3, Math.max(1, mainRows.length || 3));
     const minList = (mainRows.length
@@ -110,25 +112,23 @@ export function makeContents(o) {
       : minRows * 28) + 12;
     const cardNeed = editingKey ? (card.offsetHeight || 130) + 34 : 0;
     const needH = Math.max(minList, cardNeed);
-    const endH = endBar.offsetHeight || 42;
-    const wantInList = endInList ? (hList - endH) < needH + 4 : hList < needH;
+    const wantInList = room < needH + (endInList ? 4 : 0);
     if (wantInList === endInList) return;
     endInList = wantInList;
     el.classList.toggle('scroll-end', endInList);
+    if (!endInList) el.scrollTop = 0;
     placeCard();
+    if (editingKey) cardInSight();
     syncFade();
   }
   const endRo = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { placeEndBar(); if (editingKey) syncCardPos(); }) : null;
   endRo?.observe(el);
   endRo?.observe(card);
+  endRo?.observe(drawerFoot);   // it takes a second row where its words do not fit in one
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -217,8 +217,15 @@ export function makeContents(o) {
     editingKey = r.key;
     placeCard();
     placeEndBar();
+    cardInSight();
+    if (focusField) { name.focus({ preventScroll: true }); name.select?.(); }
+  }
+  function cardInSight() {
+    const r = rows[on];
+    if (!r?.el || editingKey !== r.key) return;
     syncCardPos();
-    const sc = scroller(), sr = sc.getBoundingClientRect(), rr = r.el.getBoundingClientRect();
+    const sc = scroller(), box = sc.getBoundingClientRect(), rr = r.el.getBoundingClientRect();
+    const low = box.bottom - (endInList ? drawerFoot.offsetHeight || 0 : 0), sr = { top: box.top, bottom: low, height: low - box.top };
     const cardH = Math.ceil(card.getBoundingClientRect().height || card.offsetHeight || 0);
     if (rr.height + cardH <= sr.height) {
       if (rr.top < sr.top) sc.scrollTop += Math.round(rr.top - sr.top);
@@ -228,7 +235,6 @@ export function makeContents(o) {
       sc.scrollTop += Math.round(rr.bottom - (sr.top + padTop));
     }
     syncCardPos();
-    if (focusField) { name.focus({ preventScroll: true }); name.select?.(); }
   }
   function closeEdit(focusList = false) {
     if (!editingKey) return;
