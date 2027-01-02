@@ -85,7 +85,7 @@ export function stepName(entry) {
 export const trail = { entries: [], at: 0, top: 0 };
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : trail.entries.length - 1);
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
-let collapsingDup = false, pendingAfterCollapse = null;
+let collapsingDup = false, pendingAfterCollapse = null, collapseTimer = 0;
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 function sameView(a, b) {
   if (!a || !b || a.hash !== b.hash) return false;
@@ -134,6 +134,14 @@ function collapseDuplicateTop() {
   trail.top = Math.min(browserTop(), trail.at);
   saveTrail();
   collapsingDup = true;
+  clearTimeout(collapseTimer);
+  collapseTimer = setTimeout(() => {
+    if (!collapsingDup) return;
+    collapsingDup = false;
+    collapseTimer = 0;
+    const fn = pendingAfterCollapse; pendingAfterCollapse = null;
+    if (fn) fn();
+  }, 120);
   history.back();
   return true;
 }
@@ -272,7 +280,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 export function replace(hash, { state: finer = null } = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
-  if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  if (!collapsingDup && !collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -414,7 +422,15 @@ function followBeside(e) {
 function onBrowserMove() {
   const st = history.state, here = still(location.hash) || '#library';
   if (collapsingDup) {
+    if (st == null && here !== trail.entries[trail.at]?.hash) {
+      // A link or direct hash change arrived before history.back() settled: run it as soon as the back step lands
+      // so the pending history.back() cannot bounce the browser back over the new destination.
+      const dest = here;
+      pendingAfterCollapse = () => go(dest);
+      return;
+    }
     collapsingDup = false;
+    clearTimeout(collapseTimer); collapseTimer = 0;
     const fn = pendingAfterCollapse; pendingAfterCollapse = null;
     if (st && st.ax === trail.at && trail.entries[trail.at]) {
       if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);

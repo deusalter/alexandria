@@ -76,6 +76,7 @@ import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, 
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
@@ -809,9 +810,15 @@ export async function getNotesTree(
 // These rows are for the person's window only. They carry no permissions.
 export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir);
-  const fields = foldersOnly ? 'folder' : 'path, folder, title, opening, mtime_ms';
+  if (foldersOnly) {
+    return db.prepare(`
+      SELECT DISTINCT folder FROM
+        (SELECT folder, kind FROM files ORDER BY path LIMIT 5000)
+      WHERE kind = 'markdown'
+    `).all();
+  }
   return db.prepare(`
-    SELECT ${fields} FROM
+    SELECT path, folder, title, opening, mtime_ms FROM
       (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
@@ -2238,6 +2245,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
     }
 
+    const atlasFollowed = isDir
+      ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
+      : false;
+
     return {
       moved: {
         from: fromPath,
@@ -2249,6 +2260,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
+      ...(atlasFollowed ? { atlasFollowed: true } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
