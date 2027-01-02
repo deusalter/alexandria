@@ -111,7 +111,8 @@ kit.registerTheme({
               if (b.h > 260 * u) {
                 const plate = h('div', { class: 'hb-plate', 'aria-hidden': 'true' });
                 plate.innerHTML = drawing(kit.asYours(w), mine, Math.round(b.w * .42));
-                book.append(plate);
+                const author = book.querySelector('.st-author');
+                if (author) book.insertBefore(plate, author); else book.append(plate);
               }
             } else {
               book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));

@@ -743,7 +743,7 @@ export function mount(host, route, ctx) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
     const hs = headSpace();
     const footRect = foot.getBoundingClientRect();
-    const footVisible = Boolean(!document.body.classList.contains('book-away') && footRect.height > 0 && !foot.hidden);
+    const footVisible = Boolean(footRect.height > 0 && !foot.hidden);
     const top = Math.max(hostRect.top, hs.top) + 8;
     const leftEdge = Math.max(hostRect.left, hs.left) + 12;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
@@ -1560,7 +1560,7 @@ export function mount(host, route, ctx) {
     if (changed) { wake(); notes.resume(); return false; }
     flow.rejoin();
     if (flow.active) { voices(flow.active); flow.settle(flow.active); }
-    bookPages?.sync(flow.active, 'settle');
+    bookPages?.sync(flow.active, 'open');
     flow.syncFolios();
     tellPlace();
     paint();
