@@ -651,7 +651,20 @@ export function makeFlow(scroller, o) {
         const gt = it.el.querySelector(':scope > .gloss-toggle');
         if (gt && gt._narrowLabel) { gt.removeAttribute('aria-label'); delete gt._narrowLabel; }
       }
+      const scrolledPast = !type.turned && P.page.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + 2;
+      const wasH = scrolledPast ? P.page.offsetHeight : 0;
+      const wasTop = scrolledPast ? scroller.scrollTop : 0;
+      const kept = scrolledPast && !strayed();
       layoutMargins(P, { view: view(P) });
+      if (scrolledPast) {
+        const d = P.page.offsetHeight - wasH;
+        if (d) {
+          scroller.scrollTop = wasTop + d;
+          still = kept ? scroller.scrollTop : still + d;
+          tall = scroller.scrollHeight;
+          if (active?.page?.isConnected) into = still - active.page.offsetTop;
+        }
+      }
     } else if (geo.fullBook) {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         if (it.el.classList.contains('under')) continue;
