@@ -210,8 +210,8 @@ export function makeFlow(scroller, o) {
           fld = Math.round(48 * scale);
         }
         op = spr ? m * 2 + fld : m;
-        const outerEdge = Math.round(26 * scale);
-        const textGap = Math.round(16 * scale);
+        const outerEdge = Math.round(36 * scale);
+        const textGap = Math.round(30 * scale);
         const roomSide = pOut - outerEdge - textGap;
         nar = roomSide < Math.round(120 * scale);
         ovM = nar ? 0 : Math.min(roomSide, Math.round(260 * scale));
