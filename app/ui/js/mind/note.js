@@ -693,7 +693,7 @@ export async function note(P, at) {
   const typingName = () => !away && document.activeElement === title && titleEdited;
   /** The first words of a new note make its file. */
   async function make(text, opts = {}) {
-    const holdingName = typingName();
+    const holdingName = !opts.commitName && typingName();
     let asked = holdingName ? '' : title.value,
       named = !holdingName;
     const name = holdingName ? suggestedName(text) : fileName(asked);
@@ -785,7 +785,7 @@ export async function note(P, at) {
     clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
-    await write();
+    await write(writing ? {} : { commitName: true });
     if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
