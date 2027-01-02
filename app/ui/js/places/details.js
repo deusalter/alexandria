@@ -5,7 +5,9 @@ import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { marksGo } from '../adding.js';
 import { askOpen } from '../ask.js';
 import { emit, on } from '../bus.js';
+import '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { iso as localIso, localDate } from '../mind/dates.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
@@ -57,15 +59,16 @@ function ocrLanguageLabel(raw) {
   return s;
 }
 
-const fmtDate = iso => {
-  if (!iso) return '';
-  const d = new Date(iso);
+const fmtDate = raw => {
+  if (!raw) return '';
+  const d = localDate(raw);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 };
 
-const classifyHour = iso => {
-  const d = new Date(iso);
+const classifyHour = raw => {
+  if (!raw || (typeof raw === 'string' && /^\d{4}-\d\d-\d\d$/.test(raw.trim()))) return 'lamp';
+  const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return 'lamp';
   const hr = d.getHours();
   if (hr >= 5 && hr < 12) return 'morning';
@@ -328,11 +331,125 @@ export function mountDetails(page, app, w) {
   let revision = 1;
   const chapterCache = new Map();
   const blockPositions = new Map();
+  const breaksByChapter = new Map();
   const loadingBlocks = new Set();
+
+  /** Offscreen column measurement matching reader/book-pages.js for chapters not yet opened in the Reader. */
+  function measureChapterBreaks(chId, blocks) {
+    if (!blocks?.length || blocks.length > 420) return null;
+    const chInfo = pageModel?.byId?.get(chId);
+    const idx = chInfo ? chInfo.index : 0;
+    const m = /^(sp|sg):(\d+)x(\d+):(\d+):(\d+):([^:]*)/.exec(pageModel?.cachedLayout || '');
+    const sc = scale * textZoom();
+    const t = store.get('type', {});
+    const read = m ? +m[4] / 10 : (t.size ?? 20) * sc;
+    const line = m ? +m[5] / 10 : read * (t.leading ?? 1.56);
+    const edge = m ? (m[6] || 'even') : (t.edge || 'even');
+    const measure = m ? +m[2] : Math.max(240, Math.round(Math.min((t.chars ?? 66) * read * 0.48, (innerWidth >= 1100 * sc ? innerWidth / 2 : innerWidth) - 96 * sc)));
+    const pageH = m ? +m[3] : Math.max(240, Math.round(innerHeight - 120 * sc));
+    const fold = 32;
+    const cs = getComputedStyle(document.documentElement);
+    const fontFamily = cs.getPropertyValue('--f-text').trim() || 'serif';
+    const box = document.createElement('div');
+    const col = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    box.inert = true;
+    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
+    box.style.width = measure + 'px';
+    box.style.height = pageH + 'px';
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
+    col.style.width = measure + 'px';
+    col.style.height = pageH + 'px';
+    col.style.columnWidth = measure + 'px';
+    col.style.columnGap = fold + 'px';
+    col.style.fontFamily = fontFamily;
+    col.style.fontSize = read + 'px';
+    col.style.lineHeight = line + 'px';
+    col.style.textAlign = edge === 'ragged' ? 'start' : 'justify';
+    col.style.hyphens = edge === 'ragged' ? 'none' : 'auto';
+    const frag = document.createDocumentFragment();
+    const head = document.createElement('div');
+    const headLines = idx === 0 ? 7 : 5;
+    const titleStr = chInfo?.label || '';
+    const headH = Math.max(line * headLines, Math.round(line * (headLines + (titleStr.length > 36 ? 1 : 0))));
+    head.style.cssText = `height:${headH}px;margin:0 0 ${line}px;break-inside:avoid;`;
+    frag.append(head);
+    const els = new Array(blocks.length).fill(null);
+    let firstPara = true;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      const txt = Array.isArray(b.lines)
+        ? b.lines.map(l => (typeof l === 'string' ? l : l?.text || '')).join('\n')
+        : String(b.text || '');
+      let el;
+      if (b.kind === 'h') {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${line}px 0 ${Math.round(line * 0.5)}px;font-weight:600;break-after:avoid;`;
+        el.textContent = txt;
+      } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${Math.round(line * 0.5)}px 0;white-space:pre-wrap;`;
+        el.textContent = txt;
+      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+        el = document.createElement('div');
+        el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
+      } else {
+        el = document.createElement('p');
+        el.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
+        firstPara = false;
+        el.textContent = txt;
+      }
+      els[i] = el;
+      frag.append(el);
+    }
+    col.append(frag);
+    box.append(col);
+    document.body.append(box);
+    try {
+      const stride = measure + fold;
+      const ownPages = Math.max(1, Math.round((col.scrollWidth + fold) / stride));
+      if (ownPages <= 1) return [];
+      const cRect = col.getBoundingClientRect();
+      const colOf = r => Math.max(0, Math.min(ownPages - 1, Math.floor((r.left - cRect.left + 2) / stride)));
+      const out = new Array(ownPages - 1).fill(null);
+      let nextPage = 1;
+      const range = document.createRange();
+      for (let i = 0; i < els.length && nextPage < ownPages; i++) {
+        const el = els[i];
+        if (!el) continue;
+        const rects = el.getClientRects();
+        if (!rects.length) continue;
+        const c0 = colOf(rects[0]);
+        const c1 = colOf(rects[rects.length - 1]);
+        while (nextPage < ownPages && c0 >= nextPage) { out[nextPage - 1] = [i, 0]; nextPage++; }
+        const tn = el.firstChild;
+        const textLen = tn && tn.nodeType === 3 ? tn.length : 0;
+        while (nextPage < ownPages && c1 >= nextPage) {
+          if (textLen <= 1) { out[nextPage - 1] = [i, 0]; nextPage++; continue; }
+          let lo = 0, hi = textLen - 1, ans = textLen - 1;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            range.setStart(tn, mid);
+            range.setEnd(tn, mid + 1);
+            const r = range.getClientRects()[0];
+            if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+            else lo = mid + 1;
+          }
+          out[nextPage - 1] = [i, ans];
+          nextPage++;
+        }
+      }
+      while (nextPage < ownPages) { out[nextPage - 1] = [blocks.length, 0]; nextPage++; }
+      return out;
+    } finally {
+      box.remove();
+    }
+  }
 
   const close = () => {
     const from = behind();
-    if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back();
+    if (from && (/^#reader(\/|$)/.test(from.hash) || (/^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')))) back();
     else go('#library/' + w.id, { replace: true });
   };
 
@@ -370,8 +487,8 @@ export function mountDetails(page, app, w) {
       }
       if (p1 < p0) p1 = p0;
       span = p0 === p1
-        ? `p. ${pageModel.formatPage(p0)}`
-        : `p. ${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
+        ? `p.\u00a0${pageModel.formatPage(p0)}`
+        : `p.\u00a0${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
     }
     return [day, dur, span].filter(Boolean).join(' · ');
   }
@@ -380,9 +497,11 @@ export function mountDetails(page, app, w) {
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
     model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';
+    const place = store.get('place.' + w.id);
     const progress = Math.max(0, Math.min(1, w.progress || 0));
-    model.progress = progress;
-    model.currentPage = pageModel.pageForFraction(progress);
+    const here = pageModel.pageForPlace(place, progress);
+    model.progress = progress >= 1 ? 1 : (progress > 0 || place ? here.frac : 0);
+    model.currentPage = progress >= 1 ? pageModel.total : here.page;
 
     const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
     // Use any already-loaded chapter blocks immediately and track highest block index per chapter for fallback
@@ -393,8 +512,13 @@ export function mountDetails(page, app, w) {
       if (!blockPositions.has(a.textId)) {
         const loaded = chapterCache.get(a.textId) || A.get(a.textId);
         if (loaded?.blocks?.length) {
-          const pos = buildBlockPositions(loaded.blocks);
+          const chInfo = pageModel.byId.get(a.textId);
+          const pos = buildBlockPositions(loaded.blocks, { chapterIndex: chInfo?.index || 0 });
           if (pos) blockPositions.set(a.textId, pos);
+          if (!pageModel.cachedBreaks?.[a.textId] && !breaksByChapter.has(a.textId)) {
+            const b = measureChapterBreaks(a.textId, loaded.blocks);
+            if (b) breaksByChapter.set(a.textId, b);
+          }
         } else if (!loadingBlocks.has(a.textId)) {
           loadingBlocks.add(a.textId);
           needChapterIds.push(a.textId);
@@ -404,13 +528,13 @@ export function mountDetails(page, app, w) {
       if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
     }
     const slips = rawAnns.map((a, idx) => {
-      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter });
+      const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter, breaksByChapter });
       return {
         ...a,
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: loc.chapter && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
+        chapLabel: loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
         hasNote: !!(a.note && a.note.trim()),
       };
     }).sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
@@ -487,8 +611,13 @@ export function mountDetails(page, app, w) {
         for (const ch of res?.texts || []) {
           if (ch?.id && ch.blocks?.length) {
             chapterCache.set(ch.id, ch);
-            const pos = buildBlockPositions(ch.blocks);
+            const chInfo = pageModel.byId.get(ch.id);
+            const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
             if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+            if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+              const b = measureChapterBreaks(ch.id, ch.blocks);
+              if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+            }
           }
         }
       } catch {
@@ -499,8 +628,13 @@ export function mountDetails(page, app, w) {
             const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
             if (ch?.id && ch.blocks?.length) {
               chapterCache.set(ch.id, ch);
-              const pos = buildBlockPositions(ch.blocks);
+              const chInfo = pageModel.byId.get(ch.id);
+              const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
               if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+              if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+                const b = measureChapterBreaks(ch.id, ch.blocks);
+                if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+              }
             }
           } catch {}
         }
@@ -513,8 +647,13 @@ export function mountDetails(page, app, w) {
         const ch = await api('GET', '/api/texts/' + encodeURIComponent(id));
         if (ch?.id && ch.blocks?.length) {
           chapterCache.set(ch.id, ch);
-          const pos = buildBlockPositions(ch.blocks);
+          const chInfo = pageModel.byId.get(ch.id);
+          const pos = buildBlockPositions(ch.blocks, { chapterIndex: chInfo?.index || 0 });
           if (pos) { blockPositions.set(ch.id, pos); updated = true; }
+          if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
+            const b = measureChapterBreaks(ch.id, ch.blocks);
+            if (b) { breaksByChapter.set(ch.id, b); updated = true; }
+          }
         }
       } catch {}
     }
@@ -537,13 +676,18 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Shared work writer (used by both the on-page note and Edit details) ----
-  let writing = Promise.resolve();
+  let writing = null;
   const everyCopy = () => new Set([w, A.get(w.id) || w]);
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch);
     const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
+    const expected = opts?.expected || (opts?.keepalive ? Object.fromEntries(Object.keys(patch).map(k => [k, before[k] === undefined ? null : before[k]])) : null);
+    const body = expected ? { ...patch, expected } : patch;
+    const reqOpts = opts?.keepalive ? { keepalive: true } : undefined;
+    const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), body, reqOpts);
+    const req = (opts?.urgent || !writing) ? send() : writing.then(send);
+    const done = req.then(({ work }) => {
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
       if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
@@ -552,7 +696,9 @@ export function mountDetails(page, app, w) {
       for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
       throw e;
     });
-    writing = done.catch(() => {});
+    const cur = done.catch(() => {});
+    writing = cur;
+    cur.finally(() => { if (writing === cur) writing = null; });
     return done;
   };
 
@@ -577,7 +723,7 @@ export function mountDetails(page, app, w) {
   // Your note on the book — writable right on the page in one press, with book templates on focus
   const noteBox = h('textarea', { id: 'bs-note', class: 'bs-note-box', placeholder: 'Your note', 'aria-label': 'Your note', autocomplete: 'off', spellcheck: 'true', rows: 1, dir: 'auto' });
   const noteSaid = h('span', { class: 'bs-note-said', role: 'status' });
-  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0;
+  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0, noteInFlightBefore = null;
   noteBox.value = noteKept;
   const noteSay = (words, name, run) => noteSaid.replaceChildren(words, ...(name ? [' ', h('button', { type: 'button', class: 'word', onclick: run }, name)] : []));
   async function keepNote({ undone = false, ...opts } = {}) {
@@ -585,8 +731,13 @@ export function mountDetails(page, app, w) {
     const value = noteBox.value;
     if (value === noteKept) return true;
     const before = noteKept; noteKept = value;
+    const expectedNote = opts.urgent && noteInFlightBefore !== null
+      ? { oneOf: [noteInFlightBefore, before] }
+      : before;
+    const wasInFlight = noteInFlightBefore;
+    if (noteInFlightBefore === null) noteInFlightBefore = before;
     try {
-      await write({ note: value }, opts);
+      await write({ note: value }, { ...opts, expected: { note: expectedNote } });
       if (undone) noteSay('Undone');
       else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
       return true;
@@ -595,6 +746,9 @@ export function mountDetails(page, app, w) {
       if (noteSaid.isConnected) noteSay('Not saved.', 'Try again', () => keepNote());
       else toast(e.message, 6000);
       return false;
+    } finally {
+      if (wasInFlight === null && !writing) noteInFlightBefore = null;
+      else if (wasInFlight === null) writing.finally(() => { if (!writing) noteInFlightBefore = null; });
     }
   }
   noteBox.addEventListener('focus', () => { noteWas = noteKept; });
@@ -687,7 +841,8 @@ export function mountDetails(page, app, w) {
       ? (totalChars ? Math.round(totalChars / 5.2) : Math.round(pageModel.total * 285))
       : 0;
     const wordsLeft = Math.round(totalWords * (1 - progress));
-    const hrsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / (205 * 60))) : 0;
+    const minsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / 205)) : 0;
+    const leftPhrase = minsLeft >= 60 ? count(Math.round(minsLeft / 60), 'hour') : count(minsLeft, 'minute');
     const pageWord = pageModel.hasPages ? ((pageModel.complete ? '' : '~') + count(pageModel.total, 'page')) : null;
     const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
 
@@ -697,9 +852,9 @@ export function mountDetails(page, app, w) {
       pageModel.scanOnly ? 'Pictures only' : null,
       !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
-      !pageModel.scanOnly && hrsLeft && progress > 0 && progress < 1 ? `about ${count(hrsLeft, 'hour')} left` : null,
-      !pageModel.scanOnly && hrsLeft && progress === 0 ? `about ${count(hrsLeft, 'hour')}` : null,
-      isFresh && w.acquired ? (w.acquired === new Date().toISOString().slice(0, 10) ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
+      !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
+      !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,
+      isFresh && w.acquired ? (w.acquired === localIso() ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
     factsEl.hidden = !facts.length;
@@ -752,7 +907,7 @@ export function mountDetails(page, app, w) {
   function renderTabs() {
     const slips = model.slips;
     const noteCount = slips.filter(a => a.hasNote).length;
-    const chCount = pageModel.chapters.length;
+    const chCount = pageModel.chapters.filter(c => c.label).length;
     const items = [];
     if (slips.length) {
       items.push(['marks', count(slips.length, 'mark')]);
@@ -786,7 +941,7 @@ export function mountDetails(page, app, w) {
     if ((activeTab === 'marks' || activeTab === 'notes') && slips.length && activeSlipIndex >= 0) {
       const a = slips[activeSlipIndex];
       const targetHref = hrefFor(a.id) || `#reader/${a.textId || w.id}`;
-      const where = [a.chapLabel, `p. ${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      const where = [a.chapLabel, `p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
       const link = h('a', { class: 'bs-focus-link', href: targetHref },
         h('span', { class: 'bs-focus-where' },
           h('span', null, where),
@@ -806,7 +961,7 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },
@@ -859,7 +1014,7 @@ export function mountDetails(page, app, w) {
           onfocus: () => setActiveSlip(idx, { fromList: true }),
         },
         h('span', { class: 'bs-dot' + (a.hasNote ? ' is-note' : ''), 'aria-hidden': 'true' }),
-        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(a.page)}`),
+        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(a.page)}`),
         h('span', { class: 'bs-snip' },
           a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
           a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, a.note) : null));
@@ -869,8 +1024,14 @@ export function mountDetails(page, app, w) {
       if (items.length <= 240) {
         scroller.append(...items.map(buildRow));
         listWrap.append(scroller);
-        virtState = { kind: 'plain', scroller, items };
-        requestAnimationFrame(() => syncActiveRow({ reveal: true }));
+        scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-item'), { passive: true });
+        virtState = { kind: 'plain', scroller, items, selector: '.bs-item' };
+        requestAnimationFrame(() => {
+          if (dead || !scroller.isConnected) return;
+          fitWholeRows(scroller, '.bs-item');
+          syncActiveRow({ reveal: true });
+          fitWholeRows(scroller, '.bs-item');
+        });
       } else {
         // Windowed virtual list for 2,000+ marks: fixed-height rows in an absolute stage
         const rowH = Math.round(ROW_H_EST * scale * textZoom());
@@ -910,17 +1071,23 @@ export function mountDetails(page, app, w) {
         scroller.addEventListener('scroll', () => {
           if (pointerInList) userListScrollAt = Date.now();
           paintWindow();
+          syncListFade(scroller, null, rowH);
         }, { passive: true });
         paintWindow();
         virtState = { kind: 'virt', scroller, items, rowH, paintWindow };
+        requestAnimationFrame(() => {
+          if (dead || !scroller.isConnected) return;
+          fitWholeRows(scroller, null, rowH);
+          paintWindow();
+        });
       }
       return;
     }
 
-    // Chapters / sections list
+    // Chapters / sections list (unnamed texts still count for pages, but have no row in the list)
     const scroller = h('div', { class: 'bs-chaps', role: 'list' });
     const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
-    const chaps = pageModel.chapters;
+    const chaps = pageModel.chapters.filter(c => c.label);
     if (!chaps.length) {
       if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
@@ -932,7 +1099,7 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           href: openTarget(w.id),
           onclick: e => { e.preventDefault(); openAtFraction(frac); },
-        }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(p)}`)));
+        }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(p)}`)));
       }
     } else {
       // Detect chapters sharing the exact same cleaned title so we can quietly show first words to distinguish them
@@ -956,23 +1123,27 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           'data-ch-id': c.id,
           href: `#reader/${c.id}`,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p. ${pageModel.formatPage(c.startPage)}` : `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
         h('span', { class: 'bs-chap-title' },
           h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
           incipitEl),
-        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(c.startPage)}`)));
+        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`)));
       }
       if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
     }
     listWrap.append(scroller);
-    virtState = { kind: 'chapters', scroller };
+    scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-chap'), { passive: true });
+    virtState = { kind: 'chapters', scroller, selector: '.bs-chap' };
     requestAnimationFrame(() => {
+      if (dead || !scroller.isConnected) return;
+      fitWholeRows(scroller, '.bs-chap');
       const here = scroller.querySelector('.bs-chap.here');
       if (here && here.offsetTop > scroller.clientHeight * 0.7) {
         snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
+        fitWholeRows(scroller, '.bs-chap');
       }
     });
   }
@@ -993,8 +1164,109 @@ export function mountDetails(page, app, w) {
         if (dead || !ch) return;
         chapterCache.set(id, ch);
         const hint = scroller.isConnected && scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(id)}"] .bs-chap-hint`);
-        if (hint) hint.textContent = chapterIncipit(id);
+        if (hint) {
+          hint.textContent = chapterIncipit(id);
+          if (virtState?.scroller === scroller) fitWholeRows(scroller, '.bs-chap');
+        }
       }).catch(() => {});
+    }
+  }
+
+  /** Soften top/bottom edges only when a row is mid-scroll across them; keep resting whole rows crisp. */
+  function syncListFade(scroller, selector, rowH = 0) {
+    if (!scroller?.isConnected || getComputedStyle(scroller).overflowY === 'visible') {
+      scroller?.style.setProperty('--bs-top-fade', '0px');
+      scroller?.style.setProperty('--bs-bot-fade', '0px');
+      return;
+    }
+    const viewH = scroller.clientHeight;
+    if (!viewH) return;
+    let topClip = false, botClip = false;
+    if (rowH > 0) {
+      const st = scroller.scrollTop;
+      const topRem = st % rowH;
+      topClip = topRem > 1 && topRem < rowH - 1;
+      const botPos = st + viewH;
+      const botRem = botPos % rowH;
+      botClip = botPos < scroller.scrollHeight - 2 && botRem > 1 && botRem < rowH - 1;
+    } else if (selector) {
+      const sRect = scroller.getBoundingClientRect();
+      for (const r of scroller.querySelectorAll(selector)) {
+        const top = r.getBoundingClientRect().top - sRect.top;
+        const bot = r.getBoundingClientRect().bottom - sRect.top;
+        if (bot <= 0) continue;
+        if (top >= viewH) break;
+        if (top < -1 && bot > 1) topClip = true;
+        if (top < viewH - 1 && bot > viewH + 1) botClip = true;
+      }
+    }
+    scroller.style.setProperty('--bs-top-fade', topClip ? '20px' : '0px');
+    scroller.style.setProperty('--bs-bot-fade', botClip ? '24px' : '0px');
+  }
+
+  /** Size the scrollable list to whole visible rows so the bottom row is never sliced in half. */
+  function fitWholeRows(scroller, selector, rowH = 0) {
+    if (!scroller?.isConnected) return;
+    const avail = Math.floor(listWrap.clientHeight);
+    if (avail <= 0 || getComputedStyle(scroller).overflowY === 'visible') {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector, rowH);
+      return;
+    }
+    if (rowH > 0) {
+      const totalH = virtState?.items ? virtState.items.length * rowH : scroller.scrollHeight;
+      if (totalH <= avail) {
+        scroller.style.maxHeight = '';
+      } else {
+        const fit = Math.floor(avail / rowH) * rowH;
+        scroller.style.maxHeight = fit >= rowH ? fit + 'px' : '';
+      }
+      syncListFade(scroller, null, rowH);
+      return;
+    }
+    const all = [...scroller.querySelectorAll(selector)];
+    if (!all.length) {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector);
+      return;
+    }
+    const sRect = scroller.getBoundingClientRect();
+    const lastRect = all[all.length - 1].getBoundingClientRect();
+    if (scroller.scrollTop <= 0 && lastRect.bottom - sRect.top <= avail + 0.5) {
+      scroller.style.maxHeight = '';
+      syncListFade(scroller, selector);
+      return;
+    }
+    let bestIdx = -1;
+    let bestBot = 0;
+    for (let i = 0; i < all.length; i++) {
+      const rRect = all[i].getBoundingClientRect();
+      const top = rRect.top - sRect.top;
+      const bot = rRect.bottom - sRect.top;
+      if (bot <= 0) continue;
+      if (top >= avail) break;
+      if (top >= -1 && bot <= avail + 0.5) {
+        bestIdx = i;
+        bestBot = bot;
+      }
+    }
+    if (bestIdx >= 0) {
+      const nextTop = bestIdx + 1 < all.length ? all[bestIdx + 1].getBoundingClientRect().top - sRect.top : bestBot;
+      const fit = Math.floor(Math.min(avail, nextTop >= bestBot - 0.5 ? nextTop : bestBot));
+      scroller.style.maxHeight = fit > 0 ? fit + 'px' : '';
+    } else {
+      scroller.style.maxHeight = '';
+    }
+    syncListFade(scroller, selector);
+  }
+
+  function fitVisibleList() {
+    if (!virtState?.scroller?.isConnected) return;
+    if (virtState.kind === 'virt') {
+      fitWholeRows(virtState.scroller, null, virtState.rowH);
+      virtState.paintWindow();
+    } else {
+      fitWholeRows(virtState.scroller, virtState.selector || (virtState.kind === 'chapters' ? '.bs-chap' : '.bs-item'));
     }
   }
 
@@ -1192,9 +1464,9 @@ export function mountDetails(page, app, w) {
         return;
       }
       const loc = pageModel.chapterAtFraction(hit.frac);
-      const label = loc?.chapter && !pageRange(loc.chapter.label)
-        ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
-        : `p. ${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
+      const label = loc?.chapter?.label && !pageRange(loc.chapter.label)
+        ? `${cleanChapterLabel(loc.chapter.label)} · p.\u00a0${pageModel.formatPage(loc.page)}`
+        : `p.\u00a0${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
       hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
       syncChapterHover();
       drawBook();
@@ -1298,7 +1570,8 @@ export function mountDetails(page, app, w) {
       return;
     }
     // No marks: arrow keys sweep through chapters / pages of the book
-    const chaps = pageModel.chapters;
+    const named = pageModel.chapters.filter(c => c.label);
+    const chaps = named.length ? named : pageModel.chapters;
     if (!chaps.length) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(openTarget(w.id)); }
       return;
@@ -1307,10 +1580,11 @@ export function mountDetails(page, app, w) {
       clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (pageRange(c.label) ? '' : `${cleanChapterLabel(c.label)} · `) + `p. ${pageModel.formatPage(c.startPage)}` };
+      const hasName = Boolean(c.label && !pageRange(c.label));
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${cleanChapterLabel(c.label)} · ` : '') + `p.\u00a0${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
-      liveStatus.textContent = pageRange(c.label) ? hoverPage.label : `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
+      liveStatus.textContent = hasName ? `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.` : `Page ${pageModel.formatPage(c.startPage)}.`;
     };
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); moveChap(keyChapIdx + 1); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); moveChap(keyChapIdx - 1); }
@@ -1319,9 +1593,30 @@ export function mountDetails(page, app, w) {
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(`#reader/${chaps[keyChapIdx].id}`); }
   });
 
-  // ---- Load reading sessions & opening/paused excerpt asynchronously ----
+  // ---- Load reading sessions, on-demand chapter headings (outside toc), & opening/paused excerpt ----
   rebuildData();
   renderAll();
+
+  if (!w._chapterHeadingsLoaded && pageModel.chapters.some(c => !c.label)) {
+    api('GET', '/api/works/' + encodeURIComponent(w.id) + '/texts').then(res => {
+      if (dead) return;
+      const headings = w._chapterHeadings ? { ...w._chapterHeadings } : {};
+      let changed = false;
+      for (const t of res?.texts || []) {
+        if (!t?.id) continue;
+        const heading = [t.title, t.label].map(s => String(s || '').trim()).find(s => s && s !== t.id);
+        if (heading && headings[t.id] !== heading) { headings[t.id] = heading; changed = true; }
+      }
+      w._chapterHeadings = headings;
+      w._chapterHeadingsLoaded = true;
+      if (!changed) return;
+      const prevFocus = document.activeElement;
+      const wasOnFocusLink = prevFocus && focusEl.contains(prevFocus);
+      rebuildData();
+      renderAll();
+      if (wasOnFocusLink) focusEl.querySelector('.bs-focus-link')?.focus({ preventScroll: true });
+    }).catch(() => {});
+  }
 
   api('GET', '/api/reading/sessions?book=' + encodeURIComponent(w.id)).then(res => {
     if (dead) return;
@@ -1342,10 +1637,11 @@ export function mountDetails(page, app, w) {
         if (dead || !ch?.blocks?.length) return;
         chapterCache.set(pickChapter.id, ch);
         const paras = ch.blocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
+        const exTitle = (ch.title && ch.title !== pickChapter.id ? ch.title : '') || pickChapter.label || '';
         if (model.progress > 0) {
           const first = (paras[0]?.text || '').trim();
           const cut = first.match(/^.{60,220}?[.!?]["”’]?(?=\s|$)/)?.[0] || first.slice(0, 210);
-          excerpt = { kind: 'paused', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: [cut], loaded: true };
+          excerpt = { kind: 'paused', textId: pickChapter.id, title: exTitle, lines: [cut], loaded: true };
         } else {
           const picked = [];
           let totalLen = 0;
@@ -1355,7 +1651,7 @@ export function mountDetails(page, app, w) {
             picked.push(t.length > 360 ? (t.match(/^.{80,340}?[.!?]["”’]?(?=\s|$)/)?.[0] || t.slice(0, 340) + '…') : t);
             totalLen += t.length;
           }
-          excerpt = { kind: 'opening', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: picked, loaded: true };
+          excerpt = { kind: 'opening', textId: pickChapter.id, title: exTitle, lines: picked, loaded: true };
         }
         renderFocus();
       }).catch(() => {});
@@ -1363,13 +1659,18 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Resize, theme change, and keyboard shortcuts ----
-  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); });
+  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); });
   ro.observe(bookHit);
-  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); if (editSheet.isOpen()) editSheet.refresh(); });
+  ro.observe(listWrap);
+  document.fonts?.ready?.then(() => { if (!dead) fitVisibleList(); });
+  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); if (editSheet.isOpen()) editSheet.refresh(); });
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
-  const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };
-  addEventListener('pagehide', leaving);
+  const leaving = (urgent) => { keepNote({ keepalive: true, urgent }); editSheet.keepAll({ keepalive: true, urgent }); };
+  const onPageHide = () => leaving(true);
+  const onVis = () => { if (document.visibilityState === 'hidden') leaving(false); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
 
   app.onKey(['Escape'], () => {
     if (editSheet.isOpen()) editSheet.close();
@@ -1387,7 +1688,8 @@ export function mountDetails(page, app, w) {
       ro.disconnect();
       offTheme();
       offChanged();
-      removeEventListener('pagehide', leaving);
+      removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVis);
       keepNote();
       editSheet.destroy();
     },
