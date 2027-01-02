@@ -2645,11 +2645,17 @@ export function initRail() {
     syncPlaceResumes({ forceNotes: true });
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
+  let elsewhereNotesTimer = 0;
   on('elsewhere', ({ changes, own }) => {
     if (own) return;
     if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
       invalidateLastNote();
-      if (isLeft()) syncPlaceResumes({ forceNotes: true });
+      if (!isLeft()) return;
+      clearTimeout(elsewhereNotesTimer);
+      elsewhereNotesTimer = setTimeout(() => {
+        elsewhereNotesTimer = 0;
+        syncPlaceResumes({ forceNotes: true });
+      }, 450);
     }
   });
   on('highlights:wait', () => {
