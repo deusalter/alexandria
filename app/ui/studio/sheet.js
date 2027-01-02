@@ -43,7 +43,14 @@ export function blankSheet(host, { ctx, open, table }) {
     furniture.replaceChildren(); layer.replaceChildren(); ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
   // As large as the Studio will set it (setting.js), also what stands there while it has none; and like there it keeps its size while you are in it.
-  const tall = () => { title.style.height = 'auto'; const one = parseFloat(getComputedStyle(title).lineHeight) || 1; title.style.height = Math.max(1, Math.floor(title.scrollHeight / one)) * one + 'px'; };   // letters reach a little out of their line
+  const tall = () => {
+    title.style.height = 'auto';
+    const cs = getComputedStyle(title);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const one = parseFloat(cs.lineHeight) || 1;
+    const rows = Math.max(1, Math.round(Math.max(0, title.scrollHeight - padY) / one));
+    title.style.height = Math.ceil(Math.max(title.scrollHeight, rows * one + padY)) + 'px';
+  };   // letters reach a little out of their line
   function sized() { const t = title.value.trim() || (kind === 'essay' ? NONE : 'Chapter 1'); name.style.setProperty('--fit', fitOf(t)); name.toggleAttribute('data-capitals', capitals(t)['data-capitals'] !== null); tall(); }
   // While the sheet is all there is, what goes over its end is scrolled in the text itself.
   const high = () => { text.style.height = 'auto'; const all = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 24; text.style.height = Math.min(all, Math.max(room, 72)) + 'px'; text.style.overflowY = all > room ? 'auto' : ''; };

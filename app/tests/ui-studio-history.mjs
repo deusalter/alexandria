@@ -132,4 +132,115 @@ await check('the three words at the foot stand on one row in Proof at 1280 wide'
   equal(new Set(tops).size, 1, `one row: ${tops}`);
 });
 
+await check('History is headed "History" with "Keep this version" revealing the name line, Escape puts it away, Enter keeps named or unnamed', async () => {
+  const a = await archive(), p = await open(a, 'history');
+  await here(p);
+  equal(await p.textContent('.desk-panel.history .ht-head'), 'History');
+  ok(await p.isVisible('.desk-panel.history .pp-keep-trigger'), 'Keep this version button is visible');
+  equal(await p.textContent('.desk-panel.history .pp-keep-trigger'), 'Keep this version');
+  ok(await p.isHidden('.desk-panel.history .pp-new'), 'name input starts hidden');
+
+  await p.click('.desk-panel.history .pp-keep-trigger');
+  await p.waitForSelector('.desk-panel.history .pp-new:not([hidden])');
+  ok(await p.evaluate(() => document.activeElement?.matches('.desk-panel.history .pp-new input')), 'focus lands in name input');
+
+  // Escape dismisses the name line without closing History, and returns focus to Keep this version
+  await p.keyboard.type('Not kept');
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.desk-panel.history .pp-new', { state: 'hidden' });
+  ok(await p.isVisible('.desk-panel.history'), 'History stays open after dismissing name line');
+  ok(await p.evaluate(() => document.activeElement?.matches('.desk-panel.history .pp-keep-trigger')), 'focus returns to Keep this version');
+
+  // Named version via Enter
+  await p.click('.desk-panel.history .pp-keep-trigger');
+  await p.keyboard.type('Evening pass');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.desk-panel.history .pp-new', { state: 'hidden' });
+  await p.waitForSelector('.ht-named:has-text("Evening pass")');
+
+  // Empty name keeps an unnamed version as before
+  const beforeCount = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).length;
+  await p.click('.desk-panel.history .pp-keep-trigger');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.desk-panel.history .pp-new', { state: 'hidden' });
+  const afterVersions = await a.api('GET', `/api/manuscripts/${t.MS}/versions`);
+  ok(afterVersions.length > beforeCount, `empty name keeps a version (${beforeCount} -> ${afterVersions.length})`);
+});
+
+await check('History and Contents keep full light when clear or beside, move the column at 1280, dim only when narrow, and mark ins/del distinctly', async () => {
+  const a = await archive();
+  // Change chapter 1 so both del and ins exist against "Before the gulls"
+  const { texts } = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  await a.api('PUT', `/api/manuscripts/${t.MS}/chapters/1`, { text: 'The oak stake stood clear.\n\nThe gulls came back.\n', expectedRev: texts['01'].rev });
+  const p = await open(a, 'history');
+  await here(p);
+  await p.click('.ht-named:has-text("Before the gulls")');
+  await p.waitForSelector('.desk-then:not([hidden]) ins');
+
+  for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['mordant', 'night'], ['legenda', 'day'], ['legenda', 'night']]) {
+    await p.evaluate(([th, lt]) => {
+      document.documentElement.dataset.theme = th;
+      document.documentElement.dataset.light = lt;
+    }, [theme, light]);
+
+    // 1920x1080: free margin, no veil, no overlap
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.waitForFunction(() => !document.querySelector('.desk-host')?.classList.contains('panel-over'));
+    const wide = await p.evaluate(() => {
+      const host = document.querySelector('.desk-host');
+      const panel = document.querySelector('.desk-panel.history').getBoundingClientRect();
+      const col = document.querySelector('.desk-then .then-in').getBoundingClientRect();
+      return {
+        veil: getComputedStyle(host, '::after').content,
+        clear: col.left >= panel.right - 1,
+        over: host.classList.contains('panel-over'),
+      };
+    });
+    equal(wide, { veil: 'none', clear: true, over: false }, `${theme} ${light} 1920 History`);
+
+    // 1280x800: column moves beside sheet, full light, distinct legible ins & del
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-beside'));
+    const mid = await p.evaluate(() => {
+      const host = document.querySelector('.desk-host');
+      const panel = document.querySelector('.desk-panel.history').getBoundingClientRect();
+      const col = document.querySelector('.desk-then .then-in').getBoundingClientRect();
+      const ins = document.querySelector('.desk-then ins');
+      const del = document.querySelector('.desk-then del');
+      const csIns = ins && getComputedStyle(ins);
+      const csDel = del && getComputedStyle(del);
+      return {
+        veil: getComputedStyle(host, '::after').content,
+        clear: col.left >= panel.right - 1,
+        beside: host.classList.contains('panel-beside'),
+        insBg: csIns?.backgroundColor,
+        insShadow: csIns?.boxShadow,
+        delLine: csDel?.textDecorationLine,
+        delColor: csDel?.textDecorationColor,
+        distinct: Boolean(csIns && csDel && csIns.backgroundColor !== csDel.backgroundColor && csDel.textDecorationLine.includes('line-through') && csIns.boxShadow !== 'none'),
+      };
+    });
+    equal(mid.veil, 'none', `${theme} ${light} 1280 History has no veil`);
+    equal(mid.clear, true, `${theme} ${light} 1280 History column clears panel`);
+    equal(mid.beside, true, `${theme} ${light} 1280 History shifts beside`);
+    equal(mid.distinct, true, `${theme} ${light} 1280 ins/del distinct: ${JSON.stringify(mid)}`);
+  }
+
+  // Narrow window (620px): panel lies over the page and Proof dims it; Contents at 1920 (incl. Notes tab) keeps full light
+  await p.evaluate(() => { document.documentElement.dataset.theme = 'proof'; document.documentElement.dataset.light = 'night'; });
+  await p.setViewportSize({ width: 620, height: 800 });
+  await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-over'));
+  const narrowVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+  ok(narrowVeil !== 'none', `Proof night narrow overlay must dim page: ${narrowVeil}`);
+
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.desk-panel.history', { state: 'hidden' });
+  await p.locator('.read-foot button').filter({ hasText: /^Contents$/ }).click();
+  await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+  await p.locator('.desk-panel.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+  const notesWideVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+  equal(notesWideVeil, 'none', 'Proof night 1920 Contents Notes tab keeps full light');
+});
+
 await t.finish();

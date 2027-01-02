@@ -443,13 +443,18 @@ try {
       }));
       assert.deepEqual(litAfterTurn, { find: 0, here: 0 }, `turning the page must clear search highlights (${mode})`);
 
-      // Studio: Contents keeps veil, Find drops no veil
+      // Studio: Contents drops no veil when it stands clear in the margin (1920), dims only when narrow enough to lie over the page, and Find never veils
       await p.evaluate(() => { location.hash = '#studio/ms-letter/01'; });
       await p.waitForSelector('.cm-content');
       await p.locator('.read-foot button').filter({ hasText: /^Contents$/ }).click();
       await p.waitForSelector('.desk-panel.pp-toc:not([hidden])');
-      const studioContentsVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
-      assert.notEqual(studioContentsVeil, 'none', `Studio Contents must keep veil in Proof ${mode}`);
+      const studioContentsWideVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.equal(studioContentsWideVeil, 'none', `Studio Contents in free margin must drop no veil in Proof ${mode}`);
+      await p.setViewportSize({ width: 620, height: 800 });
+      await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-over'));
+      const studioContentsNarrowVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
+      assert.notEqual(studioContentsNarrowVeil, 'none', `Studio Contents lying over narrow page must keep veil in Proof ${mode}`);
+      await p.setViewportSize({ width: 1920, height: 1080 });
       await p.keyboard.press('Escape');
       await p.waitForSelector('.desk-panel.pp-toc', { state: 'hidden' });
       await p.locator('.read-foot button').filter({ hasText: /^Find$/ }).click();

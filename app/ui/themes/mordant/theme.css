@@ -315,7 +315,7 @@ html[data-theme=mordant][data-light=night] .reading-host .selbar {
 html[data-theme=mordant][data-light=night] .reading-host .selbar button:hover {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-html[data-theme=mordant] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
+html[data-theme=mordant] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host.panel-over:has(> .desk-panel:not([hidden], .pp-searching)))::after,
 html[data-theme=mordant] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;

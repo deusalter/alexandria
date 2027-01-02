@@ -141,6 +141,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForTimeout(80);
     equal(await p.evaluate(() => !document.querySelector('.desk-panel[aria-label="History"]')?.hidden), true, 'press inside .desk-then keeps Versions open');
     // Save an identical version so the dimmed page stands behind Versions without a diff covering it, then press beside Versions
+    await p.click('.desk-panel[aria-label="History"] .pp-keep-trigger');
     await p.fill('.desk-panel[aria-label="History"] .pp-new input', 'Current');
     await p.keyboard.press('Enter');
     await p.waitForSelector('.desk-panel[aria-label="History"] .vs-same');
