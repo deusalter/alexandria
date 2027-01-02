@@ -49,7 +49,7 @@ import { bookAllowance } from '../memory/book-left-out.mjs';
 import { novelOfNote } from '../team/novel.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
-import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
+import { loadArchiveRefIndex, buildArchivePromptContext, sanitizeArrangeStateForLeftOut } from '../vocab/archive-index.mjs';
 import { unreadIn } from '../morning.mjs';
 import {
   AGENT_IDS,
@@ -163,9 +163,15 @@ export function makeGloss(paragraphs) {
 }
 
 export async function loadAnchorContextBlocks(archiveDir, anchor) {
-  if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
+  if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, workTitle: null, anchorLeftOutItem: null, blocks: [] };
   const gathered = await gatherContext(archiveDir, { mode: 'ask', anchor, filterPriorTurns: filterPriorTurnsForPrivacy });
-  return { workId: gathered.workId || null, title: gathered.title || null, blocks: gathered.blocks || [] };
+  return {
+    workId: gathered.workId || null,
+    title: gathered.title || null,
+    workTitle: gathered.bookTitle || gathered.manuscriptTitle || null,
+    anchorLeftOutItem: gathered.anchorLeftOutItem || null,
+    blocks: gathered.blocks || [],
+  };
 }
 
 export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
@@ -2417,13 +2423,16 @@ export async function runConversationTurn(
       !isQuick &&
       (explainSpec ? (explainSpec.depth === 'brief' || !safeKnowsCtx.storyMatchesHorizon) : !safeKnowsCtx.storyMatchesHorizon)
     );
+    const promptSafeState = effectiveAllowRearrange
+      ? await sanitizeArrangeStateForLeftOut(resolvedArchiveDir, safeState)
+      : safeState;
     const question = {
       agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPrompt,
       contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack,
       priorTurns: useQuickContext ? priorTurnsForPrompt.slice(-2) : priorTurnsForPrompt,
       replyToTurn, askForCrux: useQuickContext ? false : askForCrux, allowRearrange: effectiveAllowRearrange,
       rearrangeDetail,
-      state: safeState, archiveContext, useMcp: effectiveUseMcp, wantStory,
+      state: promptSafeState, archiveContext, useMcp: effectiveUseMcp, wantStory,
     };
     const basePrompt = explainSpec
       ? buildExplainPrompt({

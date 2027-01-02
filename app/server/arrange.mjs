@@ -22,6 +22,7 @@ import {
 import {
   loadArchiveRefIndex,
   buildArchivePromptContext,
+  sanitizeArrangeStateForLeftOut,
 } from './vocab/archive-index.mjs';
 import {
   AGENT_DISPLAY_NAME,
@@ -1073,7 +1074,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
     state: cleanState || state,
   });
 
-  let promptState = cleanState;
+  let promptState = await sanitizeArrangeStateForLeftOut(resolvedArchiveDir, cleanState);
   const clientAdvertisesArchiveVerbs = Array.isArray(cleanState?.supportedVerbs)
     && cleanState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
   const needsContext = !cleanState?.archiveContext && (
@@ -1083,7 +1084,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
   if (needsContext) {
     const archiveContext = await buildArchivePromptContext(resolvedArchiveDir, { place, state: cleanState, leftOutWorkId });
     if (archiveContext) {
-      promptState = { ...(cleanState || {}), archiveContext };
+      promptState = { ...(promptState || {}), archiveContext };
     }
   }
 

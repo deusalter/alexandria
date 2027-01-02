@@ -6,6 +6,7 @@ import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
+import { partSheet } from '../js/loader.js';
 import { indexAt, section, sectionOf, sections } from './text.js';
 
 // o: { host, root, ctx (the Reader's), store, get() -> { work } or { chapter } or { note } or { question } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from),
@@ -88,7 +89,11 @@ export function makeBeside(o) {
   const same = (a, b) => Boolean(a && b) && a.id === b.id && a.project === b.project, aside = () => { if (el.classList.contains('whole')) close(); }; // in a small window it covers the page you write
   const questions = () => import('../desk/asked.js'); let prior = null; // the last one that stood here: a passage was looked up in its book since
   async function question(it, to = true) {
-    leave(); const mine = last = ++asked, m = await questions(); if (mine !== asked || !open) return; const key = P.kept + '.question', was = o.store.get(key, null), work = (w, t) => o.ctx.A.get(w || o.ctx.A.get(t)?.workId); prior = it;
+    leave(); const mine = last = ++asked;
+    let m;
+    try { [m] = await Promise.all([questions(), partSheet('questions')]); }
+    catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => question(it, to))); return; }
+    if (mine !== asked || !open) return; const key = P.kept + '.question', was = o.store.get(key, null), work = (w, t) => o.ctx.A.get(w || o.ctx.A.get(t)?.workId); prior = it;
     leaf = m.open(place, { api: o.ctx.api, slot: o.ctx.slot, coming: o.ctx.coming, question: it, top: same(was, it) ? was.top : 0, bookOf: (id) => { const w = work(id, id); return w?.short || w?.title || ''; }, work, text: () => P.of().doc.toString(), quote: (x) => { aside(); o.quote(x); }, read: at, go: (pos) => { aside(); P.go(pos); }, rests: (top) => o.store.set(key, { ...it, top }), says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, none: () => choose(to) });
     try { await leaf.ready; } catch (e) { if (mine === asked && open) { leave(); place.replaceChildren(o.ctx.stuck(e.message, () => question(it))); } }
   }

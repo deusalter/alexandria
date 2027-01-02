@@ -532,7 +532,7 @@ function handleResize() {
 }
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
-let z0 = 1, home = { x: 0, y: 0, z: 1 };
+let z0 = 1, home = { x: 0, y: 0, z: 1 }, homeBounds = [-1, -1, 1, 1];
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
 let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 /** How large the title of a large shape is written, in the window's pixels. */
@@ -558,6 +558,7 @@ function fitOnly() {
     if (notePlot) { x0 = Math.min(x0, world.mx0); y0 = Math.min(y0, world.my0); x1 = Math.max(x1, world.mx1); if (world.my1 > y1) { line = Math.max(0, name - (world.my1 - y1) * z0); y1 = world.my1; } }
     const free = Hc - top - floor - line;
     z0 = Math.min((Wc - 40) / (x1 - x0), free / (y1 - y0));
+    homeBounds = [x0, y0, x1, y1];
     home = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + ((floor + line - top) / 2) / z0, z: z0 };
   }
   return true;
@@ -573,6 +574,7 @@ function fit(snap) {
   z0 = EMBED
     ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
+  homeBounds = [x0, y0, x1, y1];
   home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
   if (EMBED && C === 1) fitOnly();
   else if (EMBED && !snap && C > 1 && Wc >= 1440 && Hc >= 800) {
@@ -586,6 +588,7 @@ function fit(snap) {
         r[1] = Math.min(r[1], y - h / 2); r[3] = Math.max(r[3], y + h / 2);
       }
       z0 = Math.min((Wc - 180) / (r[2] - r[0]), (Hc - 180) / (r[3] - r[1]));
+      homeBounds = [r[0], r[1], r[2], r[3]];
       home = { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2, z: z0 };
     }
   }
@@ -3572,6 +3575,17 @@ const joinApp = () => mine.join({
   zoom: (times) => { cam.brought = false; zoomBy(Math.log(times)); },
   zoomAt: (times, sx, sy) => { cam.brought = false; cam.fly = null; cam.tLogZ = clamp(cam.tLogZ + Math.log(times), ZMIN(), ZMAX()); cam.anchor = { sx, sy }; },
   atMaxZoom: () => cam.logZ >= ZMAX() - 0.08,
+  atWhole: () => {
+    const z = Math.exp(cam.tLogZ);
+    if (z > z0 * 1.04) return false;
+    const factor = 1 / zoom() - 1 / z;
+    const cx = cam.x + (cam.anchor ? (cam.anchor.sx - Wc / 2) * factor : 0);
+    const cy = cam.y + (cam.anchor ? (cam.anchor.sy - Hc / 2) * factor : 0);
+    const [bx0, by0, bx1, by1] = homeBounds;
+    const sx0 = (bx0 - cx) * z + Wc / 2, sx1 = (bx1 - cx) * z + Wc / 2;
+    const sy0 = (by0 - cy) * z + Hc / 2, sy1 = (by1 - cy) * z + Hc / 2;
+    return sx0 >= -24 && sx1 <= Wc + 24 && sy0 >= -24 && sy1 <= Hc + 24;
+  },
   hovered: () => hover,
   whole: () => { cam.brought = false; lastFree = null; resetView(); },
 });

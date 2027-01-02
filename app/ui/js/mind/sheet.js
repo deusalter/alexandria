@@ -1358,7 +1358,8 @@ function copyOf(box, into, ...words) {
 }
 function mirror(box, upTo) {
   const mark = h('span', null, '\u200b'),
-    m = copyOf(box, box.parentElement, box.value.slice(0, upTo), mark, box.value.slice(upTo)),
+    host = box.closest('.sheet')?.parentElement || box.parentElement,
+    m = copyOf(box, host, box.value.slice(0, upTo), mark, box.value.slice(upTo)),
     y = mark.offsetTop,
     x = mark.offsetLeft,
     line = mark.offsetHeight,
@@ -1376,7 +1377,7 @@ const onEdgeLine = (box, at, dir) => {
   const m = twin(box),
     r = document.createRange();
   m.append(box.value + '\u200b');
-  box.parentElement.append(m);
+  (box.closest('.sheet')?.parentElement || box.parentElement).append(m);
   let here;
   for (const i of [at, at - 1]) {
     // a line's end has no place of its own everywhere: the letter before it has
