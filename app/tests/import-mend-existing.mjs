@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { mendExistingBook, recoverPendingMends, restoreBookAsItWas } from '../server/import/mend-existing.mjs';
+import { startServer } from '../server/index.mjs';
 import { passageNow } from '../server/import/same-words.mjs';
 import { shelfOf } from '../server/scholar/quotations.mjs';
 import { getExclusions, setExclusion } from '../server/memory/privacy.mjs';
@@ -250,6 +251,163 @@ try {
     assert.equal(recovered, 1);
     const afterCrash = JSON.parse(await fs.readFile(path.join(brokenDir, 'text', '001.json'), 'utf8'));
     assert.equal(afterCrash.blocks[0].text, 'He was Wait\u00AC ing here.', 'crash recovery restores complete old book, never a mixture');
+  });
+
+  await check('Interrupting before every single write finishes cleanly at next start, never applies twice, copies prior text & marks to .trash/, and shifts at/mid.at/bookmarks/further', async () => {
+    const steps = ['chapter:001.json', 'meta', 'notes', 'state:place.w-stop', 'state:bookmarks.w-stop', 'remove-plan'];
+    const b1 = 'She stood Wait\u00AC ing, fanning themselves by the pier while waiting on the steps.';
+    const b2 = 'Another wait\u00AD ing lamp burned near the dock.';
+    const makeFixture = async (dir) => {
+      await seedBook(dir, 'w-stop', {
+        meta: { title: 'The Pier' },
+        chapters: [{
+          id: 't-stop-1',
+          title: 'Chapter 1',
+          form: 'prose',
+          blocks: [
+            { id: 't-stop-1:1', n: 1, kind: 'p', text: b1 },
+            { id: 't-stop-1:2', n: 2, kind: 'p', text: b2 },
+          ],
+        }],
+      });
+      const marks = [
+        { id: 'm-1', workId: 'w-stop', textId: 't-stop-1', target: 't-stop-1:1', start: 4, end: 20, quote: b1.slice(4, 20), note: 'User note stays.' },
+        {
+          id: 'm-2', workId: 'w-stop', textId: 't-stop-1', target: 't-stop-1:1', start: 10, end: 28,
+          further: [{ block: 't-stop-1:2', start: 8, end: 22 }],
+          quote: `${b1.slice(10, 28)}\n\n${b2.slice(8, 22)}`,
+          note: 'Multi-para note stays.',
+        },
+      ];
+      await fs.writeFile(path.join(dir, 'notes', 'w-stop.jsonl'), marks.map((m) => JSON.stringify(m)).join('\n') + '\n', 'utf8');
+      await putState(dir, { key: 'place.w-stop', value: { textId: 't-stop-1', block: 't-stop-1:1', at: 21, mid: { block: 't-stop-1:2', at: 23 } } });
+      await putState(dir, { key: 'bookmarks.w-stop', value: [{ textId: 't-stop-1', block: 't-stop-1:1', at: 21, label: 'Fanning' }] });
+    };
+
+    for (const stopAt of steps) {
+      const dir = path.join(root, 'stop-' + stopAt.replace(/[^a-z0-9]+/gi, '_'));
+      await makeFixture(dir);
+      let stopped = false;
+      await assert.rejects(
+        () => mendExistingBook(dir, 'w-stop', {
+          onBeforeStep: (step) => {
+            if (step === stopAt) { stopped = true; throw new Error(`SIMULATED_STOP:${step}`); }
+          },
+        }),
+        /SIMULATED_STOP/
+      );
+      assert.ok(stopped, `did not hit stop point ${stopAt}`);
+      assert.ok(await fs.stat(path.join(dir, 'books', 'w-stop', '.mend-plan.json')), `plan must exist after stop at ${stopAt}`);
+
+      // Recover via recoverPendingMends (and for one stop point, verify real startServer startup recovery).
+      if (stopAt === 'notes') {
+        const srv = await startServer({ archiveDir: dir, port: 0 });
+        await srv.close();
+      } else {
+        const count = await recoverPendingMends(dir);
+        assert.equal(count, 1, `recovery count for ${stopAt}`);
+      }
+      assert.equal(await fs.stat(path.join(dir, 'books', 'w-stop', '.mend-plan.json')).catch(() => null), null, `plan removed after ${stopAt}`);
+      // Running recovery or mend again is a complete no-op (never applied twice).
+      assert.equal(await recoverPendingMends(dir), 0);
+      assert.equal((await mendExistingBook(dir, 'w-stop')).why, 'already-mended');
+
+      const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-stop', 'text', '001.json'), 'utf8'));
+      assert.equal(ch.blocks[0].text, 'She stood Waiting, fanning themselves by the pier while waiting on the steps.');
+      assert.equal(ch.blocks[1].text, 'Another waiting lamp burned near the dock.');
+      const notes = (await fs.readFile(path.join(dir, 'notes', 'w-stop.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      assert.equal(notes[0].quote, 'stood Waiting,');
+      assert.equal(ch.blocks[0].text.slice(notes[0].start, notes[0].end), 'stood Waiting,');
+      assert.equal(notes[0].note, 'User note stays.');
+      assert.equal(notes[1].quote, 'Waiting, fanning\n\nwaiting lamp');
+      assert.equal(ch.blocks[0].text.slice(notes[1].start, notes[1].end), 'Waiting, fanning');
+      assert.equal(ch.blocks[1].text.slice(notes[1].further[0].start, notes[1].further[0].end), 'waiting lamp');
+      assert.equal(notes[1].note, 'Multi-para note stays.');
+
+      const { state } = await getState(dir);
+      assert.equal(state['place.w-stop'].at, 19, `place.at shifted exactly once (${stopAt})`);
+      assert.equal(ch.blocks[0].text.slice(state['place.w-stop'].at, state['place.w-stop'].at + 7), 'fanning');
+      assert.equal(state['place.w-stop'].mid.at, 21, `mid.at shifted exactly once (${stopAt})`);
+      assert.equal(ch.blocks[1].text.slice(state['place.w-stop'].mid.at, state['place.w-stop'].mid.at + 6), 'burned');
+      assert.equal(state['bookmarks.w-stop'][0].at, 19, `bookmark.at shifted exactly once (${stopAt})`);
+
+      const trashFiles = await fs.readdir(path.join(dir, '.trash'));
+      assert.ok(trashFiles.some((f) => f.includes('001.json')), `prior chapter copied to .trash (${stopAt})`);
+      assert.ok(trashFiles.some((f) => f.includes('w-stop.jsonl')), `prior marks copied to .trash (${stopAt})`);
+    }
+  });
+
+  await check('Concurrent edits to notes, state, and meta during an interrupted mend are preserved and pointers recomputed from live files', async () => {
+    const dir = path.join(root, 'concurrent-edit');
+    const b1 = 'She stood Wait\u00AC ing, fanning themselves by the pier.';
+    await seedBook(dir, 'w-conc', {
+      meta: { title: 'The Pier', tags: ['sea'] },
+      chapters: [{ id: 't-conc-1', title: 'Ch 1', form: 'prose', blocks: [{ id: 't-conc-1:1', n: 1, kind: 'p', text: b1 }] }],
+    });
+    const m1 = { id: 'm-1', workId: 'w-conc', textId: 't-conc-1', target: 't-conc-1:1', start: 4, end: 20, quote: b1.slice(4, 20), note: 'First thought.' };
+    await fs.writeFile(path.join(dir, 'notes', 'w-conc.jsonl'), JSON.stringify(m1) + '\n', 'utf8');
+    await putState(dir, { key: 'place.w-conc', value: { textId: 't-conc-1', block: 't-conc-1:1', at: 21 } });
+
+    await assert.rejects(() => mendExistingBook(dir, 'w-conc', {
+      onBeforeStep: (step) => { if (step === 'meta') throw new Error('STOP_BEFORE_META'); },
+    }), /STOP_BEFORE_META/);
+
+    // Simulate concurrent changes between stop and next start:
+    // 1) User adds a tag to meta.json
+    const curMeta = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-conc', 'meta.json'), 'utf8'));
+    curMeta.tags = ['sea', 'added-meanwhile'];
+    await fs.writeFile(path.join(dir, 'books', 'w-conc', 'meta.json'), JSON.stringify(curMeta, null, 2) + '\n', 'utf8');
+    // 2) User edits m1's note AND adds a new mark m2 (on old coordinates) AND m3 (already on new coordinates)
+    const m1Edited = { ...m1, note: 'Edited meanwhile!' };
+    const m2Old = { id: 'm-2', workId: 'w-conc', textId: 't-conc-1', target: 't-conc-1:1', start: 21, end: 28, quote: 'fanning', note: 'New mark old coords.' };
+    const m3New = { id: 'm-3', workId: 'w-conc', textId: 't-conc-1', target: 't-conc-1:1', start: 10, end: 17, quote: 'Waiting', note: 'New mark new coords.' };
+    await fs.writeFile(path.join(dir, 'notes', 'w-conc.jsonl'), [m1Edited, m2Old, m3New].map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8');
+    // 3) User advances reading place in state.json to `themselves` (offset 29 in old text -> 27 in new text)
+    await putState(dir, { key: 'place.w-conc', value: { textId: 't-conc-1', block: 't-conc-1:1', at: 29 } });
+
+    assert.equal(await recoverPendingMends(dir), 1);
+
+    const finalMeta = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-conc', 'meta.json'), 'utf8'));
+    assert.deepEqual(finalMeta.tags, ['sea', 'added-meanwhile'], 'concurrent tag edit kept');
+    assert.ok(finalMeta.scanMended, 'scanMended applied');
+
+    const finalNotes = (await fs.readFile(path.join(dir, 'notes', 'w-conc.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(finalNotes.length, 3);
+    assert.equal(finalNotes[0].note, 'Edited meanwhile!');
+    assert.equal(finalNotes[0].quote, 'stood Waiting,');
+    assert.equal(finalNotes[1].start, 19);
+    assert.equal(finalNotes[1].quote, 'fanning');
+    assert.equal(finalNotes[2].start, 10);
+    assert.equal(finalNotes[2].quote, 'Waiting');
+
+    const { state } = await getState(dir);
+    assert.equal(state['place.w-conc'].at, 27, 'live reading place recomputed to themselves');
+  });
+
+  await check('Two computers mending the same book produce identical bytes with no timestamps in book or marks files', async () => {
+    const dirA = path.join(root, 'comp-a');
+    const dirB = path.join(root, 'comp-b');
+    const b1 = 'She stood Wait\u00AC ing, fanning themselves while waiting on the steps.';
+    const noteLine = JSON.stringify({ id: 'm-1', workId: 'w-sync', textId: 't-sync-1', target: 't-sync-1:1', start: 4, end: 20, quote: b1.slice(4, 20), note: 'Keep mine.' }) + '\n';
+    for (const d of [dirA, dirB]) {
+      await seedBook(d, 'w-sync', {
+        meta: { title: 'Sync Book' },
+        chapters: [{ id: 't-sync-1', title: 'Ch 1', form: 'prose', blocks: [{ id: 't-sync-1:1', n: 1, kind: 'p', text: b1 }] }],
+      });
+      await fs.writeFile(path.join(d, 'notes', 'w-sync.jsonl'), noteLine, 'utf8');
+    }
+
+    await mendExistingBook(dirA, 'w-sync');
+    await new Promise((r) => setTimeout(r, 30)); // distinct wall-clock time on computer B
+    await mendExistingBook(dirB, 'w-sync');
+
+    for (const rel of ['books/w-sync/text/001.json', 'books/w-sync/meta.json', 'books/w-sync/as-it-was.json.gz', 'notes/w-sync.jsonl']) {
+      const bufA = await fs.readFile(path.join(dirA, rel));
+      const bufB = await fs.readFile(path.join(dirB, rel));
+      assert.equal(Buffer.compare(bufA, bufB), 0, `${rel} differed across two computers`);
+    }
+    const metaA = JSON.parse(await fs.readFile(path.join(dirA, 'books/w-sync/meta.json'), 'utf8'));
+    assert.equal(metaA.scanMended.at, undefined, 'no wall-clock timestamp in meta.json');
   });
 
 } finally {
