@@ -490,6 +490,7 @@ function queueRailFace() {
 function isRailInteractionBusy(host = document.getElementById('rail-here')) {
   if (!host) return false;
   if (menuOpen() && document.querySelector('#head [aria-expanded="true"]')) return true;
+  if (host.querySelector('.nt-col.is-dragging-tree')) return true;
   const active = document.activeElement;
   if (active && host.contains(active) && active.matches('input, textarea, [contenteditable]')) return true;
   return false;
@@ -812,6 +813,7 @@ function barUseRemainingMs({ ignoreLinkFocus = false } = {}) {
   const head = document.getElementById('head');
   if (!head) return 0;
   if (railPointerDown || railDragging) return Infinity;
+  if (head.querySelector('.nt-col.is-dragging-tree')) return Infinity;
   if (menuOpen()) return Infinity;
   if (document.querySelector('.tb-notes-leaf:not([hidden])')) return 240;
   const active = document.activeElement;
@@ -2354,7 +2356,7 @@ export function initRail() {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
-    const dest = e.target?.closest?.('a[href], #places .rail-fill');
+    const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill');
     if (dest) {
       leaveAfterPlace();
       return;

@@ -888,7 +888,7 @@ export async function note(P, at) {
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
     if (!P.path) { await lies(null, folder); return; }
-    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    const from = P.path, to = folder ? folder + '/' + from.split('/').at(-1) : from.split('/').at(-1);
     try {
       markMovingAway(from);
       const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
@@ -900,7 +900,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside });
+  }, { beside: P.beside, fresh: !P.path });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });

@@ -260,7 +260,7 @@ try {
     await page.goBack();
     await page.waitForSelector('.ar-lead');
     await page.click('text=Open them');
-    await page.locator('.nc-tree').getByText('Tides', { exact: true }).first().click();
+    await page.locator('.nc-way .nc-here', { hasText: 'Tides' }).click();
     await page.waitForSelector('.fp-row >> text=Spring tide');
   });
 
