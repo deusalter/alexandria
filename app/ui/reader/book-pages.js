@@ -479,6 +479,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let idleHandle = 0;
   let idleUsingRic = false;
   let removeBoxTimer = 0;
+  let measuredTimer = 0;
   let measureBox = null;
   let refining = false;
   let measuredSinceSave = 0;
@@ -540,7 +541,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const rtl = getComputedStyle(P.col).direction === 'rtl';
     const colOf = (r) => {
       const from = rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll;
-      return clamp(Math.floor((from + 2) / stride), 0, ownPages - 1);
+      return clamp(Math.floor((from + 2) / stride) - (flow.leadOf?.(P) || 0), 0, ownPages - 1);
     };
     const out = new Array(ownPages - 1).fill(null);
     let nextPage = 1;
@@ -1009,7 +1010,27 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return { count, exact: true };
   }
 
+  // On facing pages the chapters are counted by setting them as they will stand (reader/facing.js), not by this quicker box.
+  function measured(textId, count) {
+    if (dead || !scrollerReady()) return;
+    ensureLayout();
+    const idx = model.indexOf(textId);
+    if (idx < 0 || model.exactOf(idx) === count) return;
+    model.record(idx, count, idx === model.currentIdx ? 'active' : 'idle');
+    // The opening chapter may have been guessed at while scrolled: what is set is what shows, before you as well.
+    if (model.complete) { if (idx === 0) model.reconcileNow(); else model.commitAfter(); }
+    clearTimeout(measuredTimer); measuredTimer = setTimeout(() => { if (!dead) { writeCache(currentKey); onUpdate?.(); } }, 300);
+  }
+
+  /** The pages of a chapter, where they have really been counted for the page as it is set now. */
+  function countedPages(textId) {
+    if (dead || !scrollerReady() || !currentKey || layoutKey() !== currentKey) return null;   // only asks: taking up a new layout is sync's
+    const idx = model.indexOf(textId);
+    return idx < 0 ? null : model.exactOf(idx) ?? null;
+  }
+
   function hasIdleWork() {
+    if (flow.type.turned && flow.geo?.spread) return false;
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
@@ -1312,12 +1333,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         return finishPos({ page: total, total, first: 0, second: 0, chapterPage: shownPages, chapterPages: shownPages, leftInChapter: 0, inEnd: true, complete, certain });
       }
       if (flow.geo.spread) {
-        const rawFirst = Math.min(sheetIdx * 2 + 1, ownPages);
-        const rawSecond = sheetIdx * 2 + 2 <= ownPages ? sheetIdx * 2 + 2 : 0;
+        const lead = flow.leadOf?.(P) || 0, onLeft = sheetIdx * 2 + 1 - lead, onRight = onLeft + 1;   // a chapter may begin on a right page
+        const rawFirst = onLeft >= 1 ? Math.min(onLeft, ownPages) : 1;
+        const rawSecond = onLeft >= 1 && onRight <= ownPages ? onRight : 0;
         const localFirst = mapLocal(rawFirst, ownPages, shownPages);
         const localSecond = rawSecond ? mapLocal(rawSecond, ownPages, shownPages) : 0;
         const first = start + localFirst;
-        const second = localSecond ? start + localSecond : 0;
+        // The right page may already be the next chapter’s first.
+        const second = localSecond ? start + localSecond : flow.mate && flow.mate.id !== P.id && model.indexOf(flow.mate.id) > idx ? start + localFirst + 1 : 0;
         // On the final spread of the book where the right page is page N, report N of N.
         const current = second && second === total ? total : first;
         const leftInChapter = Math.max(0, shownPages - (localSecond || localFirst));
@@ -1347,8 +1370,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const wordsSheets = Math.max(1, (P.sheets || 1) - (P.tail || 0));
     if (P.tail > 0 && sheetIdx >= wordsSheets) return ['', ''];
     if (spread) {
-      const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
-      const first = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
+      const a = sheetIdx * 2 + 1 - (flow.leadOf?.(P) || 0), c = a + 1;
+      const first = a >= 1 && a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
       const second = c <= ownPages ? formatPage(start + mapLocal(c, ownPages, shownPages)) : '';
       return rtl ? [second, first] : [first, second];
     }
@@ -1381,8 +1404,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const certain = model.certain && !(flow.type.turned && P._chunked && !P._chunksComplete);
     const ofStr = ` of ${certain ? '' : '~'}${formatPage(model.total)}`;
     if (spread) {
-      const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
-      const p1 = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
+      const a = sheetIdx * 2 + 1 - (flow.leadOf?.(P) || 0), c = a + 1;
+      const p1 = a >= 1 && a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
       const p2 = c <= ownPages ? formatPage(start + mapLocal(c, ownPages, shownPages)) : '';
       if (rtl) return { leftNum: p2, leftOf: p2 ? ofStr : '', leftCh: '', rightNum: p1, rightOf: p1 && !p2 ? ofStr : '', rightCh: p1 ? chapterName : '' };
       return { leftNum: p1, leftOf: p1 && !p2 ? ofStr : '', leftCh: p1 ? chapterName : '', rightNum: p2, rightOf: p2 ? ofStr : '', rightCh: '' };
@@ -1470,9 +1493,11 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chPages = model.chapterPages(idx);
     if (chPages <= 1 || (!place.block && place.frac == null)) return formatPage(chStart);
     const P = flow.pageOf(place.textId);
+    // A long chapter's pieces are counted in columns, the empty one before a chapter that begins on a right page among them: its pages are not.
+    const lead = (P && flow.leadOf?.(P)) || 0;
     if (P?.page?.isConnected && flow.type.turned && P._chunked && place.block && P._headingPages?.has(place.block)) {
       const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-      const rawPage = clamp(P._headingPages.get(place.block), 1, ownPages);
+      const rawPage = clamp(P._headingPages.get(place.block) - lead, 1, ownPages);
       const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
       return formatPage(chStart + clamp(mapped, 0, chPages - 1));
     }
@@ -1485,10 +1510,11 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           const cRect = P.col.getBoundingClientRect();
           const rtl = getComputedStyle(P.col).direction === 'rtl';
           const from = rtl ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
-          const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)));
+          const col = Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold));
+          const localCol = Math.max(0, col - lead);
           if (P._chunked) {
             const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-            const rawPage = clamp((P._chunkGlobalColStart || 0) + localCol + 1, 1, ownPages);
+            const rawPage = clamp((P._chunkGlobalColStart || 0) + col - lead + 1, 1, ownPages);   // only the first piece has the empty column in it
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
@@ -1538,14 +1564,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
               totalChars += len;
             }
             const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * cPages));
-            const rawPage = clamp(cStartPage + inChunk + 1, 1, ownPages);
+            const rawPage = clamp(cStartPage + inChunk + 1 - lead, 1, ownPages);
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
         }
         const last = P._chunks.at(-1);
         const chainedEnd = last ? (last.globalColStart + (last.showEnd || last.ownedPages || 1)) : 0;
-        const remPages = Math.max(1, ownPages - chainedEnd);
+        const remPages = Math.max(1, ownPages + lead - chainedEnd);
         const fromIdx = last ? last.end : 0;
         let beforeChars = 0, totalChars = 0;
         for (let k = fromIdx; k < blocks.length; k++) {
@@ -1554,7 +1580,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           totalChars += len;
         }
         const inRem = Math.min(remPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * remPages));
-        const rawPage = clamp(chainedEnd + inRem + 1, 1, ownPages);
+        const rawPage = clamp(chainedEnd + inRem + 1 - lead, 1, ownPages);
         const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
         return formatPage(chStart + clamp(mapped, 0, chPages - 1));
       }
@@ -1601,6 +1627,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       sync(P, 'open');
     },
     sync,
+    measured,
+    countedPages,
     noteMove,
     capture,
     position,
