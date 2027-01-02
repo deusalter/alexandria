@@ -9,7 +9,7 @@ export function lettersNear(ctx) {
 
   /** The remarks that are still open, of the newest letter about each chapter. A stranger's account makes none. */
   function of(id) {
-    if (!all.has(id)) { all.set(id, { items: [] }); load(id); }
+    if (!all.has(id)) { all.set(id, { items: [], had: new Map() }); load(id); }
     return all.get(id).items.filter((it) => it.r.state === 'open' || it.stays);
   }
   async function load(id) {
@@ -17,9 +17,12 @@ export function lettersNear(ctx) {
     if (mine.loading) { mine.again = true; return; }
     mine.loading = true;
     try {
-      const at = `/api/manuscripts/${encodeURIComponent(id)}/letters`, seen = new Set(), from = new Map();
-      for (const l of (await ctx.api('GET', at)).letters || []) if (l.state === 'done' && !l.cold) for (const n of l.about.chapters) if (!seen.has(n)) { seen.add(n); from.set(l.id, [...(from.get(l.id) || []), n]); }
-      const letters = await Promise.all([...from.keys()].slice(0, 12).map((l) => ctx.api('GET', `${at}/${l}`).then((r) => r.letter).catch(() => null)));
+      const at = `/api/manuscripts/${encodeURIComponent(id)}/letters`, seen = new Set(), from = new Map(), list = (await ctx.api('GET', at)).letters || [];
+      for (const l of list) if (l.state === 'done' && !l.cold) for (const n of l.about.chapters) if (!seen.has(n)) { seen.add(n); from.set(l.id, [...(from.get(l.id) || []), n]); }
+      // Each is fetched once, and again when something in it is different. A few at a time: there may be one for every chapter.
+      const want = list.filter((l) => from.has(l.id)), letters = [];
+      for (let i = 0; i < want.length; i += 6) letters.push(...await Promise.all(want.slice(i, i + 6).map(async (l) => { const had = mine.had.get(l.id); return had && had.at === l.at ? had : ctx.api('GET', `${at}/${l.id}`).then((r) => r.letter).catch(() => null); })));
+      mine.had = new Map(letters.filter(Boolean).map((l) => [l.id, l]));
       const was = new Map(mine.items.map((it) => [it.id, it])), next = [];
       for (const letter of letters) for (const r of letter?.reading?.remarks || []) {
         if (!from.get(letter.id)?.includes(r.n)) continue;
@@ -53,7 +56,7 @@ export function lettersNear(ctx) {
         if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); settle('meant', line.value.trim()); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); it.meaning = false; it.draw(); moved(); el.querySelector('.lt-r-says')?.focus({ preventScroll: true }); }
       } });
-      el.replaceChildren(...remarkParts(it.r, { open: it.open, whole: true, press: () => it.show(!it.open) }),
+      el.replaceChildren(...remarkParts(it.r, { open: it.open, whole: true, press: () => (it.open && el.closest('.desk-dock') ? el.dispatchEvent(new CustomEvent('lt-shut', { bubbles: true })) : it.show(!it.open)) }),
         it.r.state !== 'open' ? h('p', { class: 'lt-r-state' }, it.said || SETTLED[it.r.state]) : '',
         it.problem ? h('p', { class: 'lt-problem', role: 'alert' }, it.problem) : '',
         line ? h('div', { class: 'lt-mean' }, line, h('p', { class: 'lt-acts' }, act('Keep', () => settle('meant', line.value.trim())), act('Cancel', () => { it.meaning = false; it.draw(); moved(); el.querySelector('.lt-r-says')?.focus({ preventScroll: true }); })))
@@ -66,5 +69,5 @@ export function lettersNear(ctx) {
     it.draw(); return it;
   }
 
-  return { of, load: (id) => { if (all.has(id)) load(id); }, drop: (id) => all.delete(id) };
+  return { of, load: (id) => { if (all.has(id)) load(id); } };
 }

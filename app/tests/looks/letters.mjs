@@ -23,6 +23,7 @@ export default async function ({ page }) {
   if (!await page.locator('.writing-page .cm-content').count()) return;
   // Where you write (studio/ms-many/09): down to the words that were remarked on, and the first remark open.
   const near = page.locator('.margin.left > .lt-near:not([hidden]) .lt-r-says'); await page.mouse.move(960, 500);
-  for (let i = 0; i < 60 && !await near.count(); i++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(120); }
+  // They may come later than the page: then it is gone through once more.
+  for (let i = 0; i < 120 && !await near.count(); i++) { if (i === 60) { await page.keyboard.press('Control+Home'); await page.evaluate(() => { for (const e of document.querySelectorAll('.cm-scroller')) e.scrollTop = 0; }); } await page.mouse.wheel(0, 400); await page.waitForTimeout(120); }
   if (await near.count()) { await near.first().click(); await page.mouse.move(960, 20); await page.waitForTimeout(600); }
 }
