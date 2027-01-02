@@ -159,6 +159,71 @@ try {
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
+
+  await runner.check('Ctrl+F unfolds a folded or nested callout holding a formula with rendered math, and link peek reads it cleanly', async () => {
+    await fs.mkdir(path.join(notesDir, 'Coast'), { recursive: true });
+    await fs.writeFile(
+      path.join(notesDir, 'Coast', 'Gate.md'),
+      [
+        'The sluicegate, drawn:',
+        '',
+        '```mermaid',
+        'flowchart LR',
+        '  A[Sluicegate] --> B[Basin]',
+        '```',
+        '',
+        '> [!question]- Answer',
+        '> It is ==the tide== of course.',
+        '',
+        '> [!note]- Weight',
+        '> Here $gravitas = 9$ stands.',
+        '>',
+        '> > [!note]- Speed',
+        '> > And $celeritas = 3$ below.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await fs.writeFile(path.join(notesDir, 'Coast', 'Index.md'), 'See [[Gate]] for the sluicegate.\n', 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Coast/Gate.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-call.is-folded').first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('.sheet .md-math math').first().waitFor({ state: 'attached', timeout: 10000 });
+
+    await page.keyboard.press('Control+f');
+    const findInput = page.locator('.ns-find-input');
+    await findInput.waitFor({ state: 'visible', timeout: 5000 });
+    await findInput.fill('gravitas');
+    await page.waitForFunction(() => document.querySelector('.ns-find-count')?.textContent?.trim() === '1 of 1');
+    await page.locator('.sheet .md-call:not(.is-folded) > .md-call-body > p .md-math math').first().waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.locator('.sheet .md-call .md-call.is-folded').count(), 1, 'unrelated nested callout should stay folded');
+
+    await page.locator('.sheet .md-call:not(.is-folded) > .md-call-head > .md-call-toggle').click();
+    assert.equal(await page.locator('.sheet .md-call.is-folded').count(), 3, 'all callouts should be folded again before nested search');
+
+    await findInput.fill('celeritas');
+    await page.locator('.sheet .md-call:not(.is-folded) .md-call:not(.is-folded) .md-math math').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('Escape');
+
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Coast/Index.md`, { waitUntil: 'domcontentloaded' });
+    const link = page.locator('.sheet a.wl', { hasText: 'Gate' }).first();
+    await link.waitFor({ state: 'visible', timeout: 10000 });
+    await link.hover();
+    await page.locator('.wl-hover').waitFor({ state: 'visible', timeout: 5000 });
+    const peekText = await page.locator('.wl-hover').innerText();
+    assert.ok(peekText.includes('gravitas = 9'), `link peek should show readable formula text: ${peekText}`);
+    assert.ok(!peekText.includes('$gravitas'), `link peek leaked raw dollar delimiter: ${peekText}`);
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
 } finally {
   await browser.close().catch(() => {});
   await srv.stop().catch(() => {});
