@@ -14,19 +14,25 @@ export function opening(el, ctx) {
   const headR = inSettings && el.parentElement ? el.parentElement.getBoundingClientRect() : null;
   const tryBtn = inSettings ? el.closest('.look-lectern')?.querySelector('.look-try') : null;
   const tryR = tryBtn ? tryBtn.getBoundingClientRect() : null;
-  const tryAboveTitle = Boolean(inSettings && headR && tryR && tryR.width > 0 && (tryR.bottom - headR.top) <= titleTop + 4 * u);
-  const topBound = inSettings
-    ? (tryAboveTitle ? Math.max(6 * u, Math.round(tryR.bottom - headR.top + 4 * u)) : Math.round(6 * u))
-    : Math.round(8 * u);
   const foot = (ctx.text?.y ?? ctx.head.h) - (inSettings ? 6 * u : 16 * u);
-  const rightEdge = inSettings
-    ? (tryAboveTitle
-      ? Math.min(ctx.room.right - 6 * u, ctx.head.w)
-      : (headR && tryR && tryR.width > 0
-        ? Math.min(ctx.room.right - 6 * u, Math.floor(tryR.left - headR.left - 12 * u))
-        : Math.min(ctx.room.right - 8 * u, ctx.head.w - 120 * u)))
-    : (ctx.turned ? ctx.room.right - 6 * u : ctx.room.right - 44 * u);
-  const gap = inSettings ? 14 * u : 20 * u;
+  const fullRight = inSettings ? Math.min(ctx.room.right - 6 * u, ctx.head.w) : (ctx.turned ? ctx.room.right - 6 * u : ctx.room.right - 44 * u);
+  const gap = inSettings ? 12 * u : 20 * u;
+  let topBound = Math.round(inSettings ? 6 * u : 8 * u);
+  let rightEdge = fullRight;
+  if (inSettings && headR && tryR && tryR.width > 0) {
+    const besideRight = Math.min(fullRight, Math.floor(tryR.left - headR.left - 12 * u));
+    const besideW = Math.min(foot - topBound, besideRight - (titleRight + gap));
+    const belowTop = Math.max(topBound, Math.ceil(tryR.bottom - headR.top + 4 * u));
+    const belowW = Math.min(foot - belowTop, fullRight - (titleRight + gap));
+    if (belowW > besideW && belowW >= 44 * u) {
+      topBound = belowTop;
+      rightEdge = fullRight;
+    } else {
+      rightEdge = besideRight;
+    }
+  } else if (inSettings) {
+    rightEdge = Math.min(ctx.room.right - 8 * u, ctx.head.w - 120 * u);
+  }
   if (ctx.work || mine) {
     // Beside the title where there is clean room; otherwise above it, scaled to fit; never over the letters.
     const availRight = rightEdge - (titleRight + gap), availH = Math.min(foot - topBound, 310 * u);

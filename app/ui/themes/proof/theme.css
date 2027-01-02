@@ -630,6 +630,12 @@ html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#rail-h
   font-size: var(--pf-t1, 13px);
   font-size-adjust: none;
 }
+html[data-theme=proof][data-nav=left] #rail-here .rh-tabs {
+  gap: calc(2 * var(--u)) clamp(4px, 1.8cqi, 9px);
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-tabs button {
+  font-size: min(var(--pf-t1, 13px), 4.5cqi);
+}
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
   font-size: var(--pf-t4, 18px);

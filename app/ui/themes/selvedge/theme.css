@@ -1090,6 +1090,10 @@ html[data-nav="left"][data-rail-narrow="true"][data-theme=selvedge] #head .wordm
   font-family: var(--f-text);
   font-size: min(var(--t-2), 5.8cqi);
 }
+html[data-nav="left"][data-theme=selvedge] #rail-here :is(.rh-title, .pp-book-home) {
+  font-family: var(--f-text);
+  font-weight: 600;
+}
 html[data-nav="left"][data-theme=selvedge] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=selvedge] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
