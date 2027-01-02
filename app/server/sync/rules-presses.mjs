@@ -309,6 +309,36 @@ export function compactPresses(rawPresses) {
   return out;
 }
 
+/**
+ * Fast append of strictly-newer normalized presses onto an already-compacted press array.
+ * Produces the exact same array as `compactPresses([...baseCompacted, ...addedNormalized])`
+ * when every press in `addedNormalized` has `stamp > maxPressStamp(baseCompacted)`.
+ */
+export function appendPressesFast(baseCompacted, addedNormalized) {
+  const base = Array.isArray(baseCompacted) ? baseCompacted : [];
+  const added = compactPresses(addedNormalized);
+  if (!added.length) return base;
+  if (!base.length) return added;
+  const maxBase = maxPressStamp(base);
+  if (added[0].stamp <= maxBase) {
+    return compactPresses([...base, ...added]);
+  }
+  const dropLeafKeys = new Set();
+  for (const p of added) {
+    if (isNonRenameableLeaf(p)) dropLeafKeys.add(`${p.op}|${targetKeyOf(p)}`);
+  }
+  if (!dropLeafKeys.size) {
+    return [...base, ...added];
+  }
+  const kept = [];
+  for (const p of base) {
+    if (isNonRenameableLeaf(p) && dropLeafKeys.has(`${p.op}|${targetKeyOf(p)}`)) continue;
+    kept.push(p);
+  }
+  for (const p of added) kept.push(p);
+  return kept;
+}
+
 /** Pure set union of any number of press arrays (commutative, associative, idempotent). */
 export function unionPresses(...sets) {
   const all = [];
@@ -357,9 +387,10 @@ function ancestorFoldersOf(relPath, isFolder) {
 }
 
 /** Pure access check matching `agentAccess` in `server/notes/privacy.mjs`. */
-export function evaluateAccess(rules, relPath, { isFolder = false } = {}) {
-  const shut = byName(rules?.items || []);
-  const open = byName(rules?.allow || []);
+export function evaluateAccess(rules, relPath, { isFolder = false, index = null } = {}) {
+  const shut = index?.shut || byName(rules?.items || []);
+  const open = index?.open || byName(rules?.allow || []);
+  const hasNoteExclusions = index ? index.hasNoteExclusions : (shut.same.size > 0 && (rules?.items || []).some((x) => x.ref.startsWith('note:')));
   const findAllowed = (ref) => (open.ref.get(ref) || open.opened.get(openedName(ref)))?.ref || null;
   const findExcluded = (ref) =>
     (shut.ref.get(ref) || shut.same.get(sameName(ref)) || (!findAllowed(ref) && shut.loose.get(looseRef(ref))) || null)?.ref || null;
@@ -372,7 +403,7 @@ export function evaluateAccess(rules, relPath, { isFolder = false } = {}) {
     const al = findAllowed(nRef);
     if (al) return { allowed: true, matchedRule: al };
     // Only probe conflict-copy base names when at least one `note:` exclusion exists.
-    if (shut.same.size > 0 && rules.items.some((x) => x.ref.startsWith('note:'))) {
+    if (hasNoteExclusions) {
       for (const rel of originalsOfNote(norm)) {
         const first = findExcluded(`note:${rel}`);
         if (first) return { allowed: false, matchedRule: first };
@@ -400,18 +431,23 @@ export function withoutHiddenRules(rules) {
   const isNote = (x) => x.ref.startsWith('note:');
   const isFolder = (x) => x.ref.startsWith('note-folder:');
   if (!rules.allow.some((x) => isNote(x) || isFolder(x))) return rules;
-  const folderRules = { items: rules.items, allow: rules.allow.filter((x) => !isNote(x)) };
+  const folderAllow = rules.allow.filter((x) => !isNote(x));
+  const folderRules = { items: rules.items, allow: folderAllow };
   const shut = byName(rules.items);
+  const open = byName(folderAllow);
+  const hasNoteExclusions = shut.same.size > 0 && rules.items.some((x) => isNote(x));
+  const hasScopeClosed = NOTE_SCOPES.some((s) => shut.ref.has(s));
+  const index = { shut, open, hasNoteExclusions };
   const counts = (x) => {
     try {
-      if (isNote(x)) return !evaluateAccess(folderRules, x.ref.slice('note:'.length), { isFolder: false }).allowed;
+      if (isNote(x)) return !evaluateAccess(folderRules, x.ref.slice('note:'.length), { isFolder: false, index }).allowed;
       if (!isFolder(x)) return true;
       const raw = x.ref.slice('note-folder:'.length);
       const folder = raw === '.' ? '' : raw;
       if (shut.loose.has(looseRef(x.ref)) && !shut.same.has(sameName(x.ref))) return true;
       return folder
-        ? !evaluateAccess(folderRules, parentOf(folder), { isFolder: true }).allowed
-        : rules.items.some((y) => NOTE_SCOPES.includes(y.ref));
+        ? !evaluateAccess(folderRules, parentOf(folder), { isFolder: true, index }).allowed
+        : hasScopeClosed;
     } catch {
       return true;
     }
@@ -488,6 +524,7 @@ function ruleEntryFromPress(press, prev = null) {
     kind,
     label,
     added,
+    ...(press.op === 'close' ? { closedAt: formatStampIso(press.stamp) } : {}),
     ...(mergedFiles?.length ? { files: mergedFiles } : {}),
     ...(press.was || prev?.was ? { was: press.was || prev.was } : {}),
     ...(press.id || prev?.id ? { id: press.id || prev.id } : {}),
@@ -516,16 +553,49 @@ function isWithinPath(rel, isFolder, nameFn) {
 
 function applyRename(state, press) {
   const { from, to, isFolder, stays = false, keepOld = false } = press;
-  const fromMatchSame = isWithinPath(from, isFolder, sameName);
-  const fromMatchOpen = isWithinPath(from, isFolder, openedName);
-  const toMatchSame = isWithinPath(to, isFolder, sameName);
+  const kindPrefix = isFolder ? 'note-folder:' : 'note:';
+  const ownFromRef = `${kindPrefix}${from}`;
+  const ownToRef = `${kindPrefix}${to}`;
+  const ownFromSame = sameName(ownFromRef);
+  const ownFromOpen = openedName(ownFromRef);
+  const ownToSame = sameName(ownToRef);
+  const hasFromSub = isFolder && Boolean(from);
+  const fromFolderPrefixSame = hasFromSub ? sameName(`note-folder:${from}/`) : '';
+  const fromNotePrefixSame = hasFromSub ? sameName(`note:${from}/`) : '';
+  const fromFolderPrefixOpen = hasFromSub ? openedName(`note-folder:${from}/`) : '';
+  const fromNotePrefixOpen = hasFromSub ? openedName(`note:${from}/`) : '';
+  const hasToSub = isFolder && Boolean(to);
+  const toFolderPrefixSame = hasToSub ? sameName(`note-folder:${to}/`) : '';
+  const toNotePrefixSame = hasToSub ? sameName(`note:${to}/`) : '';
 
-  const renameRef = (ref, nameFn) => {
-    const ownFrom = nameFn(`${isFolder ? 'note-folder' : 'note'}:${from}`);
-    if (nameFn(ref) === ownFrom) return `${isFolder ? 'note-folder' : 'note'}:${to}`;
-    if (isFolder && from) {
-      const kind = ['note-folder:', 'note:'].find((k) => nameFn(ref).startsWith(nameFn(`${k}${from}/`)));
-      if (kind) return `${kind}${to}/${restOf(ref, from)}`;
+  const fromMatchSame = (ref) => {
+    const k = sameName(ref);
+    return k === ownFromSame || (hasFromSub && (k.startsWith(fromFolderPrefixSame) || k.startsWith(fromNotePrefixSame)));
+  };
+  const fromMatchOpen = (ref) => {
+    const k = openedName(ref);
+    return k === ownFromOpen || (hasFromSub && (k.startsWith(fromFolderPrefixOpen) || k.startsWith(fromNotePrefixOpen)));
+  };
+  const toMatchSame = (ref) => {
+    const k = sameName(ref);
+    return k === ownToSame || (hasToSub && (k.startsWith(toFolderPrefixSame) || k.startsWith(toNotePrefixSame)));
+  };
+
+  const renameRefSame = (ref) => {
+    const k = sameName(ref);
+    if (k === ownFromSame) return ownToRef;
+    if (hasFromSub) {
+      if (k.startsWith(fromFolderPrefixSame)) return `note-folder:${to}/${restOf(ref, from)}`;
+      if (k.startsWith(fromNotePrefixSame)) return `note:${to}/${restOf(ref, from)}`;
+    }
+    return ref;
+  };
+  const renameRefOpen = (ref) => {
+    const k = openedName(ref);
+    if (k === ownFromOpen) return ownToRef;
+    if (hasFromSub) {
+      if (k.startsWith(fromFolderPrefixOpen)) return `note-folder:${to}/${restOf(ref, from)}`;
+      if (k.startsWith(fromNotePrefixOpen)) return `note:${to}/${restOf(ref, from)}`;
     }
     return ref;
   };
@@ -540,7 +610,8 @@ function applyRename(state, press) {
   const hasAllowAtFrom = state.allow.some((x) => fromMatchOpen(x.ref));
   if (!hasRealItemAtFrom && !hasAllowAtFrom) return state;
 
-  const atTo = isFolder && sameName(from) !== sameName(to) ? toMatchSame : () => false;
+  const diffFromTo = sameName(from) !== sameName(to);
+  const atTo = isFolder && diffFromTo ? toMatchSame : () => false;
   const dedupeItems = (list) => {
     const out = new Map();
     for (const x of list) {
@@ -555,21 +626,21 @@ function applyRename(state, press) {
   const baseItems = state.items.filter((x) => !(x.fromRename && atTo(x.ref)));
   const movedFrom = new Map();
   const shutRaw = baseItems.map((x) => {
-    const nextRef = renameRef(x.ref, sameName);
+    const nextRef = renameRefSame(x.ref);
     if (nextRef !== x.ref) {
       movedFrom.set(sameName(x.ref), { old: x, toRef: nextRef });
       const { fromRename: _drop, ...rest } = x;
       return { ...rest, ref: nextRef, label: nextRef.slice(nextRef.indexOf(':') + 1) };
     }
     if (typeof x.fromRename === 'string') {
-      const nextTarget = renameRef(x.fromRename, sameName);
+      const nextTarget = renameRefSame(x.fromRename);
       if (nextTarget !== x.fromRename) return { ...x, fromRename: nextTarget };
     }
     return x;
   });
 
   let items = dedupeItems(shutRaw);
-  const shouldKeepOld = stays || (keepOld && isFolder && sameName(from) !== sameName(to));
+  const shouldKeepOld = stays || (keepOld && isFolder && diffFromTo);
   if (shouldKeepOld && movedFrom.size) {
     const present = new Set(items.map((y) => (isFiled(y.ref) ? sameName(y.ref) : y.ref)));
     const left = [];
@@ -584,7 +655,7 @@ function applyRename(state, press) {
   // Move allows and remember which ones actually travelled from `from` -> `to`.
   const movedAllowKeys = new Set();
   const rawAllow = state.allow.map((x) => {
-    const nextRef = renameRef(x.ref, openedName);
+    const nextRef = renameRefOpen(x.ref);
     if (nextRef === x.ref) return x;
     movedAllowKeys.add(sameName(nextRef));
     return { ...x, ref: nextRef, label: nextRef.slice(nextRef.indexOf(':') + 1) };
@@ -613,6 +684,106 @@ function applyRename(state, press) {
   return withoutHiddenRules({ items, allow });
 }
 
+/** Apply one normalized press to `{ items, allow }`, returning the next `{ items, allow }`. */
+export function applyOnePress(state, press, { includeOpen = true } = {}) {
+  if (!includeOpen && (press.op === 'open' || press.op === 'allow')) return state;
+
+  if (press.op === 'rename') {
+    return applyRename(state, press);
+  }
+
+  if (press.op === 'close') {
+    const allow = state.allow.filter((x) => !matchesAllowRule(x, press, { forClose: true }));
+    // Memory entry with same `h-*` ref but disjoint `files` -> keep both (park the one with `files` as waiting).
+    if (press.ref.startsWith('h-')) {
+      const sameRef = state.items.find((x) => x.ref === press.ref);
+      if (sameRef && !isOneEntry(sameRef, press)) {
+        if (press.files?.length) {
+          const items = state.items.map((x) => (x === sameRef && !filesOf(x) && !x.id ? { ...x, id: x.ref } : x));
+          items.push(waitingEntry(ruleEntryFromPress(press), items));
+          return { items, allow };
+        }
+        if (filesOf(sameRef)) {
+          const rest = state.items.filter((x) => x !== sameRef);
+          const bare = { ...ruleEntryFromPress(press), ...(!press.id ? { id: press.ref } : {}) };
+          const items = [...rest, bare];
+          items.push(waitingEntry(sameRef, items));
+          return { items, allow };
+        }
+      }
+    }
+    const prevIdx = state.items.findIndex((x) => matchesRule(x, press));
+    const prev = prevIdx >= 0 ? state.items[prevIdx] : null;
+    const entry = ruleEntryFromPress(press, prev);
+    const items = prevIdx >= 0
+      ? state.items.map((x, i) => (i === prevIdx ? entry : x))
+      : [...state.items, entry];
+    return { items, allow };
+  }
+
+  if (press.op === 'open') {
+    const key = ruleKeyOf(press.ref);
+    const keepSet = new Set(press.keepFromRename || []);
+    const items = state.items.filter((x) => {
+      if (matchesRule(x, press)) return false;
+      if (isFiled(press.ref) && typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !keepSet.has(sameName(x.ref))) {
+        return false;
+      }
+      return true;
+    });
+    // `open` removes direct exclusion (and `withoutHiddenRules` drops any now-redundant inner allows).
+    return withoutHiddenRules({ items, allow: state.allow });
+  }
+
+  if (press.op === 'allow') {
+    const key = ruleKeyOf(press.ref);
+    const keepSet = new Set(press.keepFromRename || []);
+    const items = state.items.filter((x) => {
+      if (matchesRule(x, press)) return false;
+      if (isFiled(press.ref) && typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !keepSet.has(sameName(x.ref))) {
+        return false;
+      }
+      return true;
+    });
+    const prevIdx = state.allow.findIndex((x) => matchesAllowRule(x, press));
+    const prev = prevIdx >= 0 ? state.allow[prevIdx] : null;
+    const entry = ruleEntryFromPress(press, prev);
+    const allow = prevIdx >= 0
+      ? state.allow.map((x, i) => (i === prevIdx ? entry : x))
+      : [...state.allow, entry];
+    return withoutHiddenRules({ items, allow });
+  }
+
+  if (press.op === 'revoke') {
+    // `revoke` ONLY removes from `allow` and NEVER touches `items`.
+    const allow = state.allow.filter((x) => !matchesAllowRule(x, press));
+    return { items: state.items, allow };
+  }
+
+  return state;
+}
+
+/**
+ * Incrementally replay strictly-newer presses on top of an already-replayed `{ items, allow }` state.
+ * Exact equivalent of full `replayPresses` whenever all `addedPresses` have stamps strictly above
+ * every press that produced `baseState`.
+ */
+export function replayIncremental(baseState, addedPresses, { includeOpen = true, alreadyNormalized = false } = {}) {
+  const sorted = alreadyNormalized ? addedPresses : compactPresses(addedPresses);
+  let state = {
+    items: Array.isArray(baseState?.items) ? [...baseState.items] : [],
+    allow: Array.isArray(baseState?.allow) ? [...baseState.allow] : [],
+  };
+  for (const press of sorted) {
+    state = applyOnePress(state, press, { includeOpen });
+  }
+  const byRef = (a, b) => cmpStr(a.ref, b.ref);
+  return {
+    items: state.items.sort(byRef),
+    allow: state.allow.sort(byRef),
+  };
+}
+
 /**
  * Pure replay of a press set into `{ items, allow }`.
  * Replays presses in canonical `comparePress` order with exact single-computer semantics.
@@ -622,93 +793,13 @@ function applyRename(state, press) {
 export function replayPresses(rawPresses, { includeOpen = true, alreadyCompacted = false } = {}) {
   const sorted = alreadyCompacted ? rawPresses : compactPresses(rawPresses);
   let state = { items: [], allow: [] };
-
   for (const press of sorted) {
-    if (!includeOpen && (press.op === 'open' || press.op === 'allow')) continue;
-
-    if (press.op === 'rename') {
-      state = applyRename(state, press);
-      continue;
-    }
-
-    if (press.op === 'close') {
-      const allow = state.allow.filter((x) => !matchesAllowRule(x, press, { forClose: true }));
-      // Memory entry with same `h-*` ref but disjoint `files` -> keep both (park the one with `files` as waiting).
-      if (press.ref.startsWith('h-')) {
-        const sameRef = state.items.find((x) => x.ref === press.ref);
-        if (sameRef && !isOneEntry(sameRef, press)) {
-          if (press.files?.length) {
-            const items = state.items.map((x) => (x === sameRef && !filesOf(x) && !x.id ? { ...x, id: x.ref } : x));
-            items.push(waitingEntry(ruleEntryFromPress(press), items));
-            state = { items, allow };
-            continue;
-          }
-          if (filesOf(sameRef)) {
-            const rest = state.items.filter((x) => x !== sameRef);
-            const bare = { ...ruleEntryFromPress(press), ...(!press.id ? { id: press.ref } : {}) };
-            const items = [...rest, bare];
-            items.push(waitingEntry(sameRef, items));
-            state = { items, allow };
-            continue;
-          }
-        }
-      }
-      const prevIdx = state.items.findIndex((x) => matchesRule(x, press));
-      const prev = prevIdx >= 0 ? state.items[prevIdx] : null;
-      const entry = ruleEntryFromPress(press, prev);
-      const items = prevIdx >= 0
-        ? state.items.map((x, i) => (i === prevIdx ? entry : x))
-        : [...state.items, entry];
-      state = { items, allow };
-      continue;
-    }
-
-    if (press.op === 'open') {
-      const key = ruleKeyOf(press.ref);
-      const keepSet = new Set(press.keepFromRename || []);
-      const items = state.items.filter((x) => {
-        if (matchesRule(x, press)) return false;
-        if (isFiled(press.ref) && typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !keepSet.has(sameName(x.ref))) {
-          return false;
-        }
-        return true;
-      });
-      // `open` removes direct exclusion (and `withoutHiddenRules` drops any now-redundant inner allows).
-      state = withoutHiddenRules({ items, allow: state.allow });
-      continue;
-    }
-
-    if (press.op === 'allow') {
-      const key = ruleKeyOf(press.ref);
-      const keepSet = new Set(press.keepFromRename || []);
-      const items = state.items.filter((x) => {
-        if (matchesRule(x, press)) return false;
-        if (isFiled(press.ref) && typeof x.fromRename === 'string' && sameName(x.fromRename) === key && !keepSet.has(sameName(x.ref))) {
-          return false;
-        }
-        return true;
-      });
-      const prevIdx = state.allow.findIndex((x) => matchesAllowRule(x, press));
-      const prev = prevIdx >= 0 ? state.allow[prevIdx] : null;
-      const entry = ruleEntryFromPress(press, prev);
-      const allow = prevIdx >= 0
-        ? state.allow.map((x, i) => (i === prevIdx ? entry : x))
-        : [...state.allow, entry];
-      state = withoutHiddenRules({ items, allow });
-      continue;
-    }
-
-    if (press.op === 'revoke') {
-      // `revoke` ONLY removes from `allow` and NEVER touches `items`.
-      const allow = state.allow.filter((x) => !matchesAllowRule(x, press));
-      state = { items: state.items, allow };
-    }
+    state = applyOnePress(state, press, { includeOpen });
   }
-
   const byRef = (a, b) => cmpStr(a.ref, b.ref);
   return {
-    items: [...state.items].sort(byRef),
-    allow: [...state.allow].sort(byRef),
+    items: state.items.sort(byRef),
+    allow: state.allow.sort(byRef),
   };
 }
 
@@ -760,8 +851,8 @@ function entryMatchesAny(entry, list, { isAllow = false } = {}) {
  * - If `doc.presses` is absent (older version or hand-written file), synthesizes presses from
  *   `doc.items`, `doc.allow`, and any legacy `doc.opened` / `doc.closed` maps at the file's time.
  */
-export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external' } = {}) {
-  if (!isObject(doc)) return [];
+export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', returnProjected = false } = {}) {
+  if (!isObject(doc)) return returnProjected ? { presses: [], projected: null } : [];
   const docItems = listOf(doc.items);
   const docAllow = listOf(doc.allow);
   const updatedMs = parseStampMs(doc.updated);
@@ -788,7 +879,7 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external' } = {})
     );
 
     if (!addedItems.length && !removedItems.length && !addedAllow.length && !removedAllow.length) {
-      return base;
+      return returnProjected ? { presses: base, projected } : base;
     }
 
     const diffStamp = Math.max(updatedMs, mtime, maxPressStamp(base) + 1);
@@ -860,7 +951,8 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external' } = {})
         })
       );
     }
-    return compactPresses([...base, ...synthetic.filter(Boolean)]);
+    const merged = compactPresses([...base, ...synthetic.filter(Boolean)]);
+    return returnProjected ? { presses: merged, projected: null } : merged;
   }
 
   // Legacy file (no `presses` array) or brand-new hand-written file.
@@ -928,7 +1020,149 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external' } = {})
       }
     }
   }
-  return compactPresses(out.filter(Boolean));
+  const compacted = compactPresses(out.filter(Boolean));
+  return returnProjected ? { presses: compacted, projected: null } : compacted;
+}
+
+function isNonFiledDenied(entry, state) {
+  const items = state?.items || [];
+  const allow = state?.allow || [];
+  if (items.some((x) => matchesRule(x, entry))) return true;
+  if (allow.some((x) => matchesAllowRule(x, entry))) return false;
+  const ref = entry.ref;
+  if (ref.startsWith('ms-') && ref.includes('/')) {
+    const ms = ref.slice(0, ref.indexOf('/'));
+    if (items.some((x) => x.ref === ms || x.ref === 'all:manuscripts')) return true;
+  } else if (ref.startsWith('ms-')) {
+    if (items.some((x) => x.ref === 'all:manuscripts')) return true;
+  } else if (ref.startsWith('h-')) {
+    if (items.some((x) => x.ref === 'all:memory')) return true;
+  } else if (ref.startsWith('t-') && ref.includes(':')) {
+    const text = ref.slice(0, ref.indexOf(':'));
+    if (items.some((x) => x.ref === text)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether an undated `allow` entry from a legacy file (no `presses` array) must be ignored
+ * because known presses or another legacy document deny or explicitly revoked that path.
+ */
+function isLegacyAllowDenied(entry, knownPresses, knownState, otherLegacyDocs) {
+  if (isFiled(entry.ref)) {
+    const isFolder = entry.ref.startsWith('note-folder:');
+    const rawRel = entry.ref.slice(entry.ref.indexOf(':') + 1);
+    const rel = rawRel === '.' ? '' : rawRel;
+    if (!evaluateAccess(knownState, rel, { isFolder }).allowed) return true;
+    for (const other of otherLegacyDocs) {
+      if (!evaluateAccess(other, rel, { isFolder }).allowed) return true;
+    }
+  } else {
+    if (isNonFiledDenied(entry, knownState)) return true;
+    for (const other of otherLegacyDocs) {
+      if (isNonFiledDenied(entry, other)) return true;
+    }
+  }
+  // Check the latest press targeting this exact allowance in `knownPresses` (handles the case
+  // where this computer's local journal recorded a `revoke` for an inner path whose parent was
+  // only closed in the legacy file).
+  let lastOp = null;
+  for (const p of knownPresses) {
+    if (p.op === 'rename') continue;
+    if (p.op === 'close' && matchesAllowRule(entry, p, { forClose: true })) lastOp = 'close';
+    else if ((p.op === 'revoke' || p.op === 'allow' || p.op === 'open') && matchesAllowRule(entry, p)) lastOp = p.op;
+  }
+  return lastOp === 'revoke' || lastOp === 'close';
+}
+
+/**
+ * Extract the combined press set from any mix of modern (`doc.presses`) documents, legacy
+ * (no `doc.presses`) documents, and local journal presses. Undated allowances from legacy
+ * documents never outrank a known closing or revocation.
+ *
+ * Returns `{ presses, projected }` where `projected` is non-null when already replayed from
+ * the exact same press set (avoiding a redundant replay).
+ */
+export function extractPressesFromSources(docs, localPresses = [], { mtimes = null } = {}) {
+  const list = Array.isArray(docs) ? docs : [];
+  const pressDocs = [];
+  const legacyDocs = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const doc = list[i];
+    if (!isObject(doc)) continue;
+    const mtimeMs = Array.isArray(mtimes) ? mtimes[i] || 0 : 0;
+    if (Array.isArray(doc.presses)) pressDocs.push({ doc, mtimeMs });
+    else legacyDocs.push({ doc, mtimeMs });
+  }
+
+  const local = Array.isArray(localPresses) ? localPresses : [];
+  if (legacyDocs.length === 0 && pressDocs.length === 1) {
+    const { presses: docPresses, projected } = pressesFromDoc(pressDocs[0].doc, {
+      mtimeMs: pressDocs[0].mtimeMs,
+      returnProjected: true,
+    });
+    if (local.length === 0) {
+      return { presses: docPresses, projected };
+    }
+    // Fast subset check: if every local press is already present in `docPresses`, reuse `projected`.
+    if (projected) {
+      const docKeys = new Set(docPresses.map(pressKey));
+      let allPresent = true;
+      for (const lp of local) {
+        const norm = normalizePress(lp);
+        if (norm && !docKeys.has(pressKey(norm))) {
+          allPresent = false;
+          break;
+        }
+      }
+      if (allPresent) return { presses: docPresses, projected };
+    }
+    return { presses: unionPresses(local, docPresses), projected: null };
+  }
+
+  const knownPressSets = [local];
+  for (const { doc, mtimeMs } of pressDocs) {
+    knownPressSets.push(pressesFromDoc(doc, { mtimeMs }));
+  }
+  const knownPresses = unionPresses(...knownPressSets);
+  if (legacyDocs.length === 0) {
+    return { presses: knownPresses, projected: null };
+  }
+
+  const knownState = replayPresses(knownPresses, { alreadyCompacted: true });
+  const normalizedLegacy = legacyDocs.map(({ doc, mtimeMs }) => ({
+    doc: { ...doc, items: listOf(doc.items), allow: listOf(doc.allow) },
+    mtimeMs,
+    isUndated:
+      parseStampMs(doc.updated) === 0 &&
+      !listOf(doc.items).some((x) => parseStampMs(x?.closedAt) > 0),
+  }));
+
+  const datedSets = [];
+  const undatedEntries = [];
+  for (let i = 0; i < normalizedLegacy.length; i += 1) {
+    const entry = normalizedLegacy[i];
+    const others = normalizedLegacy.filter((_, j) => j !== i).map((e) => e.doc);
+    const filteredAllow = entry.doc.allow.filter((a) =>
+      parseStampMs(a.openedAt) > 0
+        ? true
+        : !isLegacyAllowDenied(a, knownPresses, knownState, others)
+    );
+    const filteredDoc = { ...entry.doc, allow: filteredAllow };
+    if (entry.isUndated) {
+      undatedEntries.push(filteredDoc);
+    } else {
+      datedSets.push(pressesFromDoc(filteredDoc, { mtimeMs: entry.mtimeMs }));
+    }
+  }
+
+  let allPresses = unionPresses(knownPresses, ...datedSets);
+  if (undatedEntries.length) {
+    const fallbackStamp = Math.max(maxPressStamp(allPresses) + 1, 1);
+    const extra = undatedEntries.map((d) => pressesFromDoc(d, { mtimeMs: fallbackStamp }));
+    allPresses = unionPresses(allPresses, ...extra);
+  }
+  return { presses: allPresses, projected: null };
 }
 
 /**
@@ -942,10 +1176,15 @@ export function buildRulesDocFromPresses(
     updatedMs = 0,
     staged = null,
     includeOpen = true,
+    alreadyCompacted = false,
+    precomputedState = null,
   } = {}
 ) {
-  const compacted = compactPresses(presses);
-  const { items, allow } = replayPresses(compacted, { includeOpen, alreadyCompacted: true });
+  const compacted = alreadyCompacted ? presses : compactPresses(presses);
+  const { items, allow } =
+    precomputedState && includeOpen
+      ? precomputedState
+      : replayPresses(compacted, { includeOpen, alreadyCompacted: true });
   const maxMs = Math.max(maxPressStamp(compacted), parseStampMs(updatedMs));
   const out = {
     version: 1,

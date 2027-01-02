@@ -12,12 +12,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { localComputerKey, resolveAppDataDir } from './archive-meta.mjs';
 import {
+  appendPressesFast,
   compactPresses,
+  extractPressesFromSources,
   maxPressStamp,
   nextPressStamp,
   normalizePress,
   parseStampMs,
-  pressesFromDoc,
   unionPresses,
 } from './rules-presses.mjs';
 
@@ -190,6 +191,32 @@ export function readJournalSync(archiveDir) {
   }
 }
 
+/**
+ * Read cached journal metadata (`{ stamp, highWater, presses }`) without cloning `presses`.
+ * Callers must treat `presses` as read-only.
+ */
+export function readJournalMetaSync(archiveDir) {
+  if (!archiveDir) return { stamp: 'NONE', highWater: 0, presses: [] };
+  const filePath = rulesJournalPath(archiveDir);
+  const stamp = statStampSync(filePath);
+  if (!stamp) {
+    journalCache.delete(filePath);
+    return { stamp: 'NONE', highWater: 0, presses: [] };
+  }
+  const hit = journalCache.get(filePath);
+  if (hit && hit.stamp === stamp) {
+    return { stamp, highWater: hit.data.highWater, presses: hit.data.presses };
+  }
+  try {
+    const parsed = normalizeJournal(JSON.parse(fsSync.readFileSync(filePath, 'utf8')));
+    journalCache.set(filePath, { stamp, data: parsed });
+    return { stamp, highWater: parsed.highWater, presses: parsed.presses };
+  } catch {
+    journalCache.delete(filePath);
+    return { stamp: 'NONE', highWater: 0, presses: [] };
+  }
+}
+
 export function readJournalPresses(archiveDir) {
   const j = readJournalSync(archiveDir);
   return j ? j.presses : [];
@@ -235,17 +262,16 @@ export function prepareLocalPresses(
   archiveDir,
   rawPresses,
   knownDocs = [],
-  { nowMs = Date.now(), mtimes = null, floorStamp = 0 } = {}
+  { nowMs = Date.now(), mtimes = null, floorStamp = 0, precomputedBasePresses = null } = {}
 ) {
-  const journal = readJournalSync(archiveDir) || emptyJournal();
-  const docSets = (Array.isArray(knownDocs) ? knownDocs : []).map((doc, idx) =>
-    pressesFromDoc(doc, { mtimeMs: Array.isArray(mtimes) ? mtimes[idx] || 0 : 0 })
-  );
+  const journalMeta = readJournalMetaSync(archiveDir);
+  const basePresses = Array.isArray(precomputedBasePresses)
+    ? precomputedBasePresses
+    : extractPressesFromSources(knownDocs, journalMeta.presses, { mtimes }).presses;
   let floor = Math.max(
-    parseStampMs(journal.highWater),
+    parseStampMs(journalMeta.highWater),
     parseStampMs(floorStamp),
-    maxPressStamp(journal.presses),
-    ...docSets.map((s) => maxPressStamp(s)),
+    maxPressStamp(basePresses),
     ...(Array.isArray(knownDocs) ? knownDocs.map((d) => parseStampMs(d?.updated)) : [])
   );
   const computer = localComputerKey();
@@ -258,12 +284,13 @@ export function prepareLocalPresses(
     const normalized = normalizePress({ ...raw, computer, stamp });
     if (normalized) stamped.push(normalized);
   }
-  const journalPresses = unionPresses(journal.presses, stamped);
+  const journalPresses = appendPressesFast(journalMeta.presses, stamped);
   const nextJournal = { version: 3, highWater: floor, presses: journalPresses };
-  const allPresses = unionPresses(journalPresses, ...docSets);
+  const allPresses = appendPressesFast(basePresses, stamped);
   return {
     presses: stamped,
     journalPresses,
+    basePresses,
     allPresses,
     maxStamp: floor,
     commit: () => (stamped.length > 0 ? writeJournalSync(archiveDir, nextJournal) : true),

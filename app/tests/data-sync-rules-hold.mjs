@@ -1839,6 +1839,188 @@ try {
     closeNoteIndex(dirA);
     closeNoteIndex(dirB);
   });
+
+  await check('older-format rules file without presses never reopens folder, inner folder, or note across all delivery forms and both ways round', async () => {
+    const deliveries = [
+      ['onedrive', 'exclusions-DESKTOP-AB12CDE.json'],
+      ['dropbox', "exclusions (Peer's conflicted copy 2026-06-01).json"],
+      ['main', 'exclusions.json'],
+    ];
+
+    const legacyDoc = (items, allow, updated) => ({
+      version: 1,
+      updated,
+      sharedNotesClosedOnce: true,
+      items: items.map((ref) => ({
+        ref,
+        kind: ref.startsWith('all:') ? 'scope' : ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note',
+        label: ref.includes(':') ? ref.slice(ref.indexOf(':') + 1) : '',
+        added: '2026-06-01',
+      })),
+      allow: allow.map((ref) => ({
+        ref,
+        kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note',
+        label: ref.slice(ref.indexOf(':') + 1),
+        added: '2026-06-01',
+      })),
+    });
+
+    const deliver = async (dir, name, doc) => {
+      const target = path.join(dir, 'privacy', name);
+      await atomicWriteJson(target, doc);
+      await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    };
+
+    for (const [label, fileName] of deliveries) {
+      // 1. Top-level folder (Diary) under all:linked-notes: A changes Diary, older computer changes Work.
+      const dir1 = path.join(root, `legacy-folder-${label}`);
+      const app1 = path.join(root, `legacy-folder-app-${label}`);
+      await ensureArchiveLayout(dir1);
+      await atomicWriteJson(path.join(dir1, '.alexandria', 'peers', 'other.json'), { computer: 'older' });
+      for (const rel of ['Diary/secret.md', 'Work/plan.md', 'Shut/s.md', 'loose.md']) {
+        await atomicWriteFile(path.join(dir1, 'memory', 'notes', rel), `# ${rel}\n\nSample words.\n`, 'utf8');
+      }
+      const t1 = new Date(Date.now() - 60_000).toISOString();
+      await atomicWriteJson(
+        path.join(dir1, 'privacy', 'exclusions.json'),
+        legacyDoc(['all:linked-notes', 'note-folder:Shut'], ['note-folder:Diary', 'note-folder:Work', 'note:loose.md'], t1)
+      );
+      process.env.ALEXANDRIA_APP_DATA = app1;
+      await reconcileSyncArchive(dir1, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(await isFolderAllowedForAgents(dir1, 'Diary'), true, `${label}: Diary open initially`);
+      assert.equal(await isNoteAllowedForAgents(dir1, 'loose.md'), true, `${label}: loose.md open initially`);
+
+      await setFolderAgentAccess(dir1, 'Diary', false);
+      assert.equal(await isFolderAllowedForAgents(dir1, 'Diary'), false, `${label}: Diary set on A`);
+
+      const t2 = new Date(Date.now() + 60_000).toISOString();
+      await deliver(
+        dir1,
+        fileName,
+        legacyDoc(['all:linked-notes', 'note-folder:Shut', 'note-folder:Work'], ['note-folder:Diary', 'note:loose.md'], t2)
+      );
+      assert.equal(await isFolderAllowedForAgents(dir1, 'Diary'), false, `${label}: Diary stays set after older file`);
+      assert.equal(await isNoteAllowedForAgents(dir1, 'Diary/secret.md'), false, `${label}: Diary/secret.md stays set`);
+      assert.equal(await isFolderAllowedForAgents(dir1, 'Work'), false, `${label}: Work from older file takes effect`);
+      assert.equal(await isNoteAllowedForAgents(dir1, 'loose.md'), true, `${label}: untouched loose.md stays open`);
+      closeNoteIndex(dir1);
+
+      // 2. Inner folder (F/Sub) and single note (F/One.md) inside F, changed via both direct setting and revoke.
+      for (const mode of ['direct', 'revoke']) {
+        const dir2 = path.join(root, `legacy-inner-${label}-${mode}`);
+        const app2 = path.join(root, `legacy-inner-app-${label}-${mode}`);
+        await ensureArchiveLayout(dir2);
+        await atomicWriteJson(path.join(dir2, '.alexandria', 'peers', 'other.json'), { computer: 'older' });
+        for (const rel of ['F/Sub/a.md', 'F/Keep/b.md', 'F/One.md', 'G/g.md']) {
+          await atomicWriteFile(path.join(dir2, 'memory', 'notes', rel), `# ${rel}\n\nInner words.\n`, 'utf8');
+        }
+        const ti1 = new Date(Date.now() - 60_000).toISOString();
+        await atomicWriteJson(
+          path.join(dir2, 'privacy', 'exclusions.json'),
+          legacyDoc(['note-folder:F'], ['note-folder:F/Sub', 'note-folder:F/Keep', 'note:F/One.md'], ti1)
+        );
+        process.env.ALEXANDRIA_APP_DATA = app2;
+        await reconcileSyncArchive(dir2, { autoMerge: true, cleanCache: false, force: true });
+        assert.equal(await isFolderAllowedForAgents(dir2, 'F/Sub'), true, `${label}/${mode}: F/Sub open initially`);
+        assert.equal(await isNoteAllowedForAgents(dir2, 'F/One.md'), true, `${label}/${mode}: F/One.md open initially`);
+
+        if (mode === 'direct') {
+          await setFolderAgentAccess(dir2, 'F/Sub', false);
+          await setExclusion(dir2, 'note:F/One.md', true);
+        } else {
+          await setAllowance(dir2, 'note-folder:F/Sub', false);
+          await setAllowance(dir2, 'note:F/One.md', false);
+        }
+        assert.equal(await isFolderAllowedForAgents(dir2, 'F/Sub'), false, `${label}/${mode}: F/Sub set on A`);
+        assert.equal(await isNoteAllowedForAgents(dir2, 'F/One.md'), false, `${label}/${mode}: F/One.md set on A`);
+
+        const ti2 = new Date(Date.now() + 60_000).toISOString();
+        await deliver(
+          dir2,
+          fileName,
+          legacyDoc(['note-folder:F', 'note-folder:G'], ['note-folder:F/Sub', 'note-folder:F/Keep', 'note:F/One.md'], ti2)
+        );
+        assert.equal(await isFolderAllowedForAgents(dir2, 'F/Sub'), false, `${label}/${mode}: F/Sub stays set`);
+        assert.equal(await isNoteAllowedForAgents(dir2, 'F/Sub/a.md'), false, `${label}/${mode}: F/Sub/a.md stays set`);
+        assert.equal(await isNoteAllowedForAgents(dir2, 'F/One.md'), false, `${label}/${mode}: F/One.md stays set`);
+        assert.equal(await isFolderAllowedForAgents(dir2, 'G'), false, `${label}/${mode}: G from older file takes effect`);
+        assert.equal(await isFolderAllowedForAgents(dir2, 'F/Keep'), true, `${label}/${mode}: untouched F/Keep stays open`);
+        closeNoteIndex(dir2);
+      }
+
+      // 3. Reverse direction: A opens F/Sub and F/One.md, older computer sets Diary, F/Sub, and F/One.md.
+      const dir3 = path.join(root, `legacy-rev-${label}`);
+      const app3 = path.join(root, `legacy-rev-app-${label}`);
+      await ensureArchiveLayout(dir3);
+      await atomicWriteJson(path.join(dir3, '.alexandria', 'peers', 'other.json'), { computer: 'older' });
+      for (const rel of ['Diary/d.md', 'F/Sub/a.md', 'F/One.md']) {
+        await atomicWriteFile(path.join(dir3, 'memory', 'notes', rel), `# ${rel}\n\nReverse words.\n`, 'utf8');
+      }
+      process.env.ALEXANDRIA_APP_DATA = app3;
+      await setFolderAgentAccess(dir3, 'F', false);
+      await setAllowance(dir3, 'note-folder:F/Sub', true);
+      await setAllowance(dir3, 'note:F/One.md', true);
+      assert.equal(await isFolderAllowedForAgents(dir3, 'Diary'), true, `${label}/rev: Diary open on A`);
+      assert.equal(await isFolderAllowedForAgents(dir3, 'F/Sub'), true, `${label}/rev: F/Sub open on A`);
+      assert.equal(await isNoteAllowedForAgents(dir3, 'F/One.md'), true, `${label}/rev: F/One.md open on A`);
+
+      const tr2 = new Date(Date.now() + 60_000).toISOString();
+      await deliver(
+        dir3,
+        fileName,
+        legacyDoc(['note-folder:Diary', 'note-folder:F', 'note-folder:F/Sub', 'note:F/One.md'], [], tr2)
+      );
+      assert.equal(await isFolderAllowedForAgents(dir3, 'Diary'), false, `${label}/rev: Diary set by older file`);
+      assert.equal(await isFolderAllowedForAgents(dir3, 'F/Sub'), false, `${label}/rev: F/Sub set by older file`);
+      assert.equal(await isNoteAllowedForAgents(dir3, 'F/One.md'), false, `${label}/rev: F/One.md set by older file`);
+      closeNoteIndex(dir3);
+    }
+  });
+
+  await check('renaming a folder with no rule of its own in a shared archive records a rename press so a concurrent setting follows at once', async () => {
+    const deliveries = [
+      ['onedrive', 'exclusions-DESKTOP-AB12CDE.json'],
+      ['dropbox', "exclusions (Peer's conflicted copy 2026-06-01).json"],
+      ['main', 'exclusions.json'],
+    ];
+
+    for (const [label, fileName] of deliveries) {
+      const dirA = path.join(root, `open-ren-a-${label}`);
+      const dirB = path.join(root, `open-ren-b-${label}`);
+      const appA = path.join(root, `open-ren-appA-${label}`);
+      const appB = path.join(root, `open-ren-appB-${label}`);
+      await ensureArchiveLayout(dirA);
+      await ensureArchiveLayout(dirB);
+      for (const [d, peer] of [[dirA, 'compB'], [dirB, 'compA']]) {
+        await atomicWriteJson(path.join(d, '.alexandria', 'peers', `${peer}.json`), { computer: peer });
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Plain', 'entry.md'), '# Entry\n\nShared folder words.\n', 'utf8');
+      }
+
+      // B sets Plain (earlier stamp), while A has no rule on Plain and renames Plain -> Renamed.
+      process.env.ALEXANDRIA_APP_DATA = appB;
+      await setFolderAgentAccess(dirB, 'Plain', false);
+      const docBText = await fs.readFile(path.join(dirB, 'privacy', 'exclusions.json'), 'utf8');
+
+      await new Promise((r) => setTimeout(r, 15));
+      process.env.ALEXANDRIA_APP_DATA = appA;
+      await moveNoteOrFolder(dirA, { fromPath: 'Plain', toPath: 'Renamed', isFolder: true });
+      const rawA = JSON.parse(await fs.readFile(path.join(dirA, 'privacy', 'exclusions.json'), 'utf8'));
+      assert.ok(
+        Array.isArray(rawA.presses) && rawA.presses.some((p) => p.op === 'rename' && p.from === 'Plain' && p.to === 'Renamed'),
+        `${label}: A recorded rename press for folder without rules`
+      );
+
+      // Deliver B's rules file to A before B ever sees the rename.
+      await atomicWriteFile(path.join(dirA, 'privacy', fileName), docBText, 'utf8');
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+
+      assert.equal(await isFolderAllowedForAgents(dirA, 'Renamed'), false, `${label}: Renamed follows B's setting on A at once`);
+      assert.equal(await isNoteAllowedForAgents(dirA, 'Renamed/entry.md'), false, `${label}: Renamed/entry.md stays set on A`);
+
+      closeNoteIndex(dirA);
+      closeNoteIndex(dirB);
+    }
+  });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = prevAppData;

@@ -1014,7 +1014,11 @@ export async function rulesAlong(archiveDir, moves) {
     moveRecords.push([from, to, isFolder, { stays, keepOld: keepFolderOld }]);
   }
   const after = await rulesAfterAll(archiveDir, doc, moves, true);
-  if (after !== doc || doc.staged) await writeMoved(archiveDir, after, moveRecords);
+  const recordOpenFolderRename =
+    keepFolderOld &&
+    moveRecords.some(([from, to, isFolder]) => isFolder && sameName(from) !== sameName(to)) &&
+    !(await settingsPending(archiveDir).catch(() => true));
+  if (after !== doc || doc.staged || recordOpenFolderRename) await writeMoved(archiveDir, after, moveRecords);
 }
 
 /** Update explicit privacy rules when a note or folder is renamed/moved so exclusions stay attached to the moved content. */

@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mjs';
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -21,21 +21,20 @@ import {
   noteObservedStamp,
   prepareLocalPresses,
   pruneRulesCopyHold,
-  readJournalPresses,
+  readJournalMetaSync,
 } from './rules-journal.mjs';
 import {
   buildRulesDocFromPresses,
-  compactPresses,
   evaluateAccess,
+  extractPressesFromSources,
   formatStampIso,
   isChapterRuleRef,
   maxPressStamp,
   parseStampMs,
-  pressesFromDoc,
+  replayIncremental,
   replayPresses,
   ruleKeyOf,
   sameChapterRule,
-  unionPresses,
   withoutHiddenRules,
 } from './rules-presses.mjs';
 import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
@@ -180,15 +179,50 @@ function intersectAgents(docs) {
   return [...new Set(sets[0])].filter((id) => sets.every((s) => s.includes(id))).sort();
 }
 
+const READ_ALL_CACHE_MAX = 64;
+const readAllCache = new Map(); // archiveKey -> { mainHash, journalStamp, value }
+
+function archiveCacheKey(archiveDir) {
+  const resolved = path.resolve(archiveDir);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function hashText(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function setReadAllCache(archiveDir, entry) {
+  const key = archiveCacheKey(archiveDir);
+  readAllCache.delete(key);
+  readAllCache.set(key, entry);
+  if (readAllCache.size > READ_ALL_CACHE_MAX) {
+    const oldest = readAllCache.keys().next().value;
+    if (oldest !== undefined) readAllCache.delete(oldest);
+  }
+}
+
+function cloneReadAllValue(v) {
+  return {
+    ...v,
+    rules: v.rules
+      ? { ...v.rules, items: [...v.rules.items], allow: [...v.rules.allow] }
+      : null,
+    copies: [...v.copies],
+    copyDocs: [...v.copyDocs],
+    mtimes: [...v.mtimes],
+  };
+}
+
 /**
  * Pure merge across any number of readable rules documents (`rawDocs`) plus an optional local press
  * set (`journalPresses`, array or `{ presses }`).
  * - When any document carries `presses` or `journalPresses` is non-empty: pure set union of all
- *   press sets, replayed in canonical stamp order (`replayPresses`).
+ *   press sets, replayed in canonical stamp order (`replayPresses`). Undated allowances from older
+ *   files without `presses` never outrank known closings or revocations.
  * - When every document is a legacy file without `presses` and `journalPresses` is empty:
  *   fail-closed legacy merge (nothing open that is closed on either side).
  */
-export function mergeRulesSources(rawDocs, journalPresses = [], { includeOpen = true, mtimes = null } = {}) {
+function mergeRulesSourcesInternal(rawDocs, journalPresses = [], { includeOpen = true, mtimes = null } = {}) {
   const docs = (Array.isArray(rawDocs) ? rawDocs : [])
     .filter(isObject)
     .map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
@@ -200,40 +234,23 @@ export function mergeRulesSources(rawDocs, journalPresses = [], { includeOpen = 
 
   const anyPresses = localPresses.length > 0 || docs.some((d) => Array.isArray(d.presses));
   if (!anyPresses) {
-    return mergeLegacyDocs(docs);
+    const legacy = mergeLegacyDocs(docs);
+    return { doc: legacy, basePresses: null, baseState: null };
   }
 
-  // Extract press sets from every doc. If a legacy doc has no `presses`, no `updated`, and no
-  // per-item `closedAt` (completely undated closing), stamp it above known presses so Lamport
-  // clock drift on rapid local presses never drops a newly arrived undated legacy closing.
-  const knownPressSets = [localPresses];
-  const undatedLegacy = [];
-  for (let i = 0; i < docs.length; i += 1) {
-    const doc = docs[i];
-    const mtimeMs = Array.isArray(mtimes) ? mtimes[i] || 0 : 0;
-    const isUndatedLegacy =
-      !Array.isArray(doc.presses) &&
-      parseStampMs(doc.updated) === 0 &&
-      !doc.items.some((x) => parseStampMs(x?.closedAt) > 0);
-    if (isUndatedLegacy) {
-      undatedLegacy.push(doc);
-    } else {
-      knownPressSets.push(pressesFromDoc(doc, { mtimeMs }));
-    }
-  }
-  let allPresses = unionPresses(...knownPressSets);
-  if (undatedLegacy.length) {
-    const fallbackStamp = Math.max(maxPressStamp(allPresses) + 1, 1);
-    const extra = undatedLegacy.map((d) => pressesFromDoc(d, { mtimeMs: fallbackStamp }));
-    allPresses = unionPresses(allPresses, ...extra);
-  }
-
+  const { presses: allPresses, projected } = extractPressesFromSources(docs, localPresses, { mtimes });
+  const pureState =
+    projected && includeOpen
+      ? projected
+      : replayPresses(allPresses, { includeOpen, alreadyCompacted: true });
   const maxUpdated = Math.max(0, ...docs.map((d) => parseStampMs(d.updated)));
   const doc = buildRulesDocFromPresses(allPresses, {
     allowedUnisolatedAgents: intersectAgents(docs),
     sharedNotesClosedOnce: docs.some((d) => Boolean(d.sharedNotesClosedOnce)),
     updatedMs: maxUpdated,
     includeOpen,
+    alreadyCompacted: true,
+    precomputedState: includeOpen ? pureState : null,
   });
 
   // Preserve crash-safety `staged` overlay only when reading a single staged main file alone
@@ -255,14 +272,22 @@ export function mergeRulesSources(rawDocs, journalPresses = [], { includeOpen = 
     const dropSet = new Set(stagedDropAllow.map(ruleKeyOf));
     const filteredAllow = dropSet.size ? doc.allow.filter((x) => !dropSet.has(ruleKeyOf(x.ref))) : doc.allow;
     return {
-      ...doc,
-      items: [...doc.items, ...extraItems].sort(byRef),
-      allow: filteredAllow,
-      staged: docs[0].staged,
+      doc: {
+        ...doc,
+        items: [...doc.items, ...extraItems].sort(byRef),
+        allow: filteredAllow,
+        staged: docs[0].staged,
+      },
+      basePresses: allPresses,
+      baseState: pureState,
     };
   }
 
-  return doc;
+  return { doc, basePresses: allPresses, baseState: pureState };
+}
+
+export function mergeRulesSources(rawDocs, journalPresses = [], opts = {}) {
+  return mergeRulesSourcesInternal(rawDocs, journalPresses, opts).doc;
 }
 
 /** The rules of two computers as one (commutative, associative, idempotent). */
@@ -331,6 +356,36 @@ async function readAll(archiveDir) {
     }
     throw err;
   });
+
+  const names = await fs.readdir(dir).catch(() => []);
+  const copyNames = [];
+  if (names.length > 0) {
+    const candidates = names.filter((name) => name !== NAME && name.endsWith('.json'));
+    if (candidates.length > 0) {
+      const knownHosts = await knownComputerNames(archiveDir).catch(() => null);
+      const beside = [...names, NAME];
+      for (const name of candidates) {
+        if (unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName === NAME) {
+          copyNames.push(name);
+        }
+      }
+    }
+  }
+
+  const journalMeta = readJournalMetaSync(archiveDir);
+  const localPresses = journalMeta.presses;
+  let mainHash = null;
+
+  // Fast cache hit when the main file bytes and local journal are unchanged and no conflict copies lie beside it.
+  if (text !== null && copyNames.length === 0) {
+    clearUnreadableFile(archiveDir, RULES_REL);
+    mainHash = hashText(text);
+    const hit = readAllCache.get(archiveCacheKey(archiveDir));
+    if (hit && hit.mainHash === mainHash && hit.journalStamp === journalMeta.stamp) {
+      return cloneReadAllValue(hit.value);
+    }
+  }
+
   if (text !== null) {
     clearUnreadableFile(archiveDir, RULES_REL);
     const st = await fs.stat(file).catch(() => null);
@@ -353,11 +408,7 @@ async function readAll(archiveDir) {
   const copyDocs = [];
   const copyMtimes = [];
   let hasUnreadableCopy = false;
-  const names = await fs.readdir(dir).catch(() => []);
-  const knownHosts = names.length > 1 ? await knownComputerNames(archiveDir).catch(() => null) : null;
-  const beside = [...names, NAME];
-  for (const name of names) {
-    if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
+  for (const name of copyNames) {
     const copyPath = path.join(dir, name);
     try {
       const copyText = await fs.readFile(copyPath, 'utf8');
@@ -377,29 +428,65 @@ async function readAll(archiveDir) {
     }
   }
 
-  const localPresses = readJournalPresses(archiveDir);
   const readableDocs = [mainParsed, ...copyDocs].filter(Boolean);
   const mtimes = mainParsed ? [mainMtime, ...copyMtimes] : copyMtimes;
 
   if (mainReadable) {
     if (!two && copyDocs.length === 0 && localPresses.length === 0 && !Array.isArray(mainParsed.presses)) {
-      return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules: mainParsed, copies, copyDocs, mtimes, two, needsWrite: false };
+      const value = {
+        file,
+        mainParsed,
+        mainReadable: true,
+        hasUnreadableCopy,
+        rules: mainParsed,
+        basePresses: null,
+        baseState: null,
+        copies,
+        copyDocs,
+        mtimes,
+        two,
+        needsWrite: false,
+      };
+      if (mainHash && !hasUnreadableCopy) {
+        setReadAllCache(archiveDir, { mainHash, journalStamp: journalMeta.stamp, value });
+      }
+      return cloneReadAllValue(value);
     }
-    const rules = mergeRulesSources(readableDocs, localPresses, { includeOpen: true, mtimes });
+    const { doc: rules, basePresses, baseState } = mergeRulesSourcesInternal(readableDocs, localPresses, {
+      includeOpen: true,
+      mtimes,
+    });
     const needsWrite =
       !hasUnreadableCopy &&
       (two || !sameJsonValue(normalizeRulesForCompare(mainParsed), normalizeRulesForCompare(rules)));
-    return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules, copies, copyDocs, mtimes, two, needsWrite };
+    const value = {
+      file,
+      mainParsed,
+      mainReadable: true,
+      hasUnreadableCopy,
+      rules,
+      basePresses,
+      baseState,
+      copies,
+      copyDocs,
+      mtimes,
+      two,
+      needsWrite,
+    };
+    if (mainHash && copyNames.length === 0 && !hasUnreadableCopy && !two) {
+      setReadAllCache(archiveDir, { mainHash, journalStamp: journalMeta.stamp, value });
+    }
+    return cloneReadAllValue(value);
   }
 
   // Without a readable main file, nothing is written from a local journal alone and nothing counts
   // as arrived while settings are pending. Only when there is no local journal, settings are not
   // pending, and a whole conflict copy stands in `privacy/` can that copy become the main file.
   const hasClosedJournal = localPresses.some((p) => p.op === 'close');
-  const rules =
+  const mergedMissing =
     readableDocs.length > 0 || hasClosedJournal
-      ? mergeRulesSources(readableDocs, localPresses, { includeOpen: false, mtimes })
-      : null;
+      ? mergeRulesSourcesInternal(readableDocs, localPresses, { includeOpen: false, mtimes })
+      : { doc: null, basePresses: null, baseState: null };
   const canPromoteLoneCopy =
     !hasUnreadableCopy &&
     copyDocs.length > 0 &&
@@ -410,7 +497,9 @@ async function readAll(archiveDir) {
     mainParsed: null,
     mainReadable: false,
     hasUnreadableCopy,
-    rules,
+    rules: mergedMissing.doc,
+    basePresses: mergedMissing.basePresses,
+    baseState: mergedMissing.baseState,
     copies,
     copyDocs,
     mtimes,
@@ -436,13 +525,15 @@ export async function readCopyRuleDocs(archiveDir) {
 }
 
 /** Atomically write `privacy/exclusions.json` on THIS computer. */
-export async function writeRulesFile(archiveDir, doc, { updateMark = true } = {}) {
+export async function writeRulesFile(archiveDir, doc, { updateMark = true, returnSerialized = false } = {}) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
-  await atomicWriteJson(file, doc);
+  const serialized = `${JSON.stringify(doc, null, 2)}\n`;
+  readAllCache.delete(archiveCacheKey(archiveDir));
+  await atomicWriteFile(file, serialized, 'utf8');
   if (updateMark) {
     await writeArchiveSettingsMark(archiveDir, Array.isArray(doc?.items) ? doc.items.length : 0).catch(() => {});
   }
-  return file;
+  return returnSerialized ? { file, serialized } : file;
 }
 
 /**
@@ -457,13 +548,15 @@ export async function commitRulesPresses(
     sharedNotesClosedOnce = undefined,
     updateMark = true,
     nowMs = Date.now(),
+    preloadedState = null,
   } = {}
 ) {
-  const state = await readAll(archiveDir);
+  const state = preloadedState || (await readAll(archiveDir));
   const readableDocs = [state.mainParsed, ...state.copyDocs].filter(Boolean);
   const prepared = prepareLocalPresses(archiveDir, rawPresses, readableDocs, {
     nowMs,
     mtimes: state.mtimes,
+    precomputedBasePresses: state.basePresses,
   });
   const agents =
     allowedUnisolatedAgents !== undefined
@@ -473,13 +566,52 @@ export async function commitRulesPresses(
     sharedNotesClosedOnce !== undefined
       ? Boolean(sharedNotesClosedOnce)
       : readableDocs.some((d) => Boolean(d.sharedNotesClosedOnce));
+
+  // Incremental replay when we already have the exact replayed state of `basePresses` and all new
+  // presses carry stamps strictly above `maxPressStamp(basePresses)`.
+  let precomputedState = null;
+  if (state.baseState && Array.isArray(state.basePresses)) {
+    if (prepared.presses.length === 0) {
+      precomputedState = {
+        items: [...state.baseState.items],
+        allow: [...state.baseState.allow],
+      };
+    } else if (prepared.presses[0].stamp > maxPressStamp(state.basePresses)) {
+      precomputedState = replayIncremental(state.baseState, prepared.presses, { alreadyNormalized: true });
+    }
+  }
+
   const doc = buildRulesDocFromPresses(prepared.allPresses, {
     allowedUnisolatedAgents: agents,
     sharedNotesClosedOnce: shared,
     updatedMs: prepared.maxStamp,
+    alreadyCompacted: true,
+    precomputedState,
   });
-  await writeRulesFile(archiveDir, doc, { updateMark });
+  const { file, serialized } = await writeRulesFile(archiveDir, doc, { updateMark, returnSerialized: true });
   prepared.commit();
+
+  if (state.copies.length === 0 && !state.hasUnreadableCopy) {
+    const newJournalStamp = readJournalMetaSync(archiveDir).stamp;
+    setReadAllCache(archiveDir, {
+      mainHash: hashText(serialized),
+      journalStamp: newJournalStamp,
+      value: {
+        file,
+        mainParsed: doc,
+        mainReadable: true,
+        hasUnreadableCopy: false,
+        rules: doc,
+        basePresses: doc.presses,
+        baseState: { items: doc.items, allow: doc.allow },
+        copies: [],
+        copyDocs: [],
+        mtimes: [Date.now()],
+        two: false,
+        needsWrite: false,
+      },
+    });
+  }
   return doc;
 }
 
@@ -536,11 +668,11 @@ export async function commitRulesDiff(
 ) {
   const state = await readAll(archiveDir);
   const readableDocs = [state.mainParsed, ...state.copyDocs].filter(Boolean);
-  const existingSets = [
-    readJournalPresses(archiveDir),
-    ...readableDocs.map((d, i) => pressesFromDoc(d, { mtimeMs: state.mtimes?.[i] || 0 })),
-  ];
-  const basePresses = unionPresses(...existingSets);
+  const basePresses = Array.isArray(state.basePresses)
+    ? state.basePresses
+    : extractPressesFromSources(readableDocs, readJournalMetaSync(archiveDir).presses, { mtimes: state.mtimes }).presses;
+  const baseState = state.baseState || replayPresses(basePresses, { alreadyCompacted: true });
+  const baseMaxStamp = maxPressStamp(basePresses);
 
   const rawPresses = [];
   const extraRenames = [];
@@ -578,9 +710,10 @@ export async function commitRulesDiff(
   }
 
   const simulate = (added) => {
-    let simStamp = Math.max(parseStampMs(nowMs), maxPressStamp(basePresses) + 1);
+    if (!added.length) return baseState;
+    let simStamp = Math.max(parseStampMs(nowMs), baseMaxStamp + 1);
     const simAdded = added.map((p) => ({ ...p, computer: 'sim', stamp: simStamp++ }));
-    return replayPresses(unionPresses(basePresses, simAdded));
+    return replayIncremental(baseState, simAdded);
   };
 
   const rawTargetItems = listOf(afterDoc?.items);
@@ -706,6 +839,7 @@ export async function commitRulesDiff(
       sharedNotesClosedOnce !== undefined ? sharedNotesClosedOnce : afterDoc?.sharedNotesClosedOnce,
     updateMark,
     nowMs,
+    preloadedState: state.basePresses ? state : { ...state, basePresses, baseState },
   });
 }
 
