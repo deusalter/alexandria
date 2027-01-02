@@ -30,6 +30,7 @@ import {
   searchNotes,
 } from '../notes/store.mjs';
 import { safePath } from '../notes/safe-names.mjs';
+import { splitNote, undoSplitNote } from '../notes/split.mjs';
 import {
   agentAccess, readPrivacyDoc,
   getNotesPrivacy,
@@ -375,6 +376,32 @@ export const routes = [
       ];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
+    },
+  },
+
+  // Split a heading section or chosen passage into a new note beside it (with one-step undo)
+  {
+    method: 'POST',
+    path: '/api/notes/split',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || !body.path.trim()) {
+        throw httpError(400, 'Note path is required.');
+      }
+      const result = await splitNote(archiveDir, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/split/undo',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.splitId !== 'string' || !body.splitId.trim()) {
+        throw httpError(400, 'Split id is required.');
+      }
+      const result = await undoSplitNote(archiveDir, body.splitId);
+      sendJson(res, 200, result);
     },
   },
 

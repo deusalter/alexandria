@@ -117,6 +117,17 @@ await check('long names stay whole or end in dots, and small buttons can be pres
       const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item' : '.tb-ways .tb-way')];
       if (!ways.some(x => x.textContent.trim() === 'Note folder')) out.push(size + ' has no Note folder');
       for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent.trim()} is ${Math.round(high)}px high`); }
+      if (inRail) {
+        const pinned = document.querySelector('#rail-here.is-studio .rh-pinned');
+        if (pinned && pinned.scrollHeight > pinned.clientHeight + 1) {
+          out.push(`${size} Studio left bar links overflow by ${Math.round(pinned.scrollHeight - pinned.clientHeight)}px`);
+        }
+        const allProj = ways.find(x => x.textContent.trim() === 'All projects');
+        if (pinned && allProj) {
+          const pr = pinned.getBoundingClientRect(), ar = allProj.getBoundingClientRect();
+          if (ar.bottom > pr.bottom + 1) out.push(`${size} All projects clipped in Studio left bar`);
+        }
+      }
       for (const el of document.querySelectorAll('.tb-sheet-title')) {
         const css = getComputedStyle(el), text = el.textContent, words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
         if (css.textOverflow !== 'ellipsis' || el.getBoundingClientRect().right > innerWidth) out.push(size + ' is cut without dots: ' + text);

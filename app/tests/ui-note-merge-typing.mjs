@@ -65,6 +65,15 @@ await runner.check('mergeText returns null when both sides really changed the sa
   assert.equal(mergeText('The quay was empty.\n', 'From elsewhere.\n', 'The quay was empty. lantern \n'), null);
   // Whole paragraph replaced elsewhere while typing at start (matches ui-notes)
   assert.equal(mergeText('Beans went in by the wall.\n', 'From another computer.\n', 'Broad Beans went in by the wall.\n'), null);
+  // Both edited prose in the same sentence/line -> conflict (never mash two prose edits together)
+  assert.equal(
+    mergeText(
+      'The very much second one, said the other.\n',
+      'The very much second one, said a third.\n',
+      'The very much later second one, said the other.\n',
+    ),
+    null,
+  );
   // Both edited the same heading phrase
   assert.equal(mergeText('# Winter Notes\n\nCold.', '# Spring Notes\n\nCold.', '# Winter Garden\n\nCold.'), null);
   // Both inserted different text at the exact same spot
@@ -430,6 +439,83 @@ try {
       const files = listDir(folder);
       must(files.length === 1 && files[0] === 'Note.md', `${c.name}: expected 1 file, got ${JSON.stringify(files)}`);
     }
+  });
+
+  await runner.check('Step back after cross-paragraph cut + typing restores both paragraphs whole, and tells you when an outside edit kept both versions', async () => {
+    const start = 'Morning came over the quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The lamps were lit.';
+    put('Quay.md', start);
+    must((await apiCall('GET', '/api/notes/tree?sync=1')).status === 200, 'sync failed');
+    await openNote(page, 'Quay.md');
+
+    // Select from before "and the boats went out" to before "came back" and delete.
+    await page.evaluate(() => {
+      const sheet = document.querySelector('.sheet');
+      const find = needle => {
+        const w = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          const i = n.data.indexOf(needle);
+          if (i >= 0) return [n, i];
+        }
+        return null;
+      };
+      const [n1, o1] = find('and the boats went out');
+      const [n2, o2] = find('came back');
+      sheet.focus();
+      getSelection().setBaseAndExtent(n1, o1, n2, o2);
+    });
+    await page.keyboard.press('Delete');
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 8000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Then rain.');
+    await page.waitForTimeout(150);
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+
+    const want = 'Morning came over the quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The lamps were lit. Then rain.';
+    await waitForCondition(
+      () => read('Quay.md') === want,
+      `Step back did not restore both paragraphs whole: ${JSON.stringify(read('Quay.md'))}`,
+    );
+
+    // Now cut again, wait for cut to save, type on the joined line while outside changes the same line before save,
+    // then press Step back: both versions are kept and the toast says so.
+    put('QuayOutside.md', start);
+    must((await apiCall('GET', '/api/notes/tree?sync=1')).status === 200, 'sync failed');
+    await openNote(page, 'QuayOutside.md');
+    await page.evaluate(() => {
+      const sheet = document.querySelector('.sheet');
+      const find = needle => {
+        const w = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          const i = n.data.indexOf(needle);
+          if (i >= 0) return [n, i];
+        }
+        return null;
+      };
+      const [n1, o1] = find('and the boats went out');
+      const [n2, o2] = find('came back');
+      sheet.focus();
+      getSelection().setBaseAndExtent(n1, o1, n2, o2);
+    });
+    await page.keyboard.press('Delete');
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 8000 });
+    await waitForCondition(() => !read('QuayOutside.md').includes('keeper slept'), 'cut was not saved');
+    // Type on the joined line, then change the same line on disk before our typing saves, then press Step back.
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Then fog.');
+    put('QuayOutside.md', 'Morning came over the harbour came back. The lanterns were lit.');
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await page.waitForFunction(
+      () => (document.getElementById('toast')?.textContent || '').includes('Both versions are kept here'),
+      null,
+      { timeout: 8000 },
+    );
+    await waitForCondition(
+      () => {
+        const disk = read('QuayOutside.md');
+        return disk.includes('The lanterns were lit.') && disk.includes('The keeper slept.') && disk.includes('Then fog.');
+      },
+      `outside conflict Step back lost words: ${JSON.stringify(read('QuayOutside.md'))}`,
+    );
   });
 
   await runner.check('no page errors', () => must(!errors.length, errors.join(' | ')));

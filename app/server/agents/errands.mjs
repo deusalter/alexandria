@@ -433,6 +433,7 @@ async function standingFindings(archiveDir, rec) {
     }
   }
   return rec.findings
+    .filter((f) => f.evidence.length > 0 && !f.evidence.some((e) => isPrivateWork(hidden, e.workId) || isPrivatePiece(hidden, e.workId, e.textId, e.ref)))
     .map((f) => ({ ...f, evidence: f.evidence.filter((e) => words.has(e.ref) && locateQuote(words.get(e.ref), e.quote)) }))
     .filter((f) => f.evidence.length > 0);
 }
