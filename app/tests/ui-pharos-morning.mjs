@@ -549,6 +549,78 @@ try {
         throw new Error('Library arrival via left bar broken: ' + JSON.stringify(leftLib));
       }
       await leftCtx.close();
+
+      // macOS desktop layout at 1440x900 & 1512x945 scale 2, zero agents installed:
+      // .ph-back and folded Setup clear traffic lights (x: 20..72, y: 26..38), Option+Q types instead of quoting,
+      // Meta+Enter continues, trackpad overscroll is contained, and tooltips show ⌘ (never Ctrl).
+      const macCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+      await macCtx.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+        window.alexandriaDesktop = { ...(window.alexandriaDesktop || {}), platform: 'darwin' };
+        const mark = () => document.documentElement?.classList.add('desktop-mac');
+        mark();
+        document.addEventListener('DOMContentLoaded', mark);
+      });
+      await authenticateContext(macCtx, freshSrv);
+      const mp = await macCtx.newPage();
+      mp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await mp.route('**/api/agents', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'claude', name: 'Claude Code', installed: false, signedIn: false },
+          { id: 'codex', name: 'Codex', installed: false, signedIn: false },
+          { id: 'antigravity', name: 'Antigravity', installed: false, signedIn: false },
+        ]),
+      }));
+      await mp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+      await mp.goto(`${freshSrv.baseUrl}/ui/index.html?fresh&nohint&nav=left&theme=proof&light=night#pharos?station=2`);
+      await mp.waitForSelector('.ph-s2 .ph-sky');
+      const macS2 = await mp.evaluate(() => {
+        const b = document.querySelector('.ph-back').getBoundingClientRect();
+        const over = getComputedStyle(document.querySelector('.page.pharos')).overscrollBehavior;
+        return { left: Math.round(b.left), top: Math.round(b.top), clearOfTL: b.left >= 84 || b.top >= 46, over };
+      });
+      if (!macS2.clearOfTL || macS2.over !== 'none') {
+        throw new Error('Mac Station 2 back arrow hit traffic lights or overscroll not none: ' + JSON.stringify(macS2));
+      }
+      await mp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left&theme=proof&light=night#pharos?station=3`);
+      await mp.waitForSelector('.ph-s3 .ph-editor');
+      const cdp = await macCtx.newCDPSession(mp);
+      await mp.locator('.ph-editor').focus();
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 1, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81, text: 'œ', unmodifiedText: 'q' });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 1, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
+      const optQ = await mp.evaluate(() => ({
+        val: document.querySelector('.ph-editor')?.value || '',
+        quoted: !document.querySelector('.ph-sheet-quote')?.hidden,
+      }));
+      if (optQ.val !== 'œ' || optQ.quoted) {
+        throw new Error('Mac Option+Q must type into editor and not hijack Quote: ' + JSON.stringify(optQ));
+      }
+      await mp.keyboard.press('Meta+Enter');
+      await mp.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+      await mp.locator('.ph-sunrise-next').click();
+      await mp.waitForSelector('.ph-setup .ph-ag-rest');
+      await mp.setViewportSize({ width: 1512, height: 945 });
+      await mp.keyboard.press('Meta+\\'); // fold left bar to verify Make it yours stays clear of traffic lights
+      await mp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      const macSetup = await mp.evaluate(() => {
+        const h1 = document.querySelector('.ph-setup h1').getBoundingClientRect();
+        const open = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        const ag = document.querySelector('.ph-agents')?.textContent?.trim() || '';
+        const foldTitle = document.getElementById('rail-fold')?.getAttribute('title') || '';
+        const searchTitle = document.getElementById('to-search')?.getAttribute('title') || '';
+        const ctrlLeaks = [...document.querySelectorAll('[title]')].filter((el) => /\bCtrl\b/i.test(el.getAttribute('title') || '')).length;
+        return {
+          h1Top: Math.round(h1.top),
+          clearOfTL: h1.top >= 44,
+          openInView: open.bottom <= window.innerHeight + 1,
+          ag, foldTitle, searchTitle, ctrlLeaks,
+        };
+      });
+      if (!macSetup.clearOfTL || !macSetup.openInView || !/No agents installed yet/i.test(macSetup.ag) || !macSetup.foldTitle.includes('⌘') || !macSetup.searchTitle.includes('⌘') || macSetup.ctrlLeaks !== 0) {
+        throw new Error('Mac Setup layout, empty agents copy, or ⌘ key labels wrong: ' + JSON.stringify(macSetup));
+      }
+      await macCtx.close();
     } finally {
       await freshSrv.stop(true).catch(() => {});
     }
