@@ -223,6 +223,14 @@ function cleanWebsterPart(part, nextPart = '') {
   if (lines.length > 1 && defLine.length <= 16 && /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?|\([^)]+\))$/i.test(defLine)) {
     defLine = `${defLine} ${lines[1]}`;
   }
+  // Drop stray leading punctuation left after Webster respelling stripping (e.g. ". A contraction of I am."),
+  // trailing etymology brackets on short forms (e.g. "imp. of May. Etym: [...]"), and the Gutenberg #29765
+  // truncated quote run-on in Webster's entry for "be".
+  defLine = defLine
+    .replace(/^[.,;:\s]+/, '')
+    .replace(/\s*Etym:\s*\[[^\]]*\]\s*$/i, '')
+    .replace(/;\s*to have ex\s+To be contents his natural desire\.?\s*Pope\.?$/i, '.')
+    .trim();
   return defLine;
 }
 

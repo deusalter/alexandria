@@ -10,6 +10,7 @@ import os from 'node:os';
 
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -150,7 +151,10 @@ async function readPlaces(archiveDir, places, hidden, allowForWork = null) {
     const workAllow = allowForWork ? await allowForWork(at.work.id) : null;
     if (workAllow && (!workAllow.mayGo(textId, 'chapter') || !workAllow.mayGo(ref, 'chapter'))) continue;
     const { from = 0, to = words.length } = excerpt === undefined ? cut : around(words, excerpt);
-    out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, at.text.title].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
+    const chapTitle = chapterNameAt(at.work, { textId, block: ref }, at.text, {
+      isExcluded: (r, meta) => hidden(r, { workId: at.work.id, ...meta }) || Boolean(workAllow && !workAllow.mayGo(r, 'chapter')),
+    });
+    out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, chapTitle].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
   }
   return out;
 }
@@ -383,18 +387,21 @@ async function filterPriorTurnsForLeftOut(archiveDir, turns) {
     const allow = await allowForWork(workId);
     return !allow || (allow.mayGo(textId, 'chapter') && allow.mayGo(clean, 'chapter'));
   };
-  const out = [];
-  let roundLeftOut = false;
+  const rounds = [];
+  let cur = null;
   for (const t of turns) {
     if (t.by === 'you') {
-      roundLeftOut = false;
+      let passageLeftOut = false;
       for (const p of t.passages || []) {
-        if (!(await refAllowed(p?.ref))) { roundLeftOut = true; break; }
+        if (!(await refAllowed(p?.ref))) { passageLeftOut = true; break; }
       }
-      out.push(t);
+      cur = { human: t, passageLeftOut, answers: [], totalAnswers: 0 };
+      rounds.push(cur);
       continue;
     }
-    if (roundLeftOut) continue;
+    if (!cur) continue;
+    cur.totalAnswers += 1;
+    if (cur.passageLeftOut) continue;
     let turnLeftOut = false;
     for (const c of t.claims || []) {
       const evs = [...(c.evidence || []), ...wordsOn(c).flatMap((w) => w.evidence || [])];
@@ -403,7 +410,13 @@ async function filterPriorTurnsForLeftOut(archiveDir, turns) {
       }
       if (turnLeftOut) break;
     }
-    if (!turnLeftOut) out.push(t);
+    if (!turnLeftOut) cur.answers.push(t);
+  }
+  const out = [];
+  for (const r of rounds) {
+    if (r.passageLeftOut) continue;
+    if (r.totalAnswers > 0 && r.answers.length === 0) continue;
+    out.push(r.human, ...r.answers);
   }
   return out;
 }

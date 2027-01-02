@@ -15,7 +15,9 @@ import {
   saveUndo,
   writingDays,
 } from '../manuscripts/index.mjs';
-import { listStudioProjects } from '../manuscripts/projects.mjs';
+
+let studioProjectsModPromise = null;
+const loadStudioProjects = () => (studioProjectsModPromise ||= import('../manuscripts/projects.mjs'));
 
 async function readOptionalJsonBody(req, readRawBody, maxBytes = MAX_JSON_BYTES) {
   const buf = await readRawBody(req, maxBytes);
@@ -44,6 +46,7 @@ export const routes = [
         const n = Number(rawN);
         if (id && Number.isInteger(n) && n > 0) places.set(id, n);
       }
+      const { listStudioProjects } = await loadStudioProjects();
       sendJson(res, 200, await listStudioProjects(archiveDir, { places }));
     },
   },

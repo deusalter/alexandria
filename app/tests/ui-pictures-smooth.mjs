@@ -5,7 +5,7 @@ import { must, profile, runPicturesSmooth } from './helpers/pictures-smooth.mjs'
 
 await runPicturesSmooth(async ({ runner, page, cdp, measureBaseline }) => {
   await runner.check('profile on arrival and sheet-to-sheet scrolling at 2560x1440', async () => {
-    const { baseline, p95Limit, longMaxLimit, smoothOk } = await measureBaseline();
+    const { baseline, judgeSmooth } = await measureBaseline();
 
     // Scenario A: Arrival at #graph/pictures with 16 sheets
     const arrival = await profile(cdp, page, 'arrival', async () => {
@@ -150,6 +150,32 @@ await runPicturesSmooth(async ({ runner, page, cdp, measureBaseline }) => {
     must(arrival.liveSheets <= 6, `arrival kept all ${arrival.liveSheets}/${arrival.totalSheets} sheets alive`);
     must(leafing.activeFilters.every(f => !f.includes('sh-water')), `SVG filter #sh-water active while leafing: ${leafing.activeFilters}`);
     must(leafing.liveSheets <= 6, `leafing kept ${leafing.liveSheets}/${leafing.totalSheets} sheets alive`);
-    must(smoothOk(leafing), `leafing not smooth (limit=${p95Limit}ms, longMaxLimit=${longMaxLimit}ms, baseline=${baseline.p95}ms): longCount=${leafing.longCount} longMax=${leafing.longMax} p90=${leafing.p90}ms p95=${leafing.p95}ms max=${leafing.max}ms ownWork=${(leafing.paintMs + leafing.layoutMs + leafing.styleMs + leafing.decodeMs).toFixed(1)}ms`);
+    const verdict = judgeSmooth(leafing);
+    must(verdict.ok, `leafing not smooth (${verdict.reasons.join(', ')}; baseline p95=${baseline.p95}ms own=${baseline.ownWork}ms maxTask=${baseline.maxTaskMs}ms): longCount=${leafing.longCount} longMax=${leafing.longMax}ms longSum=${leafing.longSum}ms p95=${leafing.p95}ms ownWork=${leafing.ownWork}ms mainWork=${leafing.mainWork}ms`);
+
+    // Prove the like-with-like budget catches a genuinely slower page: an artificial 60 ms of work per leaf must fail.
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.keyboard.press('Home');
+    await page.waitForSelector('.sh-blank[data-here]');
+    await page.evaluate(() => {
+      window.__lagLeaf = (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        const end = performance.now() + 62;
+        while (performance.now() < end) {}
+      };
+      window.addEventListener('keydown', window.__lagLeaf, true);
+    });
+    const slowLeafing = await profile(cdp, page, 'leafing-60ms-lag', async () => {
+      for (let i = 0; i < 11; i++) {
+        await page.keyboard.press('ArrowRight');
+        await page.waitForTimeout(260);
+      }
+      await page.waitForTimeout(350);
+    });
+    await page.evaluate(() => {
+      if (window.__lagLeaf) window.removeEventListener('keydown', window.__lagLeaf, true);
+    });
+    const lagVerdict = judgeSmooth(slowLeafing);
+    must(!lagVerdict.ok, `budget failed to catch 60ms/leaf regression: ${JSON.stringify({ slowLeafing, limits: lagVerdict.limits })}`);
   });
 });

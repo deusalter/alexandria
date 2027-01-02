@@ -171,6 +171,24 @@ await studioSuite(({ t, check, open, here, within }) => [
       equal([afterEsc.head, afterEsc.line, afterEsc.focused], [before.head, before.line, true], `${key} Esc from foot restores caret and line`);
     }
 
+    // 4. Narrowing the window while Versions is open and then pressing Esc keeps the same words at the top (no 2-paragraph jump)
+    const topVisibleLine = () => p.evaluate(() => {
+      const v = AX.state.page.view;
+      const pad = parseFloat(getComputedStyle(v.contentDOM).paddingTop) || 0;
+      const blk = v.lineBlockAtHeight(Math.max(0, v.scrollDOM.scrollTop - pad + 4));
+      return v.state.doc.lineAt(blk.from).number;
+    });
+    const lineBeforeResize = await topVisibleLine();
+    await p.keyboard.press('Alt+v');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await p.setViewportSize({ width: 1100, height: 800 });
+    await p.waitForTimeout(250);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForTimeout(150);
+    const lineAfterResize = await topVisibleLine();
+    ok(Math.abs(lineAfterResize - lineBeforeResize) <= 1, `Narrowing window while Versions is open + Esc keeps top paragraph (line ${lineBeforeResize} -> ${lineAfterResize})`);
+
     await p.close();
   }),
 

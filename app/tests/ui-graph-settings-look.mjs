@@ -98,6 +98,62 @@ try {
     if (mordantChecked !== 'atlas') {
       throw new Error(`Expected Mordant to default to atlas, got ${mordantChecked}`);
     }
+
+    // Atlas has its own SVG thumb and full-bleed plate, distinct from Planet
+    const atlasThumbHtml = await page.locator('.set-graphs [data-id="atlas"] .sg-emb svg').innerHTML();
+    const planetThumbHtml = await page.locator('.set-graphs [data-id="planet"] .sg-emb svg').innerHTML();
+    if (!atlasThumbHtml || atlasThumbHtml === planetThumbHtml) {
+      throw new Error('Atlas SVG thumbnail must be distinct from Planet');
+    }
+    await page.waitForSelector('.set-graph-plate canvas.sgp-canvas');
+    await page.waitForTimeout(80);
+    const atlasPlate = await page.evaluate(() => document.querySelector('.set-graph-plate canvas.sgp-canvas').toDataURL());
+    await page.locator('.set-graphs [role="radio"][data-id="planet"]').click();
+    await page.waitForTimeout(80);
+    const planetPlate = await page.evaluate(() => document.querySelector('.set-graph-plate canvas.sgp-canvas').toDataURL());
+    if (!atlasPlate || atlasPlate === planetPlate) {
+      throw new Error('Atlas full-bleed plate must be distinct from Planet');
+    }
+    // Restore Atlas
+    await page.locator('.set-graphs [role="radio"][data-id="atlas"]').click();
+  });
+
+  await runner.check('Atlas legend opens with concise marks, ties, and hold hints, and closes on Escape', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#graph`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 30000 });
+    await page.locator('#rail-here .rh-item', { hasText: 'Legend' }).click();
+    const fh = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+    const f = await fh.contentFrame();
+    await f.waitForSelector('#legend:not([hidden])', { timeout: 8000 });
+    const text = await f.locator('#legend').innerText();
+    for (const word of ['Note', 'Book', 'Sheet', 'Passage', 'Link', 'Mention']) {
+      if (!text.includes(word)) throw new Error(`Atlas legend missing "${word}": ${text}`);
+    }
+    await page.keyboard.press('Escape');
+    await f.waitForSelector('#legend[hidden]', { state: 'attached', timeout: 8000 });
+  });
+
+  await runner.check('Legacy graph.<theme> choice carries over until replaced by graph.of.<theme>', async () => {
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'graph.habitus', value: 'planet' }),
+    });
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx2, srv);
+    const page2 = await ctx2.newPage();
+    try {
+      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#graph`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { timeout: 30000 });
+      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#settings/look`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('.set-graphs [data-id="planet"][aria-checked="true"]', { timeout: 15000 });
+      await page2.locator('.set-graphs [role="radio"][data-id="atlas"]').click();
+      await page2.waitForSelector('.set-graphs [data-id="atlas"][aria-checked="true"]', { timeout: 10000 });
+      await nav.place(page2, '#graph');
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 30000 });
+    } finally {
+      await ctx2.close();
+    }
   });
 
   await ctx.close();

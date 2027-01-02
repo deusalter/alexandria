@@ -12,6 +12,7 @@ import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
 import { createArranged } from './arranged.js';
 import { createLandMenu } from './land-menu.js';
+import { createLegend } from './legend.js';
 
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -23,17 +24,61 @@ const KIND = { work: 1, manuscript: 2, scene: 2, passage: 3 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+function claimPreload() {
+  try {
+    if (window.parent !== window && typeof window.parent.__axTakeAtlasPreload === 'function') {
+      const p = window.parent.__axTakeAtlasPreload();
+      if (p) return p;
+    }
+  } catch {}
+  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store' }).then(async r => {
+    if (!r.ok) throw new Error('The graph could not be read.');
+    return { data: await r.json(), stale: r.headers.get('x-graph-stale') === '1' };
+  });
+  const placesP = fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null);
+  const stateP = fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const freshP = graphP.then(
+    res => (res.stale
+      ? fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      : null),
+    () => null,
+  );
+  return { graphP, placesP, stateP, freshP };
+}
+
+function atlasSig(g) {
+  if (!g || !Array.isArray(g.nodes)) return '';
+  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
+  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
+}
+
+function primaryFamily(stack) {
+  const first = String(stack || '').split(',')[0].trim();
+  if (!first || /^(serif|sans-serif|monospace|system-ui|ui-serif|ui-sans-serif|ui-monospace)$/i.test(first)) return '';
+  return first;
+}
+
+// Start/claim data fetches BEFORE WebGL2 init so server work and GPU init run in parallel,
+// and pre-size the canvas backing store once to avoid discarding a 300x150 default buffer.
+const preload = claimPreload();
+const initW = Math.max(1, innerWidth), initH = Math.max(1, innerHeight);
+const initDpr = Math.min(devicePixelRatio || 1, 2);
+canvas.width = Math.round(initW * initDpr);
+canvas.height = Math.round(initH * initDpr);
+
 const draw = createDraw(canvas);
 if (!draw) document.getElementById('nogl').hidden = false;
 else begin().catch(e => { console.error(e); });
 
 async function begin() {
-  const [initialGraph, kept, savedState] = await Promise.all([
-    fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
-    fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
-    fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+  const [graphRes, kept, savedState] = await Promise.all([
+    preload.graphP,
+    preload.placesP,
+    preload.stateP,
   ]);
-  let graph = initialGraph;
+  let graph = graphRes?.data || graphRes;
   let nodes = graph.nodes, edges = graph.edges, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut, changes, redo }`).
   const rawAtlas = savedState?.state?.atlas || {};
@@ -149,11 +194,12 @@ async function begin() {
 
   // ---------- the scheduler, the view ----------
   const cam = { x: 0, y: 0, k: 0.5 }, to = { x: 0, y: 0, k: 0.5 };
+  const BORN_SPAN = 0.26;
   let slow = 0, // 1: the view goes along with the lands, not with you
     anchor = null, // the place in the world that stays under the pointer while you go nearer
     W = innerWidth, H = innerHeight, dpr = 1, grain = 1, grown = null, travels = false, titlesMove = true, born = still.matches ? -1e9 : 0, clock = 0;
   const sched = createRest({
-    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < 3 || (hover >= 0 && !still.matches && dimNow > 0),
+    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => { worker.postMessage({ op: 'sleep', on: false }); },
@@ -163,15 +209,25 @@ async function begin() {
   });
   const came = createCame(graph, sched);
   const names = createNames(document.getElementById('names'), { nodes, lands, size, rank, edges, landOf });
+  let sizedOnce = false, resizeCount = 0, bufferResizeCount = 0;
   function resize(onlyGrain = false) {
-    W = Math.max(1, innerWidth); H = Math.max(1, innerHeight);
-    dpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
-    canvas.width = Math.round(W * dpr * grain); canvas.height = Math.round(H * dpr * grain);
-    if (!onlyGrain) {
+    const nw = Math.max(1, innerWidth), nh = Math.max(1, innerHeight);
+    const ndpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
+    const tw = Math.round(nw * ndpr * grain), th = Math.round(nh * ndpr * grain);
+    const sizeChanged = !sizedOnce || nw !== W || nh !== H || ndpr !== dpr;
+    const bufChanged = canvas.width !== tw || canvas.height !== th;
+    W = nw; H = nh; dpr = ndpr;
+    if (bufChanged) {
+      bufferResizeCount++;
+      canvas.width = tw; canvas.height = th;
+    }
+    if (!onlyGrain && sizeChanged) {
+      sizedOnce = true;
+      resizeCount++;
       names.size(W, H, dpr); // what is written stays sharp, however fast you go
       if (follows && chosen < 0 && !drag) goTo(whole_());
     }
-    sched.nudge();
+    if (bufChanged || sizeChanged) sched.nudge();
   }
   const near = () => 0.98 * cam.k ** 0.62;
   const limit = () => clamp(whole_()[2] * 0.6, 0.02, 1);
@@ -339,6 +395,37 @@ async function begin() {
     worker.postMessage({ op: 'homes', homes: lands.map((l, k) => (l.parent < 0 ? [home[k][0] + moved[k][0], home[k][1] + moved[k][1]] : [home[k][0] - home[l.parent][0] + moved[k][0], home[k][1] - home[l.parent][1] + moved[k][1]])) });
   }
   const middle = discs => { let x = 0, y = 0, w = 0; for (const [a, b, r] of discs) (x += a * r * r), (y += b * r * r), (w += r * r); return [x / w, y / w]; };
+  function publishLayout(from = goal || at) {
+    if (window.parent === window) return;
+    if (!lands.length) {
+      window.parent.postMessage({ type: 'atlas.layout', lands: [] }, location.origin);
+      return;
+    }
+    const r = v => Math.round(v * 10) / 10;
+    const boundsOf = (k, acc) => {
+      const l = lands[k];
+      for (const i of l.own) {
+        const x = from[2 * i], y = from[2 * i + 1];
+        if (x < acc.minX) acc.minX = x; if (x > acc.maxX) acc.maxX = x;
+        if (y < acc.minY) acc.minY = y; if (y > acc.maxY) acc.maxY = y;
+      }
+      for (const c of l.kids) boundsOf(c, acc);
+    };
+    const summary = [];
+    for (let k = 0; k < lands.length; k++) {
+      const l = lands[k];
+      if (l.parent >= 0 || !l.name) continue;
+      const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      boundsOf(k, acc);
+      const lx = from[2 * (N + k)], ly = from[2 * (N + k) + 1];
+      if (acc.minX > acc.maxX) { acc.minX = lx - l.r; acc.maxX = lx + l.r; acc.minY = ly - l.r; acc.maxY = ly + l.r; }
+      summary.push({
+        id: l.id, name: l.name, x: r(lx), y: r(ly), r: r(l.r), inner: r(l.inner), em: r(l.em),
+        minX: r(acc.minX), maxX: r(acc.maxX), minY: r(acc.minY), maxY: r(acc.maxY), count: l.all,
+      });
+    }
+    if (summary.length) window.parent.postMessage({ type: 'atlas.layout', lands: summary }, location.origin);
+  }
   let keptAt = stays ? at.slice(0, 2 * N) : null, keeping = 0;
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
@@ -350,6 +437,7 @@ async function begin() {
     const keep = () => {
       const from = goal || at, r = v => Math.round(v * 10) / 10;
       keptAt = from.slice(0, 2 * N);
+      publishLayout(from);
       const body = JSON.stringify({ nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])), lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])) });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
@@ -465,7 +553,13 @@ async function begin() {
   dress();
   resize();
   document.fonts?.addEventListener?.('loadingdone', () => { names.fontsCame(); sched.wake(); });
-  for (const face of Object.values(look.faces)) document.fonts?.load(`20px ${face}`).catch(() => {});
+  // Load only the active theme's primary font families rather than every fallback font in fonts.css.
+  const wantFaces = [...new Set(Object.values(look.faces).map(primaryFamily).filter(Boolean))];
+  for (const fam of wantFaces) {
+    if (document.fonts && !document.fonts.check(`20px ${fam}`)) {
+      document.fonts.load(`20px ${fam}`).catch(() => {});
+    }
+  }
   try {
     const page = window.parent !== window && window.parent.document.documentElement;
     if (page) {
@@ -724,7 +818,7 @@ async function begin() {
   const pinchBy = e => {
     const dy = e.deltaY * ([1, 32, H][e.deltaMode] || 1);
     if (!dy) return;
-    zoomAt(Math.exp(clamp(-dy * 0.009, -0.35, 0.35)), e.clientX, e.clientY, true);
+    zoomAt(Math.exp(clamp(-dy * 0.009, -0.12, 0.12)), e.clientX, e.clientY, true);
     app?.went();
   };
   canvas.addEventListener('wheel', e => {
@@ -876,7 +970,7 @@ async function begin() {
   }, true);
 
   // ---------- a picture ----------
-  sched.loop((now, dt) => {
+  function renderFrame(now, dt) {
     clock += dt;
     if (!born) born = clock;
     if (goal) {
@@ -961,7 +1055,11 @@ async function begin() {
           }
         }
       }
-      if (age < 3 && s > 0) { const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1]; s *= step(0, 0.55, age - 0.12 - Math.min(1.1, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 420) - (((i * 37) % 17) / 17) * 0.25); }
+      if (age < BORN_SPAN && s > 0) {
+        const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
+        const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
+        s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
+      }
       seen[i] = s;
       marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
     }
@@ -972,7 +1070,7 @@ async function begin() {
         if (fading[k].t <= 0) fading.splice(k, 1);
       }
     }
-    const checkThere = back || Boolean(onlySet) || onlyEasing || growing || age < 3;
+    const checkThere = back || Boolean(onlySet) || onlyEasing || growing;
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
       let baseThere = checkThere ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
@@ -998,12 +1096,14 @@ async function begin() {
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading });
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
     crumbs();
     app?.frame?.();
     placeWay();
-  });
+  }
+  sched.loop(renderFrame);
   jump(whole_());
+  publishLayout(at);
   start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
@@ -1014,39 +1114,6 @@ async function begin() {
     if (chosen < 0) return;
     const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2, over = x - (f.x + f.w - 90);
     if (over > 0) (anchor = null), goTo([to.x + over / to.k, to.y, to.k]);
-  };
-  let leaves = null;
-  const h = hosted({
-    graph, sched,
-    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
-    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
-    light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
-    bring: (list, free) => {
-      mine();
-      const one = list.length === 1;
-      const pts = (one ? [list[0], ...tied[list[0]].slice(0, 60).map(k => (edges[k].source === list[0] ? edges[k].target : edges[k].source))] : list).map(i => [at[2 * i], at[2 * i + 1], 14]);
-      let v = around(pts, free, 3.4, 1.25);
-      if (one) { const k = Math.max(v[2], Math.min(1.5, Math.max(cam.k, 1.1))); v = [at[2 * list[0]] + (W / 2 - free.x - free.w / 2) / k, at[2 * list[0] + 1] + (H / 2 - free.y - free.h / 2) / k, k]; }
-      goTo(v);
-    },
-    at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
-    view,
-    giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
-    restore: v => v && (mine(), jump([v.x, v.y, v.k])),
-    move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
-    zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
-    zoomAt,
-    atMaxZoom: () => to.k >= NEAREST * 0.99,
-    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
-    pickLink: linkAt,
-    hovered: () => hover,
-    ink: () => null,
-  });
-  app = {
-    free: h.free, went: h.went, frame: h.frame,
-    choose: (i, x, y) => h.inspect(i, x, y),
-    inspect: h.inspect,
-    opened: (i, x, y) => h.opened(i, x, y),
   };
   arranged = createArranged({
     nodes, edges, lands, landOf, tied, membersOf,
@@ -1105,6 +1172,42 @@ async function begin() {
   arranged.hydrateUser(rawAtlas);
   dress();
   syncShutCache(true);
+  // Paint the opening frame synchronously before graph.ready so lands and names are readable the instant the veil lifts.
+  renderFrame(performance.now(), 0.016);
+  let leaves = null;
+  const legend = createLegend();
+  const h = hosted({
+    graph, sched,
+    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
+    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
+    light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
+    bring: (list, free) => {
+      mine();
+      const one = list.length === 1;
+      const pts = (one ? [list[0], ...tied[list[0]].slice(0, 60).map(k => (edges[k].source === list[0] ? edges[k].target : edges[k].source))] : list).map(i => [at[2 * i], at[2 * i + 1], 14]);
+      let v = around(pts, free, 3.4, 1.25);
+      if (one) { const k = Math.max(v[2], Math.min(1.5, Math.max(cam.k, 1.1))); v = [at[2 * list[0]] + (W / 2 - free.x - free.w / 2) / k, at[2 * list[0] + 1] + (H / 2 - free.y - free.h / 2) / k, k]; }
+      goTo(v);
+    },
+    at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
+    view,
+    giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
+    restore: v => v && (mine(), jump([v.x, v.y, v.k])),
+    move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
+    zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
+    zoomAt,
+    atMaxZoom: () => to.k >= NEAREST * 0.99,
+    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    pickLink: linkAt,
+    hovered: () => hover,
+    ink: () => null,
+  });
+  app = {
+    free: h.free, went: h.went, frame: h.frame,
+    choose: (i, x, y) => h.inspect(i, x, y),
+    inspect: h.inspect,
+    opened: (i, x, y) => h.opened(i, x, y),
+  };
 
   // ---------- live archive updates flowing into the living map ----------
   let liveUpdates = 0, liveUpdating = false, queuedLiveChanges = null, maxUpdateMs = 0;
@@ -1137,7 +1240,7 @@ async function begin() {
     return best;
   }
 
-  async function applyLiveUpdate(changesHint = null) {
+  async function applyLiveUpdate(changesHint = null, prefetchedGraph = null) {
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1146,9 +1249,11 @@ async function begin() {
     }
     liveUpdating = true;
     try {
-      const nextGraph = await fetch('/api/graph?shape=atlas', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
-        .catch(() => null);
+      const nextGraph = (prefetchedGraph && Array.isArray(prefetchedGraph.nodes))
+        ? prefetchedGraph
+        : await fetch('/api/graph?shape=atlas', { cache: 'no-store' })
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null);
       if (!nextGraph || !Array.isArray(nextGraph.nodes)) return false;
       const tStart = performance.now();
 
@@ -1548,7 +1653,9 @@ async function begin() {
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; }, X, Y, noteAt, landAt,
+      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
+      X, Y, noteAt, landAt,
     },
   });
   addEventListener('message', async ev => {
@@ -1558,9 +1665,22 @@ async function begin() {
       const res = await arranged.direct(m.list || [], { entryId: m.entryId, at: m.at, replay: m.replay });
       window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
     }
-    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update'].includes(m.op)) {
+    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update', 'goLand'].includes(m.op)) {
       let ok = true;
       if (m.op === 'late') dress();
+      else if (m.op === 'goLand') {
+        const k = lands.findIndex(l => l.id === m.land);
+        ok = k >= 0;
+        if (ok) {
+          if (isLandDirectlyShut(k)) {
+            const box = names.boxes.find(b => b[0] === k);
+            openLandMenuAt(k, box ? (box[1] + box[3]) / 2 : X(N + k), box ? box[4] + 4 : Y(N + k), canvas);
+          } else {
+            goLand(k);
+          }
+        }
+      }
+      else if (m.op === 'legend') { legend.toggle(m.on); sched.wake(); }
       else if (m.op === 'update') {
         ok = await applyLiveUpdate(m.changes || null);
         window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok, count: N }, location.origin);
@@ -1574,4 +1694,15 @@ async function begin() {
       window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok }, location.origin);
     }
   });
+
+  // If the first open used the disk cache from the last start, reconcile any background diff
+  // in place via applyLiveUpdate so the frame, camera view, active drags, and any user
+  // arrangements made while the cached picture stood are preserved without reloading.
+  if (graphRes?.stale && preload.freshP) {
+    preload.freshP.then(async freshGraph => {
+      if (!freshGraph || !Array.isArray(freshGraph.nodes)) return;
+      if (atlasSig(freshGraph) === atlasSig(graph)) return;
+      await applyLiveUpdate(null, freshGraph);
+    }).catch(() => {});
+  }
 }

@@ -96,8 +96,31 @@ export function keepChapter(id) {
   inUse.add(id); A.pinText(id);
   // Read again between its coming and its being drawn, the archive has it no more: bring it once again.
   if (!A.isTextLoaded(id) || !A.isWorkTextsLoaded(A.get(id).workId)) openChapter(id).then(() => emit('archive:named', { id }), () => {});
-  A.prefetchNeighbours(id);
-  return () => { inUse.delete(id); A.unpinText(id); };
+  let prefetchTimer = 0, prefetchRaf1 = 0, prefetchRaf2 = 0, prefetchIdle = 0;
+  const deferPrefetch = () => {
+    prefetchRaf2 = 0;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = 0;
+      if (!inUse.has(id)) return;
+      if (typeof globalThis.requestIdleCallback === 'function') {
+        prefetchIdle = globalThis.requestIdleCallback(() => { prefetchIdle = 0; if (inUse.has(id)) A.prefetchNeighbours(id); }, { timeout: 600 });
+      } else {
+        A.prefetchNeighbours(id);
+      }
+    }, 280);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    prefetchRaf1 = requestAnimationFrame(() => { prefetchRaf1 = 0; prefetchRaf2 = requestAnimationFrame(deferPrefetch); });
+  } else {
+    deferPrefetch();
+  }
+  return () => {
+    if (prefetchRaf1) cancelAnimationFrame(prefetchRaf1);
+    if (prefetchRaf2) cancelAnimationFrame(prefetchRaf2);
+    if (prefetchIdle && typeof globalThis.cancelIdleCallback === 'function') globalThis.cancelIdleCallback(prefetchIdle);
+    clearTimeout(prefetchTimer);
+    inUse.delete(id); A.unpinText(id);
+  };
 }
 /** What is known of something. A chapter of which nothing is known is asked for, and archive:named says when it is here. */
 const asked = new Set();
@@ -163,11 +186,21 @@ async function readAgain(changes, unless) {
   return A;
 }
 
-/** Puts a server-saved conversation summary into A.summons at once (without turns, so reopening still fetches
-    live/full state from the server), and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
+/** Puts a server-saved conversation summary into A.summons at once (or with null removes one that was trashed),
+    and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
 export function putSummons(id, summons) {
-  if (!id || !summons) return;
+  if (!id) return;
   writes++;
+  if (!summons) {
+    if (Array.isArray(A.summons)) {
+      const i = A.summons.findIndex(s => s.id === id);
+      if (i >= 0) {
+        A.summons.splice(i, 1);
+        A.reindex();
+      }
+    }
+    return;
+  }
   const have = A.get(id);
   if (have) Object.assign(have, summons);
   else {

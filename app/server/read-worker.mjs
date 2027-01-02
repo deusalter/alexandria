@@ -8,6 +8,10 @@ async function answer(request, stopped) {
     await import('./graph-cache.mjs');
     return null;
   }
+  if (request.kind === 'extractTerms') {
+    const graph = await import('./graph-cache.mjs');
+    return graph.extractTermsBatch(request.archiveDir, request.items, request.isLarge, stopped);
+  }
   const graph = request.kind === 'graph' && await import('./graph-cache.mjs');
   const filing = request.kind === 'filing' && await import('./notes/filing-rank.mjs');
   const search = request.kind === 'passages' && await import('./search.mjs');
@@ -21,7 +25,7 @@ async function answer(request, stopped) {
       const rev = db.prepare("SELECT value FROM meta WHERE key = 'revision'").get();
       if (stopped() || (Number(rev?.value) || 0) !== request.rev) return null;
       return await search.searchArchive(request.dir, request.query, {
-        db, readOnly: true, archiveDir: request.dir, getRevision: () => request.rev,
+        db, dbPath: request.file, readOnly: true, archiveDir: request.dir, getRevision: () => request.rev,
         checkCancelled() { if (stopped()) throw new Error('Search cancelled.'); },
       });
     }

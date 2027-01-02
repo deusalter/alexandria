@@ -1,5 +1,5 @@
 /* The Library: which books and in what order; the shelf, which a theme draws; the book in hand. */
-.page.library { display: flex; flex-direction: column; height: 100%; color: var(--ground-ink); font-family: var(--f-label); }
+.page.library { display: flex; flex-direction: column; height: 100%; color: var(--ground-ink); font-family: var(--f-label); container: lib / inline-size; }
 .lib-lead { flex: none; display: flex; align-items: center; gap: var(--s-5); height: calc(var(--s-4) + var(--row-h)); padding: var(--s-4) var(--edge) 0; position: relative; z-index: 3; }
 .lib-lead h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; white-space: nowrap; }
 .lib-lead h1 button { font: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
@@ -9,7 +9,7 @@
 .page.library .lib-shelf-pane > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
 
 /* Main Library split: shelf on the left, book details flap on the right. */
-.lib-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; container-type: inline-size; }
+.lib-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
 .lib-shelf-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .lib-shelf-pane > .shelf { margin-top: var(--s-3); }
 .lib-shelf-pane > .lib-index { right: var(--edge); }
@@ -213,7 +213,7 @@ html[data-light=night] .lib-flap-cover {
   letter-spacing: -.012em;
   color: var(--ground-ink);
   text-wrap: balance;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .lib-flap-title.long { font-size: clamp(calc(21 * var(--u)), 1.75vw, calc(30 * var(--u))); line-height: 1.15; }
 .lib-flap-title.longer { font-size: clamp(calc(19 * var(--u)), 1.45vw, calc(24 * var(--u))); line-height: 1.2; }
@@ -260,9 +260,25 @@ html[data-light=night] .lib-flap-cover {
   border-inline-start: calc(2 * var(--u)) solid var(--rule);
   color: var(--ground-ink);
   text-decoration: none;
-  transition: border-color var(--m-1, 140ms) ease;
+  transition: border-color var(--m-1, 140ms) ease, background-color var(--m-1, 140ms) ease, box-shadow var(--m-1, 140ms) ease;
 }
-.lib-flap-excerpt:hover, .lib-flap-excerpt:focus-visible { border-inline-start-color: var(--accent); color: var(--ground-ink); }
+.lib-flap-excerpt:hover, .lib-flap-excerpt:focus-visible {
+  border-inline-start-color: var(--focus, var(--accent));
+  box-shadow: inset calc(2 * var(--u)) 0 0 0 var(--focus, var(--accent));
+  background: var(--wash-1);
+  color: var(--ground-ink);
+}
+.lib-flap-excerpt:hover .lib-flap-excerpt-text,
+.lib-flap-excerpt:focus-visible .lib-flap-excerpt-text {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .18em;
+  text-decoration-color: color-mix(in srgb, currentColor 44%, transparent);
+}
+.lib-flap-excerpt:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: calc(3 * var(--u));
+}
 .lib-flap-excerpt-text {
   margin: 0;
   font: 400 var(--t-3)/1.56 var(--f-text);
@@ -327,25 +343,64 @@ html[data-light=night] .lib-flap-cover {
 
 .lib-flap[data-dir=rtl] { direction: rtl; }
 
-/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover; stacks only when very narrow. */
-@container (max-width: 1120px) {
+/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover;
+   in low medium windows (e.g. 700x500, 600x480) stays side by side so the chosen book stays in view;
+   stacks only in tall narrow windows (<= 780px & >= 620px tall) or very narrow windows (<= 560px). */
+@container lib (max-width: 1120px) {
   .lib-flap { flex-basis: clamp(calc(320 * var(--u)), 40%, calc(430 * var(--u))); padding: var(--s-4) var(--edge) var(--s-5) var(--s-5); }
   .lib-flap-cover { width: clamp(calc(86 * var(--u)), 8.2vw, calc(112 * var(--u))); }
   .lib-flap-head { gap: var(--s-4); }
 }
-@container (max-width: 780px) {
+@media (max-height: 619px) {
+  @container lib (max-width: 780px) and (min-width: 561px) {
+    .lib-flap { flex-basis: clamp(calc(250 * var(--u)), 48%, calc(340 * var(--u))); padding: var(--s-3) var(--s-4); }
+    .lib-flap-cover { width: calc(64 * var(--u)); }
+    .lib-flap-head { gap: var(--s-3); }
+    .lib-flap-inner { gap: var(--s-3); }
+  }
+}
+@media (min-height: 620px) {
+  @container lib (max-width: 780px) {
+    .lib-body.has-flap { flex-direction: column; }
+    .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
+    .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
+    .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
+    .lib-flap {
+      flex: 1 1 52%;
+      max-height: 56%;
+      min-height: 0;
+      border-inline-start: 0;
+      border-top: 1px solid var(--rule);
+      padding: var(--s-4) var(--edge) var(--s-5);
+    }
+    .lib-flap-cover { width: calc(78 * var(--u)); }
+  }
+}
+@container lib (max-width: 560px) {
   .lib-body.has-flap { flex-direction: column; }
-  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 54%; min-height: calc(200 * var(--u)); }
+  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
   .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
   .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
   .lib-flap {
-    flex: 0 1 46%;
-    max-height: 46%;
+    flex: 1 1 52%;
+    max-height: 56%;
+    min-height: 0;
     border-inline-start: 0;
     border-top: 1px solid var(--rule);
     padding: var(--s-4) var(--edge) var(--s-5);
   }
   .lib-flap-cover { width: calc(78 * var(--u)); }
+}
+@media (max-height: 460px) {
+  .lib-flap { padding: var(--s-3) var(--edge); }
+  .lib-flap-inner { gap: var(--s-3); }
+  .lib-flap-cover { width: calc(56 * var(--u)); }
+}
+@container lib (max-width: 380px) {
+  .lib-flap { padding: var(--s-3); }
+  .lib-flap-close { top: 0; inset-inline-end: 0; width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
+  .lib-flap-head { gap: var(--s-3); padding-inline-end: calc(26 * var(--u)); }
+  .lib-flap-cover { width: calc(52 * var(--u)); }
 }
 
 /* Theme-specific dressings for the single book-details build across all eleven themes. */
@@ -419,7 +474,7 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); }
 .lib-hand::before { content: ""; position: absolute; top: 0; left: var(--edge); right: var(--edge); height: 1px; background: currentColor; opacity: .4; }
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
-.lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); } .lib-title.longest { font-size: var(--t-2); line-height: var(--l-2); } .lib-title { overflow-wrap: anywhere; }
+.lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); } .lib-title.longest { font-size: var(--t-2); line-height: var(--l-2); } .lib-title { overflow-wrap: anywhere; } .lib-flap .lib-flap-title { overflow-wrap: break-word; }
 .lib-by[dir=rtl], .lib-title[dir=rtl] { text-align: right; }
 .page.library .lib-journal .lib-book:has(.lib-title[dir=rtl]) { max-width: min(100%, 48ch); }
 .lib-book { max-height: calc(100% + 2px); overflow-y: auto; scrollbar-width: none; } /* half a pixel too much must not draw a bar beside the title */
