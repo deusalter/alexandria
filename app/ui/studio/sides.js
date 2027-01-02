@@ -182,7 +182,7 @@ export function makeSides(o) {
     const it = said.find((x) => x.find && x.on && (x.open || named(x) === told) && x.to > x.from), v = view.viewport; if (!globalThis.CSS?.highlights) return;
     if (!it || it.from >= v.to || it.to <= v.from) { if (lit) CSS.highlights.delete('remark'); lit = false; return; }
     const r = document.createRange(), a = view.domAtPos(Math.max(it.from, v.from)), b = view.domAtPos(Math.min(it.to, v.to)); r.setStart(a.node, a.offset); r.setEnd(b.node, b.offset);
-    o.page.style.setProperty('--lt-lit', `var(--v-${it.agent}, var(--p-${it.agent}))`); CSS.highlights.set('remark', new Highlight(r)); lit = true;
+    o.page.dataset.lit = it.agent; CSS.highlights.set('remark', new Highlight(r)); lit = true;
   }
   let lit = false;
   // What can be done with the citation you stand in hangs under its note. The notes below make room for it; nothing else moves.
