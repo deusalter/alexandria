@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const tmpArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-speed-guard-'));
@@ -104,7 +104,7 @@ try {
     // What you open now and then comes when you first do.
     const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|openings)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month|opening)|js\/(caret|opening|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/(people|filing)\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.deepEqual(requests.filter(r => /\/(css\/details\.css|js\/places\/(classics|details|book-draw|book-pages-count)\.js)/.test(r)), [],
+    assert.deepEqual(requests.filter(r => /\/(css\/details\.css|js\/book-pages-browser\.js|js\/places\/(classics|details|book-draw|book-pages-count)\.js)/.test(r)), [],
       'the ordinary shelf fetched another Library page before opening it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));
@@ -214,6 +214,7 @@ try {
     const places = ['reader', 'studio', 'human-memory', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
+        await nav.show(page);
         const sBefore = await getScriptMs();
         await page.locator(`#places a[href="#${surface}"]`).click();
         await page.waitForFunction(
@@ -246,7 +247,7 @@ try {
 
   await runner.check('search debounces typed keystrokes and renders bounded initial hits', async () => {
     const beforeSearch = requests.length;
-    await page.click('#to-search');
+    await nav.clickHead(page, '#to-search');
     const input = page.locator('#finder input[role="combobox"]');
     await input.waitFor({ state: 'visible', timeout: 5000 });
     // Dispatch 5 progressive input events in one browser turn (zero IPC gap) so CPU load

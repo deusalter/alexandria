@@ -72,27 +72,40 @@ export function backOut() {
 }
 
 // ---------- where it is ----------
-const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 function where(page) {
   const at = S;
+  const hasChooser = typeof window.alexandriaDesktop?.chooseFolder === 'function';
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
-    'aria-label': 'Where your vault is',
+    placeholder: 'Folder',
+    'aria-label': 'Folder of notes',
     'data-unsent': '',
     spellcheck: 'false',
     autocomplete: 'off',
   });
+  const pickFolder = async () => {
+    const chooser = window.alexandriaDesktop?.chooseFolder;
+    if (!chooser) return;
+    const chosenPath = await chooser(box.value);
+    if (chosenPath && box.isConnected) {
+      box.value = chosenPath;
+      look(box);
+    }
+  };
   const foundHost = h('div', { class: 'mv-found', hidden: true });
+  const chooseBtn = hasChooser ? b('Choose a folder', pickFolder, 'main big mv-choose', { disabled: !!S.busy }) : null;
+  const lookBtn = b('Look inside', null, hasChooser ? 'mv-go' : 'main big mv-go', { type: 'submit', hidden: !box.value.trim() });
+  box.addEventListener('input', () => { lookBtn.hidden = !box.value.trim(); });
+  const pathRow = h('div', { class: 'mv-row' }, box, hasChooser ? lookBtn : null);
   const acts = S.busy
-    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
-    : h(
-        'div',
-        { class: 'mv-acts' },
-        chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
-        b('Look inside', null, 'main big', { type: 'submit' }),
-      );
-  const manualHost = h('div', { class: 'mv-manual' }, box, acts);
+    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')
+    : hasChooser
+      ? null
+      : h('div', { class: 'mv-acts' }, lookBtn);
+  const manualHost = hasChooser
+    ? h('div', { class: 'mv-manual has-chooser' }, S.busy ? acts : chooseBtn, pathRow)
+    : h('div', { class: 'mv-manual' }, box, acts);
   const otherBtn = h(
     'button',
     {
@@ -139,7 +152,7 @@ function where(page) {
   const form = h(
     'form',
     { class: 'mind-empty' },
-    h('h1', null, 'Move in from Obsidian'),
+    h('h1', null, 'A folder of notes'),
     foundHost,
     otherBtn,
     manualHost,
@@ -173,7 +186,7 @@ function where(page) {
         at.found = [];
       });
   }
-  if (!manualHost.hidden) box.focus();
+  if (!manualHost.hidden) (hasChooser && !S.error && !box.value.trim() ? chooseBtn : box)?.focus();
 }
 async function look(box) {
   const at = { path: box.value.trim().replace(/^"|"$/g, ''), busy: true };
@@ -269,7 +282,7 @@ function fill(run) {
   const n = document.querySelector('.mv-now');
   if (!n) return;
   n.querySelector('b').textContent = run.total ? num(run.done) : '';
-  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading your vault';
+  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading the folder';
   n.querySelector('.mv-bar').style.transform = `scaleX(${run.total ? run.done / run.total : 0})`;
 }
 function copying(page) {

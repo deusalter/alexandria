@@ -252,8 +252,33 @@ html[data-theme=fairsheet] .cd-fl-outer {
 }
 .cd-note-today,
 .cd-follow {
+  box-sizing: border-box;
+  padding: 6px 10px;
   white-space: normal;
   text-wrap: balance;
+  z-index: 6;
+}
+.cd-note-today.is-center,
+.cd-follow.is-center {
+  text-align: center;
+}
+.cd-note-today.is-right,
+.cd-follow.is-right {
+  text-align: left;
+}
+.cd-note-today.is-left,
+.cd-follow.is-left {
+  text-align: right;
+}
+.cd-note.has-ground {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ground) 90%, transparent);
+  box-shadow: 0 0 18px 14px color-mix(in srgb, var(--ground) 88%, transparent);
+}
+html[data-theme=engine] .cd-note.has-ground {
+  border-radius: 0;
+  background: var(--ground);
+  box-shadow: 0 0 0 6px var(--ground);
 }
 .cd-note-today .cd-note-streak,
 .cd-note-today .cd-note-time,
@@ -299,31 +324,14 @@ a.cd-cap-book:hover {
   color: var(--ground-soft);
 }
 
-/* First & last words read that evening, set large in the book's face beside the pointed/focused candle */
+/* First & last words read that evening, part of the same leaf below the day's heading (no bordered box) */
 .cd-words {
-  position: absolute;
-  width: max-content;
-  margin: 0;
-  padding: 5px 13px;
+  margin: 8px 0 0;
+  padding: 0;
   pointer-events: none;
-  z-index: 6;
-  font: clamp(18px, 1.5vw, 26px)/1.34 var(--f-text);
+  font: clamp(16px, 1.32vw, 22px)/1.36 var(--f-text);
   color: var(--ground-ink);
   text-wrap: balance;
-  background: color-mix(in srgb, var(--ground) 86%, transparent);
-  backdrop-filter: blur(2px);
-}
-.cd-words.is-right {
-  border-left: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
-  text-align: left;
-}
-.cd-words.is-left {
-  border-right: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
-  text-align: right;
-}
-html[data-theme=engine] .cd-words {
-  background: var(--ground);
-  backdrop-filter: none;
 }
 .cd-silent-note {
   pointer-events: auto;

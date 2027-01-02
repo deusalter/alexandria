@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-epub-'));
@@ -97,7 +97,7 @@ try {
     const shelf = async () => {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' });
       await page.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5);
-      await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by date added' }).click();
+      await nav.libraryOrder(page, 'by date added');
       return page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => ALEXANDRIA.works.find(w => 'book-' + w.id === b.id).title));
     };
     const want = ['The Northern Soundings', 'The Second Voyage', 'Zebra Shoals', 'Middle Water', 'Anchor Bay'].join();
