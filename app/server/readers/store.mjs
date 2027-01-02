@@ -79,7 +79,9 @@ export const changeLetter = (archiveDir, ms, id, fn) => apart(archiveDir, ms, as
   return write(archiveDir, ms, it);
 });
 
-export const putLetterAway = (archiveDir, ms, id) => locked(archiveDir, ms, async () => {
+/** mayGo: asked when nobody else can change it any more. */
+export const putLetterAway = (archiveDir, ms, id, mayGo = () => {}) => locked(archiveDir, ms, async () => {
+  mayGo();
   await getLetter(archiveDir, ms, id);
   const file = fileOf(archiveDir, ms, id);
   await moveToTrash(archiveDir, file);
@@ -117,7 +119,7 @@ const wordsOf = (says) => {
   if (text.length > MOST_WORDS) throw httpError(413, `At most ${MOST_WORDS} characters.`);
   return text;
 };
-const chapterOf = (n) => (Number.isInteger(n) && n > 0 ? { n } : {});
+const chapterOf = (n) => { if (n === undefined || n === null) return {}; if (!Number.isInteger(n) || n < 1) throw httpError(400, 'n must be the number of a chapter.'); return { n }; };
 
 /**
  * What you mean, in your words, for the whole work or for a chapter (n), and for a place in it (place: { before, words, after, at }).

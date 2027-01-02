@@ -2,8 +2,9 @@
 // by reasons and by the words of the page, and by nothing else.
 import { assertAgentAllowedOnArchive, normalizeAgentId } from '../agents/cli.mjs';
 import { httpError } from '../http.mjs';
-import { callFor, letterNow, newTurnId, talkKey as keyOf, talks } from './letters.mjs';
-import { gather } from './material.mjs';
+import { callFor, fitting, letterNow, newTurnId, ownWords, ROOM, talkKey as keyOf, talks } from './letters.mjs';
+import { getDraft } from '../manuscripts/draft.mjs';
+import { gather, standsNow } from './material.mjs';
 import { answerPrompt } from './prompts.mjs';
 import { answerFrom } from './reading.mjs';
 import { restsOf, sameNumbers, together } from './rests.mjs';
@@ -28,10 +29,12 @@ export async function sayTo(archiveDir, ms, id, body) {
   const agent = body.agent ? normalizeAgentId(body.agent) : it.agent;
   if (!agent) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   await assertAgentAllowedOnArchive(archiveDir, agent);
+  const own = await ownWords(archiveDir, ms, text);
   const mine = { id: newTurnId(), by: 'you', at: new Date().toISOString(), text, ...(remark && { remark: remark.id }) }, its = { id: newTurnId(), by: agent, at: mine.at, state: 'running', text: '', ...(remark && { remark: remark.id }) };
   const job = { controller: new AbortController(), done: null };
+  if (talks.has(key)) throw httpError(409, 'An answer is being written.');
   talks.set(key, job);
-  try { await changeLetter(archiveDir, ms, id, (x) => { x.talk = [...(x.talk || []), mine, its]; }); } catch (e) { talks.delete(key); throw e; }
+  try { await changeLetter(archiveDir, ms, id, (x) => { x.talk = [...(x.talk || []), mine, its]; if (own.length) x.own = [...new Set([...(x.own || []), ...own])]; }); } catch (e) { talks.delete(key); throw e; }
   const put = (fields, more) => changeLetter(archiveDir, ms, id, (x) => { const t = x.talk.find((y) => y.id === its.id); if (t) Object.assign(t, { at: new Date().toISOString() }, fields); more?.(x); });
   job.done = (async () => {
     try { await answer(archiveDir, ms, id, { agent, model: agent === it.agent ? it.model : undefined, remark, said: text, before: it.talk || [], signal: job.controller.signal, put }); }
@@ -42,14 +45,19 @@ export async function sayTo(archiveDir, ms, id, body) {
 }
 
 async function answer(archiveDir, ms, id, { agent, model, remark, said, before, signal, put }) {
-  const it = await getLetter(archiveDir, ms, id), material = await gather(archiveDir, ms, it.about), told = await material.told(id), { paragraphs, chapters } = material, rests = together(restsOf(ms, it), told.rests);
+  const it = await getLetter(archiveDir, ms, id), material = await gather(archiveDir, ms, it.about), told = await material.told(id), { chapters } = material, rests = together(restsOf(ms, it), told.meantOf);
   if (!sameNumbers(material.manuscript, it)) throw httpError(409, 'The chapters have other numbers now. Have them read again.');
-  const talk = before.filter((t) => t.text && t.state !== 'stopped').slice(-MOST_TALK), open = it.reading.remarks.filter((r) => r.state === 'open').map((r) => ({ quote: r.place.words, kind: r.kind, says: r.says }));
+  const open = it.reading.remarks.filter((r) => r.state === 'open').map((r) => ({ quote: r.place.words, kind: r.kind, says: r.says }));
   const stranger = JSON.stringify({ ...it.account, moments: (it.moments || []).map((m) => ({ quote: m.place.words, state: m.state, says: m.says })) });
+  // The newest of what was said, and of long pages the places that are talked about.
+  const talk = []; let left = ROOM[agent] / 3;
+  for (const t of before.filter((x) => x.text && x.state !== 'stopped').slice(-MOST_TALK).reverse()) { if ((left -= t.text.length) < 0) break; talk.unshift(t); }
+  const placeOf = (r) => { const c = chapters.find((x) => x.n === r.n), p = c && standsNow(c.raw, r.place); return p && material.paragraphs.find((x) => x.chapter === c.n && p.at >= x.from && p.at < x.to); };
+  const paragraphs = fitting(material.paragraphs, ROOM[agent], [...(remark ? [remark] : []), ...it.reading.remarks.filter((r) => r.state === 'open')].map(placeOf));
   const prompt = answerPrompt({ name: NAMES[agent], paragraphs, letter: it.letter, remarks: open, about: remark && { quote: remark.place.words, kind: remark.kind, says: remark.says }, talk, said, title: material.title, poetics: told.poetics, stranger });
   const derived = [told.poetics, stranger, it.letter, ...[...open, ...(remark ? [{ quote: remark.place.words, says: remark.says }] : [])].map((r) => `${r.quote}\n${r.says}`), ...talk.map((t) => t.text)].filter(Boolean).join('\n\n');
   for (let i = 0; i < 2; i++) {
-    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })), rests, derived, clean: material.clean, prompt, purpose: 'letter', rules: true }));
+    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })).filter((c) => c.sent), rests, derived, own: it.own, clean: material.clean, prompt, purpose: 'letter', rules: true }));
     if (!got) continue;
     await put({ state: 'done', text: got.says, brought: got.brought, stand: got.stand, ...(got.meant && { meant: got.meant }) }, (x) => {
       x.rests = together(restsOf(ms, x), rests);
@@ -74,6 +82,8 @@ export async function settleRemark(archiveDir, ms, id, remarkId, body) {
   if (!STATES.includes(state)) throw httpError(400, 'state must be open, meant, left or done.');
   const it = await getLetter(archiveDir, ms, id), r = it.reading?.remarks.find((x) => x.id === remarkId);
   if (!r) throw httpError(404, 'That remark is not here.');
+  // What is meant is kept with the number of its chapter. When the chapters have other numbers by now, nobody can say which it was.
+  if (state === MEANT && !sameNumbers((await getDraft(archiveDir, ms)).manuscript, it)) throw httpError(409, 'The chapters have other numbers now. Have them read again.');
   const from = { letter: id, remark: remarkId }, old = (await getPoetics(archiveDir, ms)).find((e) => e.from?.letter === id && e.from?.remark === remarkId);
   const says = typeof body.says === 'string' && body.says.trim() ? body.says : '';
   if (old && state !== MEANT) await dropMeant(archiveDir, ms, old.id);

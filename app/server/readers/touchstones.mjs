@@ -5,6 +5,7 @@
 // like them. Somebody who has marked nothing yet gets four old passages that no single rule of good writing could hold together.
 import { getTextById } from '../archive.mjs';
 import { withArchiveIndex } from '../index-db.mjs';
+import { passageBlocks } from '../passage-blocks.mjs';
 import { measure } from './measure.mjs';
 import { lookAgain, ofMark } from './rests.mjs';
 
@@ -58,7 +59,10 @@ export async function markedPassages(archiveDir, ms) {
     const block = String(r.target).split(/[#:]/)[1]?.split(/[.@]/)[0] || '', key = `${r.text_id}:${block}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const blocks = [...new Set([String(r.target).split(/[#@]/)[0], ...(Array.isArray(more.further) ? more.further.map((x) => x?.block) : []), ...(Array.isArray(more.unplacedBlocks) ? more.unplacedBlocks : [])])].filter((b) => typeof b === 'string' && b), it = { ref: r.id, workId: r.work_id, textId: r.text_id, blocks };
+    // A passage of which nobody can say where all of it stands is not taken. A block may be named with # or with :.
+    const stands = passageBlocks({ ...more, target: String(r.target).split('@')[0] }, more.endBlockId ? (await getTextById(archiveDir, r.text_id).catch(() => null))?.blocks || [] : undefined);
+    if (!stands) continue;
+    const blocks = [...new Set(stands.flatMap((b) => [b, b.replace('#', ':')]))], it = { ref: r.id, workId: r.work_id, textId: r.text_id, blocks };
     if (!await open([ofMark(it)])) continue;
     const text = await getTextById(archiveDir, r.text_id).catch(() => null), its = text?.blocks?.find((b) => b.id === block || b.id === r.target || `${r.text_id}:${b.id}` === r.target);
     const passage = around(typeof its?.text === 'string' && its.text.includes(r.quote.slice(0, 20)) ? its.text : r.quote, r.quote);

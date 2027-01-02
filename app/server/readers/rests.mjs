@@ -6,14 +6,19 @@
 //   { kind: 'chapter', ref: 'ms-x/03' }
 //   { kind: 'plan', ref: 'kind:plan' }                          what was planned for the chapters
 //   { kind: 'mark', ref: 'a-…', work, text, blocks: [...] }     a passage you marked while you read
+//   { kind: 'note', ref: 'note:…' }                            a page of yours that holds as a rule for this work
 import { formatChapterId } from '../manuscripts/paths.mjs';
 import { numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { bookAllowance } from '../memory/book-left-out.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
+import { noteThatWas } from '../history/engine.mjs';
+import { isFiledRefPresent, isNoteAllowedForAgents } from '../notes/privacy.mjs';
 
 export const ofChapter = (ms, n) => ({ kind: 'chapter', ref: formatChapterId(ms, n) });
 export const PLANNED = { kind: 'plan', ref: 'kind:plan' };
 export const ofMark = (s) => ({ kind: 'mark', ref: s.ref, work: s.workId, text: s.textId, blocks: s.blocks || [] });
+
+export const ofNote = (ref) => ({ kind: 'note', ref });
 
 /** Several lists as one, each thing once. */
 export const together = (...lists) => [...new Map(lists.flat().filter(Boolean).map((r) => [`${r.kind} ${r.ref}`, r])).values()];
@@ -31,6 +36,11 @@ export function lookAgain(archiveDir, ms) {
   const one = async (r) => {
     if (r?.kind === 'plan') return (await allowOf(ms)).mayGo('kind:plan', 'plan');
     if (r?.kind === 'chapter' && isText(r.ref)) return (await allowOf(ms)).mayGo(r.ref, 'chapter') && passes([{ ref: r.ref, manuscriptId: ms, kind: 'chapter', text: '' }]);
+    if (r?.kind === 'note' && isText(r.ref)) {
+      // Under the name it has now. Where it went nobody knows when it is gone altogether: then it counts as closed.
+      const was = r.ref.slice('note:'.length), is = await isFiledRefPresent(archiveDir, r.ref) ? was : await noteThatWas(archiveDir, was).catch(() => null), ref = `note:${is}`;
+      return is !== null && await isNoteAllowedForAgents(archiveDir, is) && (await allowOf(ms)).mayGo(ref, 'note') && passes([{ ref, kind: 'linked-note', manuscriptId: ms, text: '' }]);
+    }
     if (r?.kind !== 'mark' || ![r.ref, r.work, r.text].every(isText)) return false; // nobody knows what it was
     // To the reader's settings of a book a mark is one of your notes in it. The book it stands in may have been left out of this work too.
     const its = await allowOf(r.work), here = await allowOf(ms), blocks = (Array.isArray(r.blocks) ? r.blocks : []).filter(isText), at = { workId: r.work, textId: r.text, text: '' };

@@ -18,6 +18,7 @@ export function oneLetter(a, b) {
   // What either was told counts for both, since what was said on either is in it now.
   const rests = new Map([...(a.rests || []), ...(b.rests || [])].filter(isObject).map((r) => [text(r), r]));
   if (rests.size) out.rests = [...rests.keys()].sort().map((k) => rests.get(k));
+  const own = [...new Set([...(a.own || []), ...(b.own || [])])].sort(); if (own.length) out.own = own;
   out.at = a.at > b.at ? a.at : b.at;
   return out;
 }
