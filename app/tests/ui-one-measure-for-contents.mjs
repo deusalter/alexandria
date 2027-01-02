@@ -215,19 +215,19 @@ async function readBookPageSlipsCold(browserInst, server, { viewport, theme, lig
 }
 
 try {
-  await addStarter(tmpDir, 'walden');
-  await addStarter(tmpDir, 'frankenstein');
+  const { work: waldenWork } = await addStarter(tmpDir, 'walden');
+  const { work: frankWork } = await addStarter(tmpDir, 'frankenstein');
 
   srv = await startRealServer({ archiveDir: tmpDir, keepArchive: true });
   await waitIndexed(srv);
   await putState(srv, 'nav', 'left');
   await putState(srv, 'rail.folded', true);
 
-  const walden = await seedMarksForWork(srv, 'w-walden');
-  const frank = await seedMarksForWork(srv, 'w-frankenstein');
+  const walden = await seedMarksForWork(srv, waldenWork.id);
+  const frank = await seedMarksForWork(srv, frankWork.id);
   const BOOKS = [
-    { id: 'w-walden', name: 'Walden', ...walden },
-    { id: 'w-frankenstein', name: 'Frankenstein', ...frank },
+    { id: waldenWork.id, name: 'Walden', ...walden },
+    { id: frankWork.id, name: 'Frankenstein', ...frank },
   ];
 
   browser = await launchBrowser();
