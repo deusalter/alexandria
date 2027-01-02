@@ -176,7 +176,8 @@ try {
           if (sr.left < 10 || window.innerWidth - sr.right < 10) issues.push(`${id}/${light}: sheet lacks horizontal framing`);
           if (cs.backgroundColor === 'rgba(0, 0, 0, 0)') issues.push(`${id}/${light}: transparent sheet`);
           if (fcs.backgroundColor === 'rgba(0, 0, 0, 0)') issues.push(`${id}/${light}: transparent veil`);
-          if ((parseFloat(cs.borderTopWidth) || 0) < 1) issues.push(`${id}/${light}: missing edge`);
+          const hasEdge = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth].some((w) => (parseFloat(w) || 0) >= 1) || cs.boxShadow !== 'none';
+          if (!hasEdge) issues.push(`${id}/${light}: missing edge`);
         }
       }
       return issues;

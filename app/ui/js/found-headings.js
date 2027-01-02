@@ -71,6 +71,32 @@ export function headingAt(work, place, opts = {}) {
   return idx >= 0 ? list[idx] : null;
 }
 
+/**
+ * Returns the found chapter heading covering `(textId, frac)` (where `frac` is 0..1 within `textId`),
+ * or null if no found heading precedes it.
+ */
+export function headingAtFraction(work, textId, frac = 0) {
+  const list = headingsOf(work);
+  if (!list.length || !textId) return null;
+  const order = work.anchorTexts || [];
+  const orderMap = new Map(order.map((id, i) => [id, i]));
+  const ti = orderMap.get(textId);
+  if (ti == null) return null;
+  const targetFrac = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
+  let best = null;
+  for (const hd of list) {
+    const hti = orderMap.get(hd.textId);
+    if (hti == null) continue;
+    const hFrac = Number.isFinite(hd.frac) ? hd.frac : 0;
+    if (hti < ti || (hti === ti && hFrac <= targetFrac + 1e-4)) {
+      best = hd;
+    } else if (hti > ti) {
+      break;
+    }
+  }
+  return best;
+}
+
 /** Estimate whole-book page number for a heading or place using the shared book page model. */
 export function estimatePageAt(work, place, model = null, onReady = null) {
   if (!work || !place?.textId) return '';
