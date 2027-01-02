@@ -601,6 +601,7 @@ try {
       { id: 'pn-35', block: blockIds[4], text: wordsOf(35, 'Taken35') },
       { id: 'pn-40', block: blockIds[6], text: wordsOf(40, 'Taken40') },
       { id: 'pn-80', block: blockIds[8], text: wordsOf(80, 'Taken80') },
+      { id: 'pn-300', block: blockIds[17], text: wordsOf(300, 'Taken300') },
       { id: 'pn-report-35', block: blockIds[10], text: wordsOf(35, 'Report35'), reason: 'e-701: reading report claim' },
       { id: 'pn-two-35', block: blockIds[12], text: wordsOf(35, 'FromTwo35'), reason: `${twoId}: from two agents` },
     ];
@@ -722,6 +723,22 @@ try {
         await checkAllGlosses(`${theme} ${vp.width}x${vp.height}`);
       }
     }
+
+    // Expanding a very long (300-word) note, scrolling to its "Show less" button, and clicking "Show less"
+    // brings the collapsed card back into sight instead of leaving the reader looking well below it.
+    const taken300 = page.locator('.book .margin > .gloss[data-taken="pn-300"]');
+    await taken300.scrollIntoViewIfNeeded();
+    await taken300.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-300"]')?.classList.contains('is-expanded'));
+    await taken300.locator('.gloss-toggle').scrollIntoViewIfNeeded();
+    await taken300.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-300"]')?.classList.contains('is-expanded'));
+    const afterCollapse300 = await taken300.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const sr = el.closest('.scroller, .page-run')?.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), scTop: sr ? Math.round(sr.top) : 0, scBottom: sr ? Math.round(sr.bottom) : innerHeight };
+    });
+    assert.ok(afterCollapse300.top >= afterCollapse300.scTop && afterCollapse300.top < afterCollapse300.scBottom - 40, `Show less on a 300-word note must keep the collapsed card in sight: ${JSON.stringify(afterCollapse300)}`);
 
     // Type size bump (largest 24 vs smallest 17 via the real Type dial) re-evaluates which glosses are cut.
     await page.setViewportSize({ width: 1920, height: 1080 });

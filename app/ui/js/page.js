@@ -128,6 +128,19 @@ export function agentGloss(agent, opts) {
     const P = state.page;
     if (P?.lay) P.lay();
     else if (P) layoutMargins(P);
+    if (!open && el.isConnected) {
+      const m = el.parentElement;
+      const sc = m?.classList.contains('brim') ? m : !P?.page?.classList.contains('turned') ? el.closest('.scroller, .page-run') : null;
+      if (sc) {
+        const z = sc === m ? (m.currentCSSZoom || 1) : 1;
+        const sr = sc.getBoundingClientRect();
+        const er = el.getBoundingClientRect();
+        const pad = 24;
+        if (er.top < sr.top + pad || er.bottom > sr.bottom - pad) {
+          sc.scrollTop = Math.max(0, sc.scrollTop + (er.top - (sr.top + pad)) / z);
+        }
+      }
+    }
   };
   if (expandable) {
     toggle = h('button', {
