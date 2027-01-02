@@ -655,6 +655,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
   el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
+  el._rowH = () => p?.rowH || 0;
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
   el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; pinName.style.fontFamily = css.fontFamily; pinName.style.fontStyle = css.fontStyle; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();

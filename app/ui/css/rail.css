@@ -944,7 +944,7 @@ html[data-nav="left"] .rh-label {
   font: 400 var(--t-1)/1.4 var(--f-label);
   text-transform: var(--label-case, none);
   letter-spacing: var(--label-track, 0);
-  color: var(--soft);
+  color: color-mix(in srgb, var(--head-ink, var(--ground-ink)) 82%, var(--head-bg, var(--ground)));
 }
 html[data-nav="left"] .rh-item {
   position: relative;

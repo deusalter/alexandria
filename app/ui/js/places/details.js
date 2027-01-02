@@ -6,7 +6,7 @@ import { A, agentName, api, coverOf, nameless, newCover, refresh } from '../arch
 import { marksGo } from '../adding.js';
 import { askOpen, showQuestion } from '../ask.js';
 import { bookQuestions, questionHref } from '../book-questions.js';
-import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadReadingSessions, renderDescription } from '../book-summary.js';
+import { bookSummary, cachedReadingSessions, cleanChapterLabel, fitBalancedTitle, fmtDate, loadReadingSessions, renderDescription, setTitleContent } from '../book-summary.js';
 import { emit, on } from '../bus.js';
 import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
@@ -914,12 +914,18 @@ export function mountDetails(page, app, w, route = null) {
 
   // ---- Header & Left Under-Table Rendering ----
   let renderedDesc = null;
+  let renderedTitle = null;
   function renderHeader() {
     const by = (w.author || '') + (w.translator ? ` · translated by ${w.translator}` : '');
     byEl.textContent = by;
     byEl.hidden = !by;
-    titleEl.textContent = w.title || w.id;
-    Object.assign(titleEl.dataset, capitals(w.title || w.id).dataset || {});
+    const titleStr = w.title || w.id;
+    if (titleStr !== renderedTitle) {
+      renderedTitle = titleStr;
+      setTitleContent(titleEl, titleStr);
+      Object.assign(titleEl.dataset, capitals(titleStr).dataset || {});
+      requestAnimationFrame(() => { if (!dead && titleEl.isConnected) fitBalancedTitle(titleEl); });
+    }
 
     const sum = bookSummary(w, { sessions, overallPace, pageModel });
     const progress = model.progress;
@@ -2124,11 +2130,12 @@ export function mountDetails(page, app, w, route = null) {
   }
 
   // ---- Resize, theme change, and keyboard shortcuts ----
-  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); });
+  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); fitBalancedTitle(titleEl); });
   ro.observe(bookHit);
   ro.observe(listWrap);
-  document.fonts?.ready?.then(() => { if (!dead) fitVisibleList(); });
-  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); if (editSheet.isOpen()) editSheet.refresh(); });
+  ro.observe(head);
+  document.fonts?.ready?.then(() => { if (!dead) { fitVisibleList(); fitBalancedTitle(titleEl); } });
+  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); fitBalancedTitle(titleEl); if (editSheet.isOpen()) editSheet.refresh(); });
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
   const leaving = (urgent) => { keepNote({ keepalive: true, urgent }); editSheet.keepAll({ keepalive: true, urgent }); };
