@@ -12,6 +12,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -222,9 +223,9 @@ try {
 
   // 7. Scroll position remembered when coming back
   await runner.check('Reader: scroll position is remembered when coming back', async () => {
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library', { timeout: 6000 });
-    await page.locator('#places a[href="#reader"]').click();
+    await nav.place(page, '#reader');
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
     // Scroll with real mouse wheel over the reading column
@@ -253,10 +254,10 @@ try {
       return head === await seen() && kept?.textId === ch1Id && kept.block === head;
     }, `Server /api/state did not save place.${workId}`, 8000);
 
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
-    await page.locator('#places a[href="#reader"]').click();
+    await nav.place(page, '#reader');
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForFunction(
       (id) => {

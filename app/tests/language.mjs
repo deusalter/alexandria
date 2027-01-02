@@ -34,6 +34,7 @@ const ALLOWED = [
   /^const SUBJ_STRICT = new Set\(`i he she they thou`/, // English subject pronouns for dictionary POS context
   /^const PRON = new Set\(`i me my mine you your yours he him his she her hers /, // English pronouns for dictionary POS context
   /^const TO_DET_OBJ = new Set\(`the a an my your his her /, // English infinitive objects for dictionary POS context
+  /^const PERSON_OBJ = new Set\(`me him her /, // English person object pronouns for verb complement frames
   /^const CONTRACTIONS_S = new Set\(`let's it's he's she's /, // English 's contractions for dictionary POS context
 ];
 
