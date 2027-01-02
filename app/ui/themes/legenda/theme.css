@@ -259,7 +259,7 @@ html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: v
 /* One you may add is faint until you choose it, one nobody knows is in outline. */
 html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) { background: linear-gradient(color-mix(in srgb, var(--leaf) 58%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-leaf, .st-spine > span) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
 html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
-html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(7 * var(--u, 1px)); line-height: 1.28; }
+html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(4 * var(--u, 1px)); line-height: 1.28; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
@@ -645,10 +645,11 @@ html[data-theme=legenda] .vb {
 }
 html[data-theme=legenda] .vb:hover { color: var(--accent); border-bottom-color: var(--accent); }
 html[data-theme=legenda] .selbar {
-  background: var(--leaf);
+  background: var(--lg-sheet);
   color: var(--ink);
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
+  border-top: 1.5px solid var(--p-you);
+  border-bottom: 1.5px solid var(--p-you);
+  box-shadow: 0 8px 24px var(--lg-shadow);
   font: 500 10.5px/1 var(--f-label);
   letter-spacing: .18em;
   text-transform: uppercase;
@@ -966,4 +967,64 @@ html[data-nav="left"][data-theme=legenda][data-light=night] #places :is(.place, 
 html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: none; }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* Search sheet: Legenda paper/carta-nera stock, Admiralty-blue edge, and legible match marks */
+html[data-theme=legenda] #finder .fi-sheet {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 18px 48px var(--lg-shadow);
+}
+html[data-theme=legenda] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--p-you) 8%, transparent);
+}
+html[data-theme=legenda][data-light=night] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--lg-yolk) 24%, transparent);
+  color: #F6F0E4;
+}
+
+/* Book details: focused passage framed as a Legenda bestiary ledger slip (double tomato rule on Admiralty-edged stock) */
+html[data-theme=legenda] .page.library.book-sheet .bs-focus {
+  position: relative;
+  background: var(--lg-sheet);
+  border: 1px solid var(--lg-edge);
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) calc(14 * var(--u)) calc(22 * var(--u));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--lg-shadow) 60%, transparent);
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-focus::before {
+  content: "";
+  position: absolute;
+  left: calc(6 * var(--u));
+  top: calc(10 * var(--u));
+  bottom: calc(10 * var(--u));
+  width: 3px;
+  border-left: 1px solid var(--lg-tomato);
+  border-right: 1px solid var(--lg-tomato);
+  opacity: .62;
+  pointer-events: none;
+}
+
+/* Graph Find pill: translucent Legenda sheet stock with Admiralty-blue edge and crisp placeholder contrast */
+html[data-theme=legenda] .page.graph .gfoot {
+  background: color-mix(in srgb, var(--lg-sheet) 92%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 6px 20px var(--lg-shadow);
+}
+html[data-theme=legenda] .page.graph .gfoot .gfoot-find::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=legenda][data-light=night] .page.graph .gfoot .gfoot-find::placeholder {
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-soft));
+}
+
+/* Legenda hover & active craft: wet Admiralty blue / yolk gold */
+html[data-theme=legenda] .page.studio-table .tb-sheet:hover,
+html[data-theme=legenda] .page.studio-table .tb-open-sheet:hover {
+  border-color: var(--p-you);
+}
+html[data-nav="left"][data-theme=legenda] .rh-item.on::before {
+  background: var(--p-you);
 }
