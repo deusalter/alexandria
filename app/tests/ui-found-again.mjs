@@ -25,7 +25,10 @@ try {
   }),
 
   () => check('a new note that is in sight moves nothing', async () => {
-    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 }), was = (await place(p)).at; await note(p); const now = await place(p); ok(now.seen, 'in sight'); equal(now.at, was, 'where the page stands');
+    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 });
+    // The chapter before may still come in above: what counts is where the first paragraph in sight stands.
+    const stands = () => p.evaluate(() => { const top = document.querySelector('.page-run').getBoundingClientRect().top; window.mark ??= [...document.querySelectorAll('.blk')].find((x) => x.getBoundingClientRect().bottom > top).dataset.block; return Math.round(document.querySelector(`.blk[data-block="${window.mark}"]`).getBoundingClientRect().top); });
+    const was = await stands(); await note(p); ok((await place(p)).seen, 'in sight'); equal(await stands(), was, 'where the page stands');
   }),
 
   () => check('a note taken out is brought back by Tab and Enter, which is said, and the keyboard stays in the text', async () => {
@@ -65,8 +68,8 @@ try {
 
   await check('Settings show a stanza with room before the next one', async () => {
     let p = await t.page(`#reader/t-${DANTE.slice(2)}-1`); await p.context().close();
-    p = await t.page('#settings/look', { ready: '.look[aria-checked=true] .look-words span' }); const lines = () => p.$$eval('.look[aria-checked=true] .look-words > span', (l) => l.map((x) => x.textContent.trim()));
-    if ((await lines()).length < 6) await p.evaluate(async (id) => { (await import('/ui/js/store.js')).store.set('last.reader', id); location.reload(); }, `t-${DANTE.slice(2)}-1`); await p.waitForFunction(() => /Midway/.test(document.querySelector('.look[aria-checked=true] .look-words')?.textContent || ''));
+    p = await t.page('#settings/look', { ready: '.look-lectern .look-words span' }); const lines = () => p.$$eval('.look-lectern .look-words > span', (l) => l.map((x) => x.textContent.trim()));
+    if ((await lines()).length < 6) await p.evaluate(async (id) => { (await import('/ui/js/store.js')).store.set('last.reader', id); location.reload(); }, `t-${DANTE.slice(2)}-1`); await p.waitForFunction(() => /Midway/.test(document.querySelector('.look-lectern .look-words')?.textContent || ''));
     const shown = await lines(); equal([shown.length, shown.findIndex((l) => !l)], [7, 3], `lines, and the empty one, in ${JSON.stringify(shown)}`);
   });
 } catch (e) { t.errors.push(e.stack || String(e)); }

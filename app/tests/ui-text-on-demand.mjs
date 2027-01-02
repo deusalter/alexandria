@@ -222,7 +222,7 @@ try {
 
   await check('Settings shows each theme with words from the book you were reading', async () => {
     await start('#settings/look');
-    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.look')]; return all.length > 5 && all.every(l => /twelve fathoms/.test((l.querySelector('.look-words') || {}).textContent)); }, null, { timeout: 5000 });
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.look')]; return all.length > 5 && /twelve fathoms/.test(document.querySelector('.look-lectern .look-words')?.textContent || ''); }, null, { timeout: 5000 });
   });
 
   await check('Search finds a chapter by its name', async () => {

@@ -73,7 +73,7 @@ export function bar(host, ctx) {
       : surface === 'reader' ? cerulean
       : blue;
     const xStart = Math.max(18, active.textLeft - 2);
-    const xEnd = ribbonX - Math.round(14 * u);
+    const xEnd = Math.min(ribbonX - Math.round(14 * u), active.resumeLeft != null ? active.resumeLeft - 8 : ribbonX - Math.round(14 * u));
     const wordLo = active.textLeft - 5;
     const wordHi = active.textRight + 8;
 
