@@ -8,7 +8,7 @@ import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
-import { buildSourceIndex } from './cite-plain.js';
+import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
@@ -331,16 +331,17 @@ function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
  */
 export function mountFront(host, route, ctx) {
   const arg = String(route.arg || '');
-  const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const rawArgId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const argId = rawArgId && rawArgId !== 'home' && rawArgId !== 'table' ? rawArgId : '';
   const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
-  const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+  const msId = argId || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || '';
 
   let dead = false;
   let draft = null;
   let gaitData = null; // Map<chapterN, [[at, words], ...]>
   let projectsList = [];
-  let sourceIndex = null, sourcesLoaded = false, sourcesLoading = false;
+  let sourceIndex = getCachedSourcesIndex(), sourcesLoaded = Boolean(sourceIndex), sourcesLoading = false;
   let stoppedN = 1;
   let marks = []; // [{ n, at, colour }] — empty for now, ready for letter/remarks integration
   let letterHandle = null;
@@ -462,7 +463,7 @@ export function mountFront(host, route, ctx) {
 
     const writeBtn = h('button', {
       type: 'button',
-      class: 'sf-write',
+      class: 'sf-write primary',
       onclick: () => openStoppedForWriting(),
     }, 'Write');
 
@@ -1174,16 +1175,19 @@ export function mountFront(host, route, ctx) {
   }
 
   function maybeLoadSources() {
-    if (sourcesLoaded || sourcesLoading || dead || reads.signal.aborted || !draft) return;
+    if (dead || reads.signal.aborted || !draft) return;
+    const cached = getCachedSourcesIndex();
+    if (cached) { sourceIndex = cached; sourcesLoaded = true; return; }
+    if (sourcesLoaded || sourcesLoading) return;
     const hasCite = Object.values(draft.texts || {}).some((t) => t?.text && t.text.includes('@'));
     if (!hasCite) return;
     sourcesLoading = true;
-    read('/api/sources').then((res) => {
+    loadSourcesIndex(ctx.api).then((idx) => {
       sourcesLoading = false;
       if (dead || reads.signal.aborted) return;
-      sourceIndex = buildSourceIndex(res);
-      sourcesLoaded = true;
-      if (draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
+      sourceIndex = idx;
+      sourcesLoaded = Boolean(idx);
+      if (idx && draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
     }).catch(() => { sourcesLoading = false; });
   }
 
@@ -1322,6 +1326,25 @@ export function mountFront(host, route, ctx) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.repeat) return;
+      // Holding Enter on the front page must open the chapter without leaking repeated Enter keys as blank lines into the editor.
+      const swallow = (ev) => {
+        if (ev.key === 'Enter' && ev.repeat) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      };
+      const release = (ev) => {
+        if (!ev || ev.key === 'Enter') {
+          clearTimeout(guardTimer);
+          window.removeEventListener('keydown', swallow, true);
+          window.removeEventListener('keyup', release, true);
+          window.removeEventListener('blur', release);
+        }
+      };
+      const guardTimer = setTimeout(() => release(null), 900);
+      window.addEventListener('keydown', swallow, true);
+      window.addEventListener('keyup', release, true);
+      window.addEventListener('blur', release);
       openStoppedForWriting();
     }
   };

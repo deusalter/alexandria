@@ -29,6 +29,12 @@ html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page.st
   padding-top: max(48px, clamp(18px, 2.4vh, 28px));
 }
 
+/* When the agents' hand stands open at the right, keep the front page and Write button clear of it. */
+body.hand-open .page.studio-front {
+  width: calc(100% - var(--hand-w));
+  margin-inline: 0 auto;
+}
+
 .page.studio-front button {
   font: inherit;
   color: inherit;
@@ -495,6 +501,8 @@ html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-sheet {
     radial-gradient(120% 70% at 28% 18%, rgba(233, 163, 107, 0.05), transparent 62%),
     var(--md-sheet);
   border-color: color-mix(in srgb, #6d4a33 78%, transparent);
+  outline: 1px solid color-mix(in srgb, #8a6246 42%, transparent);
+  outline-offset: -5px;
 }
 html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-write {
   --sf-on-act: #15100D;
@@ -564,6 +572,8 @@ html[data-theme="fairsheet"] .page.studio-front {
 }
 html[data-theme="fairsheet"] .page.studio-front .sf-sheet {
   box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--rule) 58%, transparent);
+  outline-offset: -4px;
 }
 
 /* Zwischenraum: dark hessian exhibition wall, warm bright print sheet (day) / nocturnal print (night), vermilion action */

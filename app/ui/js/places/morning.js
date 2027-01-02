@@ -7,7 +7,7 @@ import { inlineMarkdownHtml } from '../plain-markdown.js';
 import { hand } from '../hand.js';
 import { keepSettled } from '../mind/join.js';
 import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
-import { replaceCitationsInText } from '../../studio/cite-plain.js';
+import { getCachedSourcesIndex, loadSourcesIndex, replaceCitationsInText } from '../cite-plain.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -142,6 +142,9 @@ export function mount(main, route, ctx) {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i));
       return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
+    if (!getCachedSourcesIndex() && made.things.some((t) => t.kind === 'writing' && (String(t.before || '').includes('@') || String(t.words || '').includes('@')))) {
+      loadSourcesIndex(api).then((idx) => { if (idx && !gone && state.route.surface === 'morning') again(); });
+    }
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
     const drawing = month(page, sheet, now, made.side);

@@ -119,7 +119,7 @@ try {
         }
       }
       if (!(gBook['.bs-focus-quote'] > gBook['.bs-focus-note'] + 4)) bad.push(`${w}×${h} book central quote not larger than gloss`);
-      if (!(gStudio['.tb-open-prose'] > (gStudio['.tb-going-line'] || 15) + 2)) bad.push(`${w}×${h} studio central prose not larger than gloss`);
+      if (!(gStudio['.sf-prose'] > (gStudio['.sf-gait-echo'] || 15) + 2)) bad.push(`${w}×${h} studio central prose not larger than gloss`);
       equal(bad, [], `Glossa readable gloss sizes at ${w}×${h}`);
       await page.context().close();
     }

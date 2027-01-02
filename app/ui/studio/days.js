@@ -3,7 +3,8 @@
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
-import { formatCitationText } from './cite-plain.js';
+import { api } from '../js/archive.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { pieces } from './inline.js';
 
 const SVG = 'http://www.w3.org/2000/svg', s = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
@@ -167,7 +168,7 @@ export function makeDays(o) {
 
   function shut() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
   const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: () => shut() });
-  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); }
+  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); if (!getCachedSourcesIndex()) loadSourcesIndex(api).then((idx) => { if (idx && open && data) { fill(data.days[on]?.day); choose(on); } }); }
   function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(); }
   return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { reg.destroy(); open = false; cancelAnimationFrame(going); el.remove(); } };
 }
