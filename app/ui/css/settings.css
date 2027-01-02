@@ -89,7 +89,8 @@
   border-bottom: 1px solid color-mix(in srgb, currentColor 38%, transparent);
   white-space: nowrap; transition: color var(--m-1), border-color var(--m-1);
 }
-.look-try:hover, .look-try:focus-visible { color: var(--ink); border-bottom-color: var(--accent); }
+.look-try:hover { color: var(--ink); border-bottom-color: var(--accent); }
+.look-try:focus-visible { color: var(--ink); border-bottom-color: var(--focus, var(--accent)); }
 .looks {
   --ring: var(--focus, var(--accent));
   display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 56%);

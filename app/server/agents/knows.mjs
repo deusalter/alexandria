@@ -776,7 +776,7 @@ async function loadPartB(archiveDir, {
       const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }).catch(() => ({ quote: '' }));
       out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
     }
-    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
+    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
     if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
@@ -1375,7 +1375,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
     // The question and the answer may speak of other words of it than the ones you chose.
     const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
     if (await tells(out.question, out.rawAnswer)) return null;
-    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
+    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
     if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;

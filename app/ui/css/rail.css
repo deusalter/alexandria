@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -347,7 +347,6 @@ html[data-nav="left"] #rail-corner #ways button {
   min-width: 26px;
   height: calc(32 * var(--u));
   padding: 0;
-  color: inherit;
 }
 html[data-nav="left"] #rail-corner button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--wash-1);
