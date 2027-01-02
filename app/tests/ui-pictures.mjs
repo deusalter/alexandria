@@ -10,7 +10,7 @@ await picturesSuite(async ({ check, srv, page, open, middle, painted, red, byNam
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
     await page.waitForSelector('#graph-host[data-state=ready]');
     plain = await byName();
-    await open();
+    await open('');
     const all = await page.evaluate(() => [...document.querySelectorAll('.sh')].map(s => s.getAttribute('aria-label')));
     must(all.length === 6 && all[0] === 'A blank sheet' && all[1] === 'Cloisonné', all.join());
     await page.waitForFunction(() => document.querySelector('.sh[data-here] img').naturalWidth === 1600);

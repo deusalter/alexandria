@@ -1,4 +1,5 @@
 import { pageRange } from '../page-range.js';
+import { displayHeadingTitle, headingAt, headingIndexAt, headingsOf } from '../found-headings.js';
 /* One book on the table: its true thickness, where you have read, your marks and notes as slips,
    and every cataloguing detail tucked quietly behind "Edit details". */
 import { A, agentName, api, coverOf, nameless, newCover, refresh } from '../archive.js';
@@ -498,6 +499,58 @@ export function mountDetails(page, app, w) {
     return [day, dur, span].filter(Boolean).join(' · ');
   }
 
+  function foundChapters() {
+    const hds = headingsOf(w);
+    if (!hds.length) return [];
+    const totalChars = Math.max(1, pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0));
+    let acc = 0;
+    return hds.map((hd, idx) => {
+      const ch = pageModel.byId.get(hd.textId);
+      const f0 = Number.isFinite(hd.bookFrac) ? hd.bookFrac : (ch ? ch.f0 + (ch.f1 - ch.f0) * (hd.frac || 0) : acc / totalChars);
+      const nextHd = hds[idx + 1];
+      const f1 = nextHd
+        ? (Number.isFinite(nextHd.bookFrac) ? nextHd.bookFrac : (pageModel.byId.get(nextHd.textId)?.f0 ?? 1))
+        : 1;
+      acc += hd.chars || 0;
+      const startPage = ch
+        ? ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, hd.frac || 0)) * ch.pages))
+        : pageModel.pageForFraction(f0);
+      const nextPage = nextHd
+        ? (() => {
+            const nch = pageModel.byId.get(nextHd.textId);
+            return nch
+              ? nch.startPage + Math.min(nch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, nextHd.frac || 0)) * nch.pages))
+              : pageModel.pageForFraction(f1);
+          })()
+        : pageModel.total + 1;
+      return {
+        id: hd.textId,
+        key: 'fh:' + idx,
+        blockId: hd.blockId,
+        headingIdx: idx,
+        opening: Boolean(hd.opening),
+        label: displayHeadingTitle(hd.title),
+        f0,
+        f1: Math.max(f0, f1),
+        startPage,
+        pages: Math.max(1, nextPage - startPage),
+        found: true,
+      };
+    });
+  }
+
+  function foundChapterAtFraction(frac) {
+    const fChaps = foundChapters();
+    if (!fChaps.length) return null;
+    const f = Math.max(0, Math.min(1, Number(frac) || 0));
+    let pick = fChaps[0];
+    for (const c of fChaps) {
+      if (c.f0 <= f + 1e-4) pick = c;
+      else break;
+    }
+    return pick;
+  }
+
   function rebuildData() {
     const fresh = A.get(w.id);
     if (fresh && fresh !== w) {
@@ -539,20 +592,23 @@ export function mountDetails(page, app, w) {
       const n = parseInt(String(a.target || '').split(':')[1] || '', 10);
       if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
     }
+    const hasFound = headingsOf(w).length > 0;
     const markSlips = rawAnns.map((a, idx) => {
       const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter, breaksByChapter });
+      const hd = hasFound ? headingAt(w, { textId: a.textId, block: a.target || a.block }) : null;
       return {
         ...a,
         isQuestion: false,
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
+        chapLabel: hd ? displayHeadingTitle(hd.title) : (loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : ''),
         hasNote: !!(a.note && a.note.trim()),
       };
     });
     const questionSlips = rawQuestions.map((q, idx) => {
       const loc = pageModel.locateAnnotation(q, idx, rawQuestions.length, { blockPositions, maxBlockByChapter, breaksByChapter });
+      const hd = hasFound ? headingAt(w, { textId: q.textId, block: q.target || q.block }) : null;
       return {
         ...q,
         isQuestion: true,
@@ -560,7 +616,7 @@ export function mountDetails(page, app, w) {
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
+        chapLabel: hd ? displayHeadingTitle(hd.title) : (loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : ''),
       };
     });
     const slips = [...markSlips, ...questionSlips].sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
@@ -1010,7 +1066,10 @@ export function mountDetails(page, app, w) {
     const markCount = slips.filter(a => !a.isQuestion).length;
     const noteCount = slips.filter(a => !a.isQuestion && a.hasNote).length;
     const qCount = slips.filter(a => a.isQuestion).length;
-    const chCount = pageModel.chapters.filter(c => c.label).length;
+    const fChaps = foundChapters();
+    const chCount = fChaps.length
+      ? (fChaps.filter(c => !c.opening).length || fChaps.length)
+      : pageModel.chapters.filter(c => c.label).length;
     const items = [];
     if (slips.length) {
       if (markCount) items.push(['marks', count(markCount, 'mark')]);
@@ -1080,7 +1139,12 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const pausedPlace = store.get('place.' + w.id, null);
+      const foundHd = headingsOf(w).length ? headingAt(w, pausedPlace || { textId: excerpt.textId }) : null;
+      const exLabel = foundHd
+        ? displayHeadingTitle(foundHd.title)
+        : (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title));
+      const where = through(w) ? exLabel : ['Where you paused', exLabel, `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },
@@ -1210,8 +1274,11 @@ export function mountDetails(page, app, w) {
 
     // Chapters / sections list (unnamed texts still count for pages, but have no row in the list)
     const scroller = h('div', { class: 'bs-chaps', role: 'list' });
-    const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
-    const chaps = pageModel.chapters.filter(c => c.label);
+    const pausedPlace = store.get('place.' + w.id, null);
+    const currentId = store.get('last.' + w.id, null) || pausedPlace?.textId;
+    const fChaps = foundChapters();
+    const chaps = fChaps.length ? fChaps : pageModel.chapters.filter(c => c.label);
+    const activeHeadingIdx = fChaps.length ? headingIndexAt(w, pausedPlace || (currentId ? { textId: currentId } : null)) : -1;
     if (!chaps.length) {
       if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
@@ -1232,22 +1299,34 @@ export function mountDetails(page, app, w) {
         const k = cleanChapterLabel(c.label).toLowerCase();
         dupCounts.set(k, (dupCounts.get(k) || 0) + 1);
       }
-      const dupIds = [];
+      const dupIds = new Set();
       for (const c of chaps) {
-        const clean = cleanChapterLabel(c.label);
+        const clean = c.found ? c.label : cleanChapterLabel(c.label);
         const isDup = (dupCounts.get(clean.toLowerCase()) || 0) > 1;
-        if (isDup) dupIds.push(c.id);
-        const isHere = c.id === currentId || (model.progress > 0 && model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages);
+        if (isDup) dupIds.add(c.id);
+        const rowKey = c.found ? c.key : c.id;
+        const isHere = c.found
+          ? (model.progress > 0 && (activeHeadingIdx >= 0 ? c.headingIdx === activeHeadingIdx : (model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages)))
+          : (c.id === currentId || (model.progress > 0 && model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages));
         const isRead = model.progress > 0 && c.f0 < model.progress && !isHere;
-        const isHover = hoverPage?.chapter?.id === c.id;
-        const incipit = isDup ? chapterIncipit(c.id) : '';
+        const isHover = (c.found ? hoverPage?.chapter?.key === rowKey : hoverPage?.chapter?.id === c.id);
+        const incipit = isDup ? chapterIncipit(c.id, c.blockId) : '';
         const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
+        const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : `#reader/${c.id}`;
         scroller.append(h('a', {
           class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
           role: 'listitem',
-          'data-ch-id': c.id,
-          href: `#reader/${c.id}`,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          'data-ch-id': rowKey,
+          ...(c.found && c.blockId ? { 'data-text-id': c.id, 'data-block-id': c.blockId } : {}),
+          href,
+          onclick: c.found && c.blockId
+            ? (e => {
+                if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+                e.preventDefault();
+                app.go(`#reader/${c.id}`, { state: { block: c.blockId, at: 0 } });
+              })
+            : undefined,
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: !c.found && pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
@@ -1256,7 +1335,7 @@ export function mountDetails(page, app, w) {
           incipitEl),
         h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`)));
       }
-      if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
+      if (dupIds.size) loadDuplicateIncipits([...dupIds], scroller);
     }
     listWrap.append(scroller);
     scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-chap'), { passive: true });
@@ -1272,10 +1351,15 @@ export function mountDetails(page, app, w) {
     });
   }
 
-  function chapterIncipit(textId) {
+  function chapterIncipit(textId, afterBlockId = null) {
     const ch = chapterCache.get(textId);
     if (!ch?.blocks?.length) return '';
-    const b = ch.blocks.find(x => x.text && x.text.trim().length > 18 && !/^(PERSONS OF THE DIALOGUE|SCENE|CONTENTS):?/i.test(x.text.trim()));
+    let start = 0;
+    if (afterBlockId) {
+      const idx = ch.blocks.findIndex(x => x.id === afterBlockId);
+      if (idx >= 0) start = idx + 1;
+    }
+    const b = ch.blocks.slice(start).find(x => x.text && x.text.trim().length > 18 && !/^(PERSONS OF THE DIALOGUE|SCENE|CONTENTS):?/i.test(x.text.trim()));
     if (!b) return '';
     const words = b.text.trim().replace(/^[A-Z]{2,}:\s*/, '').split(/\s+/).slice(0, 7).join(' ');
     return words ? words.replace(/[,;:\s]+$/, '') + '…' : '';
@@ -1287,11 +1371,15 @@ export function mountDetails(page, app, w) {
       api('GET', '/api/texts/' + encodeURIComponent(id)).then(ch => {
         if (dead || !ch) return;
         chapterCache.set(id, ch);
-        const hint = scroller.isConnected && scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(id)}"] .bs-chap-hint`);
-        if (hint) {
-          hint.textContent = chapterIncipit(id);
-          if (virtState?.scroller === scroller) fitWholeRows(scroller, '.bs-chap');
+        if (!scroller.isConnected) return;
+        let touched = false;
+        for (const row of scroller.querySelectorAll(`.bs-chap[data-ch-id="${CSS.escape(id)}"], .bs-chap[data-text-id="${CSS.escape(id)}"]`)) {
+          const hint = row.querySelector('.bs-chap-hint');
+          if (!hint) continue;
+          hint.textContent = chapterIncipit(id, row.dataset.blockId || null);
+          touched = true;
         }
+        if (touched && virtState?.scroller === scroller) fitWholeRows(scroller, '.bs-chap');
       }).catch(() => {});
     }
   }
@@ -1445,7 +1533,8 @@ export function mountDetails(page, app, w) {
     if (virtState?.kind !== 'chapters') return;
     virtState.scroller.querySelector('.bs-chap.hover-ch')?.classList.remove('hover-ch');
     if (hoverPage?.chapter) {
-      virtState.scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(hoverPage.chapter.id)}"]`)?.classList.add('hover-ch');
+      const k = hoverPage.chapter.key || hoverPage.chapter.id;
+      virtState.scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(k)}"]`)?.classList.add('hover-ch');
     }
   }
 
@@ -1603,10 +1692,14 @@ export function mountDetails(page, app, w) {
         return;
       }
       const loc = pageModel.chapterAtFraction(hit.frac);
-      const label = loc?.chapter?.label && !pageRange(loc.chapter.label)
-        ? `${cleanChapterLabel(loc.chapter.label)} · p.\u00a0${pageModel.formatPage(loc.page)}`
-        : `p.\u00a0${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
-      hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
+      const foundCh = foundChapterAtFraction(hit.frac);
+      const pg = loc?.page || pageModel.pageForFraction(hit.frac);
+      const label = foundCh
+        ? `${foundCh.label} · p.\u00a0${pageModel.formatPage(pg)}`
+        : (loc?.chapter?.label && !pageRange(loc.chapter.label)
+          ? `${cleanChapterLabel(loc.chapter.label)} · p.\u00a0${pageModel.formatPage(pg)}`
+          : `p.\u00a0${pageModel.formatPage(pg)}`);
+      hoverPage = { frac: hit.frac, page: pg, chapter: foundCh || loc?.chapter || null, label };
       syncChapterHover();
       drawBook();
     }
@@ -1705,7 +1798,8 @@ export function mountDetails(page, app, w) {
       return;
     }
     // No marks: arrow keys sweep through chapters / pages of the book
-    const named = pageModel.chapters.filter(c => c.label);
+    const fChaps = foundChapters();
+    const named = fChaps.length ? fChaps : pageModel.chapters.filter(c => c.label);
     const chaps = named.length ? named : pageModel.chapters;
     if (!chaps.length) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(openTarget(w.id)); }
@@ -1715,17 +1809,23 @@ export function mountDetails(page, app, w) {
       clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
-      const hasName = Boolean(c.label && !pageRange(c.label));
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${cleanChapterLabel(c.label)} · ` : '') + `p.\u00a0${pageModel.formatPage(c.startPage)}` };
+      const hasName = Boolean(c.label && (c.found || !pageRange(c.label)));
+      const clean = c.found ? c.label : cleanChapterLabel(c.label);
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${clean} · ` : '') + `p.\u00a0${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
-      liveStatus.textContent = hasName ? `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.` : `Page ${pageModel.formatPage(c.startPage)}.`;
+      liveStatus.textContent = hasName ? `${clean}, page ${pageModel.formatPage(c.startPage)}.` : `Page ${pageModel.formatPage(c.startPage)}.`;
     };
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); moveChap(keyChapIdx + 1); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); moveChap(keyChapIdx - 1); }
     else if (e.key === 'Home') { e.preventDefault(); moveChap(0); }
     else if (e.key === 'End') { e.preventDefault(); moveChap(chaps.length - 1); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(`#reader/${chaps[keyChapIdx].id}`); }
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const c = chaps[keyChapIdx];
+      if (c.found && c.blockId) app.go(`#reader/${c.id}`, { state: { block: c.blockId, at: 0 } });
+      else app.go(`#reader/${c.id}`);
+    }
   });
 
   // ---- Load reading sessions, on-demand chapter headings (outside toc), & opening/paused excerpt ----
@@ -1778,7 +1878,13 @@ export function mountDetails(page, app, w) {
       api('GET', '/api/texts/' + encodeURIComponent(pickChapter.id)).then(ch => {
         if (dead || !ch?.blocks?.length) return;
         chapterCache.set(pickChapter.id, ch);
-        const paras = ch.blocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
+        const pausedPlace = model.progress > 0 ? store.get('place.' + w.id, null) : null;
+        let sourceBlocks = ch.blocks;
+        if (pausedPlace?.textId === pickChapter.id && pausedPlace?.block) {
+          const atIdx = ch.blocks.findIndex(b => b.id === pausedPlace.block);
+          if (atIdx >= 0) sourceBlocks = ch.blocks.slice(atIdx);
+        }
+        const paras = sourceBlocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
         const exTitle = (ch.title && ch.title !== pickChapter.id ? ch.title : '') || pickChapter.label || '';
         if (model.progress > 0) {
           const first = (paras[0]?.text || '').trim();
