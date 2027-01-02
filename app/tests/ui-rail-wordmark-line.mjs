@@ -75,11 +75,11 @@ try {
 
   await runner.check('Wordmark and corner signs share one line in all 11 themes at 1280x800, 1366x768, 1920x1080, 2560x1440, and low-window 150%', async () => {
     const sizes = [
-      { w: 1280, h: 800, fs: '', tag: '1280x800' },
-      { w: 1366, h: 768, fs: '', tag: '1366x768' },
-      { w: 1920, h: 1080, fs: '', tag: '1920x1080' },
-      { w: 2560, h: 1440, fs: '', tag: '2560x1440' },
-      { w: 1280, h: 800, fs: '150%', tag: '1280x800@150%' },
+      { w: 1280, h: 800, fs: '', tag: '1280x800', expectLow: false },
+      { w: 1366, h: 768, fs: '', tag: '1366x768', expectLow: false },
+      { w: 1920, h: 1080, fs: '', tag: '1920x1080', expectLow: false },
+      { w: 2560, h: 1440, fs: '', tag: '2560x1440', expectLow: false },
+      { w: 1920, h: 800, fs: '150%', tag: '1920x800@150%', expectLow: true },
     ];
     for (const s of sizes) {
       await page.setViewportSize({ width: s.w, height: s.h });
@@ -87,11 +87,13 @@ try {
         document.documentElement.style.fontSize = fsVal;
         window.dispatchEvent(new Event('resize'));
       }, s.fs);
+      await page.waitForTimeout(80);
       for (const theme of ALL_THEMES) {
         await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme);
         await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme, { timeout: 5000 });
         await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
         const m = await measureRow();
+        if (s.expectLow) assert.equal(m.lowWindow, true, `${theme} ${s.tag}: expected html.low-window`);
         assertOnOneLine(m, `${theme} ${s.tag}`);
       }
     }
