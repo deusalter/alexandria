@@ -4,15 +4,17 @@
 //      (or an open book of two facing pages when no letter stands yet; one empty sheet with caret if no words yet).
 //   3. Bottom strip: the whole book drawn from its own sentences on a single canvas,
 //      interactive by pointer and keyboard with a quiet reserved sentence-preview line beneath.
+import { on } from '../js/bus.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
 import { HELD, closed, struck } from '../desk/withheld.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
-import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
+import { getCachedSourcesIndex, loadSourcesIndex } from './cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
+import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, scaleOf, strokeWeight } from './strokes.js';
 import { makeStudioSwitcher } from './switcher.js';
 import { renderFormattedInline } from './table-plan.js';
 
@@ -346,18 +348,21 @@ function clickedOffsetInSheet(e, proseEl, rawProse, fallbackOffset) {
 /** Room at the left of the strip for what stands beside the first chapter. */
 const BESIDE = 12;
 
-/** Resolve a CSS custom property or colour string on an element. */
-function resolveColor(css, raw) {
-  if (!raw) return css.getPropertyValue('--accent').trim() || '#8C9AFF';
-  const m = /^var\((--[^,)]+)(?:,\s*(.+))?\)$/.exec(String(raw).trim()); // what stands after the comma may be a var() again
-  if (!m) return raw;
-  return css.getPropertyValue(m[1]).trim() || (m[2] ? resolveColor(css, m[2]) : '') || css.getPropertyValue('--accent').trim();
-}
-
 /** Wrap a chapter title into at most 2 lines that fit `maxW` on canvas 2D context, never splitting a word. */
-function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
-  const words = String(title || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length || maxW <= 8) return [];
+function wrapTitleLines(ctx2d, title, maxW, maxLines) {
+  if (maxW <= 8) return [];
+  // A word wider than the column goes on to the next line with a hyphen: nothing is cut off.
+  const words = String(title || '').trim().split(/\s+/).filter(Boolean).flatMap((word) => {
+    const parts = [];
+    while (word.length > 2 && ctx2d.measureText(word).width > maxW) {
+      let n = word.length - 1;
+      while (n > 1 && ctx2d.measureText(`${word.slice(0, n)}-`).width > maxW) n--;
+      parts.push(`${word.slice(0, n)}-`);
+      word = word.slice(n);
+    }
+    return [...parts, word];
+  });
+  if (!words.length) return [];
   const lines = [];
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -489,62 +494,72 @@ export function mountFront(host, route, ctx) {
     openChapterAt(ch.n, saved != null ? saved : prose.length);
   }
 
+  let headNodes = null;
   function renderHead() {
     if (!draft?.manuscript) return;
     const title = draft.manuscript.title || UNTITLED;
-    const switchBtn = h('button', {
-      type: 'button',
-      class: 'sf-switch',
-      'aria-label': 'Switch project',
-      'aria-haspopup': 'menu',
-      'aria-expanded': String(!switcher.menuEl.hidden),
-      onclick: (e) => {
-        e.stopPropagation();
-        if (switcher.menuEl.hidden) switcher.openSwitcher({ focusFirst: false });
-        else switcher.closeSwitcher();
-        switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+    if (!headNodes) {
+      const titleEl = h('h1', { class: 'sf-title' }, title);
+      const switchBtn = h('button', {
+        type: 'button',
+        class: 'sf-switch',
+        'aria-label': 'Switch project',
+        'aria-haspopup': 'menu',
+        'aria-expanded': String(!switcher.menuEl.hidden),
+        onclick: (e) => {
+          e.stopPropagation();
+          if (switcher.menuEl.hidden) switcher.openSwitcher({ focusFirst: false });
+          else switcher.closeSwitcher();
+          switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+        },
       },
-    },
-      (() => {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('width', '14');
-        svg.setAttribute('height', '9');
-        svg.setAttribute('viewBox', '0 0 9 6');
-        svg.setAttribute('aria-hidden', 'true');
-        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
-        p.setAttribute('fill', 'currentColor');
-        svg.append(p);
-        return svg;
-      })()
-    );
-
-    const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
-      h('h1', { class: 'sf-title' }, title),
-      switchBtn,
-      switcher.menuEl
-    );
-
-    const writeBtn = h('button', {
-      type: 'button',
-      class: 'sf-write primary',
-      onclick: () => openStoppedForWriting(),
-    }, 'Write');
-
-    const haveReadLink = letterAvailable && !letterHandle?.has
-      ? h('a', {
-          class: 'sf-have-read',
-          href: `#studio/${encodeURIComponent(msId)}/letters`,
-          onclick: (e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            ctx.go(`#studio/${encodeURIComponent(msId)}/letters`);
-          },
-        }, 'Have it read')
-      : null;
-
-    const actions = h('div', { class: 'sf-head-actions' }, haveReadLink, writeBtn);
-    headEl.replaceChildren(titleWrap, actions);
+        (() => {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', '14');
+          svg.setAttribute('height', '9');
+          svg.setAttribute('viewBox', '0 0 9 6');
+          svg.setAttribute('aria-hidden', 'true');
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
+          p.setAttribute('fill', 'currentColor');
+          svg.append(p);
+          return svg;
+        })()
+      );
+      const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
+        titleEl,
+        switchBtn,
+        switcher.menuEl
+      );
+      const writeBtn = h('button', {
+        type: 'button',
+        class: 'sf-write primary',
+        onclick: () => openStoppedForWriting(),
+      }, 'Write');
+      const haveReadLink = h('a', {
+        class: 'sf-have-read',
+        href: `#studio/${encodeURIComponent(msId)}/letters`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          ctx.go(`#studio/${encodeURIComponent(msId)}/letters`);
+        },
+      }, 'Have it read');
+      const actions = h('div', { class: 'sf-head-actions' }, writeBtn);
+      headNodes = { titleEl, switchBtn, writeBtn, haveReadLink, actions };
+      headEl.replaceChildren(titleWrap, actions);
+    } else if (headNodes.titleEl.textContent !== title) {
+      headNodes.titleEl.textContent = title;
+    }
+    headNodes.switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+    const wantHaveRead = Boolean(letterAvailable && !letterHandle?.has);
+    if (wantHaveRead) {
+      if (headNodes.haveReadLink.parentNode !== headNodes.actions) {
+        headNodes.actions.insertBefore(headNodes.haveReadLink, headNodes.writeBtn);
+      }
+    } else if (headNodes.haveReadLink.parentNode) {
+      headNodes.haveReadLink.remove();
+    }
   }
 
   function buildPageEl({ ch, chIdx, rawText, maskedText = null, blocks, caretOff, showHeading, roleClass, label }) {
@@ -865,22 +880,14 @@ export function mountFront(host, route, ctx) {
     g.setTransform(dpr, 0, 0, dpr, BESIDE * dpr, 0);
     g.clearRect(-BESIDE, 0, W + BESIDE, H_avail);
 
-    const css = getComputedStyle(root);
-    const theme = document.documentElement.dataset.theme || 'mordant';
-    const ink = css.getPropertyValue('--ground-ink').trim() || css.getPropertyValue('--ink').trim() || '#D4D1C6';
-    const soft = css.getPropertyValue('--ground-soft').trim() || css.getPropertyValue('--ink-soft').trim() || '#9698A4';
-    const rule = css.getPropertyValue('--rule').trim() || '#2E303A';
-    const accent = css.getPropertyValue('--accent').trim() || '#8C9AFF';
+    const pen = penOf(root);
+    const { css, theme, ink, soft, rule, accent } = pen;
     const fText = css.getPropertyValue('--f-text').trim() || 'serif';
     const fLabel = css.getPropertyValue('--f-label').trim() || 'monospace';
 
     const n = chs.length;
     const allSents = chs.map((ch) => sentencesForChapter(ch));
-    const allWordCounts = [];
-    for (const s of allSents) for (const [, w] of s) allWordCounts.push(w);
-    allWordCounts.sort((a, b) => a - b);
-    const p95 = allWordCounts.length ? allWordCounts[Math.min(allWordCounts.length - 1, Math.floor(allWordCounts.length * 0.95))] : 28;
-    const refWords = Math.max(20, Math.min(64, p95));
+    const refWords = refWordsOf(allSents);
 
     // Decide 1 row vs 2 rows: stay on one row as long as each column is >= 24px wide.
     const singleGap = n <= 4 ? 34 : n <= 20 ? 20 : 10;
@@ -892,14 +899,39 @@ export function mountFront(host, route, ctx) {
       ? Math.min(190, (W - gap * (n - 1)) / n)
       : Math.min(190, (W - gap * (perRow - 1)) / perRow);
     const dense = rows === 2 || cw < 68;
-    const labelH = dense ? 24 : (cw < 100 ? 60 : 56);
+    let labelH = dense ? 24 : (cw < 100 ? 60 : 56);
+    const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
+    // The names, before the strokes: where one needs more room it is set smaller, or under its number, and the row
+    // gives it the lines it takes.
+    let names = null;
+    if (!dense) {
+      g.font = `400 ${numPx}px ${fLabel}`;
+      const pads = chs.map((_, i) => Math.max(cw < 95 ? 14 : 18, Math.ceil(g.measureText(String(i + 1)).width) + (cw < 95 ? 5 : 8)));
+      const titles = chs.map((c) => c.title?.trim() || '');
+      const widthOf = (i, beside) => cw - (beside ? pads[i] : 0) + (i === n - 1 ? -1 : Math.min(gap * 0.25, 4));
+      const fits = (beside) => titles.every((title, i) => title.split(/\s+/).every((word) => g.measureText(word).width <= widthOf(i, beside)));
+      const full = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
+      let px = full, beside = true, found = false;
+      for (const b of [true, false]) {
+        for (let size = full; !found && size >= 11; size -= 0.5) {
+          g.font = `400 ${size}px ${fText}`;
+          if (fits(b)) { px = size; beside = b; found = true; }
+        }
+      }
+      if (!found) { px = 11; beside = false; }
+      g.font = `400 ${px}px ${fText}`;
+      const lines = titles.map((title, i) => wrapTitleLines(g, title, widthOf(i, beside), 5));
+      const step = px + 3.5, deep = Math.max(1, ...lines.map((l) => l.length + (beside || !l.length ? 0 : 1)));
+      names = { px, step, beside, pads, lines };
+      labelH = Math.max(labelH, Math.ceil(23 + (deep - 1) * step + 6));
+    }
     const rowGap = rows === 2 ? 12 : 0;
     const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
     const strokeAreaH = Math.max(40, rowTotalH - labelH);
     const baseLh = rows === 2 ? 2.5 : (H_avail < 210 ? 2.8 : 3.5);
-    const strokeH = (theme === 'legenda' || theme === 'tacet' || theme === 'glossa')
-      ? (rows === 2 ? 1.15 : 1.35)
-      : (theme === 'engine' ? (rows === 2 ? 1.6 : 1.95) : (rows === 2 ? 1.4 : 1.7));
+    const strokeH = strokeWeight(theme, rows === 2);
+    // One scale for the whole row: the longest chapter sets it, and each chapter is one column as wide as the others.
+    const scale = scaleOf(strokeAreaH - 2, Math.max(0, ...allSents.map((s) => s.length)), baseLh, strokeH);
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
     layoutBoxes = [];
@@ -915,122 +947,14 @@ export function mountFront(host, route, ctx) {
       const isNow = Number(ch.n) === Number(stoppedN);
       const isFocusedCh = activeHit?.chIdx === i;
 
-      const perBase = Math.max(6, Math.floor((baselineY - rowTop) / baseLh));
-      const maxCols = Math.max(1, Math.floor((cw + 4) / 14));
-      let cols = sents.length ? Math.min(maxCols, Math.max(1, Math.ceil(sents.length / perBase))) : 1;
-      const per = sents.length ? Math.max(perBase, Math.ceil(sents.length / cols)) : perBase;
-      const lh = sents.length > perBase * maxCols ? Math.max(1.4, (baselineY - rowTop) / per) : baseLh;
-      const colGap = cols > 1 ? 5 : 0;
-      const subW = Math.max(6, (cw - (cols - 1) * colGap) / cols);
-      const usedRows = Math.min(per, Math.max(sents.length, 4));
-      const topY = cols > 1 ? rowTop : baselineY - usedRows * lh;
-
-      const strokeRects = [];
+      let strokeRects = [];
 
       if (!sents.length) {
         // Planned or empty chapter: quiet dotted outline sitting on the baseline.
-        const boxH = Math.min(46, Math.max(24, strokeAreaH - 6));
-        const by = baselineY - boxH;
-        g.save();
-        g.strokeStyle = isFocusedCh ? accent : rule;
-        g.lineWidth = isFocusedCh ? 1.5 : 1;
-        g.setLineDash([2, 4]);
-        g.strokeRect(x + 0.5, by + 0.5, cw - 1, boxH - 1);
-        g.restore();
+        drawPlanned(g, { x, cw, baselineY, height: strokeAreaH, colour: isFocusedCh ? accent : rule, width: isFocusedCh ? 1.5 : 1 });
       } else {
-        for (let j = 0; j < sents.length; j++) {
-          const [at, words] = sents[j];
-          const frac = Math.min(1, Math.max(0.06, Math.sqrt(words / refWords)));
-          const subCol = Math.floor(j / per);
-          const rowInCol = j % per;
-          const cx = x + subCol * (subW + colGap);
-          const y = (cols > 1 ? rowTop : topY) + rowInCol * lh;
-          const sw = Math.max(2, frac * subW);
-          const isHitSent = isFocusedCh && activeHit.sentIdx === j;
-
-          g.save();
-          if (isHitSent) {
-            g.fillStyle = accent;
-            g.globalAlpha = 1;
-          } else if (isNow) {
-            g.fillStyle = accent;
-            g.globalAlpha = isFocusedCh ? 0.92 : 0.96;
-          } else {
-            g.fillStyle = ink;
-            g.globalAlpha = isFocusedCh ? 0.84 : 0.62;
-          }
-
-          if (theme === 'mordant' || theme === 'lucubration') {
-            // Drypoint etched (Mordant) / lamplit warm pen (Lucubration): tapered rounded ends.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            g.beginPath();
-            g.roundRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw, hDraw * 0.45);
-            g.fill();
-          } else if (theme === 'selvedge') {
-            // Woven linen thread: fine weft thread with a crisp selvedge knot at the start edge.
-            const hDraw = isHitSent ? strokeH + 0.6 : Math.max(1.2, strokeH - 0.2);
-            g.fillRect(cx + 2, y, Math.max(1, sw - 2), hDraw);
-            g.globalAlpha = Math.min(1, g.globalAlpha + 0.22);
-            g.fillRect(cx, y - 0.25, 1.5, hDraw + 0.5);
-          } else if (theme === 'tacet') {
-            // Musical silence & sound: whisper-faint measure line across the full width, crisp sound bar on top.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            const prevAlpha = g.globalAlpha;
-            g.fillStyle = ink;
-            g.globalAlpha = 0.09;
-            g.fillRect(cx, y + hDraw * 0.35, subW, 0.75);
-            g.fillStyle = isHitSent || isNow ? accent : ink;
-            g.globalAlpha = prevAlpha;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
-          } else if (theme === 'engine') {
-            // Cut paper strips: crisp slightly thicker slip with a hairline underside cut shadow.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            const prevAlpha = g.globalAlpha;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
-            g.fillStyle = rule;
-            g.globalAlpha = prevAlpha * 0.45;
-            g.fillRect(cx + 0.5, y + hDraw, Math.max(1, sw - 0.5), 0.7);
-          } else if (theme === 'glossa') {
-            // Scholarly quill line: fine hairline tapering gently at the right end.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), Math.max(1.5, sw - 1.5), hDraw);
-            if (sw > 4) {
-              g.globalAlpha *= 0.65;
-              g.fillRect(cx + sw - 1.5, y + 0.2, 1.5, Math.max(0.8, hDraw - 0.4));
-            }
-          } else if (theme === 'legenda' || theme === 'fairsheet') {
-            // Codex pen (Legenda) / press proof hairline (Fair Sheet): crisp fine stroke with nib tick on focus.
-            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
-            if (isHitSent) {
-              g.fillRect(cx - 4, y - 1, 2, hDraw + 2);
-            }
-          } else {
-            // Proof, Habitus, Zwischenraum: crisp pixel-sharp bar, exact match to draw-a.png.
-            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
-            if (isHitSent) {
-              g.fillRect(cx - 5, y - 1, 2.5, hDraw + 2);
-            }
-          }
-          g.restore();
-
-          strokeRects.push({ j, at, x: cx, y, w: subW, h: lh });
-        }
-
-        // Coloured remark marks at the left of a stroke (marks: [{ n, at, colour }]).
-        for (const mk of marks) {
-          if (Number(mk.n) !== Number(ch.n)) continue;
-          let sj = sents.findLastIndex(([at]) => at <= mk.at);
-          if (sj < 0) sj = 0;
-          const sr = strokeRects[sj];
-          if (!sr) continue;
-          g.save();
-          g.fillStyle = resolveColor(css, mk.colour);
-          g.globalAlpha = 1;
-          g.fillRect(x - 9, sr.y - 2.5, 5, 7);
-          g.restore();
-        }
+        strokeRects = drawStrokes(g, pen, sents, { x, cw, baselineY, ...scale, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx });
+        drawMarks(g, pen, marks, { n: ch.n, sents, rects: strokeRects, x });
       }
 
       // Current chapter accent tick beneath the baseline.
@@ -1053,8 +977,6 @@ export function mountFront(host, route, ctx) {
       // Chapter number and (when not dense) up to two wrapped lines of chapter title.
       const numStr = String(i + 1);
       const showNum = !dense || cw >= 18 || isNow || isFocusedCh || i === 0 || i === n - 1 || (i + 1) % 5 === 0;
-      const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
-      const titlePx = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
       const labelBaseY = baselineY + (dense ? 18 : 23);
 
       g.save();
@@ -1062,35 +984,20 @@ export function mountFront(host, route, ctx) {
       g.rect(x - 1, baselineY, cw + Math.min(gap * 0.55, 10), labelH + 2);
       g.clip();
 
-      let numW = 0;
       if (showNum) {
         g.font = `400 ${numPx}px ${fLabel}`;
         g.fillStyle = isNow || isFocusedCh ? accent : soft;
         g.textBaseline = 'alphabetic';
         g.fillText(numStr, x, labelBaseY);
-        numW = Math.ceil(g.measureText(numStr).width);
       }
 
-      if (!dense) {
-        const title = ch.title?.trim() || '';
-        if (title) {
-          let drawTitlePx = titlePx;
-          g.font = `400 ${drawTitlePx}px ${fText}`;
-          g.fillStyle = ink;
-          g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
-          g.textBaseline = 'alphabetic';
-          const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
-          const maxTitleW = i === n - 1 ? cw - numPad - 1 : cw - numPad + Math.min(gap * 0.25, 4);
-          let lines = wrapTitleLines(g, title, maxTitleW, 2);
-          // If a title still truncates at 2 lines (e.g. wider serif faces at 1280×800), step down slightly and allow 3 lines before ellipsizing.
-          if (lines.at(-1)?.endsWith('…') && !title.endsWith('…')) {
-            drawTitlePx = Math.max(10.5, titlePx - 1.5);
-            g.font = `400 ${drawTitlePx}px ${fText}`;
-            lines = wrapTitleLines(g, title, maxTitleW, 3);
-          }
-          const lineStep = lines.length >= 3 ? drawTitlePx + 2.5 : drawTitlePx + 3.5;
-          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * lineStep));
-        }
+      if (names?.lines[i].length) {
+        g.font = `400 ${names.px}px ${fText}`;
+        g.fillStyle = ink;
+        g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
+        g.textBaseline = 'alphabetic';
+        const left = x + (names.beside ? names.pads[i] : 0), top = labelBaseY + (names.beside ? 0 : names.step);
+        names.lines[i].forEach((ln, li) => g.fillText(ln, left, top + li * names.step));
       }
       g.restore();
 
@@ -1383,6 +1290,12 @@ export function mountFront(host, route, ctx) {
 
   // ---- Events & Keyboard ----
 
+  const offSources = on('sources:changed', () => {
+    if (dead || reads.signal.aborted) return;
+    sourceIndex = null;
+    sourcesLoaded = false;
+    maybeLoadSources();
+  });
   const onDocClick = (e) => {
     switcher.handleDocClick(e);
     const btn = headEl.querySelector('.sf-switch');
@@ -1485,6 +1398,7 @@ export function mountFront(host, route, ctx) {
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
+      offSources?.();
       root.remove();
       return null;
     },

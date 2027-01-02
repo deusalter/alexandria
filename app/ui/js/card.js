@@ -40,6 +40,7 @@ export function standCard(el, { P, anchor, agent, label, role = 'dialog', dockCl
 export function unfolds({ P, item }) {
   const { el } = item;
   item.open = false;
+  item.rise = undefined;
   const unfold = e => {
     if (item.el !== el || !el.classList.contains('folded') || (e.key && (e.target !== el || !['Enter', ' '].includes(e.key)))) return;
     item.open = true;

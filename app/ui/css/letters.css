@@ -2,9 +2,9 @@
    with what was said of them in their margin. No cards, no boxes: a sheet, a column of type, and the signs of a proof. */
 
 .lt-card, .lt-side, .lt-sheet { --lt-v: var(--accent); --lt-text: clamp(16px, var(--text-size, 19px), 20px); --lt-small: clamp(13.5px, calc(14.5 * var(--u, 1px)), 15.5px); }
-[data-agent="claude"] { --lt-v: var(--v-claude, var(--p-claude)); }
-[data-agent="codex"] { --lt-v: var(--v-codex, var(--p-codex)); }
-[data-agent="antigravity"] { --lt-v: var(--v-antigravity, var(--p-antigravity)); }
+:is(.lt-card, .lt-side, .lt-sheet, .lt-near, .lt-t, .lt-takes, .lt-others b)[data-agent="claude"] { --lt-v: var(--v-claude, var(--p-claude)); }
+:is(.lt-card, .lt-side, .lt-sheet, .lt-near, .lt-t, .lt-takes, .lt-others b)[data-agent="codex"] { --lt-v: var(--v-codex, var(--p-codex)); }
+:is(.lt-card, .lt-side, .lt-sheet, .lt-near, .lt-t, .lt-takes, .lt-others b)[data-agent="antigravity"] { --lt-v: var(--v-antigravity, var(--p-antigravity)); }
 .lt-card[data-agent="stranger"], .lt-side[data-agent="stranger"], .lt-sheet[data-agent="stranger"], .lt-others b[data-agent="stranger"] { --lt-v: var(--ink-soft); }
 /* The letter stands on the ground, your pages on the leaf. Where the two are not of one light, each has its own ink. */
 .lt-card, .lt-side { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }

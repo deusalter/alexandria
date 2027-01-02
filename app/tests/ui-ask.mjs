@@ -23,7 +23,8 @@ const must = (ok, what) => {
    next.after is waited for first, next.hold keeps an answer open, next.mute keeps it from its first word, next.fail ends it. */
 const asked = [];
 let next = {},
-  slow = 0; // how often a conversation is still taken by the answer you have just stopped
+  slow = 0, // how often a conversation is still taken by the answer you have just stopped
+  stopDelay = 0; // artificial delay (ms) before /stop replies, to exercise slow-Stop races
 const words = async ({ prompt, onDelta, signal }) => {
   if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: next.crux || null });
   const text = next.text || 'An answer.';
@@ -40,7 +41,13 @@ const start = () =>
       res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
       const [, name, stops] = /\/api\/answers\/([\w-]+)(\/stop)?$/.exec(req.url) || [];
-      if (stops) return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(stopAnswer(srv.archiveDir, name)));
+      if (stops) {
+        const result = stopAnswer(srv.archiveDir, name);
+        const reply = () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
+        if (stopDelay > 0) setTimeout(reply, stopDelay);
+        else reply();
+        return;
+      }
       if (name) return hearAnswer(srv.archiveDir, name, res) || res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"That answer is not being given now."}');
       // Only who writes an answer knows that it is still coming.
       if (req.method === 'GET')
@@ -58,6 +65,13 @@ const start = () =>
             .end('{"error":"This conversation already has an answer in progress. Stop it first."}');
         }
         asked.push(q);
+        if (next.hideStarted) {
+          const origWrite = res.write.bind(res);
+          res.write = (chunk, ...rest) => {
+            if (typeof chunk === 'string' && chunk.startsWith('event: started\n')) return true;
+            return origWrite(chunk, ...rest);
+          };
+        }
         handleSummon(req, res, srv.archiveDir, q, { runner: words });
       });
     }).listen(0, '127.0.0.1', () => resolve(agents.address().port));
@@ -849,6 +863,71 @@ try {
     summon.go();
     await inMargin('Which rope?', 'the one that failed after you had closed it is gone');
     await summon.off();
+  });
+
+  await runner.check('a slow Stop before started arrives leaves the question once in the margin, whether closed at once, reopened, or kept open', async () => {
+    try {
+      // 1. Slow Stop + immediate close: refresh draws the margin note before /stop replies; /stop must not double it.
+      stopDelay = 650;
+      await anew();
+      next = { mute: true, hideStarted: true };
+      const begun1 = page.waitForResponse(r => r.url().endsWith(`:${port}/`) && r.request().method() === 'POST');
+      await ask('Which mast?');
+      await begun1;
+      await page.waitForTimeout(80);
+      const stopped1 = page.waitForResponse(r => /\/api\/answers\/[\w-]+\/stop$/.test(r.url()));
+      await page.click('.dl-foot >> text=Stop');
+      await close();
+      await inMargin('Which mast?', 'slow Stop closed at once did not leave a margin note');
+      await stopped1;
+      await page.waitForTimeout(200);
+      const count1 = await page.locator('.margin.left .gloss', { hasText: 'Which mast?' }).count();
+      must(count1 === 1, 'slow Stop closed at once left ' + count1 + ' margin notes instead of 1');
+
+      // 2. Slow Stop + close + reopen before /stop replies: open card stays open with no duplicate margin note beside it.
+      stopDelay = 850;
+      await anew();
+      next = { mute: true, hideStarted: true };
+      const begun2 = page.waitForResponse(r => r.url().endsWith(`:${port}/`) && r.request().method() === 'POST');
+      await ask('Which anchor?');
+      await begun2;
+      await page.waitForTimeout(80);
+      const stopped2 = page.waitForResponse(r => /\/api\/answers\/[\w-]+\/stop$/.test(r.url()));
+      await page.click('.dl-foot >> text=Stop');
+      await close();
+      await inMargin('Which anchor?', 'slow Stop reopened case did not draw margin note');
+      await page.locator('.margin.left .gloss', { hasText: 'Which anchor?' }).first().click();
+      await slip.waitFor();
+      await stopped2;
+      await page.waitForTimeout(200);
+      must(await slip.isVisible(), 'reopened Ask card closed when slow Stop returned');
+      const whileOpen = await page.locator('.margin.left .gloss', { hasText: 'Which anchor?' }).count();
+      must(whileOpen === 0, 'slow Stop left ' + whileOpen + ' duplicate margin notes beside the reopened card');
+      await close();
+      await inMargin('Which anchor?', 'reopened slow Stop card disappeared on close');
+      const afterClose = await page.locator('.margin.left .gloss', { hasText: 'Which anchor?' }).count();
+      must(afterClose === 1, 'reopened slow Stop card left ' + afterClose + ' margin notes after close');
+
+      // 3. Stop while card stays open until /stop returns, then close: margin note stays (once).
+      stopDelay = 120;
+      await anew();
+      next = { mute: true, hideStarted: true };
+      const begun3 = page.waitForResponse(r => r.url().endsWith(`:${port}/`) && r.request().method() === 'POST');
+      await ask('Which sail?');
+      await begun3;
+      await page.waitForTimeout(80);
+      const stopped3 = page.waitForResponse(r => /\/api\/answers\/[\w-]+\/stop$/.test(r.url()));
+      await page.click('.dl-foot >> text=Stop');
+      await stopped3;
+      await page.waitForTimeout(80);
+      await close();
+      await inMargin('Which sail?', 'Stop kept open until /stop returned left no margin note on close');
+      const count3 = await page.locator('.margin.left .gloss', { hasText: 'Which sail?' }).count();
+      must(count3 === 1, 'Stop kept open until /stop returned left ' + count3 + ' margin notes instead of 1');
+    } finally {
+      stopDelay = 0;
+      next = {};
+    }
   });
 
   await runner.check('refused after you had closed it, with another question begun: the words of both are kept', async () => {

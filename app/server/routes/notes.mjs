@@ -295,6 +295,7 @@ export const routes = [
           const moved = await moveNoteOrFolder(archiveDir, note.path, body.moveTo.trim(), {
             updateLinks: body.updateLinks !== false,
             linkRevisions,
+            unique: Boolean(body.moveUnique),
           }).catch(() => null);
           const dest = moved?.moved?.to || moved?.to;
           if (dest) {
@@ -399,7 +400,7 @@ export const routes = [
       const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
       const fromId = typeof body.fromId === 'string' && body.fromId ? body.fromId : null;
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey, fromId });
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey, fromId, unique: Boolean(body.unique) });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});

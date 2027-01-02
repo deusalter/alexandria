@@ -61,7 +61,7 @@ export const READING = {
 };
 export const LETTER = 'You let the trade do the grieving, and it can. The one false thing is “a forgotten coin in the purse of eternity”, which nobody in that yard would say.\n\nThe eighth vent is the third thing here. Leave “It is only slow” alone. I would like to know what the hands are doing while the last vent cannot be settled, and how long you can bear to stay there.\n\nDid you mean the moon?';
 // What you chose as a rule for the work stands before it, so the beginning is looked for in every line.
-const stepOf = (prompt) => (/^You are reading something for the first time/m.test(prompt) ? 'cold' : /^You are .*reading unpublished pages/m.test(prompt) ? 'reading' : /^Somebody has read these pages/m.test(prompt) ? 'doubting' : /^You are .*You have read somebody/m.test(prompt) ? 'writing' : /^Here are some pages, and a letter/m.test(prompt) ? 'checking' : /^You are .*You wrote to somebody/m.test(prompt) ? 'talking' : 'other');
+const stepOf = (prompt) => (/^You are reading something for the first time/m.test(prompt) ? 'cold' : /^You are .*reading unpublished pages/m.test(prompt) ? 'reading' : /^Somebody has read these pages/m.test(prompt) ? 'doubting' : /^These are somebody’s unpublished pages/m.test(prompt) ? 'trying' : /^You are .*You have read somebody/m.test(prompt) ? 'writing' : /^Here are some pages, and a letter/m.test(prompt) ? 'checking' : /^You are .*You wrote to somebody/m.test(prompt) ? 'talking' : 'other');
 export function standIn(more = {}) {
   const calls = [];
   const says = {

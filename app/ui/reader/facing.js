@@ -26,8 +26,7 @@ export function makeFacing(c) {
     clearTimeout(writing); writing = setTimeout(() => { try { localStorage.setItem(book, JSON.stringify({ sig, cols: [...cols] })); } catch { /* only a cache */ } }, 400);
   }
   // Counted here, or kept with the page numbers from before: what was counted once is not counted a second time.
-  // The opening one is the exception: the quicker box of reader/book-pages.js only guesses at how a book opens, so it is set.
-  const have = (id) => cols.get(id) ?? (id === order[0] ? null : o.counted?.(id)) ?? null;
+  const have = (id) => cols.get(id) ?? o.counted?.(id) ?? null;
   /** 0 for a left page, 1 for a right one; null while a chapter before it has not been counted. */
   function side(id) {
     current(); let sum = 0;
@@ -71,7 +70,12 @@ export function makeFacing(c) {
     if (fresh) Q.lead = w.before ? side(Q.id) ?? 0 : 1;
     else if (!w.before && !Q.lead) Q.lead = 1;
     else if (!(w.before && (Q.lead + Q.wordPages) % 2 === 0) && Q.laid === Q.lead) return Q;
-    if (fresh) { Q.page.classList.add('partner', 'off'); scroller.append(Q.page); c.dress(Q); }
+    if (fresh) {
+      Q.page.classList.add('partner', 'off');
+      const A = c.active();
+      if (A?.page?.isConnected) A.page.after(Q.page); else scroller.append(Q.page);
+      c.dress(Q);
+    }
     const set = () => {
       c.relead(Q);
       // A long chapter seen from its far end has to be there whole: its last page is the one that shows.
@@ -84,6 +88,10 @@ export function makeFacing(c) {
   }
   function dressOff(Q) {
     Q.page.classList.add('partner', 'off'); Q.page.classList.remove('shares'); delete Q.page.dataset.half;
+    const A = c.active();
+    if (A?.page?.isConnected && Q !== A && Q.page.isConnected && (Q.page.compareDocumentPosition(A.page) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+      A.page.after(Q.page);
+    }
   }
   function show(Q, w) {
     const s = sheetIn(Q, w), P = c.active(), other = w.half === 'left' ? 'right' : 'left';
@@ -135,6 +143,13 @@ export function makeFacing(c) {
     P.mateSheet = at; P.mateLeft = c.to(P, at);
     mate = { P, before: !mate.before, half: mate.half === 'left' ? 'right' : 'left' };
     P.page.classList.add('partner'); Q.page.classList.remove('partner', 'off');
+    // Keep the active chapter first in DOM order so queries for the open spread never hit a partner or hidden .partner.off first.
+    for (const R of pages.values()) {
+      if (R !== Q && R.page?.isConnected && (R.page.compareDocumentPosition(Q.page) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        Q.page.after(R.page);
+        if (R === P) P.col.scrollLeft = P.mateLeft;
+      }
+    }
     c.become(Q, Q.mateSheet);
   }
   /** A turn that goes on into the other chapter of this opening: it becomes the one read, and nothing moves. */
@@ -186,6 +201,7 @@ export function makeFacing(c) {
     }
   }
   async function walk() {
+    if (o.counted) return;
     if (walking || gone || !paired()) return;
     walking = true;
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));

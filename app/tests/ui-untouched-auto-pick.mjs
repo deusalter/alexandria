@@ -58,6 +58,7 @@ try {
   };
   const freshGoto = async (hash) => {
     await clearClientState();
+    if (page.url() !== 'about:blank') await page.goto('about:blank').catch(() => {});
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nopharos=1&nav=left&theme=proof&light=night${hash}`, { waitUntil: 'load' });
   };
   const ensureRailOpen = async () => {
@@ -283,7 +284,7 @@ try {
     await page.locator('#back').click();
     await page.waitForFunction((w) => location.hash.startsWith(`#reader/t-${w}`), WALDEN);
 
-    // 3. Studio auto-opened chapter (written today) -> another project from rail without touching -> 1st Back returns to Library
+    // 3. Studio auto-opened chapter (written today) -> the book's front via Studio in the left bar without touching -> 1st Back returns to Library
     await putState({ ['writtenDay.' + MS]: new Date().toDateString(), 'last.studio': `${MS}/02` });
     await freshGoto('#library');
     await page.waitForSelector('.page.library .shelf');
@@ -291,10 +292,16 @@ try {
     await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.writing-page .cm-content');
     await ensureRailOpen();
-    await page.waitForSelector('#rail-here .rh-proj-list a');
-    await page.locator('#rail-here .rh-proj-list a').first().click();
+    await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.page.studio-front .sf-write');
     await page.locator('#back').click();
+    await page.waitForFunction(() => location.hash === '#library', null, { timeout: 10000 }).catch(async () => {
+      const diag = await page.evaluate(async () => {
+        const r = await import('/ui/js/router.js');
+        return { hash: location.hash, at: r.trail.at, entries: r.trail.entries.map((e) => ({ hash: e.hash, picked: !!e.picked, slot: e.slot })) };
+      });
+      throw new Error(`Studio auto-pick Back did not return to #library: ${JSON.stringify(diag)}`);
+    });
     await page.waitForSelector('.page.library .shelf');
 
     // 4. Reader auto-opened chapter -> another chapter from rail without touching -> 1st Back returns to Library

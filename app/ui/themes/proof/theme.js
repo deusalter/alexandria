@@ -297,19 +297,77 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet of bound books: every cover pulled in two inks on a real volume with spine, hinge,
-    // ruled page-block thickness proportional to pages, and a coarse-screen shadow on the galley ledge.
-    // With 1-4 books, give the shelf a broadsheet setting where titles stand at display size beside balanced volumes.
+    // ruled page-block thickness proportional to pages, halftone shadow on the galley ledge, and its own
+    // letterpress title plate (no side label at any library size).
     shelf(el, ctx) {
-      const { h } = kit, bare = ctx.alone && !ctx.bare, coverOnly = !!ctx.coverOnly, few = !bare && !coverOnly && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
-      el.classList.toggle('p-few', few);
-      const beside = bare || coverOnly ? 0 : 104;
-      const plate = few ? (w, high) => Math.min(w * .44, high / 1.5) : (w, high) => Math.min(w - beside, high / 1.5);
+      const { h } = kit, coverOnly = !!ctx.coverOnly, few = !coverOnly && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
+      el.classList.remove('p-few');
       const pagesOf = w => {
         if (w.pages > 0) return w.pages;
         if (w.spineMm > 0) return Math.round(w.spineMm * 16);
         if (w.words > 0) return Math.max(36, Math.round(w.words / 260));
         if (w.id.startsWith('ms-')) return Math.max(48, (w.chapters?.length || 1) * 20);
         return 220;
+      };
+      const measureLines = (words, px, maxW, measure) => {
+        const k = 1.08;
+        const space = measure(' ', px) * k;
+        let lines = 1, x = 0, allFit = true;
+        for (const wd of words) {
+          const m = measure(wd, px) * k;
+          if (m > maxW) {
+            allFit = false;
+            if (x) { lines++; x = 0; }
+            const span = Math.max(1, Math.ceil(m / Math.max(16, maxW)));
+            lines += span - 1;
+            x = m - (span - 1) * maxW;
+          } else if (x && x + space + m > maxW) {
+            lines++;
+            x = m;
+          } else {
+            x += (x ? space : 0) + m;
+          }
+        }
+        return { lines, allFit };
+      };
+      const pickAuthor = (w, mine, textW, basePx, measure, forceShort = false) => {
+        if (mine || !w.author || /^unknown$/i.test(String(w.author).trim())) return { text: '', px: basePx };
+        const full = String(w.author).trim();
+        if (!forceShort && measure(full, basePx) * 1.04 <= textW) return { text: full, px: basePx };
+        if (!forceShort && /\b(?:of|de|da|du|von|van|ibn|al-)\b/i.test(full) && !w.authorSort?.includes(',')) {
+          return { text: full, px: Math.max(10.5, basePx - 0.5) };
+        }
+        const sortPart = w.authorSort ? String(w.authorSort).split(',')[0].trim() : '';
+        const parts = full.split(/\s+/);
+        const short = sortPart && sortPart.length < full.length ? sortPart : (parts.length > 1 ? parts.at(-1) : full);
+        for (let px = basePx; px >= 10.5; px -= 0.5) {
+          if (measure(short, px) * 1.04 <= textW) return { text: short, px };
+        }
+        return { text: short, px: Math.max(10.5, basePx - 1) };
+      };
+      const shortenAtWord = (words, px, maxW, maxH, measure) => {
+        const lineH = px * 1.22;
+        const maxLines = Math.max(1, Math.floor((maxH - 6) / lineH));
+        const fits = (list) => measureLines(list, px, maxW, measure).lines <= maxLines;
+        if (fits(words)) return { text: words.join(' '), cut: false };
+        if (words.length > 1) {
+          const kept = [...words];
+          while (kept.length > 1) {
+            kept.pop();
+            const tail = kept.at(-1).replace(/[\s,;:.–—-]+$/, '') + '…';
+            const trial = [...kept.slice(0, -1), tail];
+            if (fits(trial)) return { text: trial.join(' '), cut: true };
+          }
+        }
+        // Single giant token: trim characters cleanly with ellipsis so it fits inside maxLines
+        const tok = words[0] || '';
+        let lo = 1, hi = Math.max(1, tok.length - 1), best = 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (fits([tok.slice(0, mid).replace(/[\s,;:.–—-]+$/, '') + '…'])) { best = mid; lo = mid + 1; }
+          else hi = mid - 1;
+        }
+        return { text: tok.slice(0, best).replace(/[\s,;:.–—-]+$/, '') + '…', cut: true };
       };
       let pal = null, palTag = '';
       const palette = night => {
@@ -320,15 +378,12 @@ kit.registerTheme({
       };
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 14, head: few ? 10 : 7, grow: 1.25,
-        tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
-        good: plate, // the larger pictures, then the wider words
-        title: (w, high) => few
-          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
-          : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
+        least: 136, most: few ? 236 : 198, across: few ? 28 : 16, down: few ? 18 : 10, head: 2, grow: 1,
+        tall: w => Math.round(w * 1.32 + 9),
+        good: (w, high) => Math.min(w, high / 1.32),
         row(at, { floor, wide, runs: segs, u }) {
-          if (bare || coverOnly || !wide) return;
-          const foot = Math.round(9 * u);
+          if (coverOnly || !wide) return;
+          const foot = Math.round(4 * u);
           const y = Math.round(floor - foot);
           const rail = h('div', { class: 'p-rail', 'aria-hidden': 'true', style: { top: y + 'px', width: Math.ceil(wide) + 'px' } });
           for (const seg of segs || []) {
@@ -336,19 +391,19 @@ kit.registerTheme({
           }
           at.append(rail);
         },
-        draw(w, b, { u, night, size, name: nameOf }) {
+        draw(w, b, { u, night, measure }) {
           const dpr = window.devicePixelRatio || 1;
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), slotW = plate(b.w / u, b.h / u) * u;
+          const mine = w.id.startsWith('ms-'), slotW = b.w;
           const bulk = Math.max(0, Math.min(1, (Math.sqrt(pagesOf(w)) - Math.sqrt(55)) / (Math.sqrt(850) - Math.sqrt(55))));
-          const footPad = coverOnly ? 0 : Math.round(9 * u);
-          const maxEdge = coverOnly ? 0 : Math.round(Math.max(8 * u, Math.min(24 * u, slotW * .145)));
-          const thick = coverOnly ? 0 : Math.max(Math.round(3.5 * u), Math.min(maxEdge, Math.round((3.5 + bulk * 16.5) * (slotW / (145 * u)) * u)));
-          const rise = coverOnly ? 0 : Math.max(3, Math.round(thick * .44));
-          const headPad = coverOnly ? 0 : Math.round(Math.max(5 * u, Math.min(13 * u, maxEdge * .48 + 2)));
+          const footPad = coverOnly ? 0 : Math.round(4 * u);
+          const maxEdge = coverOnly ? 0 : Math.round(Math.max(8 * u, Math.min(20 * u, slotW * .115)));
+          const thick = coverOnly ? 0 : Math.max(Math.round(4 * u), Math.min(maxEdge, Math.round((4 + bulk * 16) * (slotW / (155 * u)) * u)));
+          const rise = coverOnly ? 0 : Math.max(3, Math.round(thick * .38));
+          const headPad = coverOnly ? 0 : Math.round(Math.max(3 * u, Math.min(8 * u, maxEdge * .35)));
           const mm = w.heightMm || (mine ? 232 : 212);
-          const hScale = coverOnly ? 1 : Math.max(.9, Math.min(1, .9 + ((mm - 180) / 65) * .1));
-          const maxCoverH = coverOnly ? slotW * 1.5 : Math.max(36, b.h - footPad - headPad);
-          const maxCoverW = coverOnly ? slotW : Math.max(28, slotW - maxEdge - Math.round(3 * u));
+          const hScale = coverOnly ? 1 : Math.max(.96, Math.min(1, .96 + ((mm - 180) / 65) * .04));
+          const maxCoverH = coverOnly ? slotW * 1.5 : Math.max(60, b.h - footPad - headPad);
+          const maxCoverW = coverOnly ? slotW : Math.max(40, slotW - maxEdge - Math.round(1 * u));
           const rawH = coverOnly ? slotW * 1.5 : Math.min(maxCoverH, maxCoverW * 1.5) * hScale;
           const rawW = coverOnly ? slotW : Math.min(maxCoverW, rawH / 1.5);
           // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
@@ -391,19 +446,65 @@ kit.registerTheme({
             if (img.complete && img.naturalWidth > 0) paintImg(img);
           }
           const titleText = w.short || w.title || 'Untitled';
-          const rawAuthor = !mine && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-          const bandW = coverOnly ? cssW : cssW - 8;
+          const hingeW = coverOnly ? 0 : (mine ? 10 : 8);
+          const bandW = cssW - hingeW - (coverOnly ? 0 : 1);
+          let titleCut = false;
           const makeCoverBand = () => {
             if (w.offered && kit.unknown(w)) return null;
-            if (bandW < 64) return null;
-            const titlePx = Math.round(Math.max(11, Math.min(18, bandW * (hasPic ? .078 : .092))));
-            const authorPx = Math.round(Math.max(10.5, Math.min(13, bandW * .062)));
+            if (bandW < 56) return null;
+            const padX = bandW >= 135 ? 10 : 8;
+            const textW = Math.max(48, bandW - padX * 2);
+            const baseAuthorPx = Math.round(Math.max(11, Math.min(13.5, textW * .095)) * 2) / 2;
+            const authorMetrics = (a) => {
+              const lines = a.text ? measureLines(a.text.split(/\s+/), a.px, textW, measure).lines : 0;
+              return lines ? Math.ceil(lines * a.px * 1.24) + 5 : 0;
+            };
+            let author = pickAuthor(w, mine, textW, baseAuthorPx, measure, false);
+            let authorH = authorMetrics(author);
+            const words = String(titleText).trim().split(/\s+/).filter(Boolean);
+            const maxPx = Math.round(Math.max(13, Math.min(21, textW * (hasPic ? .115 : .135))));
+            const minPx = 12;
+            const preferLines = hasPic ? 3 : 4;
+            const padY = hasPic ? 15 : 20;
+            const preferH = cssH * (hasPic ? .46 : .56) - padY - authorH;
+            let maxH = Math.max(24, cssH - (hasPic ? 12 : 8) - padY - authorH);
+            let titlePx = minPx, chosen = false, shownTitle = titleText, tallPic = false;
+            for (let px = maxPx; px >= minPx; px -= 0.5) {
+              const m = measureLines(words, px, textW, measure);
+              if (m.allFit && m.lines <= preferLines && m.lines * px * 1.18 <= preferH) { titlePx = px; chosen = true; break; }
+            }
+            if (!chosen) {
+              for (let px = Math.min(maxPx, 14); px >= minPx; px -= 0.5) {
+                const m = measureLines(words, px, textW, measure);
+                if (m.allFit && m.lines * px * 1.18 <= maxH) { titlePx = px; chosen = true; tallPic = hasPic; break; }
+              }
+            }
+            if (!chosen) {
+              // Long title near cover height: prefer compact surname so author stays on one clear line, then let plate grow or shorten cleanly with "…"
+              author = pickAuthor(w, mine, textW, baseAuthorPx, measure, true);
+              authorH = authorMetrics(author);
+              maxH = Math.max(24, cssH - (hasPic ? 12 : 8) - padY - authorH);
+              const atMin = measureLines(words, minPx, textW, measure);
+              if (atMin.lines * minPx * 1.18 <= maxH) {
+                titlePx = minPx;
+                tallPic = hasPic;
+              } else {
+                const clipped = shortenAtWord(words, minPx, textW, maxH, measure);
+                titlePx = minPx;
+                shownTitle = clipped.text;
+                titleCut = clipped.cut;
+                tallPic = hasPic;
+              }
+            }
+            const titleRun = runs(shownTitle, w.lang);
+            if (!titleRun.lang) titleRun.lang = w.lang || 'en';
             return h('div', {
-              class: 'p-cover-band' + (hasPic ? ' is-pic' : ' is-bare') + (coverOnly ? ' is-flap' : '') + (mine ? ' is-ms' : ''),
+              class: 'p-cover-band' + (hasPic ? ' is-pic' : ' is-bare') + (tallPic ? ' is-tall' : '') + (coverOnly ? ' is-flap' : '') + (mine ? ' is-ms' : ''),
+              style: { '--pf-band-pad': padX + 'px' },
               'aria-hidden': 'true',
             },
-              h('div', { class: 'p-cov-title', ...runs(titleText, w.lang), style: { fontSize: titlePx + 'px' } }, titleText),
-              rawAuthor ? h('div', { class: 'p-cov-author', ...runs(rawAuthor, w.lang), style: { fontSize: authorPx + 'px' } }, rawAuthor) : null,
+              h('span', { class: 'p-cov-title', ...titleRun, style: { fontSize: titlePx + 'px' } }, shownTitle),
+              author.text ? h('span', { class: 'p-cov-author', ...runs(author.text, w.lang), style: { fontSize: author.px + 'px' } }, author.text) : null,
             );
           };
           const coverBand = makeCoverBand();
@@ -432,13 +533,11 @@ kit.registerTheme({
             h('i', { class: 'p-crops', 'aria-hidden': 'true' }),
             reading ? h('i', { class: 'p-ribbon', 'aria-hidden': 'true' }) : null,
           );
-          const bookSlot = h('div', {
+          return h('div', {
             class: 'p-book',
+            title: titleCut ? titleText : null,
             style: { width: Math.ceil(slotW) + 'px', height: Math.floor(b.h) + 'px', paddingBottom: footPad + 'px' },
           }, vol);
-          const authorText = (w.authorSort || w.author || '').split(',')[0];
-          const wordsTop = b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u));
-          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

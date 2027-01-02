@@ -19,7 +19,7 @@ import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
 import { dayCalled } from './day-names.js';
 import { noteNames } from './link-names.js';
-import { sheet } from './sheet.js';
+import { attachFormatBar, sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, useAsTemplate } from './templates.js';
@@ -607,7 +607,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx, onChange: (t, opts) => write(k, t, opts), complete: noteNames });
+    const s = sheet({ text: k.text, ctx, tell: toast, onChange: (t, opts) => write(k, t, opts), complete: noteNames });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -816,6 +816,8 @@ function writeToday(P, has) {
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
+  const todayBar = attachFormatBar(box, { say: toast });
+  P.stop.push(() => todayBar.destroy());
   let left = null, leftClosed = false; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault();
@@ -865,7 +867,7 @@ function writeToday(P, has) {
       empty it, with every step to go back; only a template you take back, when nothing is before it, leaves the box and the names again. */
   function asPage(text) {
     let given = null, back = false; // what the template wrote, and whether a step back is under way
-    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: (now, opts) => {
+    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', tell: toast, onChange: (now, opts) => {
       given ??= f.given;
       [f.cleared, f.given] = [!now, now && now === given ? given : null];
       wrote(now, opts);
@@ -880,6 +882,7 @@ function writeToday(P, has) {
     return s;
   }
   function toPage(s) {
+    todayBar.hide();
     left = null;
     f.page = true;
     box.replaceWith(s.el);

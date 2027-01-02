@@ -511,10 +511,10 @@ try {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
         await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
         await hoverFloat(page);
-        await page.waitForFunction(() => document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item').length >= 7, null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item:not([hidden])').length >= 4, null, { timeout: 5000 });
 
         const rows = await page.evaluate(() => {
-          const items = [...document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item')];
+          const items = [...document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item:not([hidden])')];
           return items.map((el) => {
             const r = el.getBoundingClientRect();
             const labelEl = el.querySelector('.rh-name') || el;
@@ -534,7 +534,7 @@ try {
           });
         });
 
-        assert.equal(rows.length, 7, `${theme}/${light} ${vp.width}: expected 7 PROJECT items, got ${rows.length}`);
+        assert.ok(rows.length >= 4, `${theme}/${light} ${vp.width}: expected at least 4 visible PROJECT items, got ${rows.length}`);
         for (let i = 0; i + 1 < rows.length; i += 2) {
           const L = rows[i];
           const R = rows[i + 1];

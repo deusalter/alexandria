@@ -25,12 +25,12 @@
 
 /* Top-bar navigation already offsets #main by --bar-h; keep normal breathing room. */
 /* When the left bar is folded or overlays, clear the top-left unfold button cleanly. */
-html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page.studio-front {
+html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page:is(.studio-front, .studio-projects) {
   padding-top: max(48px, clamp(18px, 2.4vh, 28px));
 }
 
 /* When the agents' hand stands open at the right, keep the front page and Write button clear of it. */
-body.hand-open .page.studio-front {
+body.hand-open .page:is(.studio-front, .studio-projects) {
   width: calc(100% - var(--hand-w));
   margin-inline: 0 auto;
 }
@@ -112,7 +112,7 @@ body.hand-open .page.studio-front {
   gap: clamp(16px, 1.8vw, 26px);
 }
 
-.page.studio-front .sf-have-read {
+.page:is(.studio-front, .studio-projects) .sf-have-read {
   font-family: var(--f-label);
   font-size: clamp(13px, calc(15 * var(--u, 1px)), 16px);
   letter-spacing: var(--label-track, 0.02em);
@@ -121,13 +121,13 @@ body.hand-open .page.studio-front {
   border-bottom: 1px solid transparent;
   transition: color var(--m-1, 120ms), border-color var(--m-1, 120ms);
 }
-.page.studio-front .sf-have-read:hover,
-.page.studio-front .sf-have-read:focus-visible {
+.page:is(.studio-front, .studio-projects) .sf-have-read:hover,
+.page:is(.studio-front, .studio-projects) .sf-have-read:focus-visible {
   color: var(--ground-ink, var(--ink));
   border-bottom-color: currentColor;
 }
 
-.page.studio-front .sf-write {
+.page:is(.studio-front, .studio-projects) .sf-write {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -143,7 +143,7 @@ body.hand-open .page.studio-front {
   border-radius: 0;
   transition: filter var(--m-1, 120ms), transform var(--m-1, 120ms);
 }
-.page.studio-front .sf-write:hover {
+.page:is(.studio-front, .studio-projects) .sf-write:hover {
   filter: brightness(1.08);
 }
 
@@ -167,6 +167,7 @@ body.hand-open .page.studio-front {
 }
 .page.studio-front .tb-switcher-menu[hidden] { display: none; }
 .page.studio-front .sh-works-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+html .page.studio-front .sh-works-list .sh-works-item:focus-visible { outline-offset: -2px !important; box-shadow: none !important; } /* the list would cut a ring drawn outside the row (shell.css draws it there) */
 .page.studio-front .sh-works-acts { flex: none; display: flex; flex-direction: column; }
 .page.studio-front .sh-works-list + .sh-works-acts { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
 .page.studio-front .sh-works-item {
@@ -479,18 +480,18 @@ html[data-light="day"] .sf-spread .sf-page-now {
 /* ---- Theme Craft: Proof, Mordant, Legenda ---- */
 
 /* Proof: crisp press-sheet stock, pixel-sharp cobalt button, exact draw-a.png proportions */
-html[data-theme="proof"] .page.studio-front {
+html[data-theme="proof"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--pf-sheet);
   --sf-edge: var(--pf-edge);
   --sf-act: var(--act);
   --sf-on-act: var(--on-act);
 }
-html[data-theme="proof"] .page.studio-front .sf-write {
+html[data-theme="proof"] .page:is(.studio-front, .studio-projects) .sf-write {
   letter-spacing: 0.03em;
 }
 
 /* Mordant: warm damp wove paper (day) / wiped copper plate (night), italic Fell display, rust/ember action */
-html[data-theme="mordant"] .page.studio-front {
+html[data-theme="mordant"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--md-sheet);
   --sf-edge: var(--md-edge);
   --sf-act: var(--accent);
@@ -507,18 +508,18 @@ html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-sheet {
   outline: 1px solid color-mix(in srgb, #8a6246 42%, transparent);
   outline-offset: -5px;
 }
-html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-write {
+html[data-theme="mordant"][data-light="night"] .page:is(.studio-front, .studio-projects) .sf-write {
   --sf-on-act: #15100D;
 }
 
 /* Legenda: salt-pan codex sheet, Bodoni italic title, Admiralty-blue action, fine hairline gutter */
-html[data-theme="legenda"] .page.studio-front {
+html[data-theme="legenda"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--lg-sheet);
   --sf-edge: var(--lg-edge);
   --sf-act: var(--act, var(--accent));
   --sf-on-act: var(--on-act, var(--ground));
 }
-html[data-theme="legenda"] .page.studio-front .sf-write {
+html[data-theme="legenda"] .page:is(.studio-front, .studio-projects) .sf-write {
   font-family: var(--f-mono, var(--f-label));
   font-size: clamp(14px, calc(15.5 * var(--u, 1px)), 16.5px);
   letter-spacing: 0.08em;
@@ -529,13 +530,13 @@ html[data-theme="legenda"] .page.studio-front .sf-ch-no {
 }
 
 /* Selvedge: raw linen ground, crisp hemmed sheet, deep dyed selvedge button, Jacquard display breathing room */
-html[data-theme="selvedge"] .page.studio-front {
+html[data-theme="selvedge"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: color-mix(in srgb, var(--leaf) 96%, #ffffff);
   --sf-edge: var(--rule);
   --sf-act: var(--accent-ink, #9A5200);
   --sf-on-act: #FAF9F6;
 }
-html[data-theme="selvedge"][data-light="night"] .page.studio-front {
+html[data-theme="selvedge"][data-light="night"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--sv-paper, color-mix(in srgb, var(--leaf) 92%, #ffffff 4%));
   --sf-edge: var(--sv-paper-edge, var(--rule));
   --sf-act: var(--accent);
@@ -550,24 +551,24 @@ html[data-theme="selvedge"] .page.studio-front .sf-sheet {
 }
 
 /* Habitus: stone archival table, crisp cream index sheet, Bodoni title, carmine button */
-html[data-theme="habitus"] .page.studio-front {
+html[data-theme="habitus"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--leaf);
   --sf-edge: var(--rule);
   --sf-act: var(--accent);
   --sf-on-act: #F8F7F2;
 }
-html[data-theme="habitus"][data-light="night"] .page.studio-front {
+html[data-theme="habitus"][data-light="night"] .page:is(.studio-front, .studio-projects) {
   --sf-on-act: #161412;
 }
 html[data-theme="habitus"] .page.studio-front .sf-title {
   letter-spacing: -0.018em;
 }
-html[data-theme="habitus"] .page.studio-front .sf-write {
+html[data-theme="habitus"] .page:is(.studio-front, .studio-projects) .sf-write {
   letter-spacing: 0.04em;
 }
 
 /* Fair Sheet: press-proof rag sheet on warm stone desk, slate-teal action */
-html[data-theme="fairsheet"] .page.studio-front {
+html[data-theme="fairsheet"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--leaf);
   --sf-edge: color-mix(in srgb, var(--rule) 78%, transparent);
   --sf-act: var(--act, var(--accent));
@@ -580,7 +581,7 @@ html[data-theme="fairsheet"] .page.studio-front .sf-sheet {
 }
 
 /* Zwischenraum: dark hessian exhibition wall, warm bright print sheet (day) / nocturnal print (night), vermilion action */
-html[data-theme="zwischenraum"] .page.studio-front {
+html[data-theme="zwischenraum"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--leaf);
   --sf-edge: color-mix(in srgb, var(--ground-ink) 20%, transparent);
   --sf-act: var(--act, var(--accent));
@@ -592,14 +593,14 @@ html[data-theme="zwischenraum"][data-light="day"] .page.studio-front .sf-sheet {
 html[data-theme="zwischenraum"][data-light="day"] .page.studio-front .sf-spread .sf-page-prev {
   border-right-color: rgba(30, 28, 25, 0.16);
 }
-html[data-theme="zwischenraum"] .page.studio-front .sf-write {
+html[data-theme="zwischenraum"] .page:is(.studio-front, .studio-projects) .sf-write {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-size: clamp(13px, calc(14.5 * var(--u, 1px)), 15.5px);
 }
 
 /* Paper Engine: layered cut-paper sheet with crisp deckle drop edge, Junicode display, vermilion stamp */
-html[data-theme="engine"] .page.studio-front {
+html[data-theme="engine"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--leaf);
   --sf-edge: var(--rule);
   --sf-act: var(--act, var(--accent));
@@ -616,35 +617,35 @@ html[data-theme="engine"][data-light="night"] .page.studio-front .sf-sheet {
 }
 
 /* Glossa: scholarly manuscript vellum, rubricated crimson button, quiet hairline edge */
-html[data-theme="glossa"] .page.studio-front {
+html[data-theme="glossa"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: color-mix(in srgb, var(--leaf) 92%, #ffffff);
   --sf-edge: color-mix(in srgb, var(--rule) 82%, transparent);
   --sf-act: var(--act, var(--accent));
   --sf-on-act: var(--on-act, #F5F1E6);
 }
-html[data-theme="glossa"][data-light="night"] .page.studio-front {
+html[data-theme="glossa"][data-light="night"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: color-mix(in srgb, var(--leaf) 94%, #ffffff 4%);
 }
 
 /* TACET: pale slate score ground, cool paper leaf, restrained vermilion cue */
-html[data-theme="tacet"] .page.studio-front {
+html[data-theme="tacet"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: color-mix(in srgb, var(--leaf) 82%, #ffffff);
   --sf-edge: var(--rule);
   --sf-act: var(--accent);
   --sf-on-act: #F6F7F8;
 }
-html[data-theme="tacet"][data-light="night"] .page.studio-front {
+html[data-theme="tacet"][data-light="night"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--t-studio-leaf, color-mix(in srgb, var(--leaf) 90%, #ffffff 5%));
   --sf-on-act: #121418;
 }
-html[data-theme="tacet"] .page.studio-front .sf-write {
+html[data-theme="tacet"] .page:is(.studio-front, .studio-projects) .sf-write {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-size: clamp(13px, calc(14.5 * var(--u, 1px)), 15.5px);
 }
 
 /* Lucubration: midnight study desk, warm lamplit parchment sheet, Cormorant title, ember action */
-html[data-theme="lucubration"] .page.studio-front {
+html[data-theme="lucubration"] .page:is(.studio-front, .studio-projects) {
   --sf-sheet: var(--luc-sheet, var(--leaf));
   --sf-edge: var(--luc-edge, color-mix(in srgb, var(--ink) 20%, transparent));
   --sf-act: var(--act, var(--accent));
