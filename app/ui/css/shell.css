@@ -7,7 +7,7 @@
   --ink-you: #3a2a1c; --p-you: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
   --p-claude: #2b4a6b; --p-codex: #2c5a45; --p-antigravity: #7e2a40;
   --g-claude: #2b4a6b; --g-codex: #2c5a45; --g-antigravity: #7e2a40; --on-agent: #f2ece0;
-  --hl: rgba(224, 169, 46, .35); --mark-bg: rgba(224, 169, 46, .28); --head-bg: var(--ground); --head-ink: var(--ink); --ground-ink: var(--ink); --ground-soft: var(--ink-soft);
+  --hl: rgba(224, 169, 46, .35); --mark-bg: rgba(224, 169, 46, .28); --head-bg: var(--ground); --head-ink: var(--ink); --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --leaf-ink: var(--ink);
   /* type roles */
   --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;

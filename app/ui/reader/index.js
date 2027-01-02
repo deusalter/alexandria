@@ -181,7 +181,7 @@ export function mount(host, route, ctx) {
   bookPages = makeBookPages({
     book, flow, faceId,
     isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 1800) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
-    onUpdate: () => { if (!dead && !suspended) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
+    onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   syncPrintPages();
   const notesCtx = { ...ctx, remember: (action, a) => { ctx.remember?.(action, a); if (action === 'add' && !dead) bookPages?.capture(flow.pageOf(a?.textId) || flow.active); } };
@@ -283,13 +283,14 @@ export function mount(host, route, ctx) {
       prevFocus.focus({ preventScroll: true });
     }
   }
-  const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
+  const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(flow.stands(p) !== null && { top: flow.stands(p) }), ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
   const fromOf = (p) => (p ? { hash: '#reader/' + p.textId, state: { block: p.block, at: p.at, ...(p.leaf != null ? { leaf: p.leaf } : {}), ...('visit' in p ? { visit: p.visit, sought: p.sought } : {}) } } : null);
-  function tellPlace(jumpedFrom = null) {
+  // counted: only the number of the page is new. You have not moved, so nothing is kept: another window may be further on by now.
+  function tellPlace(jumpedFrom = null, { counted = false } = {}) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
-    keep();
+    if (!counted) keep();
     const pos = bookPages.position(flow.active);
     at.bookPage = pos.page; at.bookPages = pos.total;
     let where = '', approx = false;
@@ -351,6 +352,7 @@ export function mount(host, route, ctx) {
       ribbon.classList.toggle('on-left', onLeft);
     }
     if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFoot(); }
+    if (counted) return;
     clearTimeout(sheetKept); rested = null;
     // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
     if (panel?.open && panel.from && !jumpedFrom) return;
@@ -389,7 +391,7 @@ export function mount(host, route, ctx) {
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
+  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; tellPlace(jumpedFrom); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
@@ -903,7 +905,7 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you read ----
   let resting = 0, ignoreBarRest = false, restOrigin = null, settleUntil = 0, barsHeld = false, tapTimer = 0;
-  let px = -1, py = -1, edgeWakeRaf = 0, downWhileAway = false, downInStrip = false;
+  let px = -1, py = -1, edgeWakeRaf = 0, downHiddenChrome = null, downStrip = null;
   const topStripH = () => {
     if (document.documentElement.dataset.nav === 'left') return 0;
     const hEl = document.getElementById('head');
@@ -981,23 +983,58 @@ export function mount(host, route, ctx) {
     } else wake();
   };
   document.addEventListener('pointermove', onMove, { passive: true });
+  // Decide by whether a control is really visible at this moment, not by where it lies or whether another bar is faded.
+  const isSeen = (el) => {
+    if (!el || !el.isConnected) return false;
+    const own = getComputedStyle(el);
+    if (own.visibility !== 'visible' || own.pointerEvents === 'none') return false;
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
+  };
   const onDocPointerDown = (e) => {
-    downWhileAway = flow.type.turned && !ctx.quote && document.body.classList.contains('book-away');
-    downInStrip = Boolean(downWhileAway && e.button === 0 && barStripAt(e.clientY) && !e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf'));
-    if (downInStrip && !edgeWakeRaf) {
+    downHiddenChrome = null;
+    downStrip = null;
+    if (ctx.quote || e.button !== 0) return;
+    const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
+    const chrome = hitEl?.closest?.('#head, .read-foot, .read-thread');
+    if (chrome && isSeen(hitEl)) return;
+    if (chrome) {
+      downHiddenChrome = chrome;
+      if (chrome.id === 'head') ctx.quiet?.(false);
+      if (flow.type.turned && !edgeWakeRaf) {
+        edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
+      }
+      return;
+    }
+    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
+    const strip = barStripAt(e.clientY);
+    if (!strip) return;
+    const barEl = strip === 'top' ? document.getElementById('head') : foot;
+    if (isSeen(barEl)) return;
+    downStrip = strip;
+    if (!edgeWakeRaf) {
       edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
     }
   };
   const onDocChromeClick = (e) => {
-    if (!downWhileAway) return;
-    if (e.target?.closest?.('#head, .read-foot, .read-thread') || (downInStrip && e.target?.closest?.('.turner'))) {
-      downWhileAway = false;
-      downInStrip = false;
+    if (!downHiddenChrome && !downStrip) return;
+    const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
+    const hitStrip = Boolean(
+      (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
+      || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
+    );
+    downHiddenChrome = null;
+    downStrip = null;
+    if (hitHidden || hitStrip) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
   };
-  const onDocKeyClearAway = () => { downWhileAway = false; downInStrip = false; };
+  const onDocKeyClearAway = () => { downHiddenChrome = null; downStrip = null; };
   document.addEventListener('pointerdown', onDocPointerDown, { capture: true, passive: true });
   document.addEventListener('click', onDocChromeClick, { capture: true });
   document.addEventListener('keydown', onDocKeyClearAway, { capture: true, passive: true });
@@ -1210,7 +1247,7 @@ export function mount(host, route, ctx) {
     else if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
-    else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, was: true, sought: st.sought };
+    else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, ...(Number.isFinite(st.top) && { top: st.top }), was: true, sought: st.sought };
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
@@ -1490,7 +1527,7 @@ export function mount(host, route, ctx) {
     cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
     clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
     resting = tapTimer = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
-    downWhileAway = false; downInStrip = false;
+    downHiddenChrome = null; downStrip = null;
     chosenWord?.clear(); words?.clear(); came?.clear();
     if (words) CSS.highlights.delete('page-find');
     if (chosenWord) CSS.highlights.delete('page-find-here');

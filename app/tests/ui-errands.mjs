@@ -83,13 +83,13 @@ try {
     if (checkFocus) {
       await page.locator('.dl-errand').waitFor();
       const offers = () => page.locator('.dl-foot :is(.dl-open, .dl-errand)').evaluateAll(all => all.map(el => getComputedStyle(el).opacity));
-      await page.mouse.move(1, 1);
+      await page.mouse.move(1278, 798);
       await page.evaluate(() => document.activeElement.blur());
       equal(await offers(), ['0', '0'], 'The two offers recede when reading elsewhere');
       await page.locator('.dl-q').hover();
       ok(await page.locator('.dl-errand').evaluate(b => b.getBoundingClientRect().right <= b.closest('.dlg').getBoundingClientRect().right + 1), 'The offer fits the margin');
       equal(await offers(), ['1', '1'], 'Pointing at the question brings them back');
-      await page.mouse.move(1, 1);
+      await page.mouse.move(1278, 798);
       await page.locator('.dl-line').focus();
       equal(await offers(), ['1', '1'], 'Keyboard focus brings them back too');
     }
@@ -487,8 +487,8 @@ try {
     equal(await leaf_(), [['Mara let the lamp go out on the third night.', []], ['Mara told nobody but theuncle of it.', ['told nobody but the', 'uncle']]], 'The page');
     const at = await page.evaluate(() => location.hash);
     await page.getByRole('link', { name: 'Open in the Studio' }).press('Enter');
-    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02') && window.AX.state.page?.view?.state.selection.main.empty === false);
-    equal(await page.evaluate(() => { const { state } = window.AX.state.page.view, { from, to } = state.selection.main; return state.sliceDoc(from, to); }), 'Mara *told nobody but the', 'What is chosen there');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02') && document.querySelector('.writing-page .ed-land'));
+    equal(await page.evaluate(() => { const { state } = window.AX.state.page.view, pos = state.selection.main.from; return [state.sliceDoc(pos, pos + 25), [...document.querySelectorAll('.writing-page .ed-land')].map(x => x.textContent).join('')]; }), ['Mara *told nobody but the', 'Mara told nobody but the'], 'What is landed on there');
     await page.goBack();
     await page.locator('.leaf.own .lf-words', { hasText: 'Mara told nobody but the' }).waitFor();
     equal([await page.evaluate(() => location.hash), await contents()], [at, ['The Lamp Room', 'Dusk 1 place', 'Oil', 'Mara let the lamp go', 'Mara told nobody but the *']], 'And back to the same place');
