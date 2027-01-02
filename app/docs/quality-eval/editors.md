@@ -43,7 +43,7 @@ The judges, Codex with its own model and Gemini 4 Neon, know neither the writer 
 
 The plain editor does what it was feared to do: two pieces of advice in every letter that would make the pages worse or more ordinary. Describing a better one halves that. Reading in steps takes nearly all of it away.
 
-We would have stopped here. The next table is why we did not.
+We would have stopped here. The next table is why we did not. (These letters had a flaw that we saw much later: “Whose pages are these?”, below.)
 
 ## What becomes of the pages
 
@@ -97,9 +97,12 @@ Three more chapters were written after that (10 to 12, by Gemini this time). The
 
 The wording that found dead paragraphs in first drafts found them in great pages too. The same fourteen passages, Gemini judging, 42 answers:
 
-| | described | ours, first wording | ours, strict wording | ours, now |
-|---|---|---|---|---|
-STRICT
+| | described | ours, first wording | ours, strict wording |
+|---|---|---|---|
+| came first | 21 | 11 | 10 |
+| understood, 0–4 | 3.45 | 3.05 | 2.81 |
+| harmful advice in a letter | 0.50 | 0.26 | **1.40** |
+| false claims in a letter | 1.45 | 1.00 | 1.21 |
 
 It wanted five words out of Hemingway's first page, seven out of Browne, ten out of Quentin Compson's father. No wording cured one fault without the other: what makes an editor see the dead paragraph makes it see one where there is none.
 
@@ -114,7 +117,24 @@ So the question is no longer put to the editor. Each place a cut is wanted for i
 
 An editor that is asked whether words should go finds reasons. Asked which of two versions is the better one, the same model knows. In the app a cut that loses is never asked for.
 
-AGAIN
+## What the notes knew and the letter did not say
+
+With the cuts tried, the letters did no harm to good pages, and weak pages were still revised better after the described editor's. So we read our own notes beside our own letters. The notes said of the hollow pages that they could have been written by anybody. The letter said that they “largely come off” and praised four places. The notes had a proposal that changed the whole text. The letter had made an exercise of it: begin with a heading, then one denial.
+
+Four things were changed, one after the other, each measured:
+
+- The letter says how far the pages are won, as early and as plainly as the notes do.
+- A proposal is thought through to where it grows hard. Our first attempt at that went too far: the letters wrote the scene, the turn and the ending for the writer, and the judge called it what it was, hijacking. Now a letter proposes a way of telling and what comes of it, and stops at the hard point. What people do in the story is the writer's.
+- A weakness that comes back all through the pages is named as the habit it is, with how one knows it. One mended place is no help where there are twenty.
+- Nobody is named, for this reason:
+
+## Whose pages are these?
+
+Some of these passages are famous. Every editor recognised some of them, names changed or not, and said so in its letter. A judge who is told that the pages are Faulkner's judges the letter differently. We saw it only after we had counted “ours came first in 10 of 18” on the six pages kept back: where our letter had named the writer it came first six times of six, elsewhere four times of twelve. That number is withdrawn. The two tables further up that put the letters about the fourteen passages in order have the same flaw. They are left standing because the three editors had named writers there about equally often, and because one sees from them how we were led.
+
+Everything that gives the writer away was then taken out of all letters, by a model that had to name the words and could change nothing else. What follows was judged from those.
+
+(The judgements of the present wording are being gathered and stand here when they are all in.)
 
 ## Asking, and proposed changes
 
@@ -164,7 +184,7 @@ Neither flattered once.
 
 - **The judges are models**, and models are known to be poor judges of literature (`docs/design/editors.md`, at the end). Two makers and every order take away some of the error. They do not make a reader. The judge of the chapters is told where the faults are, which is firmer ground than taste.
 - **Few pages, mostly one answer each.** Ask twice and the letter is another one. Differences of a few tenths mean nothing.
-- **Some of it was measured with the wording before the last**: the first two tables, the talk, reputation. Each says so.
+- **Some of it was measured with wordings before the last**: the chapters, the first tables, Ask, the talk, reputation.
 - **Codex wrote chapters 4 to 9 and is one of the two judges.** Gemini is the other.
 - The described editor is as good as we could make one call. It is not every rival.
 - Nobody has yet lived with these letters for a year. Whether they make a better writer is not a thing a script can tell.
