@@ -235,6 +235,7 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 .vs-days { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--rule); } .vs-days > .pp-none { margin-inline: var(--s-4); }
 .ht { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ht-list { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; padding: var(--s-1) var(--s-4) var(--s-3); outline-offset: -3px; }
+.ht-list:focus-visible { outline: none !important; box-shadow: none !important; } .ht-list:focus-visible [aria-selected=true] { outline: 2px solid var(--accent); outline-offset: 1px; }   /* the ring stands on the chosen one, not around them all */
 .ht-month { margin: var(--s-4) 0 var(--s-1); font: 400 var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); } .ht-month:first-child { margin-top: var(--s-1); }
 .ht-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .ht-day { display: flex; flex-direction: column; align-items: center; gap: calc(3 * var(--u)); min-height: max(28px, calc(34 * var(--u))); padding-block: calc(3 * var(--u)); cursor: pointer; font-variant-numeric: lining-nums tabular-nums; color: var(--ink-soft); }
