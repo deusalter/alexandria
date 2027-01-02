@@ -26,35 +26,34 @@ drawn.push((main) => {
   if (quiet.length) import('./silence.js').then((m) => quiet.forEach((r) => m.silence(r)));
 });
 
-/** Where on the staff the years of an archive stand: its own years, in order, from the lowest line to the highest, so that
-    every library has a line of its own. A manuscript is still being written, and stands above them all. */
-const yearOf = w => (String(w.id).startsWith('ms-') ? Infinity : Number.isFinite(w.year) ? w.year : null);
-let scaled = { of: '', at: () => null };
-function pitches(works) {
-  const years = works.map(yearOf).filter(y => y != null), of = years.join(); if (of === scaled.of) return scaled.at;
-  const all = [...new Set(years)].sort((a, b) => a - b), n = all.length, span = Math.min(8, n - 1), low = Math.round((8 - span) / 2), at = new Map(all.map((y, i) => [y, low + (n > 1 ? Math.round(i / (n - 1) * span) : 0)]));
-  scaled = { of, at: w => at.get(yearOf(w)) ?? null }; return scaled.at;
-}
-
-/** A book as a note on the staff that row() draws: the same five lines, a gap apart. One without a year has no pitch: its head is a diamond on the middle line. */
-function note(w, W, H, pitch) {
-  const gap = H * .13, mid = H / 2, x = W / 2, step = pitch ?? 4, y = mid + (4 - step) * gap / 2, pages = w.pages || 260, far = Math.max(0, Math.min(1, w.progress || 0)), down = step >= 4, reading = /reading/i.test(w.status || ''), n = w.offered ? 0 : w.annotationCount || 0;
-  const g = svg('svg', { class: 't-note', width: W, height: H, 'data-pitch': pitch ?? 'none', 'aria-hidden': 'true' }), rx = gap * .72, ry = gap * .5;
-  const head = (cls, a, b, turn) => (pitch == null ? svg('path', { class: cls, d: `M${x - a} ${y}L${x} ${y - b * 1.2}L${x + a} ${y}L${x} ${y + b * 1.2}Z` }, g) : svg('ellipse', { class: cls, cx: x, cy: y, rx: a, ry: b, transform: `rotate(${turn} ${x} ${y})` }, g));
-  const long = gap * (step === 3 ? 2.9 : 3.3), sx = pitch == null ? x : down ? x - rx * .93 : x + rx * .93, end = down ? Math.min(y + long, n ? H - gap * 1.3 : H) : y - long; // it ends above the swell
-  if (w.offered) head('offered', rx * 1.1, ry * 1.1, -22);
-  else {
-    if (pages <= 900) svg('line', { class: 'stem', x1: sx, x2: sx, y1: y + (down ? 1 : -1) * gap * (pitch == null ? .5 : .1), y2: end }, g);
-    if (pages < 160 && far >= .97) svg('path', { class: 'flag', d: `M${sx} ${end}c${gap * .1} ${(down ? -1 : 1) * gap * .9} ${gap * 1.1} ${(down ? -1 : 1) * gap} ${gap * .7} ${(down ? -1 : 1) * gap * 2.1}c${gap * .1} ${(down ? 1 : -1) * gap * .8} ${-gap * .4} ${(down ? 1 : -1) * gap * 1.1} ${-gap * .7} ${(down ? 1 : -1) * gap * 1.2}z` }, g);
-    head('head', rx, ry, -22);
-    if (far >= .97) head('full', rx, ry, -22); else if (pitch == null) head('hollow', rx * .56, ry * .56, 0); else head('hollow', rx * .74, ry * .5, -38);
-    if (reading && far < .97) svg('circle', { class: 'now', cx: x, cy: y, r: gap * .17 }, g);
-  }
-  if (n) { const s = Math.min(1, Math.sqrt(n / 140)), half = W * (.1 + .24 * s), t = H - gap * .55, k = gap * (.14 + .34 * s); svg('path', { class: 'swell', d: `M${x - half} ${t}Q${x} ${t - 2 * k} ${x + half} ${t}Q${x} ${t + 2 * k} ${x - half} ${t}Z` }, g); }
-  const top = Math.max(gap * 1.04, Math.min(y - ry, down || w.offered ? y : end) - gap * .9); // inside its cell, also in the first row
-  svg('path', { class: 'hold', d: `M${x - gap * 1.1} ${top}a${gap * 1.1} ${gap} 0 0 1 ${gap * 2.2} 0a${gap * 1.1} ${gap * .8} 0 0 0 ${-gap * 2.2} 0z` }, g); svg('circle', { class: 'hold', cx: x, cy: top - gap * .12, r: gap * .17 }, g);
-  return g;
-}
+const hash = s => {
+  let h = 2166136261;
+  s = String(s || '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0);
+};
+// Urtext score-edition bindings: classic music-publisher cloths (>= 6:1 ink contrast day & night)
+const TC_DAY = [
+  { bg: '#2A4158', ink: '#EFF2F4', rule: 'rgba(239,242,244,.38)' }, // Henle slate-blue
+  { bg: '#E6E3D8', ink: '#121419', rule: 'rgba(18,20,25,.30)' },    // Bärenreiter ivory
+  { bg: '#C6CED2', ink: '#121419', rule: 'rgba(18,20,25,.32)' },    // Breitkopf silver-pewter
+  { bg: '#1F232B', ink: '#ECEAE2', rule: 'rgba(236,234,226,.34)' }, // engraving charcoal
+  { bg: '#D8CEB8', ink: '#121419', rule: 'rgba(18,20,25,.30)' },    // Peters buff-linen
+  { bg: '#2E463F', ink: '#EEF3F0', rule: 'rgba(238,243,240,.36)' }, // viridian score cloth
+];
+const TC_NIGHT = [
+  { bg: '#213347', ink: '#E6EBF0', rule: 'rgba(230,235,240,.34)' },
+  { bg: '#32363F', ink: '#E8E4D8', rule: 'rgba(232,228,216,.30)' },
+  { bg: '#28313A', ink: '#E6EAEF', rule: 'rgba(230,234,239,.30)' },
+  { bg: '#1B1F27', ink: '#E8E4D8', rule: 'rgba(232,228,216,.30)' },
+  { bg: '#3B362E', ink: '#ECE6D7', rule: 'rgba(236,230,215,.30)' },
+  { bg: '#203630', ink: '#E6F0EC', rule: 'rgba(230,240,236,.32)' },
+];
+const TC_MS = {
+  day:   { bg: '#8C2312', ink: '#FAF3EE', rule: 'rgba(250,243,238,.42)' },
+  night: { bg: '#6E1D0F', ink: '#F8ECE5', rule: 'rgba(248,236,229,.38)' },
+};
+const tcBind = (w, night) => (String(w.id || '').startsWith('ms-') ? TC_MS[night ? 'night' : 'day'] : (night ? TC_NIGHT : TC_DAY)[hash(w.kind || w.id) % TC_DAY.length]);
 
 // The days beside the page are staves with a note for each.
 drawn.push((main) => { if (main.querySelector('.nts.days > .nt-side')) import('./staves.js').then((m) => kit.state.theme === 'tacet' && m.score(main), () => {}); });
@@ -82,7 +81,7 @@ kit.registerTheme({
   outlines: true,
   swatch: { ground: '#DDE2E3', leaf: '#DDE2E3', ink: '#121419', accent: '#D23417', chips: ['#DDE2E3', '#121419', '#D23417'] },
   graph: 'murmuration',
-  reading: 'In the Library every book is a note: higher the later it was written among the books you have, with your manuscripts at the top and a diamond for a book without a year; filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
+  reading: 'In the Library, books stand in engraved Urtext score-edition bindings trimmed with fine five-line staff bands and a vermilion mark on the volume you are reading. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   decorate(main, ctx) { for (const draw of drawn) draw(main, ctx); },
   slots: {
     bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
@@ -92,32 +91,28 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // The score: every book is a note, higher the later it was written (pitches, above). It is filled
-    // when you have read it and has a dot in it while you are reading; the swell below it is your notes, and its title is what is sung.
+    // Repertoire: Urtext score-edition bindings with engraved five-line staff headbands and vermilion reading marks.
     shelf(el, ctx) {
-      const { h } = kit, words = 62; let now = ctx, asked = null;
-      const pitch = () => { if (!asked) { asked = pitches([...kit.A.works, ...now.all]); queueMicrotask(() => { asked = null; }); } return asked; }; // once for all that is drawn together
-      kit.grid(el, ctx, {
-        spine: { font: 'italic 500 "Bodoni Moda"' },
-        least: 124, most: 620, across: 6, down: 14, tall: w => 92 + (w - 124) * .5 + words,
-        title: w => ({ wide: w - 10, high: 45, leading: 1.14, lines: 2 }),
-        draw(w, b, { u, size, name: nameOf }) {
-          const name = nameOf(w), H = b.h - words * u;
-          return [note(kit.asYours(w), b.w, H, pitch()(w)), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
+      const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      kit.stand(el, ctx, {
+        spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 500 "Bodoni Moda"' }, air: 60,
+        dress(book, w, b, { night }) {
+          if (kit.unknown(w)) return;
+          const pal = tcBind(w, night);
+          book.style.setProperty('--tc-bg', pal.bg);
+          book.style.setProperty('--tc-ink', pal.ink);
+          book.style.setProperty('--tc-rule', pal.rule);
+          if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
+          const own = b.face && kit.hasPicture(w);
+          if (!own) {
+            book.prepend(h('i', { class: 't-stave-top', 'aria-hidden': 'true' }), h('i', { class: 't-stave-bot', 'aria-hidden': 'true' }));
+            if (b.face) book.prepend(h('i', { class: 't-score-frame', 'aria-hidden': 'true' }));
+          }
+          if (far(w) > 0) book.append(h('i', { class: 't-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          if (!w.offered && /reading/i.test(w.status || '') && far(w) < .97) book.append(h('i', { class: 't-now', 'aria-hidden': 'true' }));
         },
-        row(at, { u, floor, top, width, runs, last }) {
-          const g = svg('svg', { class: 't-staff', width, height: floor, 'aria-hidden': 'true' }, at), high = floor - top - words * u, gap = high * .13, mid = top + high / 2;
-          for (let i = -2; i <= 2; i++) svg('line', { x1: 0, x2: width, y1: mid + i * gap, y2: mid + i * gap }, g);
-          const bar = (x, w) => svg('rect', { x, y: mid - 2 * gap, width: w, height: 4 * gap }, g);
-          bar(0, 1.4); for (const x of [9, 16]) svg('rect', { x: x * u, y: mid - gap, width: 3.4 * u, height: 2 * gap }, g); // a clef without a pitch
-          runs.slice(1).forEach(r => bar(r.x - 4, 1.4)); if (last) { bar(width - 9, 1.4); bar(width - 4, 4); } else bar(width - 1.4, 1.4);
-        },
-        // A book that comes or goes may move the others: a note that was drawn before is drawn at its new height.
-        lit(books, { u }) {
-          const at = pitch(); for (const { el: it, w, b } of books) { const old = it.querySelector('.t-note'), p = at(w); if (old && old.dataset.pitch !== String(p ?? 'none')) old.replaceWith(note(kit.asYours(w), b.w, b.h - words * u, p)); }
-        },
+        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 't-shelf-rule', style: { top: floor + 'px' } })); },
       });
-      const update = el._update; el._update = c => { now = c; update(c); };
     },
 
     // Furniture: a hairline brace and a boxed Bodoni Moda bar number beside each paragraph, and a vermilion conductor playhead.

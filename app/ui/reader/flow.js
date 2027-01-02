@@ -13,6 +13,18 @@ const SVG = 'http://www.w3.org/2000/svg';
 const plain = (t) => t;                            // our words are broken by the rules of the page's language: another's are left whole
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let fontGen = 0;                                   // shared across Reader mounts so lines.js width cache hits on reopen
+// Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
+// Shared at module scope so no MessagePort closes over a Reader mount and retains detached DOM after destroy().
+let sliceChannel = null;
+const sliceQueue = [];
+function yieldSlice() {
+  if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0));
+  if (!sliceChannel) {
+    sliceChannel = new MessageChannel();
+    sliceChannel.port1.onmessage = () => { const fn = sliceQueue.shift(); if (fn) fn(); };
+  }
+  return new Promise((resolve) => { sliceQueue.push(resolve); sliceChannel.port2.postMessage(null); });
+}
 
 // o: { chapters:[{id,title,label,chars}], load(id) -> {blocks, footnotes, marks, lang}, items(P, chapter), furniture(P), onPlace(place), asset }
 export function makeFlow(scroller, o) {
@@ -37,7 +49,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer); neighborFrame = neighborTimer = 0; stopAllSteps(); };
   const afterPaint = (fn) => {
@@ -118,7 +131,9 @@ export function makeFlow(scroller, o) {
         mg = ovM;
         gtr = Math.round(14 * scale);
         const laptop = clamp((1040 - boxH) / 110, 0, 1);
-        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), Math.round((54 - 12 * laptop) * scale), 92 * scale));
+        const macLights = document.documentElement.classList.contains('desktop-mac') && !document.documentElement.classList.contains('desktop-fullscreen');
+        const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
+        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), minTop, 92 * scale));
         const baseBot = Math.round(clamp(boxH * (0.118 - 0.029 * laptop), Math.round(90 * scale), 132 * scale));
         pH = Math.max(l * 8, Math.floor((boxH - baseTop - baseBot) / l) * l);
         const extra = Math.max(0, boxH - baseTop - baseBot - pH);
@@ -230,13 +245,6 @@ export function makeFlow(scroller, o) {
   }
   const prose = els => els.filter(el => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl');
   const set = (P, els) => lines.set(P.col, prose(els), geo.letters + ',' + fontGen);
-  // Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
-  const yieldSlice = (() => {
-    if (typeof MessageChannel !== 'function') return () => new Promise((resolve) => setTimeout(resolve, 0));
-    const ch = new MessageChannel(), q = [];
-    ch.port1.onmessage = () => { const fn = q.shift(); if (fn) fn(); };
-    return () => new Promise((resolve) => { q.push(resolve); ch.port2.postMessage(null); });
-  })();
   // Yields while watching col so any mutation to its nodes during the pause stops and restarts composing.
   async function yieldWatching(col, pauseFn) {
     let dirty = false;
@@ -791,7 +799,7 @@ export function makeFlow(scroller, o) {
     const now = look(); all.forEach((el, i) => { if (el._full.to != null && now[i].top % L < .1) { el._full.to = null; draw(el); } });   // smaller for nothing
   }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); keepWhole(P); level(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n === 2) {
@@ -1182,18 +1190,20 @@ export function makeFlow(scroller, o) {
     arrive();
     const merged = { ...type, ...next };
     const unchanged = sameType(type, merged);
-    type = merged;
     if (unchanged && active?.page?.isConnected && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+      type = merged;
       const nextGeo = geometry();
       if (sameGeo(geo, nextGeo)) {
         const P = active;
         P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
         for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        if (type.turned) level(P);
         leafBed.sync();
         return;
       }
     }
     const p = given || (active && place());
+    type = merged;
     reflow(p);
   }
 
@@ -1302,7 +1312,13 @@ export function makeFlow(scroller, o) {
       }
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
-      if (leafBed.busy || hasSelection(active)) { pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
+      if (leafBed.busy || hasSelection(active)) {
+        if (active?.page?.isConnected && !leafBed.busy) {
+          active.furniture.replaceChildren(); o.furniture?.(active);
+          for (const e of active.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        }
+        pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return;
+      }
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }
   }; document.fonts.addEventListener('loadingdone', faces);
@@ -1332,6 +1348,6 @@ export function makeFlow(scroller, o) {
     const y = standing(p); return y === null || y < -geo.H || y > geo.H ? null : Math.round(y / geo.H * 1e4) / 1e4;
   }
 
-  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, turnSelecting, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

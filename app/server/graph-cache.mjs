@@ -1132,16 +1132,19 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
-  const groupKey = typeof group === 'string' && group.trim() ? group.trim() : null;
+  const normShape = shape === 'atlas' ? 'atlas' : null;
+  const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
   const hasNotesPaging =
-    (notesOffset !== null && notesOffset !== undefined && Number.isFinite(Number(notesOffset))) ||
-    (notesLimit !== null && notesLimit !== undefined && Number.isFinite(Number(notesLimit)));
+    !normShape && (
+      (notesOffset !== null && notesOffset !== undefined && Number.isFinite(Number(notesOffset))) ||
+      (notesLimit !== null && notesLimit !== undefined && Number.isFinite(Number(notesLimit)))
+    );
   const normOffset = hasNotesPaging ? Math.max(0, Math.floor(Number(notesOffset) || 0)) : null;
   const normLimit = hasNotesPaging ? Math.max(1, Math.min(2000, Math.floor(Number(notesLimit) || 500))) : null;
   const sliceKey = hasNotesPaging ? `notes:${normOffset}:${normLimit}` : null;
-  const inflightKey = `${path.resolve(archiveDir)}::${sliceKey || groupKey || 'default'}`;
+  const inflightKey = `${path.resolve(archiveDir)}::${normShape || 'classic'}::${sliceKey || groupKey || 'default'}`;
 
   const deliver = built => {
     if (!built) return null;
@@ -1172,7 +1175,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       ? crypto.createHash('sha1').update(sigSource).digest('hex').slice(0, 12)
       : '';
     const defaultKey = discHash ? `default:d:${discHash}` : 'default';
-    const baseKey = sliceKey || (groupKey ? `group:${groupKey}` : '');
+    const baseKey = normShape ? `shape:${normShape}` : (sliceKey || (groupKey ? `group:${groupKey}` : ''));
     const cacheKey = baseKey
       ? (discHash ? `${baseKey}:d:${discHash}` : baseKey)
       : defaultKey;
@@ -1183,7 +1186,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       return cached;
     }
 
-    const plan = { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
+    const plan = { rev, defaultKey, cacheKey, shape: normShape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
     // Only the server maintains the term index. In-memory archives and
     // short-lived command-line readers have no shared worker or database.
     const shared = !idx.inMemory && !idx.readOnly && getActiveArchiveIndex(archiveDir) === idx;
@@ -1246,18 +1249,15 @@ export async function graphFromSnapshot(db, { plan, prepared }) {
 }
 
 async function assembleGraph(idx, plan, prepared, keep) {
-    const { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap } = plan;
-    // 2. Ensure default graph is built
-    let defaultGraph = readCachedJson(idx, defaultKey, rev);
+    const { rev, defaultKey, cacheKey, shape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap } = plan;
+    // 2. Ensure relations (shared by classic and atlas) and requested graph shape are built
     let cachedRelations = readCachedJson(idx, 'relations', rev);
     let archiveData = null;
     let noteData = null;
 
-    if (!defaultGraph || !cachedRelations) {
-      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
-      const prevPositions = extractPrevPositions(prevDefault);
-      archiveData = loadGraphArchiveInputs(idx, discoveries, sourceMap);
-      noteData = loadLinkedNotesForGraph(idx);
+    const ensureRelationsAndCorpus = async () => {
+      if (!archiveData) archiveData = loadGraphArchiveInputs(idx, discoveries, sourceMap);
+      if (!noteData) noteData = loadLinkedNotesForGraph(idx);
       const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
       let rel;
       let noteTermLinks;
@@ -1296,7 +1296,36 @@ async function assembleGraph(idx, plan, prepared, keep) {
           isLarge,
           booksKey,
         };
+        keep('relations', cachedRelations);
       }
+      return { corpus, rel, noteTermLinks, isLarge };
+    };
+
+    if (shape === 'atlas') {
+      const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
+      const prevPositions = extractPrevPositions(prevAtlas);
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
+      const atlasGraph = buildRealGraph(corpus, {
+        shape: 'atlas',
+        seed: 1,
+        precomputedRelations: rel,
+        noteTermLinks,
+        totalLinkedNotes: noteData.linkedNotes.length,
+        prevPositions,
+        maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
+      });
+      keep(cacheKey, atlasGraph);
+      return atlasGraph;
+    }
+
+    let defaultGraph = readCachedJson(idx, defaultKey, rev);
+
+    if (!defaultGraph || !cachedRelations) {
+      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
+      const prevPositions = extractPrevPositions(prevDefault);
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
