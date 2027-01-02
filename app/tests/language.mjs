@@ -35,7 +35,16 @@ const ALLOWED = [
   /^const PRON = new Set\(`i me my mine you your yours he him his she her hers /, // English pronouns for dictionary POS context
   /^const TO_DET_OBJ = new Set\(`the a an my your his her /, // English infinitive objects for dictionary POS context
   /^const PERSON_OBJ = new Set\(`me him her /, // English person object pronouns for verb complement frames
+  /^const REFLEXIVE = new Set\(`myself yourself himself herself /, // English reflexive pronouns for dictionary POS context
   /^const CONTRACTIONS_S = new Set\(`let's it's he's she's /, // English 's contractions for dictionary POS context
+  /^\s*will would shall should can could may might must do does did have has had they them their our your her him his you she /, // English function words for dictionary sense scoring
+  /^\s*\} else if \(pw === 'demean' && pPos === 'verb' && \/\^\(\?:myself\|yourself\|himself\|herself\|/, // reflexive frame for historical "demean oneself" sense
+  /^\s*"hen henceforth her herd herds here hereafter hero heroes heroic herself /, // common English word list
+  /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
+  /^const SMALL_WORDS = new Set\(`a an the and or but nor yet so for /, // common English stopwords
+  /^const BARE_COPULA = new Set\('i he she it they we you am is are was were /, // English copula and pronoun words
+  /^const SPEECH_FOLLOW_RE = \/\^\(\?:he\|she\|they\|it\|someone\|somebody\)/, // English dialogue attribution filter for book headings
+  /^const LITERARY_QUESTION_RE = \/\^.*make \(\?:her\|him\|them\|/, // English literary/editorial prompt matcher in route-model.mjs
 ];
 
 let failed = 0;

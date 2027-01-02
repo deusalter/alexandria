@@ -50,8 +50,13 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
     if (step) to(at >= 0 ? at + step : first < 0 ? (step > 0 ? 0 : hits.length - 1) : step > 0 ? first : first - 1); else if (e.key === 'Home') to(0); else if (e.key === 'End') to(hits.length - 1); else return;
     e.preventDefault(); e.stopPropagation();
   });
-  tell(); new ResizeObserver(() => { if (el.clientWidth && el.clientWidth !== wide) draw(); }).observe(el);
-  return { el, again: () => draw(), at(next) { here = next; tell(); place(); } };
+  tell();
+  const ro = new ResizeObserver(() => {
+    if (!el.isConnected) { ro.disconnect(); return; }
+    if (el.clientWidth && el.clientWidth !== wide) draw();
+  });
+  ro.observe(el);
+  return { el, again: () => draw(), at(next) { here = next; tell(); place(); }, stop: () => ro.disconnect() };
 }
 
 /** Where you are on such a line, in the same hand: a bud, a needle, a bar. `el` stands in the middle of the line, and has no width. */
@@ -61,10 +66,23 @@ export function handMark(el, height, plain = false) {
   if (plain) bar(); else slot('here', g, { height, unit }, bar); const svg = shape('svg', { 'aria-hidden': 'true', width: 1, height: 1 }); svg.append(g); el.replaceChildren(svg);
 }
 
-const laid = new WeakMap(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again
+const laid = new WeakMap(), watching = new Set(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again
+export function pruneLines() {
+  if (!sized) return;
+  for (const x of watching) {
+    if (!x.isConnected || !x.querySelector('svg')) { sized.unobserve(x); watching.delete(x); laid.delete(x); }
+  }
+}
 function follows(el, again) {
-  sized ||= new ResizeObserver(all => { for (const { target: x } of all) { if (!x.querySelector('svg')) { sized.unobserve(x); continue; } /* it was taken away */ const was = laid.get(x), wide = x.getBoundingClientRect().width; if (wide && Math.abs(wide - was.wide) > 1) was.again(); } }); // hidden, it stays as it is
-  laid.set(el, { wide: el.getBoundingClientRect().width, again }); sized.observe(el);
+  sized ||= new ResizeObserver(all => {
+    for (const { target: x } of all) {
+      if (!x.isConnected || !x.querySelector('svg')) { sized.unobserve(x); watching.delete(x); laid.delete(x); continue; } /* it was taken away */
+      const was = laid.get(x), wide = x.getBoundingClientRect().width;
+      if (was && wide && Math.abs(wide - was.wide) > 1) was.again();
+    }
+  }); // hidden, it stays as it is
+  pruneLines();
+  laid.set(el, { wide: el.getBoundingClientRect().width, again }); watching.add(el); sized.observe(el);
 }
 /** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or at the places `at` (parts of its length), or where the line ends. size: how large the hand is. */
 export function handLine(el, name, { under = [], at: places = null, size = 2.1 } = {}, plain = false) {

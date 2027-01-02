@@ -34,7 +34,8 @@ const kept = new Map();
 const inRow = new WeakMap(); // the row of a day whose box is open → what you write in it
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
-let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
+const noop = () => {};
+let grew = noop; // the days are open, and their edge is drawn again when one of them has more words or fewer
 /** How much is written on a day of yours. */
 const length = id => {
   const k = kept.get(id), { text } = A.get(id) || {};
@@ -904,7 +905,7 @@ function foreEdge(P, scroll, days) {
   P.stop.push(() => {
     watch.disconnect();
     clearTimeout(soon);
-    if (grew === later) grew = () => {};
+    if (grew === later) grew = noop;
   });
   return draw;
 }
