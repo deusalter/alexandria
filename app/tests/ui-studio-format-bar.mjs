@@ -173,23 +173,13 @@ await check('keyboard-only flow, Only the page suppression, tight/free-end place
     // With Beside open (no margin room): short line prefers its own free end; never covers chosen words or line above.
     await p.keyboard.press('Alt+b');
     await p.waitForSelector('.desk-beside:not([hidden])');
-    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await pick(p, 'Short line.');
     await p.waitForSelector(BAR + ':not([hidden])');
     const shortCheck = await p.evaluate((sel) => {
       const b = document.querySelector(sel).getBoundingClientRect();
       const v = AX.state.page.view, { from, to } = v.state.selection.main;
       const s = v.coordsAtPos(from), e = v.coordsAtPos(to);
-      const box = v.scrollDOM.getBoundingClientRect();
-      const host = document.querySelector('.desk-host')?.getBoundingClientRect();
-      const beside = document.querySelector('.desk-beside')?.getBoundingClientRect();
-      const r = (x) => x && [Math.round(x.left), Math.round(x.top), Math.round(x.right), Math.round(x.bottom), Math.round(x.width)];
-      return {
-        place: document.querySelector(sel).dataset.place,
-        clear: b.left >= e.right || b.right <= s.left || b.top >= e.bottom || b.bottom <= s.top,
-        b: r(b), s: r(s), e: r(e), box: r(box), host: r(host), beside: r(beside),
-        rail: document.documentElement.dataset.railFolded,
-      };
+      return { place: document.querySelector(sel).dataset.place, clear: b.left >= e.right || b.right <= s.left || b.top >= e.bottom || b.bottom <= s.top };
     }, BAR);
     ok(shortCheck.place === 'end' && shortCheck.clear, 'short line uses its own free end: ' + JSON.stringify(shortCheck));
     await p.keyboard.press('Alt+b');
