@@ -394,7 +394,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
   padding-bottom: calc(var(--line) * 2);
 }
 .writing-page .cm-content .ed-part + .ch-plan-slot { padding-top: calc(var(--line) * .5); }
-.writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); padding-bottom: calc(var(--line) * 1.15); }
+.writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); }
 .desk-host.only .ch-plan-slot:not(.is-open) { visibility: hidden; pointer-events: none; }
 .desk-host.away .ch-plan-slot:not(.is-open) { pointer-events: none; }
 .desk-host.away .ch-plan-slot:not(.is-open) .ch-plan-tab { opacity: 0; }

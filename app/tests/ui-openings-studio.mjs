@@ -42,4 +42,38 @@ await s.runner.check('an address leads to its chapter in every theme, however lo
   };
   const left = THEMES.slice(); await Promise.all([1, 2, 3].map(async () => { while (left.length) await visit(left.shift()); })); equal(wrong, []);
 });
+await s.runner.check('in Mordant at 1280x800 the vine under a chapter title keeps clear of the first line of prose, after a Part and on later chapters', async () => {
+  const a = await s.archive({
+    title: 'Harbour Notes',
+    parts: [{ n: 1, title: 'Ice' }],
+    chapters: [
+      { n: 1, part: 1, title: 'Chapter 1', text: 'Chapter 1 opens in pale light over the estuary.\n\nElena listened to the wind turn northward.' },
+      { n: 2, part: 1, title: 'Chapter 2', text: 'Chapter 2 opens in pale light over the estuary.\n\nElena listened to the wind turn northward.' },
+    ],
+  });
+  const c = await s.context({ viewport: { width: 1280, height: 800 } });
+  const p = s.watch(await c.newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${s.MS}/01`);
+  await p.waitForFunction(() => AX.state.page?.view && document.querySelectorAll('.ed-opens canvas.m-line').length >= 1);
+  await p.evaluate(() => document.fonts.ready);
+  const gaps = await p.evaluate(() => {
+    const out = [];
+    const lines = [...document.querySelectorAll('.cm-line.ed-opening')];
+    const opens = [...document.querySelectorAll('.ed-opens .opens')];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i], next = l.nextElementSibling, canvas = opens[i]?.querySelector('canvas.m-line');
+      if (!next || !canvas) continue;
+      const rNext = document.createRange(); rNext.selectNodeContents(next);
+      const ntb = rNext.getBoundingClientRect(), cb = canvas.getBoundingClientRect(), dpr = canvas.width / cb.width;
+      const img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      const x0 = Math.max(0, Math.floor((ntb.left - cb.left) * dpr)), x1 = Math.min(canvas.width - 1, Math.ceil((ntb.right - cb.left) * dpr));
+      let maxY = -1;
+      for (let y = 0; y < canvas.height; y++) for (let x = x0; x <= x1; x++) if (img[(y * canvas.width + x) * 4 + 3] > 20) { maxY = y; break; }
+      out.push({ title: l.textContent, gap: maxY >= 0 ? Math.round(ntb.top - (cb.top + maxY / dpr)) : null });
+    }
+    return out;
+  });
+  equal(gaps.length > 0 && gaps.every((g) => g.gap != null && g.gap >= 6), true, 'vine clearance over first prose line: ' + JSON.stringify(gaps));
+  await p.close();
+});
 await s.finish();
