@@ -39,17 +39,21 @@ try {
     page.on('pageerror', e => errors.push(e.message));
 
     let forceReading = true;
-    const listTimes = [];
+    const folderListTimes = [];
+    let allListHits = 0;
     let treeHits = 0;
 
     await page.route((url) => url.pathname === '/api/notes/tree' || url.pathname === '/api/notes/list', async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      if (pathname === '/api/notes/tree') treeHits++;
-      if (pathname === '/api/notes/list') listTimes.push(Date.now());
+      const u = new URL(route.request().url());
+      if (u.pathname === '/api/notes/tree') treeHits++;
+      if (u.pathname === '/api/notes/list') {
+        allListHits++;
+        if (u.searchParams.get('folder') === 'Garden') folderListTimes.push(Date.now());
+      }
       const resp = await route.fetch();
       if (!forceReading) return route.fulfill({ response: resp });
       const data = await resp.json();
-      if (pathname === '/api/notes/list') {
+      if (u.pathname === '/api/notes/list') {
         data.notes = [];
         data.total = 0;
       }
@@ -65,21 +69,22 @@ try {
     await page.waitForFunction(() => window.__sseReady && document.querySelector('.fp[data-held="folder Garden"]'));
 
     // Hold forced reading:true for 3 seconds after the stream is already idle.
-    const startCount = listTimes.length;
+    const startCount = folderListTimes.length;
     await page.waitForTimeout(3000);
-    const totalListDuringForce = listTimes.length;
+    const totalFolderList = folderListTimes.length;
+    const totalAllList = allListHits;
     const totalTreeDuringForce = treeHits;
 
     // Must never spin (before this fix: hundreds of requests in 3-4 s).
-    // Expected: initial + 1 immediate retry + at most 3 backoff retries (~400ms, 1000ms, 2500ms) <= 6 list requests.
-    assert.ok(totalListDuringForce >= startCount + 2, `expected backoff retries to keep checking (got ${totalListDuringForce} list requests from ${startCount})`);
-    assert.ok(totalListDuringForce <= 8, `noteReading spun instead of backing off: ${totalListDuringForce} list requests, ${totalTreeDuringForce} tree requests in 3s`);
-    assert.ok(totalTreeDuringForce <= 20, `too many tree requests during forced reading: ${totalTreeDuringForce}`);
+    // Expected: initial + 1 immediate retry + at most 3 backoff retries (~400ms, 1000ms, 2500ms).
+    assert.ok(totalFolderList >= startCount + 2, `expected backoff retries to keep checking (got ${totalFolderList} folder list requests from ${startCount})`);
+    assert.ok(totalFolderList <= 6, `noteReading spun instead of backing off: ${totalFolderList} folder list requests, ${totalAllList} total list, ${totalTreeDuringForce} tree in 3s`);
+    assert.ok(totalAllList <= 16 && totalTreeDuringForce <= 20, `too many requests during forced reading: list=${totalAllList}, tree=${totalTreeDuringForce}`);
 
-    // Intervals between successive list retries should grow.
+    // Intervals between successive folder list retries should grow (~immediate -> ~400ms -> ~1000ms).
     const gaps = [];
-    for (let i = 1; i < listTimes.length; i++) gaps.push(listTimes[i] - listTimes[i - 1]);
-    assert.ok(gaps.length >= 2 && gaps.at(-1) > gaps[0], `expected growing wait between retries, got gaps=${JSON.stringify(gaps)}`);
+    for (let i = 1; i < folderListTimes.length; i++) gaps.push(folderListTimes[i] - folderListTimes[i - 1]);
+    assert.ok(gaps.length >= 2 && gaps.at(-1) > gaps[0] && gaps.at(-1) >= 800, `expected growing wait between retries, got gaps=${JSON.stringify(gaps)}`);
 
     // Once reading ends, the next backoff tick fills the folder page automatically and stops polling.
     forceReading = false;
@@ -87,9 +92,9 @@ try {
     const names = await page.$$eval('a.fp-row b', els => els.map(e => e.textContent.trim()).sort());
     assert.deepEqual(names, ['Hedges', 'Pear'], 'folder should fill itself once reading ends');
 
-    const settledListCount = listTimes.length;
+    const settledListCount = allListHits;
     await page.waitForTimeout(1200);
-    assert.equal(listTimes.length, settledListCount, 'no further list requests after reading ends');
+    assert.equal(allListHits, settledListCount, 'no further list requests after reading ends');
     await page.close();
   });
 
