@@ -56,7 +56,7 @@ try {
 
   seedStarterArchive(dir);
   // Seed folders and notes for #2504 rename collision & inline link Shift+Tab checks.
-  const notesRoot = path.join(dir, 'notes');
+  const notesRoot = path.join(dir, 'memory', 'notes');
   fs.mkdirSync(path.join(notesRoot, 'Alder'), { recursive: true });
   fs.mkdirSync(path.join(notesRoot, 'Birch'), { recursive: true });
   fs.writeFileSync(path.join(notesRoot, 'Alder', 'First.md'), '# First\n\nInside Alder.\n');
@@ -66,6 +66,7 @@ try {
   fs.writeFileSync(path.join(notesRoot, 'PlainNote.md'), 'Only paragraph without links.\n');
 
   [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: true }), launchBrowser()]);
+  assert.ok((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'notes tree sync failed');
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -76,14 +77,12 @@ try {
     await page.evaluate(async h => { (await import('/ui/js/router.js')).go(h); }, hash);
   };
 
-  // Stub agents list so both Claude and Codex are usable.
+  // Stub agents list so both Claude and Codex are installed and usable.
   await page.route('**/api/agents', r => r.fulfill({
-    json: {
-      agents: [
-        { id: 'claude', name: 'Claude Code', available: true, enabled: true },
-        { id: 'codex', name: 'Codex', available: true, enabled: true },
-      ],
-    },
+    json: [
+      { id: 'claude', installed: true },
+      { id: 'codex', installed: true },
+    ],
   }));
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load', timeout: 45000 });
@@ -202,7 +201,7 @@ try {
     await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
-    await page.keyboard.press('@');
+    await page.keyboard.press('a');
     await page.waitForSelector('.dlg .dl-two');
     await page.locator('.dlg .dl-two').click();
     await page.fill('.dlg .dl-line', 'Compare the two shoal warnings.');
@@ -216,7 +215,7 @@ try {
     await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
-    await page.keyboard.press('@');
+    await page.keyboard.press('a');
     await page.waitForSelector('.dl-retry-draft');
     failTwo = false;
     await page.locator('.dl-retry-draft').click();
@@ -229,7 +228,7 @@ try {
     await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
-    await page.keyboard.press('@');
+    await page.keyboard.press('a');
     await page.waitForSelector('.dlg .dl-line');
     await page.fill('.dlg .dl-line', 'Compare both tide tables.');
     await page.keyboard.press('Enter');
@@ -244,7 +243,7 @@ try {
     await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
-    await page.keyboard.press('@');
+    await page.keyboard.press('a');
     await page.waitForSelector('.dl-retry-draft');
     await page.locator('.dl-retry-draft').click();
     await page.waitForFunction(() => location.hash === '#two/s-two-retry-2');
@@ -334,9 +333,9 @@ try {
   // 8. #2504 Later 2 & 3: Shift+Tab from .sheet-end does not skip inline links, and .sheet-end:focus-visible has no box-shadow halo.
   await runner.check('Notes sheet: Shift+Tab from .sheet-end visits inline link and .sheet-end:focus-visible clears box-shadow halo', async () => {
     await goHash('#human-memory/n/WithLink.md');
-    await page.waitForSelector('.nt-leaf .sheet .md-block');
-    await page.locator('.nt-leaf .sheet .md-block').first().click();
-    await page.waitForSelector('.nt-leaf .sheet textarea.md-edit');
+    await page.waitForSelector('.sheet .md-block');
+    await page.locator('.sheet .md-block').first().click();
+    await page.waitForSelector('.sheet textarea.md-edit');
 
     // Tab moves to inline link [[TargetNote]], second Tab moves to .sheet-end.
     await page.keyboard.press('Tab');
@@ -362,13 +361,13 @@ try {
 
     // Sanity: when there is NO inline link between paragraph and .sheet-end, direct Tab -> Shift+Tab still re-enters editing.
     await goHash('#human-memory/n/PlainNote.md');
-    await page.waitForSelector('.nt-leaf .sheet .md-block');
-    await page.locator('.nt-leaf .sheet .md-block').first().click();
-    await page.waitForSelector('.nt-leaf .sheet textarea.md-edit');
+    await page.waitForSelector('.sheet .md-block');
+    await page.locator('.sheet .md-block').first().click();
+    await page.waitForSelector('.sheet textarea.md-edit');
     await page.keyboard.press('Tab');
     await page.waitForFunction(() => document.activeElement?.classList?.contains('sheet-end'));
     await page.keyboard.press('Shift+Tab');
-    await page.waitForSelector('.nt-leaf .sheet textarea.md-edit:focus');
+    await page.waitForSelector('.sheet textarea.md-edit:focus');
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
