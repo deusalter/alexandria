@@ -18,6 +18,7 @@ import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, mar
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { mergeText } from './merge.js';
+import { attachPictureDrop } from './drop-picture.js';
 import { attachLinkHover } from './link-hover.js';
 import { attachNoteFind } from './find-in-note.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -55,7 +56,7 @@ export async function note(P, at) {
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
     if (P.path) [{ note: n }, mine] = await comeBack(P.path, () => ask('/api/notes/file', { path: P.path }), () => P.page.isConnected);
-    else n = BLANK;
+    else n = { ...BLANK, outgoingLinks: [], embeds: [], backlinks: [] };
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
@@ -1070,6 +1071,64 @@ export async function note(P, at) {
       return true;
     };
   }
+  P.acceptPicture = saved => {
+    if (!P.page.isConnected || !saved?.length) return false;
+    n.embeds = [
+      ...(n.embeds || []),
+      ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+    ];
+    body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), { quiet: true });
+    forget(P.folder);
+    save();
+    P.redrawColumn?.(true);
+    return true;
+  };
+  P.stop.push(attachPictureDrop(scroll, {
+    folder: () => P.folder,
+    currentPath: () => P.path,
+    mark: () => body.mark(),
+    onInserted(saved, opts) {
+      n.embeds = [
+        ...(n.embeds || []),
+        ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+      ];
+      body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), opts);
+      forget(P.folder);
+      save();
+      P.redrawColumn?.(true);
+    },
+    async onLeftInserted(saved) {
+      try {
+        if (kept) await kept.catch(() => {});
+        const targetPath = P.path;
+        if (!targetPath) {
+          toast('The picture was saved, but the note was left before it was created.', 8000);
+          return;
+        }
+        // If you came back to the same note before the upload finished, hand it to the live editor
+        // instead of writing to disk behind its back (which would trigger a 409 "(yours)" copy).
+        const curOpen = nowOpen();
+        if (curOpen && curOpen !== P && curOpen.path === targetPath && curOpen.acceptPicture?.(saved)) {
+          return;
+        }
+        const { note: latest } = await ask('/api/notes/file', { path: targetPath });
+        const cur = latest?.content ?? '';
+        const eol = cur.includes('\r\n') ? '\r\n' : '\n';
+        const snippet = saved.map(x => `![[${x.target}]]`).join(eol + eol);
+        const lead = !cur ? '' : cur.endsWith(eol + eol) ? '' : cur.endsWith(eol) ? eol : eol + eol;
+        await api('PUT', '/api/notes/file', {
+          path: targetPath,
+          content: cur + lead + snippet,
+          expectedMtimeMs: latest.mtimeMs,
+          ...(latest.rev ? { expectedRev: latest.rev } : {}),
+        });
+        forget(parent(targetPath));
+        emit('notes:changed', { words: false });
+      } catch {
+        toast('The picture was saved, but could not be added to the note you left.', 8000);
+      }
+    },
+  }));
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
