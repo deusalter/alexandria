@@ -285,6 +285,7 @@ export function mount(main, route, shell) {
     arriving: it.arriving,
     get page() { return it.page; },
     follow: () => it.reader?.follow?.(),
+    explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
