@@ -246,7 +246,9 @@ html[data-theme=legenda] .st-spine { inset: max(calc(12 * var(--u)), 4.6%) 0 0; 
 html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
 html[data-theme=legenda] [data-mode=case] .st-spine { inset: max(calc(9 * var(--u)), 4.6%) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
 html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
-.lg-beast { position: absolute; inset: 36% calc(18 * var(--u)) 18%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }
+.lg-beast { position: relative; flex: 1 1 0; min-height: 0; margin: calc(10 * var(--u)) 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; } .lg-beast svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
+html[data-theme=legenda] .st-book.face:has(.lg-beast) .st-author { margin-top: 0; flex: none; }
+html[data-theme=legenda] .st-book.face:has(.lib-ink) .lg-beast, html[data-theme=legenda] .lib-pocket .lg-beast { display: none; }
 .lg-tabs { position: absolute; left: 0; right: 0; top: calc(-8 * var(--u)); height: calc(7 * var(--u)); display: flex; justify-content: center; gap: calc(2 * var(--u)); }
 .lg-tabs i { width: calc(2.4 * var(--u)); background: var(--p-you); }
 .lg-ribbon { position: absolute; left: 50%; bottom: calc(-14 * var(--u)); margin-left: calc(-4 * var(--u)); width: calc(8 * var(--u)); height: calc(14 * var(--u)); background: var(--lg-yolk); border: .6px solid var(--ink-soft); border-top: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
@@ -259,7 +261,7 @@ html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: v
 /* One you may add is faint until you choose it, one nobody knows is in outline. */
 html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) { background: linear-gradient(color-mix(in srgb, var(--leaf) 58%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-leaf, .st-spine > span) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
 html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
-html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(7 * var(--u, 1px)); line-height: 1.28; }
+html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(4 * var(--u, 1px)); line-height: 1.28; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
