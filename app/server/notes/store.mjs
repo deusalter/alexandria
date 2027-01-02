@@ -1645,12 +1645,13 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, saveKey = null, allowEncodingConversion = false, startClosed = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
     throw httpError(400, 'Note content must be a string.');
   }
+  const sKey = cleanClientKey(saveKey);
   let checkRev = false;
   let wantedRev = null;
   if (expectedRev !== null && expectedRev !== undefined) {
@@ -1683,6 +1684,7 @@ export async function saveNote(
 
     const prevDiskMs = Math.round(st.mtimeMs);
     const currentRev = contentRevision(existingBuf);
+    const nextRev = contentRevision(content);
     const makeConflict = (buf = existingBuf, ms = prevDiskMs) => {
       const there = decodeStrictUtf8(buf);
       const err = httpError(409, 'This note changed on disk since you opened it.');
@@ -1693,8 +1695,20 @@ export async function saveNote(
       return err;
     };
 
+    // A repeated saveKey succeeds only while disk still holds the exact text that key wrote (same hash),
+    // returning that text's version. Otherwise fall through as an ordinary save against expectedRev.
+    if (sKey) {
+      const done = lookupClientKey(archiveDir, 'note-save', sKey);
+      if (done?.path === normPath && done.rev === nextRev && currentRev === done.rev) {
+        return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: prevDiskMs } });
+      }
+    }
+
     // The same words are there already: a closing window sends its last ones twice.
-    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
+    if (existingDecoded.ok && existingDecoded.text === content) {
+      if (sKey) rememberClientKey(archiveDir, 'note-save', sKey, { path: normPath, rev: currentRev });
+      return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: prevDiskMs } });
+    }
 
     const matchesPrior = typeof priorContent === 'string' && existingDecoded.ok && existingDecoded.text === priorContent;
     if (checkRev) {
@@ -1709,7 +1723,6 @@ export async function saveNote(
 
     // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
     // page knew if much of it goes.
-    const nextRev = contentRevision(content);
     let trashBackupPath = null;
     const confirmed = (checkRev || matchesPrior) && existingDecoded.ok;
     if (nextRev !== currentRev && !confirmed) {
@@ -1738,6 +1751,7 @@ export async function saveNote(
       }
       throw writeErr;
     }
+    if (sKey) rememberClientKey(archiveDir, 'note-save', sKey, { path: normPath, rev: nextRev });
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
     // the same expectedMtimeMs within the same millisecond always detect a conflict.

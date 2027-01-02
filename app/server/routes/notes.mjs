@@ -270,6 +270,7 @@ export const routes = [
           expectedRev: rev,
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
+          saveKey: typeof body.saveKey === 'string' ? body.saveKey : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
           startClosed: Boolean(body.startClosed),
         });
