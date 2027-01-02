@@ -248,12 +248,12 @@ export function yours(archive) {
 
   function normalizeInnerRes(raw, count) {
     if (!raw) return { ok: true, applied: count, refused: [] };
-    if (Array.isArray(raw)) {
+    if (Array.isArray(raw) && !Array.isArray(raw.refused) && typeof raw.applied !== 'number') {
       const refused = [];
       let applied = 0;
       raw.forEach((r, idx) => {
         if (r && r.ok) applied++;
-        else refused.push({ index: idx, verb: '', reason: String(r?.why || r?.reason || 'Directive refused.') });
+        else refused.push({ index: idx, verb: String(r?.verb || r?.d?.verb || ''), reason: String(r?.why || r?.reason || 'Directive refused.') });
       });
       return { ok: refused.length === 0, applied, refused };
     }
