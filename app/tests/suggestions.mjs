@@ -19,7 +19,7 @@ async function open(...texts) {
   const headers = { 'content-type': 'application/json', ...(srv.token ? { authorization: 'Bearer ' + srv.token } : {}) }, url = `http://127.0.0.1:${port}/api/manuscripts/${MS}/suggestions`;
   const kept = () => JSON.parse(fs.readFileSync(path.join(at, 'suggestions.json'), 'utf8')), words = () => texts.map((_, i) => fs.readFileSync(path.join(at, `0${i + 1}-c${i + 1}.md`), 'utf8'));
   const ask = async (body) => { const r = await fetch(url + '/ask', { method: 'POST', headers, body: JSON.stringify({ agent: 'claude', ask: 'tighten this', ...body }) }), t = await r.text(); if (!r.headers.get('content-type').includes('event-stream')) return { status: r.status, ...JSON.parse(t) }; return { status: r.status, events: t.split('\n\n').filter(Boolean).map((b) => { const [, e, d] = /^event: (.*)\ndata: (.*)$/.exec(b); return { e, ...JSON.parse(d) }; }) }; };
-  return { dir, at, kept, words, ask, list: async () => (await (await fetch(url, { headers })).json()).suggestions, settle: async (states) => { const r = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ states }) }); return { status: r.status, ...(await r.json()) }; } };
+  return { dir, at, kept, words, ask, list: async () => (await (await fetch(url, { headers })).json()).suggestions, settle: async (states) => { const r = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ states }) }); return { status: r.status, ...(await r.json()) }; }, patch: async (body) => { const r = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; } };
 }
 const says = (...list) => setConversationRunner(async ({ prompt }) => (typeof list[0] === 'function' ? list[0](prompt) : list.map((x) => JSON.stringify(x)).join('\n')));
 
@@ -88,6 +88,19 @@ await check('an answer that is none is not taken for “nothing should change”
 });
 await check('a file somebody broke by hand is moved to the trash, not written over', async () => {
   const a = await open('He was very tired.'); fs.writeFileSync(path.join(a.at, 'suggestions.json'), '[{ "words": "mine",'); equal(await a.list(), [], 'none'); says({ words: 'very tired', instead: 'weary' }); await a.ask({}); equal(a.kept().length, 1, 'new'); const all = fs.readdirSync(path.join(a.dir, '.trash'), { recursive: true }).map(String); ok(all.some((f) => /suggestions/.test(f)), 'kept: ' + all);
+});
+await check('PATCH places updates a suggestion’s saved chapter and anchor, and rejects invalid places', async () => {
+  const a = await open('One chapter.', 'Second chapter was very dark.');
+  says((q) => (q.includes('Second') ? '{"words":"very dark","instead":"pitch dark"}' : '{"none":true}'));
+  await a.ask({});
+  const [s] = a.kept();
+  equal(s.chapter, 2, 'starts on chapter 2');
+  const res = await a.patch({ places: { [s.id]: { chapter: 1, before: 'One chapter.\n\nSecond chapter was ', after: '.', at: 33 } } });
+  equal([res.status, res.moved], [200, 1], 'PATCH places succeeds');
+  const [after] = a.kept();
+  equal([after.chapter, after.at, after.state], [1, 33, 'open'], 'chapter and anchor updated, state still open');
+  const bad = await a.patch({ places: { [s.id]: { chapter: 0 } } });
+  equal(bad.status, 400, 'rejects non-positive chapter');
 });
 
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);

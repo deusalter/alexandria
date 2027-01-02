@@ -923,6 +923,7 @@ async function begin() {
     }
     if (!dx && !dy) return;
     mine();
+    wheeledOut = false;
     anchor = null;
     travels = false;
     const [nx, ny] = keepIn(cam.x + dx / cam.k, cam.y + dy / cam.k);
@@ -936,8 +937,10 @@ async function begin() {
     pinchBy(e);
   }, { passive: false });
   const mine = () => { follows = false; slow = 0; };
+  let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
+    wheeledOut = times < 1;
     const k = clamp((direct ? cam.k : to.k) * times, limit(), NEAREST);
     const w = inWorld(x, y);
     if (direct) {
@@ -1288,6 +1291,18 @@ async function begin() {
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
     atMaxZoom: () => to.k >= NEAREST * 0.99,
+    atWhole: () => {
+      if (!wheeledOut || arranged?.userOnlyLand?.() >= 0) return false;
+      const [, , wk] = whole_();
+      if (to.k > wk * 1.04) return false;
+      const f = room(), laid = names.lay(at, to.k, N);
+      return tops.every(k => {
+        const [l, t, r, b] = boxOf(k, to.k, laid);
+        const sx0 = W / 2 + (l - to.x) * to.k, sx1 = W / 2 + (r - to.x) * to.k;
+        const sy0 = H / 2 + (t - to.y) * to.k, sy1 = H / 2 + (b - to.y) * to.k;
+        return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
+      });
+    },
     whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,

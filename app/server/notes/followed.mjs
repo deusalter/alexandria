@@ -6,6 +6,7 @@ import { atomicWriteJson, safeResolve } from '../fs-atomic.mjs';
 import { invalidateDiscoveryCache } from '../connections/store.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { followAtlasFolderRename } from '../graph-places.mjs';
+import { updateStateKey } from '../writes.mjs';
 
 const NAMES = new Set(['ref', 'refs', 'sourceRefs', 'sourceWorks', 'workId', 'textId', 'target', 'targetRef', 'anchorRef', 'from', 'to', 'here', 'there']); // the fields that name a place
 
@@ -43,5 +44,34 @@ export async function refsFollow(archiveDir, { from, to, isDir, filing }) {
   if (isDir && from && to) {
     if (await followAtlasFolderRename(archiveDir, from, to).catch(() => false)) wrote.push('state.json');
   }
+  const noteDraftPrefix = 'human-memory:note:';
+  const folderDraftPrefix = 'human-memory:note-folder:';
+  const draftMoved = await updateStateKey(archiveDir, 'ask.drafts', (cur) => {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return cur;
+    let changed = false;
+    const next = {};
+    const moved = [];
+    for (const [k, v] of Object.entries(cur)) {
+      let dest = null;
+      if (k.startsWith(noteDraftPrefix)) {
+        const mapped = nameOf(`note:${k.slice(noteDraftPrefix.length)}`);
+        if (mapped && mapped.startsWith('note:')) dest = noteDraftPrefix + mapped.slice(5);
+      } else if (isDir && from && to && k.startsWith(folderDraftPrefix)) {
+        const f = k.slice(folderDraftPrefix.length);
+        if (f === from) dest = folderDraftPrefix + to;
+        else if (f.startsWith(`${from}/`)) dest = folderDraftPrefix + to + f.slice(from.length);
+      }
+      if (dest && dest !== k) {
+        changed = true;
+        moved.push([dest, v]);
+      } else {
+        next[k] = v;
+      }
+    }
+    if (!changed) return cur;
+    for (const [k, v] of moved) next[k] = v;
+    return next;
+  }).catch(() => null);
+  if (draftMoved?.changed && !wrote.includes('state.json')) wrote.push('state.json');
   return wrote;
 }

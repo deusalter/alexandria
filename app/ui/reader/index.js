@@ -1067,16 +1067,19 @@ export function mount(host, route, ctx) {
     const hPx = Math.max(48, Math.ceil(r.height || foot.offsetHeight || 48));
     return r.height > 0 ? Math.min(r.top, innerHeight - hPx) : innerHeight - hPx;
   };
-  const barStripAt = (y) => {
+  const barStripAt = (y, x = -1) => {
     const topH = topStripH();
     if (topH > 0 && y <= topH) return 'top';
+    if (document.documentElement.dataset.nav === 'left' && y <= 72 && (x < 0 || x <= 180)) return 'corner';
     if (y >= footStripTop()) return 'foot';
     return null;
   };
+  const barsBusy = () => Boolean(panel.open || look?.open || ctx.explainOpen?.() || line.open || gotoOpen || notes.showing || foot.classList.contains('saying') || document.querySelector('.dlg, .ask-box, .note:focus-within'));
   const away = (yes) => {
-    const hide = Boolean(yes && !ctx.quote && flow.type.turned && !panel.open && !look?.open && !line.open && !gotoOpen && !foot.classList.contains('saying'));
-    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py));
-    root.classList.toggle('away', yes);
+    const busy = barsBusy();
+    const hide = Boolean(yes && !ctx.quote && flow.type.turned && !busy);
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py, px));
+    root.classList.toggle('away', Boolean(yes && !busy));
     if (!ctx.quote && flow.type.turned) {
       document.body.classList.toggle('book-away', hide);
       ctx.quiet?.(hide);
@@ -1088,6 +1091,8 @@ export function mount(host, route, ctx) {
         peekRail(false);
         if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
       }
+    } else if (!ctx.quote && !yes && document.documentElement.dataset.nav === 'left') {
+      ctx.quiet?.(false);
     }
   };
   // After pressing Full or Pages, let both bars leave within ~1s even if the mouse still rests where the button was.
@@ -1099,7 +1104,7 @@ export function mount(host, route, ctx) {
     settleUntil = performance.now() + 350;
     clearTimeout(resting);
     resting = setTimeout(() => {
-      if (!dead && flow.type.turned && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying')) away(true);
+      if (!dead && flow.type.turned && !flow.leafBusy && !barsBusy()) away(true);
     }, ms);
   }
   function wake({ stay = false } = {}) {
@@ -1111,7 +1116,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !flow.leafBusy && !panel.open && !look?.open && !ctx.explainOpen?.() && !line.open && !gotoOpen && !foot.classList.contains('saying') && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !barsBusy() && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -1119,7 +1124,7 @@ export function mount(host, route, ctx) {
     if (px >= 0 && Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
     px = e.clientX; py = e.clientY;
     if (flow.type.turned && !ctx.quote) {
-      const strip = barStripAt(e.clientY);
+      const strip = barStripAt(e.clientY, e.clientX);
       if (ignoreBarRest) {
         // Ignore synthetic resize moves or tiny jitter on the clicked button until the pointer moves cleanly away or into a strip.
         if (performance.now() < settleUntil) return;
@@ -1171,9 +1176,9 @@ export function mount(host, route, ctx) {
       return;
     }
     if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
-    const strip = barStripAt(e.clientY);
+    const strip = barStripAt(e.clientY, e.clientX);
     if (!strip) return;
-    const barEl = strip === 'top' ? document.getElementById('head') : foot;
+    const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
     if (isSeen(barEl, barEl)) return;
     downStrip = strip;
     if (!edgeWakeRaf) {
@@ -1185,6 +1190,7 @@ export function mount(host, route, ctx) {
     const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
     const hitStrip = Boolean(
       (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
+      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, .turner'))
       || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
     );
     downHiddenChrome = null;
@@ -1240,7 +1246,9 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target))) wake(); };
+  const onFocusChrome = (e) => {
+    if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target) || document.getElementById('rail-corner')?.contains(e.target))) wake();
+  };
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----

@@ -4,7 +4,7 @@ import { askForSuggestions, listSuggestions, settleSuggestions } from '../manusc
 const labels = { id: 'manuscript id' };
 export const routes = [
   { method: 'GET', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, { suggestions: await listSuggestions(archiveDir, params.id), asked: askedOf(archiveDir, params.id) }); } },
-  { method: 'PATCH', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, 200, await settleSuggestions(archiveDir, params.id, (await readJsonBody(req))?.states)); } },
+  { method: 'PATCH', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { const body = await readJsonBody(req); sendJson(res, 200, await settleSuggestions(archiveDir, params.id, body?.states, body?.places)); } },
   {
     // With `run`, a name of its own, it goes on when the window that asked is gone (agents/going-on.mjs).
     // Server-sent events: started, suggestion for each as it comes, read after each piece, then done or error.

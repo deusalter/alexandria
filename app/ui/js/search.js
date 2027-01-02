@@ -976,7 +976,8 @@ function look(afresh = true) {
   if (!titles && termsOf(typed).length && stood?.words !== typed && !asked.get(typed)) {
     warmTitles();
     const got = askFor(typed);
-    if (got.notes.total == null) {
+    // Show ready book passages at once even while note names and note bodies are still reading in.
+    if (got.notes.total == null && !got.words?.some(x => x.chapter)) {
       syncChips();
       list.setAttribute('aria-busy', 'true');
       rows = []; shown = 0; list.replaceChildren(); syncListbox(); mark(false);
