@@ -17,8 +17,10 @@ const activeByHost = new WeakMap();
 const leavingByHost = new WeakMap();
 
 /** Visible prose and chapter-head rectangles in the open Reader column so cards use wide margins or free space cleanly. */
-function defaultReadingRects() {
-  const col = document.querySelector('.book .column');
+function defaultReadingRects(host) {
+  const col = host?.closest?.('.book')?.querySelector('.column')
+    || host?.querySelector?.('.column')
+    || document.querySelector('.book .column');
   if (!col) return [];
   const cr = col.getBoundingClientRect();
   const left = Math.max(0, cr.left), right = Math.min(innerWidth, cr.right);
@@ -124,6 +126,7 @@ export function openLeaf(o = {}) {
     if (!overlaps) return false;
 
     const vp = viewportEdges();
+    const bounded = Boolean(rectOf(o.bounds));
     const box = safeBounds();
     const boxH = box.bottom - box.top;
     const vhCap = o.fullHeight ? boxH : (o.maxHeight ? o.maxHeight * sc : Math.round(innerHeight * 0.6));
@@ -450,6 +453,7 @@ export function openLeaf(o = {}) {
     const sc = scaleOf();
     const gap = Math.round(GAP * sc);
     const vp = viewportEdges();
+    const bounded = Boolean(rectOf(o.bounds));
     const box = safeBounds();
     const boxW = box.right - box.left;
     const boxH = box.bottom - box.top;
@@ -515,8 +519,8 @@ export function openLeaf(o = {}) {
       const rw = Math.round(width);
       el.classList.toggle('is-narrow', rw < 270);
       el.style.width = rw + 'px';
-      const loX = clampToBoxX ? box.left : vp.left;
-      const hiX = clampToBoxX ? box.right : vp.right;
+      const loX = (clampToBoxX || bounded) ? box.left : vp.left;
+      const hiX = (clampToBoxX || bounded) ? box.right : vp.right;
       const x = Math.round(clamp(left, loX, Math.max(loX, hiX - rw)));
       const floorTop = clearCornerTop(x, rw, minTop ?? box.top);
       const ceilBot = Math.min(box.bottom, maxBottom ?? box.bottom);
@@ -542,7 +546,7 @@ export function openLeaf(o = {}) {
     // 2. Free part of a page (zero prose under it, >= 340 px wide and tall enough for the card).
     // 3. On a two-page spread, the OTHER page of the spread (340-420 px wide, full readable height, never over the sentence/page being read).
     // 4. Otherwise (scrolled / single page with margin < 340 px, or cross-spread selection): below or above the chosen words, never over them.
-    const turning = document.querySelector('.reading-host.turning');
+    const turning = host.closest?.('.reading-host.turning') || (!bounded ? document.querySelector('.reading-host.turning') : null);
     const spread = turning?.querySelector('.book.turned.spread');
     const hRect = spread ? turning.getBoundingClientRect() : null;
     const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
@@ -561,11 +565,13 @@ export function openLeaf(o = {}) {
       ? o.avoidReading()
       : typeof o.marginRects === 'function'
         ? o.marginRects()
-        : (o.preferMargin || o.preferFacing) ? defaultReadingRects() : [];
+        : (o.preferMargin || o.preferFacing) ? defaultReadingRects(host) : [];
     const rects = (rawRects || []).filter((r) => r && r.width > 4 && r.height > 4);
 
-    // 1. Wide outer margin (>= 340 px) — never squeeze into a narrow strip.
+    // 1. Wide outer margin (>= 340 px) — never squeeze into a narrow strip, and never escape bounded panes (e.g. Beside).
     if (o.preferMargin || unchosen) {
+      const edgeL = bounded ? box.left : vp.left;
+      const edgeR = bounded ? box.right : vp.right;
       let mSide = null, mLeft = 0, mRight = 0;
       if (isSpread) {
         const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
@@ -576,33 +582,33 @@ export function openLeaf(o = {}) {
         const edgeRight = rightRects.length
           ? Math.max(rightChoice ? rightChoice.right : -Infinity, ...rightRects.map((r) => r.right))
           : (rightChoice ? rightChoice.right : null);
-        const leftSpace = edgeLeft != null ? (edgeLeft - gap) - vp.left : 0;
-        const rightSpace = edgeRight != null ? vp.right - (edgeRight + gap) : 0;
+        const leftSpace = edgeLeft != null ? (edgeLeft - gap) - edgeL : 0;
+        const rightSpace = edgeRight != null ? edgeR - (edgeRight + gap) : 0;
         if (spansBoth) {
           if (Math.max(leftSpace, rightSpace) >= readableW) {
-            if (rightSpace >= leftSpace) { mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right; }
-            else { mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap; }
+            if (rightSpace >= leftSpace) { mSide = 'right'; mLeft = edgeRight + gap; mRight = edgeR; }
+            else { mSide = 'left'; mLeft = edgeL; mRight = edgeLeft - gap; }
           }
         } else if (ancOnLeft && leftSpace >= readableW) {
-          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+          mSide = 'left'; mLeft = edgeL; mRight = edgeLeft - gap;
         } else if (!ancOnLeft && rightSpace >= readableW) {
-          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = edgeR;
         } else if (ancOnLeft && rightSpace >= readableW) {
-          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = edgeR;
         } else if (!ancOnLeft && leftSpace >= readableW) {
-          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+          mSide = 'left'; mLeft = edgeL; mRight = edgeLeft - gap;
         }
       } else {
         const edgeLeft = rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left;
         const edgeRight = rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right;
-        const leftSpace = (edgeLeft - gap) - vp.left;
-        const rightSpace = vp.right - (edgeRight + gap);
+        const leftSpace = (edgeLeft - gap) - edgeL;
+        const rightSpace = edgeR - (edgeRight + gap);
         if (Math.max(leftSpace, rightSpace) >= readableW) {
           const preferRight = rightSpace >= leftSpace || (rightSpace >= prefW && leftSpace < prefW);
           if (preferRight && rightSpace >= readableW) {
-            mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+            mSide = 'right'; mLeft = edgeRight + gap; mRight = edgeR;
           } else {
-            mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+            mSide = 'left'; mLeft = edgeL; mRight = edgeLeft - gap;
           }
         }
       }
