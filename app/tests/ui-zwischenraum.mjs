@@ -31,7 +31,7 @@ try {
 
   for (const [w, h] of [[1280, 800], [1920, 1080], [700, 800]]) await runner.check(`the photograph of the shelf is as wide as the page, at ${w}`, async () => {
     const p = await open('settings', w, h); await p.waitForSelector('#main .page'); await p.evaluate(async () => { (await import('/ui/js/store.js')).store.set('libSort', 'acquired'); location.hash = '#library'; }); await p.waitForSelector('.z-photo'); // by date added: one year, one photograph
-    const [n, left, right] = await p.evaluate(() => { const all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left, document.documentElement.clientWidth - all[0].right]; });
+    const [n, left, right] = await p.evaluate(() => { const m = document.getElementById('main').getBoundingClientRect(), all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left - m.left, m.right - all[0].right]; });
     ok(n === 1, `${n} photographs: ${await p.locator('.st-group').allTextContents()}`); ok(Math.abs(left - right) < 1.5, `${left} at the left, ${right} at the right`); await p.context().close();
   });
   const id = JSON.parse(fs.readFileSync(path.join(dir, 'books', fs.readdirSync(path.join(dir, 'books'))[0], 'meta.json'), 'utf8')).id;

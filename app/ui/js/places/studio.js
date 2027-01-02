@@ -10,6 +10,7 @@ import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
 import { behind, go } from '../router.js';
+import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
@@ -76,13 +77,23 @@ on('elsewhere', ({ changes, own }) => {
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
     if (!own) now.studio.reloadPlans?.();
-    if ((now.studio.home || now.studio.table) && !own) now.studio.follow?.();
+    if (now.studio.table) now.studio.follow?.(own);
+    else if (now.studio.home && !own) now.studio.follow?.();
+  }
+  if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
+    now.studio.followProjects?.();
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
+    deskNow?.asked.load();
+    if (now?.studio.table) now.studio.follow?.(own);
+  }
+  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) {
+    now.studio.drawer?.refreshNotes?.();
+    if (now?.studio.table && changes?.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) now.studio.followNotes?.();
   }
   if (parked && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === parked.id))) {
     parked.studio.draft?.follow(own);
   }
-  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
-  if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) now.studio.drawer?.refreshNotes?.();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -115,7 +126,8 @@ const context = shell => ({
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); },
+  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  reveal: () => revealRail(),
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
@@ -127,6 +139,7 @@ const context = shell => ({
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
+  pending: () => (partings.size ? Promise.allSettled([...partings]) : Promise.resolve()),
   unsaved,
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
@@ -139,8 +152,8 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  const id = String(store.get('last.studio', '')).split('/')[0];
-  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  const id = studioTarget()?.ms?.id || '';
+  return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
 const targetMsId = (route) => {
@@ -212,6 +225,13 @@ export function mount(main, route, shell) {
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
   const wantHome = !wantProjects && !wantFolder && !wantTable && !begun && isHomeRoute(route, A.manuscripts);
+  if (wantHome && !route.arg) {
+    const msId = homeManuscriptId();
+    if (msId) {
+      shell.replace('#studio/' + msId + '/home');
+      route = state.route;
+    }
+  }
   const wantOther = wantHome || wantProjects || wantFolder || wantTable;
   const wantDash = wantTable || wantHome;
   const wantId = targetMsId(route);
@@ -219,8 +239,8 @@ export function mount(main, route, shell) {
   const at = route.query.get('at') || route.query.get('line');
   const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
   if (wantOther) clearTableTyping();
-  if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
-  else if (!wantOther && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
+  if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) { now.studio.again(); if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
+  else if (!wantOther && now && now.studio.view && now.studio.show(route)) { now.arg = route.arg; if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
   else if (!wantOther && parked && !parked.mutated && !hasTableTyping() && parked.id === wantId && parked.studio.view) {
     // Returning from Dashboard to Write for the same manuscript: unpark the living editor immediately.
     const coming = parked;
@@ -232,6 +252,7 @@ export function mount(main, route, shell) {
     now.studio.park(false);
     now.studio.show(route, { fromTable: true });
     now.studio.again();
+    if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
     now.studio.draft?.check?.(true);
     now.studio.reloadPlans?.();
     const from = shell.from || document.activeElement;
@@ -254,6 +275,7 @@ export function mount(main, route, shell) {
         pendingSave = p;
       }
       leaving.host.remove();
+      emit('studio:drawer', null);
       parked = { id: leaving.studio.id, host: leaving.host, studio: leaving.studio, page: leaving.page, desk: deskNow, mutated: false };
       now = null;
       deskNow = null;
@@ -318,13 +340,14 @@ export function mount(main, route, shell) {
   };
 }
 function close({ keepParked = false } = {}) {
+  emit('studio:drawer', null);
   if (!keepParked) dropParked();
   deskNow = null;
   const id = now.studio.id;
   const it = left = standing(), over = () => { if (left === it) left = null; };
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), p = Promise.resolve(saved).finally(() => partings.delete(p)); partings.add(p); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
-  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
+  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) { now.studio.draft?.check(true); if (now.studio.table || now.studio.home) now.studio.follow?.(false); } if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 

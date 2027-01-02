@@ -60,8 +60,8 @@ export function mount(main, r, ctx) {
       order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
   };
-  column(P);
   if (isLeft()) adoptNotesCol(col);
+  column(P);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
@@ -69,17 +69,19 @@ export function mount(main, r, ctx) {
   else if (kind === 'f') contents(P);
   else if (!kind && !hand.layout.lists['human-memory']) {
     if (!isMoving() && knownHasNotes() === false && !lastOpenedNote() && hasDaybookEntries()) {
+      ctx.replace('#human-memory', { state: { front: true } });
       mountDaybook();
       const dayLink = P.col.querySelector('.nc-day');
       if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
     } else {
       openDefault(P, () => {
         if (!P.page.isConnected) return;
+        ctx.replace('#human-memory', { state: { front: true } });
         mountDaybook();
         const dayLink = P.col.querySelector('.nc-day');
         if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
         decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
-      });
+      }, { front: !!r.state?.front });
     }
   } else {
     mountDaybook();
@@ -87,6 +89,8 @@ export function mount(main, r, ctx) {
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
   const turn = by => {
+    const href = P.stepNote?.(by);
+    if (href) return ctx.go(href, { replace: true });
     const all = [...col.querySelectorAll('.nc-tree .nc-note')],
       to = all[all.findIndex(a => a.classList.contains('on')) + by];
     if (to && P.path) ctx.go(to.getAttribute('href'), { replace: true });
@@ -96,8 +100,10 @@ export function mount(main, r, ctx) {
   return {
     leaf: own ? leaf : null,
     destroy() {
-      releaseNotesCol(col);
       for (const f of P.stop) f();
+      page.remove();
+      releaseNotesCol(col);
+      col.remove();
       if (nowOpen() === P) setOpen(null);
     },
   };
