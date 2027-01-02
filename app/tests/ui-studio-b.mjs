@@ -165,9 +165,9 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
-    // Insert menu offers Margin note, Footnote, Picture; Find button opens Find
+    // Insert menu offers Margin note, Footnote, Picture, New chapter here; Find button opens Find
     await p.click('.read-foot button:text-is("Insert")');
-    equal(await p.$$eval('[role="menuitem"]', (l) => l.map((x) => x.textContent.trim())), ['Margin note', 'Footnote', 'Picture'], 'Insert menu items');
+    equal(await p.$$eval('[role="menuitem"]', (l) => l.map((x) => x.textContent.trim())), ['Margin note', 'Footnote', 'Picture', 'New chapter here'], 'Insert menu items');
     await p.keyboard.press('Escape');
     await p.click('.read-foot button:text-is("Find")'); await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden])');
     await p.keyboard.press('Escape');
@@ -275,5 +275,105 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const all = await foot(); if (all.gone || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (less.gone || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
     }
     equal(wrong, [], 'What stands on an edge, or is gone');
+  }),
+  () => check('left bar: Insert splits a chapter without a stale Studio resume link, dragging keeps your writing place, and Back to syncs the bar', async () => {
+    const chapters = Array.from({ length: 16 }, (_, i) => ({
+      n: i + 1,
+      part: i < 8 ? 1 : 2,
+      title: `Chapter ${i + 1} Beside the Flooded Causeway`,
+      text: `Opening line of chapter ${i + 1}.\n\nSecond paragraph of chapter ${i + 1} with enough words to fill the page.\n\nThird paragraph of chapter ${i + 1} standing at the end.`,
+    }));
+    const a = await t.archive({ title: 'Tidal Ledger', kind: 'novel', parts: [{ n: 1, title: 'Part I' }, { n: 2, title: 'Part II' }], chapters });
+    const c = await t.context({ viewport: { width: 1920, height: 1080 } });
+    const p = t.watch(await c.newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+    await p.waitForSelector('.page.studio-table .tb-open-sheet');
+    // 1. Opening a chapter from Dashboard shows that chapter's title (no spurious Back to Part I)
+    await p.locator('.tb-part-tab').nth(1).click();
+    await p.waitForSelector('.tb-sheet[data-n="13"] .tb-sheet-open');
+    await p.click('.tb-sheet[data-n="13"] .tb-sheet-open');
+    await here(p);
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-name')?.textContent?.includes('Chapter 13'));
+    equal(await p.locator('.desk-host .way-back').count(), 0, 'opening a chapter from Dashboard shows no spurious Back to Part I');
+
+    // Type a line in Chapter 13 so we have an active writing place
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('Third paragraph of chapter 13 standing at the end.') + 'Third paragraph of chapter 13 standing at the end.'.length;
+      v.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+      v.focus();
+    });
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Enter');
+    await p.keyboard.insertText('Written beside the harbour lantern.');
+    await settle(p);
+
+    // 2. Open left bar and drag Chapter 14 above Chapter 13: reorders chapters without yanking editor away
+    await p.click('#rail-edge');
+    await p.waitForSelector('#rail-here.is-studio .pp-row.here');
+    const beforeDrag = await p.evaluate(() => ({
+      scrollTop: Math.round(document.querySelector('.cm-scroller').scrollTop),
+      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
+    }));
+    const r13 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 13' }).boundingBox();
+    const r14 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 14' }).boundingBox();
+    ok(r13 && r14, 'chapters 13 and 14 visible in left bar');
+    await p.mouse.move(r14.x + 40, r14.y + r14.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(r13.x + 40, r13.y + 4, { steps: 8 });
+    await p.mouse.up();
+    await p.waitForFunction(() => {
+      const names = [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent);
+      return names.findIndex((x) => x.includes('Chapter 14')) < names.findIndex((x) => x.includes('Chapter 13'));
+    });
+    const afterDrag = await p.evaluate(() => ({
+      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
+      wayBack: document.querySelectorAll('.desk-host .way-back').length,
+      stillVisible: (() => {
+        const v = AX.state.page.view, sc = v.scrollDOM.getBoundingClientRect();
+        const r = v.coordsAtPos(v.state.selection.main.head);
+        return Boolean(r && r.top >= sc.top - 20 && r.bottom <= sc.bottom + 20);
+      })(),
+    }));
+    equal(afterDrag.line, beforeDrag.line, 'caret stays on the exact written paragraph after dragging another chapter');
+    equal(afterDrag.wayBack, 0, 'dragging another chapter does not yank you away into a Back-to state');
+    equal(afterDrag.stillVisible, true, 'written paragraph stays in view after dragging another chapter');
+
+    // 3. Split chapter by mouse via Insert -> New chapter here, with no phantom Studio resume link in the left rail
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('Written beside the harbour lantern.');
+      v.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+      v.focus();
+    });
+    await p.click('.desk-host .read-foot button:text-is("Insert")');
+    await p.waitForSelector('.menu-list [role="menuitem"]');
+    await p.locator('.menu-list [role="menuitem"]:text-is("New chapter here")').click();
+    await p.waitForFunction(() => document.querySelectorAll('#rail-here .pp-row.chapter').length === 17);
+    await settle(p);
+    const resumeShown = await p.evaluate(() => {
+      const el = document.querySelector('#places .rail-resume[data-resume="studio"]');
+      return Boolean(el && !el.hidden && el.textContent.trim());
+    });
+    equal(resumeShown, false, 'splitting a chapter does not show a stale Studio resume link beside Studio');
+
+    // 4. Jump to Chapter 2 in the left bar, then click Back to Chapter ... in the footer: left bar syncs back
+    await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 2 ' }).click();
+    await p.waitForSelector('.desk-host .way-back');
+    await p.click('.desk-host .way-back');
+    await p.waitForFunction(() => {
+      const hereRow = document.querySelector('#rail-here .pp-row.here');
+      return hereRow && hereRow.textContent.includes('Chapter 13');
+    });
+    const synced = await p.evaluate(() => {
+      const list = document.querySelector('#rail-here .pp-list').getBoundingClientRect();
+      const row = document.querySelector('#rail-here .pp-row.here');
+      const rr = row.getBoundingClientRect();
+      return {
+        selected: row.getAttribute('aria-selected'),
+        inView: rr.top >= list.top - 2 && rr.bottom <= list.bottom + 2,
+      };
+    });
+    equal(synced, { selected: 'true', inView: true }, 'Back to Chapter syncs active row and scrolls it into view in the left bar');
   }),
 ]);

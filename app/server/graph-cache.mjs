@@ -11,6 +11,7 @@ import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from '
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedSourcesMap } from './scholar/sources.mjs';
 import { parseCitations } from './scholar/citations.mjs';
+import { computeNoteMentionLinks } from './graph-mentions.mjs';
 import {
   STOP_WORDS,
   BOILERPLATE_RE,
@@ -26,7 +27,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 19;
+const GRAPH_CACHE_VERSION = 20;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -1132,16 +1133,19 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
-  const groupKey = typeof group === 'string' && group.trim() ? group.trim() : null;
+  const normShape = shape === 'atlas' ? 'atlas' : null;
+  const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
   const hasNotesPaging =
-    (notesOffset !== null && notesOffset !== undefined && Number.isFinite(Number(notesOffset))) ||
-    (notesLimit !== null && notesLimit !== undefined && Number.isFinite(Number(notesLimit)));
+    !normShape && (
+      (notesOffset !== null && notesOffset !== undefined && Number.isFinite(Number(notesOffset))) ||
+      (notesLimit !== null && notesLimit !== undefined && Number.isFinite(Number(notesLimit)))
+    );
   const normOffset = hasNotesPaging ? Math.max(0, Math.floor(Number(notesOffset) || 0)) : null;
   const normLimit = hasNotesPaging ? Math.max(1, Math.min(2000, Math.floor(Number(notesLimit) || 500))) : null;
   const sliceKey = hasNotesPaging ? `notes:${normOffset}:${normLimit}` : null;
-  const inflightKey = `${path.resolve(archiveDir)}::${sliceKey || groupKey || 'default'}`;
+  const inflightKey = `${path.resolve(archiveDir)}::${normShape || 'classic'}::${sliceKey || groupKey || 'default'}`;
 
   const deliver = built => {
     if (!built) return null;
@@ -1172,7 +1176,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       ? crypto.createHash('sha1').update(sigSource).digest('hex').slice(0, 12)
       : '';
     const defaultKey = discHash ? `default:d:${discHash}` : 'default';
-    const baseKey = sliceKey || (groupKey ? `group:${groupKey}` : '');
+    const baseKey = normShape ? `shape:${normShape}` : (sliceKey || (groupKey ? `group:${groupKey}` : ''));
     const cacheKey = baseKey
       ? (discHash ? `${baseKey}:d:${discHash}` : baseKey)
       : defaultKey;
@@ -1183,7 +1187,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       return cached;
     }
 
-    const plan = { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
+    const plan = { rev, defaultKey, cacheKey, shape: normShape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
     // Only the server maintains the term index. In-memory archives and
     // short-lived command-line readers have no shared worker or database.
     const shared = !idx.inMemory && !idx.readOnly && getActiveArchiveIndex(archiveDir) === idx;
@@ -1246,21 +1250,19 @@ export async function graphFromSnapshot(db, { plan, prepared }) {
 }
 
 async function assembleGraph(idx, plan, prepared, keep) {
-    const { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap } = plan;
-    // 2. Ensure default graph is built
-    let defaultGraph = readCachedJson(idx, defaultKey, rev);
+    const { rev, defaultKey, cacheKey, shape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap } = plan;
+    // 2. Ensure relations (shared by classic and atlas) and requested graph shape are built
     let cachedRelations = readCachedJson(idx, 'relations', rev);
     let archiveData = null;
     let noteData = null;
 
-    if (!defaultGraph || !cachedRelations) {
-      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
-      const prevPositions = extractPrevPositions(prevDefault);
-      archiveData = loadGraphArchiveInputs(idx, discoveries, sourceMap);
-      noteData = loadLinkedNotesForGraph(idx);
+    const ensureRelationsAndCorpus = async () => {
+      if (!archiveData) archiveData = loadGraphArchiveInputs(idx, discoveries, sourceMap);
+      if (!noteData) noteData = loadLinkedNotesForGraph(idx);
       const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
       let rel;
       let noteTermLinks;
+      let noteMentionLinks;
       let isLarge = false;
       if (cachedRelations) {
         rel = {
@@ -1268,14 +1270,15 @@ async function assembleGraph(idx, plan, prepared, keep) {
           workKeywords: new Map(Object.entries(cachedRelations.workKeywords || {})),
         };
         noteTermLinks = Array.isArray(cachedRelations.noteTermLinks) ? cachedRelations.noteTermLinks : [];
+        noteMentionLinks = Array.isArray(cachedRelations.noteMentionLinks) ? cachedRelations.noteMentionLinks : [];
         isLarge = Boolean(cachedRelations.isLarge);
       } else {
         const termSync = prepared || await syncGraphTerms(idx);
         isLarge = Boolean(termSync.isLarge);
         // Most changes are in a note or in a draft: what the books have in common is as it was then.
         const booksKey = keyOfBooks(idx, corpus.works, corpus.texts, termSync);
-        const was = booksKey && readCachedJson(idx, 'relations');
-        rel = was && was.booksKey === booksKey
+        const was = readCachedJson(idx, 'relations');
+        rel = booksKey && was && was.booksKey === booksKey
           ? { links: was.links, workKeywords: new Map(Object.entries(was.workKeywords)) }
           : computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
         const ties = await computeNoteTermLinks(
@@ -1288,19 +1291,62 @@ async function assembleGraph(idx, plan, prepared, keep) {
           booksKey,
           was
         );
+        const mentions = await computeNoteMentionLinks(
+          idx,
+          noteData.linkedNotes,
+          noteData.noteLinks,
+          corpus.works,
+          corpus.texts,
+          corpus.manuscripts,
+          was
+        );
         noteTermLinks = ties.noteTermLinks;
+        noteMentionLinks = mentions.noteMentionLinks;
         cachedRelations = {
           links: rel.links,
           workKeywords: Object.fromEntries(rel.workKeywords),
           ...ties,
+          noteMentionLinks: mentions.noteMentionLinks,
+          mentionsNamesKey: mentions.mentionsNamesKey,
+          mentionsNoteStates: mentions.mentionsNoteStates,
           isLarge,
           booksKey,
         };
+        keep('relations', cachedRelations);
       }
+      return { corpus, rel, noteTermLinks, isLarge };
+    };
+
+    if (shape === 'atlas') {
+      const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
+      const prevPositions = extractPrevPositions(prevAtlas);
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
+      const atlasGraph = buildRealGraph(corpus, {
+        shape: 'atlas',
+        seed: 1,
+        precomputedRelations: rel,
+        noteTermLinks,
+        totalLinkedNotes: noteData.linkedNotes.length,
+        prevPositions,
+        maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
+      });
+      keep(cacheKey, atlasGraph);
+      return atlasGraph;
+    }
+
+    let defaultGraph = readCachedJson(idx, defaultKey, rev);
+
+    if (!defaultGraph || !cachedRelations) {
+      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
+      const prevPositions = extractPrevPositions(prevDefault);
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
+        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxClusters: 36,
@@ -1331,7 +1377,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
       const sliceIds = new Set(slicedNotes.map((n) => n.id));
       const sliceNoteLinks = noteData.noteLinks.filter((l) => sliceIds.has(l.srcId) && sliceIds.has(l.targetId));
       const sliceTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => sliceIds.has(l.noteId));
-      const touchedTextIds = new Set(sliceTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      const sliceMentionLinks = (cachedRelations.noteMentionLinks || []).filter((l) => sliceIds.has(l.noteId) && (sliceIds.has(l.targetId) || !l.targetId.startsWith('note:')));
+      const touchedTextIds = new Set([...sliceTermLinks, ...sliceMentionLinks].map((l) => l.targetId).filter((id) => id.startsWith('t-')));
       const fullCorpus = buildMinimalCorpusForGraph(archiveData, slicedNotes, sliceNoteLinks);
       const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
       const subWorkIds = new Set(subTexts.map((t) => t.workId));
@@ -1352,10 +1399,11 @@ async function assembleGraph(idx, plan, prepared, keep) {
         seed: 1,
         precomputedRelations: { links: [], workKeywords: kwMap },
         noteTermLinks: sliceTermLinks,
+        noteMentionLinks: sliceMentionLinks,
         totalLinkedNotes: slicedNotes.length,
         maxClusters: 36,
         maxNodes: Math.max(4000, slicedNotes.length + subTexts.length + subWorks.length + 200),
-        maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + 1000),
+        maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + sliceMentionLinks.length + 1000),
       });
       sliceGraph.slice = { offset: normOffset, limit: normLimit, total: ranked.length };
       keep(cacheKey, sliceGraph);
@@ -1380,6 +1428,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
 
     let subCorpus;
     let subNoteTermLinks = [];
+    let subNoteMentionLinks = [];
     if (groupFolders) {
       // `targetCluster.folders` retains the exact pre-thinning folder-to-region assignment made by
       // `partitionFolderRegions` (including any direct parent notes folded into a descendant region).
@@ -1389,7 +1438,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
       const subNoteIds = new Set(subNotes.map((n) => n.id));
       const subNoteLinks = noteData.noteLinks.filter((l) => subNoteIds.has(l.srcId) && subNoteIds.has(l.targetId));
       subNoteTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => subNoteIds.has(l.noteId));
-      const touchedTextIds = new Set(subNoteTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      subNoteMentionLinks = (cachedRelations.noteMentionLinks || []).filter((l) => subNoteIds.has(l.noteId) && (subNoteIds.has(l.targetId) || !l.targetId.startsWith('note:')));
+      const touchedTextIds = new Set([...subNoteTermLinks, ...subNoteMentionLinks].map((l) => l.targetId).filter((id) => id.startsWith('t-')));
       const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
       const subWorkIds = new Set(subTexts.map((t) => t.workId));
       const subWorks = fullCorpus.works.filter((w) => subWorkIds.has(w.id));
@@ -1460,6 +1510,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
       expandChapters: true,
       precomputedRelations: { links: subLinks, workKeywords: kwMap },
       noteTermLinks: subNoteTermLinks,
+      noteMentionLinks: subNoteMentionLinks,
       totalLinkedNotes: subCorpus.linkedNotes.length,
       maxClusters: Math.max(36, subCorpus.works.length + (groupFolders ? groupFolders.size : 0) + 4),
       maxFolderClusters: groupFolders ? Math.max(12, groupFolders.size + 1) : 12,

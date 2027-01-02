@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Selvedge, looked at as it is drawn: blackletter only where it is large, one warp at a time, a hank in outline that hangs
-// from its rod, and your question in your own face.
+// Selvedge, looked at as it is drawn: blackletter only where it is large, one warp at a time, books in dyed silk or dashed outline, and your question in your own face.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,15 +20,15 @@ try {
   await runner.check('a page with nothing on it has one warp, and the band at the left is not a second one', async () => {
     const p = await open('#days', '.nothing'); equal(await seen(p, '.sv-orn-warp'), 0, 'bands beside the warp'); equal(await p.evaluate(() => Math.round(document.querySelector('.nothing').getBoundingClientRect().left - document.getElementById('main').getBoundingClientRect().left)), 0, 'where the warp begins'); await p.close();
   });
-  await runner.check('a book nobody knows is a hank in outline, its foot above its name', async () => {
-    const p = await open('#library/classics', '.sv-outline', (page) => page.route('**/api/starters', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const was = await r.fetch(), got = await was.json(); for (const b of [...got.books, got.guide]) delete b?.pages; await r.fulfill({ response: was, json: got }); })), all = await p.evaluate(() => [...document.querySelectorAll('.st-book')].filter((b) => b.querySelector('.sv-outline')).map((b) => { const line = b.querySelector('.sv-outline path').getBoundingClientRect(), name = b.querySelector('.sv-title').getBoundingClientRect(); return { high: line.height, clear: name.top - line.bottom }; }));
-    ok(all.length >= 10, `${all.length} outlines`); ok(all.every((x) => x.high > 40 && x.clear >= 0), JSON.stringify(all)); equal(await small(p), [], 'small blackletter'); await p.close();
+  await runner.check('a book nobody knows stands as a dashed book outline, with readable titles and no small blackletter', async () => {
+    const p = await open('#library/classics', '.st-book.unknown', (page) => page.route('**/api/starters', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const was = await r.fetch(), got = await was.json(); for (const b of [...got.books, got.guide]) delete b?.pages; await r.fulfill({ response: was, json: got }); })), all = await p.evaluate(() => [...document.querySelectorAll('.st-book.unknown')].map((b) => ({ dashed: getComputedStyle(b).borderTopStyle === 'dashed', high: b.getBoundingClientRect().height, text: b.textContent.trim().length > 0 })));
+    ok(all.length >= 10, `${all.length} outlines`); ok(all.every((x) => x.dashed && x.high > 80 && x.text), JSON.stringify(all)); equal(await small(p), [], 'small blackletter'); await p.close();
   });
-  await runner.check('names in small letters are not in blackletter', async () => {
+  await runner.check('book titles, passages, and names in small letters are not in blackletter', async () => {
     const p = await open('#morning', '.page'); await dressAll(p); equal(await p.evaluate(() => {
       const box = document.body.appendChild(document.createElement('div')); box.className = 'mind';
-      box.innerHTML = '<div class="gd-names"><button data-kind="work">On the Origin</button></div><h2 class="fi-group">Books</h2><h1 class="mn-day">Friday</h1><div class="pp-row part"><span class="pp-t">Thaw</span></div><h2 class="pp-book">October</h2><h2 class="lib-title long">October</h2><span class="src-when"><small>BC</small></span><div class="book"><h3 class="blk-h">Usher</h3></div>';
-      const out = [...box.querySelectorAll('button, h1, h2, h3, .pp-t, small')].filter((e) => /Jacquard/.test(getComputedStyle(e).fontFamily)).map((e) => e.className || e.textContent); box.remove(); return out;
+      box.innerHTML = '<div class="gd-names"><button data-kind="work">On the Origin</button></div><h2 class="fi-group">Books</h2><h1 class="mn-day">Friday</h1><div class="pp-row part"><span class="pp-t">Thaw</span></div><h2 class="pp-book">October</h2><h2 class="lib-title">Moby-Dick</h2><div class="lib-passage"><strong>You are in the Reader now,</strong></div><div class="lib-ties"><span>Walden</span></div><h2 class="tb-open-title">What Was Left</h2><span class="src-when"><small>BC</small></span><div class="book"><h3 class="blk-h">Usher</h3></div>';
+      const out = [...box.querySelectorAll('button, h1, h2, h3, .pp-t, small, strong, .lib-ties span')].filter((e) => /Jacquard/.test(getComputedStyle(e).fontFamily)).map((e) => e.className || e.textContent); box.remove(); return out;
     }), [], 'in blackletter'); await p.close();
   });
   await runner.check('what you asked stands under the answer in your face, not in capitals', async () => {

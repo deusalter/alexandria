@@ -610,6 +610,35 @@ try {
     assert.equal(finalProps[1], concurrentProp, 'concurrently added proposal survived recovery');
   });
 
+  await check('clean-book cache skips re-reading unchanged clean chapters and invalidates when a chapter changes', async () => {
+    const dir = path.join(root, 'clean-cache');
+    await seedBook(dir, 'w-clean', {
+      chapters: [
+        { id: 't-clean-1', title: 'Chapter 1', blocks: [{ id: 't-clean-1:1', kind: 'p', text: 'A clear sentence with nothing broken.' }] },
+      ],
+    });
+    const metaPath = path.join(dir, 'books', 'w-clean', 'meta.json');
+    const metaBefore = await fs.readFile(metaPath, 'utf8');
+    const r1 = await mendExistingBook(dir, 'w-clean');
+    assert.equal(r1.status, 'skipped');
+    assert.equal(r1.why, 'clean');
+    assert.equal(await fs.readFile(metaPath, 'utf8'), metaBefore, 'clean book meta.json is untouched');
+
+    // Second check hits clean cache without error.
+    const r2 = await mendExistingBook(dir, 'w-clean');
+    assert.equal(r2.status, 'skipped');
+    assert.equal(r2.why, 'clean');
+
+    // Modifying the chapter invalidates the stat stamp and mends the newly introduced fault.
+    const chPath = path.join(dir, 'books', 'w-clean', 'text', '001.json');
+    const ch = JSON.parse(await fs.readFile(chPath, 'utf8'));
+    ch.blocks[0].text = 'Wait\u00AC ing for the ferry in the fog.';
+    await fs.writeFile(chPath, JSON.stringify(ch, null, 2), 'utf8');
+    const r3 = await mendExistingBook(dir, 'w-clean');
+    assert.equal(r3.status, 'mended');
+    assert.ok(r3.count >= 1, 'cache invalidated when chapter file changed');
+  });
+
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

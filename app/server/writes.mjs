@@ -1463,3 +1463,46 @@ export async function putState(archiveDir, body) {
     return { state: plainState, ...(body.did && { seq: nextSeq }) };
   });
 }
+
+/** Atomically read-modify-write one key of `state.json` under the state write queue. No-op when `updater` returns the same reference. */
+export async function updateStateKey(archiveDir, key, updater) {
+  if (typeof key !== 'string' || key.length === 0 || FORBIDDEN_STATE_KEYS.has(key)) {
+    throw httpError(400, 'Invalid state key.');
+  }
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    const statePath = safeResolve(archiveDir, 'state.json');
+    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
+    const prevVal = nextState[key];
+    const nextVal = updater(prevVal);
+    if (nextVal === prevVal) {
+      return { changed: false, state: Object.fromEntries(Object.entries(nextState)) };
+    }
+    const prevEntry = rev[key] || null;
+    const prevAt = prevEntry ? prevEntry.at : 0;
+    const nowMs = Date.now();
+    const nextSeq = Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
+    if (nextVal === undefined) {
+      delete nextState[key];
+      rev[key] = { seq: nextSeq, at: nextAt, deleted: true };
+    } else {
+      nextState[key] = nextVal;
+      rev[key] = { seq: nextSeq, at: nextAt };
+    }
+    const plainState = Object.fromEntries(Object.entries(nextState));
+    const diskState = {
+      ...plainState,
+      _rev: Object.fromEntries(Object.entries(rev)),
+    };
+    let corruptBackupPath = null;
+    if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
+    return { changed: true, state: plainState };
+  });
+}

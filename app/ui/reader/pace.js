@@ -129,6 +129,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
         if (answer.off || answer.paused) {
           sent = null;
           off = Boolean(answer.off);
+          if (off) stopPulse();
           rate = null;
           if (answer.off) hasAny = false;
         } else {
@@ -139,7 +140,17 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       }).catch(() => { sent = null; });
   }
   let moving = 0;
+  let timerId = 0;
+  function stopPulse() {
+    if (timerId) { clearInterval(timerId); timerId = 0; }
+  }
+  function startPulse() {
+    if (!timerId && !dead && !suspended && !idle && !off && !document.hidden) {
+      timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
+    }
+  }
   function pause(keep, idleSeconds = 0) {
+    stopPulse();
     last.reset();
     clearTimeout(timer);
     timer = null;
@@ -154,7 +165,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     if (idle) {
       idle = false;
       moved();
-    } else if (schedule) {
+    } else if (schedule || (!timerId && !off && !document.hidden && document.hasFocus())) {
       moved();
     }
   }
@@ -200,6 +211,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       skip = false;
       sent = shown;
     }
+    startPulse();
     draw();
   }
   function moved(jump = false) {
@@ -224,7 +236,6 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });
   const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') noteSign(true); });
   root.addEventListener('scroll', () => noteSign(true), { ...options, capture: true });
-  let timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {
     moved,
@@ -241,8 +252,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       ctx.store.set(key, mode);
       draw();
     } }, 'Time left'),
-    suspend() { suspended = true; clearInterval(timerId); timerId = 0; pause(); },
-    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); if (!timerId) timerId = setInterval(() => { if (!timer) sample(true); }, 5000); moved(true); },
-    destroy() { dead = true; suspended = true; pause(); clearInterval(timerId); timerId = 0; unhear?.(); events.abort(); },
+    suspend() { suspended = true; pause(); },
+    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); moved(true); },
+    destroy() { dead = true; suspended = true; pause(); unhear?.(); events.abort(); },
   };
 }
