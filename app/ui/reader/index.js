@@ -8,7 +8,7 @@ import { endsWith } from '../js/how-far.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { emit } from '../js/bus.js';
-import { headingWithPage } from '../js/found-headings.js';
+import { chapterNameAt, displayHeadingTitle, headingWithPage } from '../js/found-headings.js';
 import { UNSPACED } from '../js/match.js';
 import { bring } from './margin.js';
 import { makeNotes } from './notes.js';
@@ -167,7 +167,7 @@ export function mount(host, route, ctx) {
       if (book.headings?.length) {
         const curAt = P === flow.active ? (flow.place() || at) : null;
         const hd = curAt ? book.headingAt(curAt) : null;
-        if (hd && !(curAt.block === hd.blockId && sheetIdx === 0)) chName = printed(hd.title, book.lang);
+        if (hd && !(curAt.block === hd.blockId && sheetIdx === 0)) chName = printed(displayHeadingTitle(hd.title), book.lang);
       } else {
         chName = sheetIdx === 0 || c?.range ? '' : printed(c?.title || c?.label || '', book.lang);
       }
@@ -348,7 +348,7 @@ export function mount(host, route, ctx) {
         ? `${formatPage(pos.leftInChapter)} left in this chapter`
         : '');
     const name = book.headings?.length
-      ? (sec ? sec.heading.title : '')
+      ? (sec ? displayHeadingTitle(sec.heading.title) : (!c.range && !top ? c.title || c.label : ''))
       : (top || c.range ? '' : c.title || c.label);
     const from = trail.at(-1), fromCh = from && book.chapter(from.textId);
     let fromLabel = '';
@@ -356,7 +356,7 @@ export function mount(host, route, ctx) {
       const fromHd = book.headingAt(from);
       if (fromHd) {
         const fromPg = !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
-        fromLabel = headingWithPage(printed(fromHd.title, book.lang), fromPg);
+        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPg);
       }
     } else if (fromCh && !fromCh.range) {
       const rawLabel = fromCh.label || fromCh.title || '';
@@ -495,12 +495,8 @@ export function mount(host, route, ctx) {
   const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
   function tellLine() {
     if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, printed(p.quote, book.lang)) : '';
-    let chapLabel = nameOf(c);
-    if (book.headings?.length) {
-      const f = over / Math.max(1, root.clientWidth);
-      const hd = (p && book.headingAt(p)) || book.headings.findLast((x) => (x.bookFrac ?? 0) <= f + 1e-4) || book.headings[0];
-      if (hd) chapLabel = hd.title;
-    }
+    const f = over / Math.max(1, root.clientWidth);
+    const chapLabel = chapterNameAt(book.work, p ? { ...p, bookFrac: f } : { bookFrac: f }, nameOf(c));
     label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, printed(chapLabel, book.lang)), words); label.hidden = false; root.classList.toggle('telling', !!words);
     // They end with a whole word.
     if (words) for (let t = words.textContent, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
@@ -675,7 +671,7 @@ export function mount(host, route, ctx) {
         const approxFrac = loc.localPages > 1 ? Math.max(0, Math.min(1, (loc.localPage - 1) / loc.localPages)) : 0;
         const inText = book.headings.filter((h) => h.textId === loc.textId);
         const hitHd = inText.findLast((h) => h.frac <= approxFrac + 0.02) || book.headings.findLast((h) => book.chapters.findIndex((c) => c.id === h.textId) < book.chapters.findIndex((c) => c.id === loc.textId));
-        if (hitHd) label = hitHd.title;
+        if (hitHd) label = displayHeadingTitle(hitHd.title);
       }
       return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (label ? ` · ${label}` : '') };
     },
@@ -765,7 +761,8 @@ export function mount(host, route, ctx) {
       type = t.ownChars ? t : { ...t, chars: type.chars };
       store.set('type', type); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace();
     },
-    onClose: (from, { restoreFocus = true } = {}) => { press(buttons.type, false); closeRestoreBars(); flow.resized(); if (restoreFocus) refocus(from); },
+    beforeClose: () => flow.place(),
+    onClose: (from, { restoreFocus = true, keep = null } = {}) => { press(buttons.type, false); closeRestoreBars(); flow.resized(keep); if (restoreFocus) refocus(from); },
   });
   const near = foot.firstElementChild; let spoken = null, aloud = null;
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
@@ -774,7 +771,7 @@ export function mount(host, route, ctx) {
     aloud = makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', stopKey: 'Esc', keep: true, page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, onFoot: fitFootNow, onVoice: () => { if (line.open) line.draw(); } });
   }
   hear();
-  function toggleType(by) { if (line.open) return line.close({ reason: 'toggle', restoreFocus: true }); withBars(() => { closeGoto(true); look?.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); flow.resized(); }); }
+  function toggleType(by) { if (line.open) return line.close({ reason: 'toggle', restoreFocus: true }); withBars(() => { closeGoto(true); look?.close(); panel.close(); notes.hide(); const here = flow.place(); line.show(by); press(buttons.type, true); flow.resized(here); }); }
 
   // ---- a word looked up: in the language of its passage, and in your other places ----
   const lit = (word) => {   // where else it stands on this chapter's pages; the rest of the archive is listed
@@ -990,13 +987,26 @@ export function mount(host, route, ctx) {
         anchorFn,
         boundsFn: () => lookBounds(anchorFn),
         from: document.activeElement,
-        onClose: ({ outside, from } = {}) => {
+        onClose: ({ reason, outside, from } = {}) => {
           if (outside) lookDismissedAt = performance.now();
           closeRestoreBars();
+          const restore = () => {
+            if (dead) return;
+            if (part?.block && flow.active?.blocks.has(part.block)) flow.active.land(part.block);
+            else if (from && foot.contains(from)) refocus(from);
+            else if (from) home();
+          };
+          if (reason === 'outside-control') {
+            // Let a live control take focus or navigate; if the press landed on a disabled button
+            // (e.g. dead Back/Forward) or empty chrome (e.g. floating bar ground) and focus fell to body,
+            // return focus to the passage just as with Escape and ×.
+            setTimeout(() => {
+              if (!dead && (!document.activeElement || document.activeElement === document.body)) restore();
+            }, 0);
+            return;
+          }
           if (!from) return;
-          if (part?.block && flow.active?.blocks.has(part.block)) flow.active.land(part.block);
-          else if (foot.contains(from)) refocus(from);
-          else home();
+          restore();
         },
       });
     });
@@ -1019,7 +1029,7 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you read ----
   let resting = 0, ignoreBarRest = false, restOrigin = null, settleUntil = 0, barsHeld = false, tapTimer = 0;
-  let px = -1, py = -1, edgeWakeRaf = 0, downHiddenChrome = null, downStrip = null;
+  let px = -1, py = -1, edgeWakeRaf = 0, edgeHoverTimer = 0, downHiddenChrome = null, downStrip = null;
   const topStripH = () => {
     if (document.documentElement.dataset.nav === 'left') return 0;
     const hEl = document.getElementById('head');
@@ -1046,6 +1056,7 @@ export function mount(host, route, ctx) {
       if (hide) {
         barsHeld = false;
         clearTimeout(resting); resting = 0;
+        clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
         cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
         peekRail(false);
         if (inStrip) { ignoreBarRest = true; restOrigin = { x: px, y: py }; }
@@ -1065,6 +1076,7 @@ export function mount(host, route, ctx) {
     }, ms);
   }
   function wake({ stay = false } = {}) {
+    clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     ignoreBarRest = false;
     if (stay) barsHeld = true;
     away(false);
@@ -1089,33 +1101,40 @@ export function mount(host, route, ctx) {
       }
       if (!document.body.classList.contains('book-away')) {
         if (!barsHeld) wake();
-      } else if (strip && !edgeWakeRaf) {
-        // Defer strip-hover wake to the next frame so a blind click in the strip cannot
-        // synchronously re-enable pointer-events on invisible chrome before mousedown/click lands.
-        edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake(); });
+      } else if (strip) {
+        // Require a brief hover rest in the strip before waking faded chrome, so a blind click
+        // into an invisible bar (mousemove -> mousedown) never wakes it before mousedown lands.
+        if (!edgeHoverTimer && !edgeWakeRaf) {
+          edgeHoverTimer = setTimeout(() => { edgeHoverTimer = 0; if (!dead && !barsHeld && document.body.classList.contains('book-away')) wake(); }, 80);
+        }
+      } else if (edgeHoverTimer) {
+        clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
       }
     } else wake();
   };
   document.addEventListener('pointermove', onMove, { passive: true });
   // Decide by whether a control is really visible at this moment, not by where it lies or whether another bar is faded.
-  const isSeen = (el) => {
+  // Stop at the chrome container itself so an ancestor's initial page fade-in (<main>) never masks a visible bar button.
+  const isSeen = (el, stopAt = null) => {
     if (!el || !el.isConnected) return false;
     const own = getComputedStyle(el);
     if (own.visibility !== 'visible' || own.pointerEvents === 'none') return false;
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
       const cs = getComputedStyle(cur);
       if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
+      if (stopAt && cur === stopAt) break;
     }
     const r = el.getBoundingClientRect();
     return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
   const onDocPointerDown = (e) => {
+    clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     downHiddenChrome = null;
     downStrip = null;
     if (ctx.quote || e.button !== 0) return;
     const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
     const chrome = hitEl?.closest?.('#head, .read-foot, .read-thread');
-    if (chrome && isSeen(hitEl)) return;
+    if (chrome && isSeen(hitEl, chrome)) return;
     if (chrome) {
       downHiddenChrome = chrome;
       if (chrome.id === 'head') ctx.quiet?.(false);
@@ -1128,7 +1147,7 @@ export function mount(host, route, ctx) {
     const strip = barStripAt(e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : foot;
-    if (isSeen(barEl)) return;
+    if (isSeen(barEl, barEl)) return;
     downStrip = strip;
     if (!edgeWakeRaf) {
       edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
@@ -1261,7 +1280,7 @@ export function mount(host, route, ctx) {
         const pos = bookPages.position(flow.active);
         const nowHd = book.headings?.length ? book.headingIndexAt(p) : -1;
         const chName = book.headings?.length
-          ? (nowHd !== wasHd && nowHd >= 0 ? book.headings[nowHd].title : '')
+          ? (nowHd !== wasHd && nowHd >= 0 ? displayHeadingTitle(book.headings[nowHd].title) : '')
           : (p.textId !== was && nameOf(book.chapter(p.textId)));
         ctx.announce?.([chName, scan ? `${Math.round(p.book * 100)}% of the book` : usingPrintPages() ? `Page ${bookPages.printLabelAt(flow.active, p.block, p.at || 0)}` : `Page ${formatPage(pos.page)} of ${formatPage(pos.total)}${pos.certain ? '' : ', estimated'}`].filter(Boolean).join('. '));
       }
@@ -1643,6 +1662,7 @@ export function mount(host, route, ctx) {
     leaveFullReader?.(); leaveFullReader = null;
     bookPages?.pause(); pace?.suspend?.(); flow.suspend();
     cancelAnimationFrame(edgeWakeRaf); edgeWakeRaf = 0;
+    clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
     resting = tapTimer = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
     downHiddenChrome = null; downStrip = null;
@@ -1710,7 +1730,7 @@ export function mount(host, route, ctx) {
   }
 
   return {
-    ready, flow, notes, key, explainSaved: (saved) => explainPassage(null, saved), pageLabelFor: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())), headingIndex: () => (book.headings?.length && at ? book.headingIndexAt(at) : -1), jumpTo: (p) => (p?.textId ? jump(p).then(() => { home(); return true; }) : Promise.resolve(false)), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
+    ready, paceReady: () => (pace?.prime?.() || Promise.resolve()).then(() => { if (!dead) fitFootNow(); }), flow, notes, key, explainSaved: (saved) => explainPassage(null, saved), pageLabelFor: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())), headingIndex: () => (book.headings?.length && at ? book.headingIndexAt(at) : -1), jumpTo: (p) => (p?.textId ? jump(p).then(() => { home(); return true; }) : Promise.resolve(false)), work: book.work.id, canSuspend, suspend, resume, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
     snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; const wantsBlock = Boolean(r.state && 'block' in r.state && (at?.block !== r.state.block || (r.state.at != null && at?.at !== r.state.at))); if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored || wantsBlock) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.
@@ -1726,6 +1746,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); clearTimeout(edgeHoverTimer); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

@@ -9,7 +9,7 @@ import { count } from './pieces.js';
 import { lastLineChoice, stillReading } from './read.js';
 import { go, hrefFor, openTarget } from './router.js';
 import { capitals, runs } from './script.js';
-import { slot } from './themes.js';
+import { currentTheme, slot } from './themes.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const cleanText = val => {
@@ -63,9 +63,10 @@ function buildCover(w, open, openWord, access) {
   const title = w.title || w.id;
   const mine = isManuscript(w);
   const hasPic = !mine && Boolean(w.cover && !w.coverLost && w.binding !== 'cloth');
+  const useThemeCover = !hasPic || Boolean(currentTheme()?.printsCovers);
   const btn = h('button', {
     type: 'button',
-    class: 'lib-flap-cover' + (hasPic ? ' has-pic' : ' is-theme-cover') + (mine ? ' is-manuscript' : ''),
+    class: 'lib-flap-cover' + (useThemeCover ? ' is-theme-cover' : ' has-pic') + (mine ? ' is-manuscript' : ''),
     'aria-label': `${openWord} ${title}`,
     onclick: () => open(w.id),
   });
@@ -115,12 +116,12 @@ function buildCover(w, open, openWord, access) {
       select() {},
       open() {},
       room: () => ({ row: host.clientHeight || 200, case: host.clientHeight || 200 }),
-      ...(access ? { bind: (it, book, b) => bind(it, book, b, access) } : {}),
+      ...(access ? { bind: (it, book, b) => bind(it, book, { ...b, coverOnly: true }, access) } : {}),
     };
     slot('shelf', host, coverCtx, () => paintBoard(host));
   };
 
-  if (hasPic) {
+  if (!useThemeCover) {
     const img = picture(coverOf(w), {
       class: 'lib-flap-img',
       alt: '',

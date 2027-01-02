@@ -22,9 +22,14 @@ const DEFAULT_SETTLE_WAIT_MS = 3 * 60 * 1000;
 const SAMPLE_LIMIT = 24;
 const CONTENT_DIRS = ['books', 'notes', 'manuscripts', 'memory/notes', 'memory/yours'];
 
+const COMPUTER_ID_NAME = 'computer-id';
+const COMPUTER_ID_RE = /^[a-f0-9]{12,32}$/i;
+
 let settleWaitMs = DEFAULT_SETTLE_WAIT_MS;
 
 const pendingCache = new Map(); // resolvedArchiveDir -> { fp: string, pending: boolean, settledCheckAt: number }
+const fallbackComputerIds = new Map(); // appDataDir -> ephemeral random id when appDataDir is read-only
+const ephemeralLocalStates = new Map(); // `${computer}|${archiveKey}` -> in-memory state when appDataDir is unwritable
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 
@@ -33,7 +38,82 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-export function localMarkerKey(archiveDir) {
+/** Per-installation app data directory outside every library (never travels with synced folders). */
+export function resolveAppDataDir({ platform = process.platform, env = process.env } = {}) {
+  if (typeof env?.ALEXANDRIA_APP_DATA === 'string' && env.ALEXANDRIA_APP_DATA.trim()) {
+    return path.resolve(env.ALEXANDRIA_APP_DATA.trim());
+  }
+  if (platform === 'win32') {
+    const base = env?.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'Alexandria');
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Alexandria');
+  }
+  const base = env?.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(base, 'alexandria');
+}
+
+/**
+ * Return `{ key, persisted }` for this installation. When Alexandria's own app data folder
+ * is writable, `key` is persisted in `<appDataDir>/computer-id` (`persisted: true`).
+ * When the app data folder cannot be written, a single in-memory `key` is kept for this run
+ * (`persisted: false`) and no marker file of its own is written into any library.
+ */
+export function localComputerIdentity() {
+  const dir = resolveAppDataDir();
+  const idPath = path.join(dir, COMPUTER_ID_NAME);
+  try {
+    const raw = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+    if (COMPUTER_ID_RE.test(raw)) return { key: raw, persisted: true };
+  } catch {}
+
+  const fresh = crypto.randomBytes(8).toString('hex');
+  try {
+    fsSync.mkdirSync(dir, { recursive: true });
+    try {
+      fsSync.writeFileSync(idPath, `${fresh}\n`, { encoding: 'utf8', flag: 'wx' });
+      return { key: fresh, persisted: true };
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        try {
+          const raced = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+          if (COMPUTER_ID_RE.test(raced)) return { key: raced, persisted: true };
+        } catch {}
+      }
+      const tmp = `${idPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fsSync.writeFileSync(tmp, `${fresh}\n`, 'utf8');
+      try {
+        fsSync.renameSync(tmp, idPath);
+      } catch {
+        try { fsSync.unlinkSync(tmp); } catch {}
+      }
+      try {
+        const after = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+        if (COMPUTER_ID_RE.test(after)) return { key: after, persisted: true };
+      } catch {}
+      return { key: fresh, persisted: true };
+    }
+  } catch {
+    let ephemeral = fallbackComputerIds.get(dir);
+    if (!ephemeral) {
+      ephemeral = fresh;
+      fallbackComputerIds.set(dir, ephemeral);
+    }
+    return { key: ephemeral, persisted: false };
+  }
+}
+
+/**
+ * Random per-installation computer id persisted in Alexandria's own app data folder
+ * (outside every library and independent of archive path, hostname, or user name).
+ */
+export function localComputerKey() {
+  return localComputerIdentity().key;
+}
+
+/** Legacy path-keyed marker from earlier versions (for single-computer upgrades and links). */
+export function legacyLocalMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
   return crypto
     .createHash('sha256')
@@ -42,10 +122,27 @@ export function localMarkerKey(archiveDir) {
     .slice(0, 12);
 }
 
+/** Return legacy path-keyed marker keys matching `archiveDir` (both given path and realpath). */
+export function legacyLocalKeysFor(archiveDir) {
+  const keys = new Set();
+  if (!archiveDir) return keys;
+  const base = path.resolve(archiveDir);
+  keys.add(legacyLocalMarkerKey(base));
+  try {
+    const real = fsSync.realpathSync(base);
+    if (real) keys.add(legacyLocalMarkerKey(real));
+  } catch {}
+  return keys;
+}
+
+export function localMarkerKey(_archiveDir) {
+  return localComputerKey();
+}
+
 /** Path to this computer's local settled/arrival state marker for `archiveDir`. */
 export function localSettingsStatePath(archiveDir) {
   const base = path.resolve(archiveDir);
-  return path.join(base, '.alexandria', `settings-state-${localMarkerKey(base)}.json`);
+  return path.join(base, '.alexandria', `settings-state-${localComputerKey()}.json`);
 }
 
 function countOf(doc) {
@@ -457,6 +554,57 @@ async function detectArrivingSigns(base) {
   return detectArrivingSignsSync(base);
 }
 
+function mergeLocalSettingsState(a, b, computer) {
+  if (!a) return { ...b, version: 1, computer };
+  if (!b) return { ...a, version: 1, computer };
+  if (a.settled === true && b.settled === true) {
+    const at = [a.at, b.at]
+      .filter((x) => typeof x === 'string' && x)
+      .sort()
+      .at(-1) || new Date().toISOString();
+    return { version: 1, computer, settled: true, at };
+  }
+  const now = Date.now();
+  const firstCandidates = [a.firstSeenAt, b.firstSeenAt].filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const lastCandidates = [a.lastChangedAt, b.lastChangedAt].filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const firstSeenAt = firstCandidates.length ? Math.min(...firstCandidates) : now;
+  const lastChangedAt = lastCandidates.length ? Math.max(...lastCandidates) : now;
+  const aLast = typeof a.lastChangedAt === 'number' ? a.lastChangedAt : -1;
+  const bLast = typeof b.lastChangedAt === 'number' ? b.lastChangedAt : -1;
+  const snapshot = (bLast >= aLast ? b.snapshot || a.snapshot : a.snapshot || b.snapshot) || '';
+  return { version: 1, computer, settled: false, firstSeenAt, lastChangedAt, snapshot };
+}
+
+function ephemeralStateKey(computer, base) {
+  return `${computer}|${archiveKey(base)}`;
+}
+
+function readOwnSettingsStateSync(base, { key: computer, persisted }) {
+  if (!persisted) return ephemeralLocalStates.get(ephemeralStateKey(computer, base)) || null;
+  return readLocalStateSync(path.join(base, '.alexandria', `settings-state-${computer}.json`));
+}
+
+async function readOwnSettingsState(base, { key: computer, persisted }) {
+  if (!persisted) return ephemeralLocalStates.get(ephemeralStateKey(computer, base)) || null;
+  return readLocalState(path.join(base, '.alexandria', `settings-state-${computer}.json`));
+}
+
+function writeOwnSettingsStateSync(base, { key: computer, persisted }, state) {
+  if (!persisted) {
+    ephemeralLocalStates.set(ephemeralStateKey(computer, base), state);
+    return;
+  }
+  writeLocalStateSync(path.join(base, '.alexandria', `settings-state-${computer}.json`), state);
+}
+
+async function writeOwnSettingsState(base, { key: computer, persisted }, state) {
+  if (!persisted) {
+    ephemeralLocalStates.set(ephemeralStateKey(computer, base), state);
+    return;
+  }
+  await writeLocalState(path.join(base, '.alexandria', `settings-state-${computer}.json`), state);
+}
+
 /**
  * Call synchronously BEFORE creating `.alexandria/index.db` in any process (app server,
  * connector, or direct index open) so the per-computer settled/arrival state marker is
@@ -465,9 +613,64 @@ async function detectArrivingSigns(base) {
 export function noteArchiveOpeningSync(archiveDir) {
   if (!archiveDir) return false;
   const base = path.resolve(archiveDir);
-  const markerPath = localSettingsStatePath(base);
-  const existing = readLocalStateSync(markerPath);
-  if (existing) return Boolean(existing.settled);
+  const identity = localComputerIdentity();
+  const { key: computer, persisted } = identity;
+  let existing = readOwnSettingsStateSync(base, identity);
+
+  // One-time copy of matching legacy path-keyed marker files into this installation's own marker.
+  // Legacy files are left untouched so any other computer that shared the same path can still use them.
+  if (!existing) {
+    const matchedLegacy = [];
+    for (const legacyKey of legacyLocalKeysFor(base)) {
+      if (legacyKey === computer) continue;
+      const legacyPath = path.join(base, '.alexandria', `settings-state-${legacyKey}.json`);
+      const legacyState = readLocalStateSync(legacyPath);
+      if (legacyState) {
+        existing = mergeLocalSettingsState(existing, legacyState, computer);
+        matchedLegacy.push(legacyKey);
+      }
+    }
+    if (existing) {
+      const next = matchedLegacy.length ? { ...existing, migratedFrom: matchedLegacy } : existing;
+      writeOwnSettingsStateSync(base, identity, next);
+      pendingCache.delete(archiveKey(base));
+      return Boolean(next.settled);
+    }
+  } else {
+    const knownMigrated = new Set(Array.isArray(existing.migratedFrom) ? existing.migratedFrom : []);
+    let dirty = existing.computer !== computer;
+    for (const legacyKey of legacyLocalKeysFor(base)) {
+      if (legacyKey === computer || knownMigrated.has(legacyKey)) continue;
+      const hasLegacySettings = fsSync.existsSync(path.join(base, '.alexandria', `settings-state-${legacyKey}.json`));
+      const hasLegacyFolders = fsSync.existsSync(path.join(base, '.alexandria', `known-folders-${legacyKey}.json`));
+      if (hasLegacySettings || hasLegacyFolders) {
+        knownMigrated.add(legacyKey);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      writeOwnSettingsStateSync(base, identity, {
+        ...existing,
+        computer,
+        ...(knownMigrated.size ? { migratedFrom: [...knownMigrated].sort() } : {}),
+      });
+    }
+    return Boolean(existing.settled);
+  }
+
+  // Inspect any other settings-state-*.json markers (e.g. after app data reset or move-before-upgrade):
+  // never settle early if another marker still records an unsettled arrival.
+  let otherUnsettled = null;
+  const alexDir = path.join(base, '.alexandria');
+  let alexEntries = [];
+  try { alexEntries = fsSync.readdirSync(alexDir, { withFileTypes: true }); } catch {}
+  for (const e of alexEntries) {
+    if (!e.isFile() || !e.name.startsWith('settings-state-') || !e.name.endsWith('.json')) continue;
+    const st = readLocalStateSync(path.join(alexDir, e.name));
+    if (st && st.settled !== true) {
+      otherUnsettled = otherUnsettled ? mergeLocalSettingsState(otherUnsettled, st, computer) : st;
+    }
+  }
 
   const indexDb = path.join(base, '.alexandria', 'index.db');
   let hadPriorIndex = false;
@@ -486,6 +689,8 @@ export function noteArchiveOpeningSync(archiveDir) {
     settled = true;
   } else if (meta.doc) {
     settled = countOf(meta.doc) === 0;
+  } else if (otherUnsettled) {
+    settled = false;
   } else if (hadPriorIndex) {
     // Archive already used on this computer under an earlier version (before this marker existed):
     // counts as settled immediately so a person upgrading is never held up.
@@ -496,9 +701,16 @@ export function noteArchiveOpeningSync(archiveDir) {
   }
 
   const state = settled
-    ? { version: 1, settled: true, at: nowIso }
-    : { version: 1, settled: false, firstSeenAt: now, lastChangedAt: now, snapshot };
-  writeLocalStateSync(markerPath, state);
+    ? { version: 1, computer, settled: true, at: nowIso }
+    : {
+        version: 1,
+        computer,
+        settled: false,
+        firstSeenAt: typeof otherUnsettled?.firstSeenAt === 'number' ? Math.min(now, otherUnsettled.firstSeenAt) : now,
+        lastChangedAt: Math.max(now, typeof otherUnsettled?.lastChangedAt === 'number' ? otherUnsettled.lastChangedAt : 0),
+        snapshot,
+      };
+  writeOwnSettingsStateSync(base, identity, state);
   pendingCache.delete(archiveKey(base));
   return settled;
 }
@@ -524,10 +736,16 @@ export async function initArchiveSettingsMark(archiveDir) {
   if (rules.hasMainPlaceholderOrBad) return;
   if (rules.hasValidRules) {
     await writeArchiveSettingsMark(base, rules.validCount, { createIfZero: true });
-    const markerPath = localSettingsStatePath(base);
-    const cur = await readLocalState(markerPath);
+    const identity = localComputerIdentity();
+    const cur = await readOwnSettingsState(base, identity);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date().toISOString() });
+      await writeOwnSettingsState(base, identity, {
+        ...(Array.isArray(cur?.migratedFrom) ? { migratedFrom: cur.migratedFrom } : {}),
+        version: 1,
+        computer: identity.key,
+        settled: true,
+        at: new Date().toISOString(),
+      });
     }
   }
 }
@@ -547,13 +765,22 @@ export async function initArchiveSettingsMark(archiveDir) {
 export async function settingsPending(archiveDir) {
   const base = path.resolve(archiveDir);
   const key = archiveKey(base);
-  const markerPath = localSettingsStatePath(base);
-  const fp = (await Promise.all([
-    statStamp(safeResolve(base, RULES_DIR)),
-    statStamp(safeResolve(base, RULES_DIR, RULES_NAME)),
-    statStamp(safeResolve(base, ARCHIVE_META_REL)),
-    statStamp(markerPath),
-  ])).join('|');
+  const identity = localComputerIdentity();
+  const { key: computer, persisted } = identity;
+  const markerPath = path.join(base, '.alexandria', `settings-state-${computer}.json`);
+  const ephStamp = !persisted
+    ? JSON.stringify(ephemeralLocalStates.get(ephemeralStateKey(computer, base)) || null)
+    : await statStamp(markerPath);
+  const fp = [
+    computer,
+    persisted ? 'p' : 'e',
+    ...(await Promise.all([
+      statStamp(safeResolve(base, RULES_DIR)),
+      statStamp(safeResolve(base, RULES_DIR, RULES_NAME)),
+      statStamp(safeResolve(base, ARCHIVE_META_REL)),
+    ])),
+    ephStamp,
+  ].join('|');
 
   const now = Date.now();
   const cached = pendingCache.get(key);
@@ -570,9 +797,15 @@ export async function settingsPending(archiveDir) {
   const rules = await inspectRulesDir(base);
   if (rules.hasMainPlaceholderOrBad) return remember(true);
   if (rules.hasValidRules) {
-    const cur = await readLocalState(markerPath);
+    const cur = await readOwnSettingsState(base, identity);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+      await writeOwnSettingsState(base, identity, {
+        ...(Array.isArray(cur?.migratedFrom) ? { migratedFrom: cur.migratedFrom } : {}),
+        version: 1,
+        computer,
+        settled: true,
+        at: new Date(now).toISOString(),
+      });
     }
     return remember(false);
   }
@@ -582,18 +815,24 @@ export async function settingsPending(archiveDir) {
   if (meta.incomplete) return remember(true);
   if (meta.doc) {
     if (countOf(meta.doc) > 0) return remember(true);
-    const cur = await readLocalState(markerPath);
+    const cur = await readOwnSettingsState(base, identity);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+      await writeOwnSettingsState(base, identity, {
+        ...(Array.isArray(cur?.migratedFrom) ? { migratedFrom: cur.migratedFrom } : {}),
+        version: 1,
+        computer,
+        settled: true,
+        at: new Date(now).toISOString(),
+      });
     }
     return remember(false);
   }
 
   // 3. No exclusions.json and no archive.json: consult this computer's own marker.
-  let local = await readLocalState(markerPath);
+  let local = await readOwnSettingsState(base, identity);
   if (!local) {
     noteArchiveOpeningSync(base);
-    local = await readLocalState(markerPath);
+    local = await readOwnSettingsState(base, identity);
   }
   if (local?.settled === true) return remember(false);
 
@@ -601,13 +840,15 @@ export async function settingsPending(archiveDir) {
   const { snapshot } = await detectArrivingSigns(base);
   if (rules.hasAnyPlaceholder || !local || local.snapshot !== snapshot) {
     const next = {
+      ...(Array.isArray(local?.migratedFrom) ? { migratedFrom: local.migratedFrom } : {}),
       version: 1,
+      computer,
       settled: false,
       firstSeenAt: typeof local?.firstSeenAt === 'number' ? local.firstSeenAt : now,
       lastChangedAt: now,
       snapshot,
     };
-    await writeLocalState(markerPath, next);
+    await writeOwnSettingsState(base, identity, next);
     return remember(true);
   }
 
@@ -615,7 +856,13 @@ export async function settingsPending(archiveDir) {
   if (now - lastChangedAt >= settleWaitMs) {
     // Quiet for the full wall-clock settle window with no placeholder in privacy/:
     // settle ONLY this computer's local marker (never write count: 0 into shared archive.json).
-    await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+    await writeOwnSettingsState(base, identity, {
+      ...(Array.isArray(local?.migratedFrom) ? { migratedFrom: local.migratedFrom } : {}),
+      version: 1,
+      computer,
+      settled: true,
+      at: new Date(now).toISOString(),
+    });
     return remember(false);
   }
 
