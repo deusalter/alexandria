@@ -402,13 +402,13 @@ function agents(host) {
     const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id, hidden: true }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
     list.append(at); return { id, ctrl, said, at };
   });
-  let found = lastKnownAgents(), probed = false, fresh = [], external = [], showAll = false, ownRefresh = null;
+  let found = lastKnownAgents(), probed = false, probeFailed = false, fresh = [], external = [], showAll = false, ownRefresh = null;
   if (!found || !found.some(a => a.installed)) own.hidden = true;
   const touched = new Set(); // rows changed on this visit stay in sight so you can press back
   const moreBtn = word('Add another', async () => {
     showAll = true;
     drawRows();
-    try { found = await fetchAgents({ force: true }); probed = true; } catch {}
+    try { found = await fetchAgents({ force: true }); probed = true; probeFailed = false; } catch { probeFailed = true; probed = true; }
     if (list.isConnected) drawRows();
   });
   const addRow = h('div', { class: 'set-line set-agent-add', hidden: true }, h('span', { class: 'set-name' }), h('div', { class: 'set-what' }, moreBtn));
@@ -423,17 +423,18 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
       at.hidden = !visible.includes(id);
       const a = found.find(x => x.id === id) || { id, installed: false, signedIn: false };
       const onNow = taken.has(id), isNew = fresh.includes(id) && !onNow;
-      if (a.installed) {
-        const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed ? 'Installed' : ''])[0];
+      if (a.installed === true) {
+        const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed && !probeFailed ? 'Installed' : ''])[0];
         const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
-        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
+        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
         said.classList.toggle('has-usage', Boolean(todayText));
         said.textContent = todayText ? (ver ? `${notes} · ${ver}` : notes) : notes ? (ver ? `${ver}. ${notes}` : notes) : ver;
         const label = onNow ? 'Using' : isNew ? 'Add' : 'Use';
@@ -513,9 +514,14 @@ function agents(host) {
           ctrl.after(said);
           ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
         }
+      } else if (a.installed === null) {
+        said.classList.remove('has-usage');
+        said.textContent = probeFailed ? 'Could not check' : '';
+        if (ctrl.nextSibling !== said) ctrl.after(said);
+        ctrl.replaceChildren();
       } else {
         said.classList.remove('has-usage');
-        said.textContent = 'Not installed';
+        said.textContent = probeFailed ? 'Not installed. Could not check' : 'Not installed';
         if (ctrl.contains(said) && Boolean(ctrl.querySelector('.ag-remove')) === onNow) return;
         const remove = onNow ? h('button', {
           type: 'button',
@@ -534,6 +540,7 @@ function agents(host) {
     list.dataset.here = usable.join(' ') || 'none';
     list.dataset.probed = String(probed);
     if (!ownRefresh) {
+      ownRefresh = () => {};
       ownRefresh = ownWindows(own, rows, active => {
         if (!active.length || !list.isConnected) return;
         external = active;
@@ -560,6 +567,7 @@ function agents(host) {
     const nextInstalled = got.filter(x => x.installed).map(x => x.id).join();
     found = got;
     probed = true;
+    probeFailed = false;
     fresh = newlyInstalled(got);
     if (fresh.length) markInstalledSeen(got); // offered here once, never in the way
     drawRows();
@@ -569,6 +577,10 @@ function agents(host) {
     if (!found) {
       own.hidden = true;
       rows.forEach(r => { r.at.hidden = false; r.ctrl.replaceChildren(); r.said.textContent = e.message; });
+    } else {
+      probeFailed = true;
+      probed = true;
+      drawRows();
     }
   });
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };

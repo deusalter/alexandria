@@ -595,11 +595,14 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
+  const fromEl = o.from && !o.from.checkVisibility?.() && o.from.closest?.('.gloss.folded')?.checkVisibility?.()
+    ? o.from.closest('.gloss.folded')
+    : o.from;
   const backTo = o.own && o.at.item?.el?.isConnected
     ? (o.at.item.el.classList.contains('folded')
         ? o.at.item.el
         : [...o.at.item.el.querySelectorAll('.gloss-toggle, button, a')].find(x => x.checkVisibility?.()) || o.at.item.el)
-    : o.from;
+    : fromEl;
   giveBack(backTo);
 }
 /** Closes a docked Ask box softly when the user presses beside it inside an embedded frame (such as Graph). */
@@ -932,6 +935,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;

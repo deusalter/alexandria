@@ -3,8 +3,10 @@
 // Shared across the main server, standalone connector processes, and restarts.
 // Archives used on one computer keep exact existing behaviour (immediate no-op).
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { sameName } from '../notes/same-name.mjs';
 import { localMarkerKey, settingsPending } from './archive-meta.mjs';
@@ -102,75 +104,114 @@ export async function inspectRulesSig(base) {
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
   const parts = [];
   let exists = false;
+  let maxUpdatedMs = 0;
 
   for (const name of fileNames) {
     const abs = path.join(privDir, name);
     const st = await fs.stat(abs).catch(() => null);
     const placeholder = detectCloudPlaceholder(name, st);
     if (placeholder && placeholder.originalName.toLowerCase() === RULES_NAME) {
-      return { ready: false, exists: false, sig: '' };
+      return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
     if (!isRulesCopyName(name, beside)) continue;
     try {
       const buf = await fs.readFile(abs);
       const text = buf.toString('utf8').replace(/^\uFEFF/, '');
-      JSON.parse(text);
+      const parsed = JSON.parse(text);
+      const updatedMs = typeof parsed?.updated === 'string' ? Date.parse(parsed.updated) : NaN;
+      const fileTimeMs = Number.isFinite(updatedMs) ? updatedMs : (st ? st.mtimeMs : 0);
+      if (fileTimeMs > maxUpdatedMs) maxUpdatedMs = fileTimeMs;
       const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
       parts.push(`${name}:${buf.length}:${st ? Math.floor(st.mtimeMs) : 0}:${h}`);
       exists = true;
     } catch {
-      if (name === RULES_NAME) return { ready: false, exists: false, sig: '' };
+      if (name === RULES_NAME) return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
   }
 
-  if (!exists) return { ready: true, exists: false, sig: 'none' };
+  if (!exists) return { ready: true, exists: false, sig: 'none', maxUpdatedMs: 0 };
   const sig = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
-  return { ready: true, exists: true, sig };
+  return { ready: true, exists: true, sig, maxUpdatedMs };
+}
+
+/** Return true when any proper ancestor folder of normalized `relKey` is in `folderKeySet`. */
+function hasAncestorInSet(relKey, folderKeySet) {
+  if (!folderKeySet.size) return false;
+  let slash = relKey.indexOf('/');
+  while (slash !== -1) {
+    if (folderKeySet.has(relKey.slice(0, slash))) return true;
+    slash = relKey.indexOf('/', slash + 1);
+  }
+  return false;
 }
 
 /**
- * Structural snapshot of a folder inside `memory/notes/` using entry names and sizes
- * (never relying on preserved source mtimes) so quiet-period tracking measures real
- * wall-clock stillness on this computer.
+ * Structural snapshot of a folder inside `memory/notes/` using already-walked paths and
+ * synchronous stat calls (never re-walking the tree or relying on preserved source mtimes).
  */
-async function folderSnapshot(notesRoot, folderRel) {
+async function folderSnapshotFromLists(notesRoot, folderRel, folderPrefix, childFolders, childFiles, preStats = null) {
   const parts = [];
   let hasPlaceholder = false;
-  const startAbs = path.join(notesRoot, ...folderRel.split('/'));
+  let maxMtimeMs = 0;
+  const prefixLen = folderPrefix.length;
 
-  async function walk(dir, rel) {
-    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const e of entries) {
-      if (e.name.startsWith('.') && !e.name.endsWith('.icloud')) continue;
-      if (e.isFile() && isSyncTempFile(e.name)) continue;
-      const abs = path.join(dir, e.name);
-      const next = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) {
-        parts.push(`d:${next}`);
-        await walk(abs, next);
-      } else if (e.isFile()) {
-        const st = await fs.stat(abs).catch(() => null);
-        if (detectCloudPlaceholder(e.name, st)) hasPlaceholder = true;
-        parts.push(`f:${next}:${st ? st.size : -1}`);
-      }
+  for (const sub of childFolders) {
+    parts.push(`d:${sub.slice(prefixLen)}`);
+  }
+  let count = 0;
+  for (const file of childFiles) {
+    const rel = file.slice(prefixLen);
+    let st = preStats?.get(file) || null;
+    if (!st) {
+      if (count > 0 && count % 256 === 0) await nextTurn();
+      count += 1;
+      try { st = fsSync.statSync(path.join(notesRoot, file), { throwIfNoEntry: false }); } catch {}
     }
+    if (detectCloudPlaceholder(path.posix.basename(rel), st)) hasPlaceholder = true;
+    if (st && typeof st.mtimeMs === 'number' && st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+    parts.push(`f:${rel}:${st ? st.size : -1}`);
   }
 
-  await walk(startAbs, '');
+  parts.sort();
   const snapshot = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
-  return { snapshot, hasPlaceholder };
+  return { snapshot, hasPlaceholder, maxMtimeMs: Math.floor(maxMtimeMs) };
 }
 
-async function fileSnapshot(notesRoot, fileRel) {
-  const abs = path.join(notesRoot, ...fileRel.split('/'));
-  const st = await fs.stat(abs).catch(() => null);
+function fileSnapshotSync(notesRoot, fileRel, preStats = null) {
+  let st = preStats?.get(fileRel) || null;
+  if (!st) {
+    const abs = path.join(notesRoot, fileRel);
+    try { st = fsSync.statSync(abs, { throwIfNoEntry: false }); } catch {}
+  }
   const hasPlaceholder = Boolean(detectCloudPlaceholder(path.posix.basename(fileRel), st));
-  return { size: st ? st.size : -1, hasPlaceholder };
+  const mtimeMs = st && typeof st.mtimeMs === 'number' ? Math.floor(st.mtimeMs) : 0;
+  return { size: st ? st.size : -1, hasPlaceholder, mtimeMs };
 }
 
-async function readState(statePath) {
-  const raw = await readJsonIfExists(statePath, null).catch(() => null);
+const stateCache = new Map(); // statePath -> { stamp, raw }
+
+function statStampSync(filePath) {
+  try {
+    const st = fsSync.statSync(filePath, { throwIfNoEntry: false });
+    if (!st || !st.isFile()) return null;
+    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+function cloneState(raw) {
+  return {
+    version: 1,
+    sharedSeen: Boolean(raw.sharedSeen),
+    known: [...raw.known],
+    arrived: { ...raw.arrived },
+    knownFiles: raw.knownFiles === null ? null : [...raw.knownFiles],
+    arrivedFiles: { ...raw.arrivedFiles },
+  };
+}
+
+function normalizeParsedState(raw) {
   if (!isObject(raw)) return null;
   const known = Array.isArray(raw.known) ? raw.known.filter((x) => typeof x === 'string' && x) : [];
   const arrived = isObject(raw.arrived) ? { ...raw.arrived } : {};
@@ -187,17 +228,40 @@ async function readState(statePath) {
   };
 }
 
+async function readState(statePath) {
+  const stamp = statStampSync(statePath);
+  if (!stamp) {
+    stateCache.delete(statePath);
+    return null;
+  }
+  const hit = stateCache.get(statePath);
+  if (hit && hit.stamp === stamp) return cloneState(hit.raw);
+  const raw = await readJsonIfExists(statePath, null).catch(() => null);
+  const parsed = normalizeParsedState(raw);
+  if (!parsed) {
+    stateCache.delete(statePath);
+    return null;
+  }
+  stateCache.set(statePath, { stamp, raw: parsed });
+  return cloneState(parsed);
+}
+
 async function writeState(statePath, state) {
+  const payload = {
+    version: 1,
+    sharedSeen: Boolean(state.sharedSeen),
+    known: [...new Set(state.known)].sort(),
+    arrived: state.arrived || {},
+    knownFiles: [...new Set(state.knownFiles || [])].sort(),
+    arrivedFiles: state.arrivedFiles || {},
+  };
   try {
-    await atomicWriteJson(statePath, {
-      version: 1,
-      sharedSeen: Boolean(state.sharedSeen),
-      known: [...new Set(state.known)].sort(),
-      arrived: state.arrived || {},
-      knownFiles: [...new Set(state.knownFiles || [])].sort(),
-      arrivedFiles: state.arrivedFiles || {},
-    });
+    await atomicWriteJson(statePath, payload);
+    const stamp = statStampSync(statePath);
+    if (stamp) stateCache.set(statePath, { stamp, raw: payload });
+    else stateCache.delete(statePath);
   } catch {
+    stateCache.delete(statePath);
     // Non-fatal on read-only paths.
   }
 }
@@ -252,31 +316,42 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
 }
 
 /**
- * Explicitly release folder(s) (and any waiting files inside them) from `arrived` into `known`
- * when the person on this computer sets an explicit rule on them.
+ * Explicitly release folder(s) (plus any waiting descendant folders and files inside them)
+ * from `arrived` into `known` when the person on this computer sets an explicit rule on them.
+ * Passing `''` or `'.'` releases all waiting arrived folders and files under `memory/notes/`.
  */
 export async function releaseArrivedFolders(archiveDir, folderRelList) {
   if (!archiveDir) return;
-  const list = (Array.isArray(folderRelList) ? folderRelList : [folderRelList])
-    .map(normalizeRel)
-    .filter((f) => f && f !== '.');
-  if (!list.length) return;
+  const rawList = Array.isArray(folderRelList) ? folderRelList : [folderRelList];
+  let releaseAll = false;
+  const list = [];
+  for (const item of rawList) {
+    if (item === null || item === undefined) continue;
+    const norm = normalizeRel(item);
+    if (!norm || norm === '.') {
+      releaseAll = true;
+    } else {
+      list.push(norm);
+    }
+  }
+  if (!releaseAll && !list.length) return;
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
   const state = await readState(statePath);
   if (!state) return;
-  if (!Object.keys(state.arrived).length && !Object.keys(state.arrivedFiles).length) return;
 
   const targetKeys = new Set(list.map(sameName));
-  const targetPrefixes = [...targetKeys].map((k) => `${k}/`);
+  const matchesFolder = (key) => releaseAll || targetKeys.has(key) || hasAncestorInSet(key, targetKeys);
+  const matchesFile = (key) => releaseAll || hasAncestorInSet(key, targetKeys);
+
   const knownKeys = new Set(state.known.map(sameName));
-  const knownFileKeys = new Set((state.knownFiles || []).map(sameName));
   if (!state.knownFiles) state.knownFiles = [];
+  const knownFileKeys = new Set(state.knownFiles.map(sameName));
 
   let dirty = false;
   for (const arrKey of Object.keys(state.arrived)) {
     const k = sameName(arrKey);
-    if (!targetKeys.has(k)) continue;
+    if (!matchesFolder(k)) continue;
     delete state.arrived[arrKey];
     if (!knownKeys.has(k)) {
       state.known.push(arrKey);
@@ -286,7 +361,7 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
   }
   for (const arrFile of Object.keys(state.arrivedFiles)) {
     const fk = sameName(arrFile);
-    if (!targetPrefixes.some((p) => fk.startsWith(p))) continue;
+    if (!matchesFile(fk)) continue;
     delete state.arrivedFiles[arrFile];
     if (!knownFileKeys.has(fk)) {
       state.knownFiles.push(arrFile);
@@ -294,6 +369,25 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
     }
     dirty = true;
   }
+
+  // Also record any currently-present descendant folders/files under the opened folder(s)
+  // that arrived on disk before `heldExternalPaths` had seen them.
+  const { folders: currentFolders, files: currentFiles } = await listNotePaths(base);
+  for (const folder of currentFolders) {
+    const k = sameName(folder);
+    if (knownKeys.has(k) || !matchesFolder(k)) continue;
+    state.known.push(folder);
+    knownKeys.add(k);
+    dirty = true;
+  }
+  for (const file of currentFiles) {
+    const fk = sameName(file);
+    if (knownFileKeys.has(fk) || !matchesFile(fk)) continue;
+    state.knownFiles.push(file);
+    knownFileKeys.add(fk);
+    dirty = true;
+  }
+
   if (dirty) {
     await writeState(statePath, state);
   }
@@ -487,7 +581,7 @@ export async function noteOwnAppFile(archiveDir, fileRelOrList) {
  *
  * Single-computer archives return `{ folders: [], files: [] }` immediately without scanning.
  */
-export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
+export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalked = null) {
   if (!archiveDir) return { folders: [], files: [] };
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
@@ -500,7 +594,10 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
   );
   if (!shared) return { folders: [], files: [] };
 
-  const { folders: currentFolders, files: currentFiles } = await listNotePaths(base);
+  const preStats = prewalked?.fileStats || null;
+  const { folders: currentFolders, files: currentFiles } = prewalked
+    ? { folders: prewalked.folders, files: prewalked.files }
+    : await listNotePaths(base);
   if (!state) {
     await writeState(statePath, {
       version: 1,
@@ -523,35 +620,72 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
     dirty = true;
   }
 
-  const currentFolderByKey = new Map(currentFolders.map((f) => [sameName(f), f]));
-  const currentFileByKey = new Map(currentFiles.map((f) => [sameName(f), f]));
+  const currentFolderKeys = new Array(currentFolders.length);
+  const currentFolderByKey = new Map();
+  for (let i = 0; i < currentFolders.length; i += 1) {
+    const k = sameName(currentFolders[i]);
+    currentFolderKeys[i] = k;
+    currentFolderByKey.set(k, currentFolders[i]);
+  }
+  const currentFileKeys = new Array(currentFiles.length);
+  const currentFileByKey = new Map();
+  for (let i = 0; i < currentFiles.length; i += 1) {
+    const k = sameName(currentFiles[i]);
+    currentFileKeys[i] = k;
+    currentFileByKey.set(k, currentFiles[i]);
+  }
 
   // Prune deleted folders and files so future arrivals with the same path are checked anew.
-  const prunedKnown = state.known.filter((f) => currentFolderByKey.has(sameName(f)));
+  const prunedKnown = [];
+  const knownKeys = new Set();
+  for (const f of state.known) {
+    const k = sameName(f);
+    if (currentFolderByKey.has(k)) {
+      prunedKnown.push(f);
+      knownKeys.add(k);
+    }
+  }
   if (prunedKnown.length !== state.known.length) {
     state.known = prunedKnown;
     dirty = true;
   }
+
+  const arrivedFolderByKey = new Map();
   for (const arrFolder of Object.keys(state.arrived)) {
-    if (!currentFolderByKey.has(sameName(arrFolder))) {
+    const k = sameName(arrFolder);
+    if (!currentFolderByKey.has(k)) {
       delete state.arrived[arrFolder];
       dirty = true;
+    } else {
+      arrivedFolderByKey.set(k, arrFolder);
     }
   }
-  const prunedKnownFiles = state.knownFiles.filter((f) => currentFileByKey.has(sameName(f)));
+
+  const prunedKnownFiles = [];
+  const knownFileKeys = new Set();
+  for (const f of state.knownFiles) {
+    const k = sameName(f);
+    if (currentFileByKey.has(k)) {
+      prunedKnownFiles.push(f);
+      knownFileKeys.add(k);
+    }
+  }
   if (prunedKnownFiles.length !== state.knownFiles.length) {
     state.knownFiles = prunedKnownFiles;
     dirty = true;
   }
+
+  const arrivedFileByKey = new Map();
   for (const arrFile of Object.keys(state.arrivedFiles)) {
-    if (!currentFileByKey.has(sameName(arrFile))) {
+    const k = sameName(arrFile);
+    if (!currentFileByKey.has(k)) {
       delete state.arrivedFiles[arrFile];
       dirty = true;
+    } else {
+      arrivedFileByKey.set(k, arrFile);
     }
   }
 
-  const knownKeys = new Set(state.known.map(sameName));
-  const knownFileKeys = new Set(state.knownFiles.map(sameName));
   const ownFolderRuleKeys = new Set(
     [...(rulesDoc?.items || []), ...(rulesDoc?.allow || [])]
       .filter((x) => typeof x?.ref === 'string' && x.ref.startsWith('note-folder:'))
@@ -568,20 +702,52 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
   const notesRoot = safeResolve(base, 'memory', 'notes');
   const now = Date.now();
   const heldFolders = [];
-  const releasedFolderPrefixes = [];
+  const heldFolderKeys = new Set();
+  const releasedFolderKeys = new Set();
+
+  // Lazily index descendant paths per folder only when there is an un-known folder to snapshot.
+  let folderDescendantFolders = null;
+  let folderDescendantFiles = null;
+  const ensureFolderIndex = () => {
+    if (folderDescendantFolders) return;
+    folderDescendantFolders = new Map();
+    folderDescendantFiles = new Map();
+    const pushAncestors = (map, relKey, relPath) => {
+      let slash = relKey.indexOf('/');
+      while (slash !== -1) {
+        const anc = relKey.slice(0, slash);
+        let list = map.get(anc);
+        if (!list) {
+          list = [];
+          map.set(anc, list);
+        }
+        list.push(relPath);
+        slash = relKey.indexOf('/', slash + 1);
+      }
+    };
+    for (let i = 0; i < currentFolders.length; i += 1) {
+      pushAncestors(folderDescendantFolders, currentFolderKeys[i], currentFolders[i]);
+    }
+    for (let i = 0; i < currentFiles.length; i += 1) {
+      pushAncestors(folderDescendantFiles, currentFileKeys[i], currentFiles[i]);
+    }
+  };
 
   // 1. Folders arriving from outside
-  for (const folder of currentFolders) {
-    const key = sameName(folder);
+  for (let i = 0; i < currentFolders.length; i += 1) {
+    const folder = currentFolders[i];
+    const key = currentFolderKeys[i];
     if (knownKeys.has(key)) continue;
 
     if (ownFolderRuleKeys.has(key)) {
       state.known.push(folder);
       knownKeys.add(key);
-      for (const arrKey of Object.keys(state.arrived)) {
-        if (sameName(arrKey) === key) delete state.arrived[arrKey];
+      const prevArrKey = arrivedFolderByKey.get(key);
+      if (prevArrKey !== undefined) {
+        delete state.arrived[prevArrKey];
+        arrivedFolderByKey.delete(key);
       }
-      releasedFolderPrefixes.push(`${key}/`);
+      releasedFolderKeys.add(key);
       dirty = true;
       continue;
     }
@@ -590,40 +756,67 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       continue;
     }
 
-    const arrKey = Object.keys(state.arrived).find((k) => sameName(k) === key) || null;
-    const entry = arrKey ? state.arrived[arrKey] : null;
-    const { snapshot, hasPlaceholder } = await folderSnapshot(notesRoot, folder);
+    const arrKey = arrivedFolderByKey.get(key) ?? null;
+    const entry = arrKey !== null ? state.arrived[arrKey] : null;
+    ensureFolderIndex();
+    const { snapshot, hasPlaceholder, maxMtimeMs } = await folderSnapshotFromLists(
+      notesRoot,
+      folder,
+      `${folder}/`,
+      folderDescendantFolders.get(key) || [],
+      folderDescendantFiles.get(key) || [],
+      preStats
+    );
 
     if (!entry) {
       state.arrived[folder] = {
         firstSeenAt: now,
         lastChangedAt: now,
+        itemMtimeMs: maxMtimeMs,
         rulesSig: rulesState.sig,
         snapshot,
       };
+      arrivedFolderByKey.set(key, folder);
       dirty = true;
       heldFolders.push(folder);
+      heldFolderKeys.add(key);
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const minRulesMs = Math.max(
+      typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : 0,
+      typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0
+    );
+    const rulesChangedSig = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesUpdated = rulesChangedSig && rulesState.maxUpdatedMs >= minRulesMs;
     if (rulesUpdated && !hasPlaceholder) {
       state.known.push(folder);
       knownKeys.add(key);
       delete state.arrived[arrKey];
-      releasedFolderPrefixes.push(`${key}/`);
+      arrivedFolderByKey.delete(key);
+      releasedFolderKeys.add(key);
       dirty = true;
       continue;
     }
 
-    if (hasPlaceholder || entry.snapshot !== snapshot) {
+    if (rulesChangedSig && rulesState.maxUpdatedMs < minRulesMs) {
       state.arrived[arrKey] = {
         ...entry,
+        rulesSig: rulesState.sig,
+      };
+      dirty = true;
+    }
+
+    if (hasPlaceholder || entry.snapshot !== snapshot) {
+      state.arrived[arrKey] = {
+        ...(state.arrived[arrKey] || entry),
         lastChangedAt: now,
+        itemMtimeMs: Math.max(typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0, maxMtimeMs),
         snapshot,
       };
       dirty = true;
       heldFolders.push(folder);
+      heldFolderKeys.add(key);
       continue;
     }
 
@@ -632,24 +825,29 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       state.known.push(folder);
       knownKeys.add(key);
       delete state.arrived[arrKey];
-      releasedFolderPrefixes.push(`${key}/`);
+      arrivedFolderByKey.delete(key);
+      releasedFolderKeys.add(key);
       dirty = true;
       continue;
     }
 
     heldFolders.push(folder);
+    heldFolderKeys.add(key);
   }
 
   // When a waiting folder settles, files already inside it settle with it (no second hold window).
-  if (releasedFolderPrefixes.length) {
-    for (const file of currentFiles) {
-      const fk = sameName(file);
+  if (releasedFolderKeys.size) {
+    for (let i = 0; i < currentFiles.length; i += 1) {
+      const fk = currentFileKeys[i];
       if (knownFileKeys.has(fk)) continue;
-      if (releasedFolderPrefixes.some((p) => fk.startsWith(p))) {
+      if (hasAncestorInSet(fk, releasedFolderKeys)) {
+        const file = currentFiles[i];
         state.knownFiles.push(file);
         knownFileKeys.add(fk);
-        for (const arrFile of Object.keys(state.arrivedFiles)) {
-          if (sameName(arrFile) === fk) delete state.arrivedFiles[arrFile];
+        const prevArrFile = arrivedFileByKey.get(fk);
+        if (prevArrFile !== undefined) {
+          delete state.arrivedFiles[prevArrFile];
+          arrivedFileByKey.delete(fk);
         }
         dirty = true;
       }
@@ -658,21 +856,24 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
 
   // 2. Single files arriving from outside into an open folder (when archive has at least one closed item)
   const heldFiles = [];
-  const heldFolderPrefixes = heldFolders.map((f) => `${sameName(f)}/`);
+  let statCount = 0;
 
-  for (const file of currentFiles) {
-    const key = sameName(file);
+  for (let i = 0; i < currentFiles.length; i += 1) {
+    const file = currentFiles[i];
+    const key = currentFileKeys[i];
     if (knownFileKeys.has(key)) continue;
 
     // Already covered by a held ancestor folder
-    if (heldFolderPrefixes.some((p) => key.startsWith(p))) continue;
+    if (hasAncestorInSet(key, heldFolderKeys)) continue;
 
     // Has its own explicit rule in privacy/exclusions.json
     if (ownFileRuleKeys.has(key)) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
-      for (const arrFile of Object.keys(state.arrivedFiles)) {
-        if (sameName(arrFile) === key) delete state.arrivedFiles[arrFile];
+      const prevArrFile = arrivedFileByKey.get(key);
+      if (prevArrFile !== undefined) {
+        delete state.arrivedFiles[prevArrFile];
+        arrivedFileByKey.delete(key);
       }
       dirty = true;
       continue;
@@ -687,42 +888,63 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
     if (!hasClosedItem) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
-      for (const arrFile of Object.keys(state.arrivedFiles)) {
-        if (sameName(arrFile) === key) delete state.arrivedFiles[arrFile];
+      const prevArrFile = arrivedFileByKey.get(key);
+      if (prevArrFile !== undefined) {
+        delete state.arrivedFiles[prevArrFile];
+        arrivedFileByKey.delete(key);
       }
       dirty = true;
       continue;
     }
 
-    const arrKey = Object.keys(state.arrivedFiles).find((k) => sameName(k) === key) || null;
-    const entry = arrKey ? state.arrivedFiles[arrKey] : null;
-    const { size, hasPlaceholder } = await fileSnapshot(notesRoot, file);
+    if (!preStats && statCount > 0 && statCount % 256 === 0) await nextTurn();
+    statCount += 1;
+    const arrKey = arrivedFileByKey.get(key) ?? null;
+    const entry = arrKey !== null ? state.arrivedFiles[arrKey] : null;
+    const { size, hasPlaceholder, mtimeMs } = fileSnapshotSync(notesRoot, file, preStats);
 
     if (!entry) {
       state.arrivedFiles[file] = {
         firstSeenAt: now,
         lastChangedAt: now,
+        itemMtimeMs: mtimeMs,
         rulesSig: rulesState.sig,
         size,
       };
+      arrivedFileByKey.set(key, file);
       dirty = true;
       heldFiles.push(file);
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const minRulesMs = Math.max(
+      typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : 0,
+      typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0
+    );
+    const rulesChangedSig = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesUpdated = rulesChangedSig && rulesState.maxUpdatedMs >= minRulesMs;
     if (rulesUpdated && !hasPlaceholder) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
       delete state.arrivedFiles[arrKey];
+      arrivedFileByKey.delete(key);
       dirty = true;
       continue;
     }
 
-    if (hasPlaceholder || entry.size !== size) {
+    if (rulesChangedSig && rulesState.maxUpdatedMs < minRulesMs) {
       state.arrivedFiles[arrKey] = {
         ...entry,
+        rulesSig: rulesState.sig,
+      };
+      dirty = true;
+    }
+
+    if (hasPlaceholder || entry.size !== size) {
+      state.arrivedFiles[arrKey] = {
+        ...(state.arrivedFiles[arrKey] || entry),
         lastChangedAt: now,
+        itemMtimeMs: Math.max(typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0, mtimeMs),
         size,
       };
       dirty = true;
@@ -735,6 +957,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
       delete state.arrivedFiles[arrKey];
+      arrivedFileByKey.delete(key);
       dirty = true;
       continue;
     }

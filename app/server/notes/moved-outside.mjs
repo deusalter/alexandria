@@ -81,16 +81,21 @@ function saysMuch(buf) {
 const restOf = (said) => { const its = said.split(' '), stamp = its.slice(0, 5).join(' '); return { size: Number(its[0]), stamp, ...(its[5] ? { hash: its[5] } : {}) }; };
 
 /** Every file and folder among the notes. Agents can be given any of them by its name, not only those the index knows. */
-export async function filesOf(archiveDir) {
+export async function filesOf(archiveDir, meta = null) {
   const names = [];
   const folders = [];
+  let sawIcloud = false;
   const walk = async (dir, rel) => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e) => {
       if (e.code === 'ENOENT') return [];
       throw e;
     });
     await Promise.all(entries.map(async (e) => {
-      if (e.name.startsWith('.') || (e.isFile() && isSyncTempFile(e.name))) return;
+      if (e.name.startsWith('.')) {
+        if (e.name.endsWith('.icloud')) sawIcloud = true;
+        return;
+      }
+      if (e.isFile() && isSyncTempFile(e.name)) return;
       const its = rel ? `${rel}/${e.name}` : e.name;
       if (e.isFile()) names.push(its);
       if (!e.isDirectory()) return;
@@ -99,16 +104,34 @@ export async function filesOf(archiveDir) {
     }));
   };
   await walk(safeResolve(archiveDir, 'memory', 'notes'), '');
+  if (meta) meta.sawIcloud = sawIcloud;
   return { names: names.sort(), folders: folders.sort() };
+}
+
+let lastNotesWalk = null;
+
+/** Return and clear the fresh `memory/notes/` walk produced by `notesNow(archiveDir)` in this check, if clean. */
+export function takeRecentNotesWalk(archiveDir) {
+  if (!lastNotesWalk) return null;
+  const base = path.resolve(archiveDir);
+  const hit = lastNotesWalk;
+  lastNotesWalk = null;
+  if (hit.base !== base || Date.now() - hit.at > 2000) return null;
+  return hit;
 }
 
 /** What the rules about notes are learnt from, as it is now: another word when a note came, went, was written in, has another name, or that of another. Null without such rules. */
 export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
-  const all = await filesOf(archiveDir);
-  const stamps = await readStamps(archiveDir, all.names);
+  const meta = { sawIcloud: false };
+  const all = await filesOf(archiveDir, meta);
+  const fileStats = new Map();
+  const stamps = await readStamps(archiveDir, all.names, fileStats);
   if (stamps.size !== all.names.length || stampsOf(archiveDir, all.folders).size !== all.folders.length) throw new Error('The notes are still being read.');
+  lastNotesWalk = meta.sawIcloud
+    ? null
+    : { base: path.resolve(archiveDir), at: Date.now(), folders: all.folders, files: all.names, fileStats };
   return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
 
@@ -117,21 +140,24 @@ export function noteFileIds(archiveDir, names) {
   return new Map([...stampsOf(archiveDir, names)].map(([rel, stamp]) => [rel, fileOf(stamp)]));
 }
 
-async function readStamps(archiveDir, names) {
+async function readStamps(archiveDir, names, fileStats = null) {
   const out = new Map();
   for (let i = 0; i < names.length; i += 128) {
     if (i) await nextTurn();
-    stampsOf(archiveDir, names.slice(i, i + 128), out);
+    stampsOf(archiveDir, names.slice(i, i + 128), out, fileStats);
   }
   return out;
 }
 
-function stampsOf(archiveDir, names, out = new Map()) {
+function stampsOf(archiveDir, names, out = new Map(), fileStats = null) {
   const top = safeResolve(archiveDir, 'memory', 'notes');
   for (const rel of names) {
     let st = null;
     try { st = statSync(path.join(top, rel), { throwIfNoEntry: false, ...EXACT }); } catch { /* held by another program: not as it was */ }
-    if (st) out.set(rel, stampOf(st));
+    if (st) {
+      out.set(rel, stampOf(st));
+      if (fileStats) fileStats.set(rel, { size: Number(st.size), blocks: Number(st.blocks ?? 0), mtimeMs: Number(st.mtimeMs) });
+    }
   }
   return out;
 }
