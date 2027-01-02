@@ -2575,7 +2575,7 @@ export function initRail() {
 
   // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
   document.addEventListener('focusin', (e) => {
-    if (!isLeft() || !peeking || onWays) return;
+    if (!isLeft() || !peeking || onWays || railPointerDown) return;
     const isOverlayCard = Boolean(e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf'));
     if (isOverlayCard) {
       setPeek(false, { immediate: true });

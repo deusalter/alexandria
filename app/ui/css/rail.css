@@ -347,7 +347,6 @@ html[data-nav="left"] #rail-corner #ways button {
   min-width: 26px;
   height: calc(32 * var(--u));
   padding: 0;
-  color: inherit;
 }
 html[data-nav="left"] #rail-corner button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--wash-1);
