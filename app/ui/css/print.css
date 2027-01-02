@@ -14,7 +14,7 @@ html[data-surface]:is([data-surface=human-memory], [data-surface=reader])[data-t
 }
 html[data-surface=human-memory] {
   & #main > .page { display: block !important; position: static !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; background: none !important; }
-  & .nt-col, & .nt-side, & .page.nts:not(.mv, .is-words) > :not(.nt-leaf) { display: none !important; }
+  & .nt-col, & .nt-side, & .ns-backlinks, & .page.nts:not(.mv, .is-words) > :not(.nt-leaf) { display: none !important; }
   & :is(.nt-leaf, .nt-leaf :is(.sheet, .db, .md-table, .md-values, .md-embed-body, .scroller)) { position: static !important; height: auto !important; max-height: none !important; width: auto !important; max-width: none !important; min-height: 0 !important; overflow: visible !important; mask: none !important; clip-path: none !important; }
   & .ns-title { color: #111 !important; } & .md-box { print-color-adjust: exact; } & .is-folded > .md-call-body { display: block !important; } & :is(.sheet, .nt-leaf > .scroller) { padding-bottom: 0 !important; } & .sheet > .sheet-end { display: none !important; } & .sheet > :last-child { margin-bottom: 0 !important; }
   & .nt-leaf { display: block !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; } & .nt-leaf::before, & .nt-leaf::after { content: none !important; }

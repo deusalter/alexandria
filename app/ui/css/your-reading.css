@@ -390,7 +390,8 @@ a.cd-book-title:hover {
   pointer-events: none;
   color: var(--ground-soft);
 }
-.cd-book-left .still-reading { margin-inline-start: .75em; color: inherit; font: inherit; }
+.cd-book-left .still-reading,
+.cd-laid-ch .still-reading { margin-inline-start: .75em; color: inherit; font: inherit; }
 .cd-book-pace {
   margin-top: 1px;
   font: max(12.5px, 0.82vw)/1.28 var(--f-you);

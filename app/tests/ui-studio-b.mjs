@@ -235,9 +235,10 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
         stayOnFirstLine: Math.abs(countBox.top - titleBox.top) < 16 && Math.abs(editBox.top - titleBox.top) < 16,
         noOverlap: titleBox.right <= countBox.left + 1 && countBox.right <= editBox.left + 1,
         onlyChosenShowsSummary: !otherWhatVisible && chosen.querySelector('.pp-what')?.getBoundingClientRect().height > 0,
+        fadesBottom: list.classList.contains('fade-end') && /linear-gradient/.test(getComputedStyle(list).maskImage || getComputedStyle(list).webkitMaskImage || ''),
       };
     });
-    equal(state, { goalShown: true, scrolls: true, chosenInSight: true, wrapsTwoLines: true, countSingleLine: true, editSingleLine: true, stayOnFirstLine: true, noOverlap: true, onlyChosenShowsSummary: true }, 'two-line title and 80-chapter scroll');
+    equal(state, { goalShown: true, scrolls: true, chosenInSight: true, wrapsTwoLines: true, countSingleLine: true, editSingleLine: true, stayOnFirstLine: true, noOverlap: true, onlyChosenShowsSummary: true, fadesBottom: true }, 'two-line title and 80-chapter scroll');
     // Scroll to end of list and verify New chapter & New part are reachable and work
     const newBtn = p.locator('.pp-end button:text-is("New chapter")');
     await newBtn.scrollIntoViewIfNeeded();
