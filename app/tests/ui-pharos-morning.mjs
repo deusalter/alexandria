@@ -14,8 +14,7 @@ let srv = null;
 let browser = null;
 
 try {
-  srv = await startRealServer();
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]);
 
   await runner.check('Sunrise -> Make it yours: 6 real live windows, night sync, installed-only agents, Open your library always in view at 1280x800', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });

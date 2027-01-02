@@ -479,7 +479,27 @@ try {
     }
   });
 
-  await runner.check('older drawing (Uranographia) swaps softly at the same view when the archive changes', async () => {
+  await runner.check('Atlas: zooming back out by wheel counts as seeing all of it', async () => {
+    const f = await waitAtlasReady(page);
+    const box = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.evaluate(() => {
+      window.__wholeSeen = 0;
+      window.addEventListener('message', ev => { if (ev.data?.type === 'graph.whole') window.__wholeSeen++; });
+    });
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, -360);
+    await f.waitForFunction(() => window.graph.away() && window.graph.resting(), null, { timeout: 10000 });
+    for (let i = 0; i < 10; i++) {
+      if (await f.evaluate(() => !window.graph.away())) break;
+      await page.mouse.wheel(0, 360);
+      await page.waitForTimeout(40);
+    }
+    assert.equal(await f.evaluate(() => window.graph.away()), false, 'Atlas wheel zoom-out must clear away');
+    assert.ok((await page.evaluate(() => window.__wholeSeen)) >= 1, 'Atlas wheel zoom-out must notify graph.whole');
+  });
+
+  await runner.check('older drawing (Uranographia) swaps softly at the same view when the archive changes, and keeps a zoomed view across reload', async () => {
     await page.evaluate(async () => {
       const { store } = await import('/ui/js/store.js');
       await store.set('graph.of.mordant', 'celestial', { immediate: true });
@@ -492,13 +512,62 @@ try {
       { timeout: 30000 },
     );
 
-    // At whole view, adding a note triggers a coalesced double-buffered soft swap at the same view
+    const readCelestialView = () => page.evaluate(() => {
+      const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
+      const v = f?.contentWindow?.graph?.view?.() ?? null;
+      return v?.books ?? v;
+    });
+    const assertSameView = (a, b, label) => {
+      assert.ok(a && b && typeof a.s === 'number' && typeof b.s === 'number', `${label}: views with numeric s must exist`);
+      for (const key of ['s', 'k']) {
+        assert.ok(Math.abs(b[key] - a[key]) < 0.15, `${label} view.${key} drifted: ${a[key]} -> ${b[key]}`);
+      }
+      for (const key of ['F', 'U', 'off']) {
+        if (Array.isArray(a[key]) && Array.isArray(b[key])) {
+          for (let i = 0; i < a[key].length; i++) {
+            assert.ok(Math.abs(b[key][i] - a[key][i]) < 0.02, `${label} view.${key}[${i}] drifted: ${a[key][i]} -> ${b[key][i]}`);
+          }
+        }
+      }
+    };
+
+    await page.waitForFunction(
+      () => document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])')?.contentWindow?.graph?.resting?.(),
+      null,
+      { timeout: 10000 },
+    );
+    const homeView = await readCelestialView();
+    assert.ok(homeView != null && typeof homeView.s === 'number', 'Uranographia must report a numeric view.s');
+
+    // 1. Zoom out past default scaleFar() by wheel so view.s differs from home while still seeing all of it:
+    //    adding a note triggers a live double-buffered soft swap that must preserve the non-default view.
+    const box = await page.locator('#graph-host iframe:not([hidden]):not([data-shadow])').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 600);
+    await page.waitForFunction(
+      hs => {
+        const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
+        const g = f?.contentWindow?.graph;
+        const v = g?.view?.();
+        const s = (v?.books ?? v)?.s;
+        return g?.resting?.() && !g.away() && typeof s === 'number' && s < hs * 0.88;
+      },
+      homeView.s,
+      { timeout: 10000 },
+    ).catch(async () => {
+      const st = await page.evaluate(() => {
+        const g = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])')?.contentWindow?.graph;
+        return { away: g?.away?.(), resting: g?.resting?.(), view: g?.view?.() };
+      });
+      throw new Error(`step 1 zoom-out did not settle (homeView.s=${homeView.s}): ${JSON.stringify(st)}`);
+    });
     const beforeView = await page.evaluate(() => {
       const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
       window.__oldCelestial = f;
-      return f?.contentWindow?.graph?.view?.() ?? null;
+      const v = f?.contentWindow?.graph?.view?.() ?? null;
+      return v?.books ?? v;
     });
-    assert.ok(beforeView != null, 'Uranographia must report a view');
+    assert.ok(beforeView.s < homeView.s * 0.88, `expected zoomed-out scale < ${(homeView.s * 0.88).toFixed(1)}, got ${beforeView.s}`);
 
     await fsp.writeFile(path.join(notesRoot, 'Orchard', 'Late Graft.md'), '# Late Graft\n\nSpring note.\n', 'utf8');
     await page.waitForFunction(
@@ -509,17 +578,80 @@ try {
       null,
       { timeout: 25000 },
     );
-    const afterView = await page.evaluate(() => {
-      const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
-      return f?.contentWindow?.graph?.view?.() ?? null;
+    const afterView = await readCelestialView();
+    assertSameView(beforeView, afterView, 'swapped Uranographia (zoomed out)');
+
+    // 2. Zoom IN so view.s > homeView.s * 1.3 (away === true):
+    //    live swap defers while zoomed in; leaving to Library, changing the archive (drops frame), and going Back
+    //    mounts a fresh Uranographia frame with the new note and restores the exact zoomed-in view.
+    await page.evaluate(async () => (await import('/ui/js/places/graph.js')).graphHost.post({ type: 'graph.control', op: 'whole' }));
+    await page.waitForFunction(
+      hs => {
+        const g = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])')?.contentWindow?.graph;
+        const v = g?.view?.();
+        const s = (v?.books ?? v)?.s;
+        return g?.resting?.() && typeof s === 'number' && Math.abs(s - hs) < hs * 0.05;
+      },
+      homeView.s,
+      { timeout: 10000 },
+    ).catch(async () => {
+      const st = await page.evaluate(() => {
+        const g = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])')?.contentWindow?.graph;
+        return { away: g?.away?.(), resting: g?.resting?.(), view: g?.view?.() };
+      });
+      throw new Error(`step 2 whole did not settle (homeView.s=${homeView.s}): ${JSON.stringify(st)}`);
     });
-    assert.ok(afterView != null, 'swapped Uranographia must report a view');
-    // Compare numeric fields of the restored view
-    for (const key of Object.keys(beforeView)) {
-      if (typeof beforeView[key] === 'number' && typeof afterView[key] === 'number') {
-        assert.ok(Math.abs(afterView[key] - beforeView[key]) < 0.15, `swapped Uranographia view.${key} drifted: ${beforeView[key]} -> ${afterView[key]}`);
-      }
-    }
+    await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      graphHost.post({ type: 'graph.control', op: 'nearer' });
+      graphHost.post({ type: 'graph.control', op: 'nearer' });
+    });
+    await page.waitForFunction(
+      hs => {
+        const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
+        const g = f?.contentWindow?.graph;
+        const v = g?.view?.();
+        const s = (v?.books ?? v)?.s;
+        return g?.resting?.() && g.away() && typeof s === 'number' && s > hs * 1.3;
+      },
+      homeView.s,
+      { timeout: 10000 },
+    ).catch(async () => {
+      const st = await page.evaluate(() => {
+        const g = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])')?.contentWindow?.graph;
+        return { away: g?.away?.(), resting: g?.resting?.(), view: g?.view?.() };
+      });
+      throw new Error(`step 2 zoom-in did not settle (homeView.s=${homeView.s}): ${JSON.stringify(st)}`);
+    });
+    const zoomedView = await page.evaluate(() => {
+      const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
+      window.__zoomedCelestial = f;
+      const v = f?.contentWindow?.graph?.view?.() ?? null;
+      return v?.books ?? v;
+    });
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library');
+    await fsp.writeFile(path.join(notesRoot, 'Orchard', 'Winter Bud.md'), '# Winter Bud\n\nDormant note.\n', 'utf8');
+    // Wait for Graph to drop its parked frame after the archive change while away.
+    await page.waitForFunction(
+      () => document.querySelectorAll('#graph-host iframe').length === 0,
+      null,
+      { timeout: 20000 },
+    );
+    await page.goBack();
+    await page.waitForFunction(
+      () => {
+        const frames = [...document.querySelectorAll('#graph-host iframe')];
+        return frames.length === 1 && !frames[0].dataset.shadow && frames[0] !== window.__zoomedCelestial
+          && document.getElementById('graph-host')?.dataset.state === 'ready'
+          && frames[0].contentWindow?.graph?.resting?.();
+      },
+      null,
+      { timeout: 25000 },
+    );
+    const afterZoomedView = await readCelestialView();
+    assert.ok(afterZoomedView.s > homeView.s * 1.3, `expected restored zoomed scale > ${(homeView.s * 1.3).toFixed(1)}, got ${afterZoomedView.s}`);
+    assertSameView(zoomedView, afterZoomedView, 'reloaded Uranographia (zoomed in)');
     assert.equal(pageErrors.length, 0, `no page errors expected: ${pageErrors.join('; ')}`);
   });
 

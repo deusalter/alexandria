@@ -1520,7 +1520,7 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
   if (!msId || !hasChapterReferenceHint(prompt) || budget < MIN_NAMED_CHAPTER_SLICE) {
     return { chapters: [], omitted: [], chars: 0 };
   }
-  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' })) {
+  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || leftOutSet?.has(msId)) {
     return { chapters: [], omitted: [], chars: 0 };
   }
   const asBook = await draftAsBook(archiveDir, msId).catch(() => null);
@@ -2587,12 +2587,28 @@ export async function gatherContext(
   const metaDisplay = displayBook(work);
   const bookTitle = metaDisplay?.title || work.title || workId;
   const bookAuthor = metaDisplay?.author || work.author || '';
-  const anchorChapTitle = chapterTitleAt(anchorChap, anchorStartPos.blockIdx, anchorStartPos.blockId) || anchorChap.id;
-  const anchorParagraphN = anchorChap.blocks?.[anchorStartPos.blockIdx]?.n ?? (anchorStartPos.blockIdx + 1);
-  const horizonChapTitle = horizonChapter
+  const anchorHidden = Boolean(
+    leftOutSet.has(anchorChap.id) || (anchorStartPos.blockId && leftOutSet.has(anchorStartPos.blockId))
+  );
+  const anchorChapTitle = anchorHidden
+    ? ''
+    : (chapterTitleAt(anchorChap, anchorStartPos.blockIdx, anchorStartPos.blockId) || anchorChap.id);
+  const anchorParagraphN = anchorHidden
+    ? null
+    : (anchorChap.blocks?.[anchorStartPos.blockIdx]?.n ?? (anchorStartPos.blockIdx + 1));
+  const horizonHidden = Boolean(
+    horizonChapter && (
+      leftOutSet.has(horizonChapter.id) ||
+      isRefExcluded(horizonChapter.id, { textId: horizonChapter.id, kind: 'text' }) ||
+      (horizon.blockId && (leftOutSet.has(horizon.blockId) || isRefExcluded(horizon.blockId, { textId: horizonChapter.id, kind: 'block' })))
+    )
+  );
+  let horizonChapTitle = (!horizonHidden && horizonChapter)
     ? (chapterTitleAt(horizonChapter, horizon.blockIdx, horizon.blockId) || horizon.textId)
-    : horizon.textId;
-  const horizonParagraphN = horizonChapter?.blocks?.[horizon.blockIdx]?.n ?? (horizon.blockIdx + 1);
+    : '';
+  let horizonParagraphN = (!horizonHidden && horizonChapter)
+    ? (horizonChapter.blocks?.[horizon.blockIdx]?.n ?? (horizon.blockIdx + 1))
+    : null;
 
   // Short-circuit if book or anchored passage is private (previewOutbound produces standard 403).
   if (
@@ -2637,7 +2653,7 @@ export async function gatherContext(
     };
   }
 
-  // Chapter titles ONLY up to horizon (never leak later titles!).
+  // Chapter titles ONLY up to horizon (never leak later or left-out titles!).
   const chaptersUpToHorizon = [];
   if (Array.isArray(bookHeadings) && bookHeadings.length > 0) {
     for (let i = 0; i < bookHeadings.length; i++) {
@@ -2646,15 +2662,22 @@ export async function gatherContext(
       if (hti == null) continue;
       const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : 0;
       if (hti > horizon.chapterIdx || (hti === horizon.chapterIdx && hbi > horizon.blockIdx)) break;
-      if (isRefExcluded(hd.textId, { textId: hd.textId, kind: 'text' })) continue;
-      if (hd.blockId && isRefExcluded(hd.blockId, { textId: hd.textId, kind: 'block' })) continue;
+      if (isRefExcluded(hd.textId, { textId: hd.textId, kind: 'text' }) || leftOutSet.has(hd.textId)) continue;
+      if (hd.blockId && (isRefExcluded(hd.blockId, { textId: hd.textId, kind: 'block' }) || leftOutSet.has(hd.blockId))) continue;
       chaptersUpToHorizon.push({ id: hd.blockId || hd.textId, textId: hd.textId, n: i + 1, title: displayHeadingTitle(hd.title) });
     }
   } else {
     for (let i = 0; i <= horizon.chapterIdx; i++) {
       const c = chapters[i];
-      if (isRefExcluded(c.id, { textId: c.id, kind: 'text' })) continue;
+      if (isRefExcluded(c.id, { textId: c.id, kind: 'text' }) || leftOutSet.has(c.id)) continue;
       chaptersUpToHorizon.push({ id: c.id, n: c.n ?? i + 1, title: c.title || c.id });
+    }
+  }
+  if (horizonHidden && chaptersUpToHorizon.length > 0) {
+    const lastVisible = chaptersUpToHorizon.at(-1);
+    const lastVisibleTextId = lastVisible?.textId || lastVisible?.id || '';
+    if (lastVisibleTextId && lastVisibleTextId !== anchorChap.id) {
+      horizonChapTitle = lastVisible.title || '';
     }
   }
 

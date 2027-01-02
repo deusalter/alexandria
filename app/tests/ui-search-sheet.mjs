@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import {
   authenticateContext,
   createRunner,
   launchBrowser,
+  seedStarterArchive,
   startRealServer,
   waitForCondition,
 } from './ui-harness.mjs';
@@ -23,8 +23,7 @@ let srv = null;
 let browser = null;
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: appDir, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr || seed.stdout);
+  seedStarterArchive(dir);
   fs.mkdirSync(path.join(dir, 'memory/notes/Reading'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'memory/notes/Reading/Pond notes.md'), '# Pond notes\n\nThoreau measures the pond in winter light.\n');
 
