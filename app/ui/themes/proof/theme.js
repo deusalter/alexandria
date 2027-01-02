@@ -308,8 +308,10 @@ kit.registerTheme({
         : (w, high) => {
             if (bare || coverOnly) return Math.min(w, high / 1.5);
             const coverH = Math.max(36, high - 7);
-            const wantSlot = coverH / 1.5 * 1.16 + 3;
-            const minWords = w > 220 ? Math.max(beside, w * .42) : Math.min(beside, Math.max(84, w * .46));
+            const coverW = coverH / 1.5;
+            const edge = Math.max(6, Math.min(18, coverW * .13));
+            const wantSlot = coverW + edge + 2;
+            const minWords = w > 240 ? Math.max(132, w * .48) : Math.min(112, Math.max(96, w * .49));
             return Math.min(w - minWords, wantSlot);
           };
       const pagesOf = w => {
@@ -445,11 +447,12 @@ kit.registerTheme({
             style: { width: Math.ceil(slotW) + 'px', height: Math.floor(b.h) + 'px', paddingBottom: footPad + 'px' },
           }, vol);
           const authorText = (w.authorSort || w.author || '').split(',')[0];
-          const wordsTop = b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u));
+          const volTop = Math.max(0, Math.floor(b.h - footPad - cssH - rise));
+          const wordsTop = volTop > 8 * u ? volTop : (b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u)));
           const titlePx = size(w);
-          const authorReserve = mine ? 0 : Math.round(20 * u);
+          const authorReserve = mine ? 0 : Math.round(22 * u);
           const availTitleH = Math.max(titlePx * 2.25, b.h - footPad - wordsTop - authorReserve);
-          const maxLines = few ? 5 : Math.max(2, Math.min(4, Math.floor(availTitleH / (titlePx * 1.12))));
+          const maxLines = few ? 5 : Math.max(2, Math.min(4, Math.floor((availTitleH + 3 * u) / (titlePx * 1.1))));
           const titleRun = runs(name, w.lang);
           if (!titleRun.lang) titleRun.lang = w.lang || 'en';
           return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...titleRun, style: { fontSize: titlePx + 'px', '--pf-title-lines': String(maxLines) } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];

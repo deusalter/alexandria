@@ -231,6 +231,7 @@ try {
       const A = ALEXANDRIA;
       if (A.works[1]) A.works[1].title = 'The Measure of Trigonometric Portolans';
       if (A.works[2]) A.works[2].title = 'Notes Toward Rubricated Collation Notes';
+      if (A.works[3]) A.works[3].title = 'Principles of Solar Observatories';
     })();`;
     await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: longCorpus }));
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
@@ -242,20 +243,37 @@ try {
       const avgH = plates.reduce((s, r) => s + r.height, 0) / Math.max(1, plates.length);
       const t1 = document.querySelector('#book-w-d-2 .p-title');
       const t2 = document.querySelector('#book-w-d-3 .p-title');
-      const measureTitle = (el) => {
+      const t3 = document.querySelector('#book-w-d-4 .p-title');
+      const measureTitle = (el, watchWord) => {
         if (!el) return null;
         const r = el.getBoundingClientRect();
         const cs = getComputedStyle(el);
         const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.1;
+        let wordRects = 0;
+        if (watchWord && el.firstChild?.nodeType === 3) {
+          const idx = el.firstChild.data.indexOf(watchWord);
+          if (idx >= 0) {
+            const rg = document.createRange();
+            rg.setStart(el.firstChild, idx);
+            rg.setEnd(el.firstChild, idx + watchWord.length);
+            wordRects = rg.getClientRects().length;
+          }
+        }
         return {
           text: el.textContent,
           lines: Math.round(r.height / lh),
           hyphens: cs.hyphens,
           wrap: cs.overflowWrap,
           h: Math.round(r.height),
+          wordRects,
         };
       };
-      return { avgH: Math.round(avgH), t1: measureTitle(t1), t2: measureTitle(t2) };
+      return {
+        avgH: Math.round(avgH),
+        t1: measureTitle(t1, 'Trigonometric'),
+        t2: measureTitle(t2, 'Rubricated'),
+        t3: measureTitle(t3, 'Observatories'),
+      };
     });
     await page.unroute('**/api/corpus.js*');
     await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
@@ -266,6 +284,7 @@ try {
     assert.equal(check.t1.hyphens, 'auto', 'Proof titles must enable hyphens: auto');
     assert.ok(check.t2 && check.t2.text === 'Notes Toward Rubricated Collation Notes', `second long title must not be JS-truncated early: ${JSON.stringify(check.t2)}`);
     assert.ok(check.t2.lines >= 2 && check.t2.lines <= 4, `second long title should wrap across 2–4 lines: ${JSON.stringify(check.t2)}`);
+    assert.equal(check.t3.wordRects, 1, `normal word Observatories must stay unbroken on one line: ${JSON.stringify(check.t3)}`);
   });
 
   await runner.check('Mordant, Habitus, Legenda at 1280x800 and 1920x1080: short shelves share rows cleanly, no touching names, no single-thin-book orphan rows', async () => {
