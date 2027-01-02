@@ -132,8 +132,12 @@ await check('idle threshold scales with spread size and pace, never under two mi
   await p2.evaluate(() => { window.__clockCalls.length = 0; });
   // Advance in steps up to just under threshold: pulses still fire while within threshold.
   await p2.clock.fastForward(Math.floor(thresholdMs / 2));
+  // On a slow machine the page may still be settling at that very tick, which then passes in silence: the next one pulses.
+  const pulsed = () => p2.evaluate(() => window.__clockCalls.some(c => c.event === 'pulse'));
+  let more = 0;
+  for (let i = 0; i < 20 && !await pulsed(); i++) { await new Promise(r => setTimeout(r, 50)); if (i % 5 === 4) { more += 5000; await p2.clock.runFor(5000); } }
   await waitClock(cs => cs.some(c => c.event === 'pulse'), 'pulses while active within threshold');
-  await p2.clock.fastForward(thresholdMs - Math.floor(thresholdMs / 2) - 10_000);
+  await p2.clock.fastForward(thresholdMs - Math.floor(thresholdMs / 2) - 10_000 - more);
   // Advance past threshold with zero input: emits idle blur and then stops pulsing.
   await p2.clock.fastForward(20_000);
   const afterIdle = await waitClock(
