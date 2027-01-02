@@ -5,6 +5,7 @@ import { deepStrictEqual as equal, ok } from 'node:assert';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
+import { oneLetter } from '../server/readers/both.mjs';
 import { MS, ONE, TWO, PLAIN, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
 
 const answered = (a, id) => until(async () => { const { letter } = await a.ms('GET', `/letters/${id}`); return letter.talk.at(-1).state !== 'running' && letter.talk.at(-1).state; }, 'an answer');
@@ -42,6 +43,7 @@ await check('what you asked for follows what you left out of this book', async (
   const words = 'Lorn sat on the wheel and ate an onion, and would not say whose it was.', a = await open(); standIn({ reading: () => { throw new Error('The line is down.'); } }); const l = await a.read({ ask: `Compare it with: ${words}` }); await setBookLeftOut(a.dir, MS, { ref: `${MS}/02`, kind: 'chapter', label: 'x' });
   for (let i = 0; i < 2; i++) { const calls = standIn(); await a.ms('POST', `/letters/${l.id}/go-on`); equal([(await a.done(l.id)).state, steps(calls)], ['stopped', '']); }
   await setBookLeftOut(a.dir, MS, { ref: `${MS}/02`, leaveOut: false }); standIn(NOTHING); await a.ms('POST', `/letters/${l.id}/go-on`); equal((await a.done(l.id)).state, 'done', 'open again, it goes on');
+  const b = await open(); standIn({ reading: () => { throw new Error('The line is down.'); } }); const m = await b.read({ ask: 'Look closely at: It is only slow.' }); write(b, 1, 'It is only slow.', '<!-- perhaps cut It is only slow -->'); const calls = standIn(); await b.ms('POST', `/letters/${m.id}/go-on`); equal([(await b.done(m.id)).state, steps(calls)], ['stopped', ''], 'closed in the pages since');
 });
 await check('what is meant in a chapter that was closed does not stop the talk about another', async () => {
   for (const close of [(a) => setBookLeftOut(a.dir, MS, { ref: `${MS}/02`, kind: 'chapter', label: 'x' }), (a) => setExclusion(a.dir, `${MS}/02`, true)]) {
@@ -60,11 +62,33 @@ await check('an editor says things of its own accord that your notes to yourself
   standIn({ ...NOTHING, writing: () => `Since Vane was the magistrate that year, they all wait. ${PLAIN}` }); const r = await d.read(); equal(r.state, 'done'); fs.writeFileSync(rules, 'Write plainly.\n'); write(d, 1, 'I counted seven.', 'I counted seven. <!-- Vane was the magistrate that year. -->'); const no = standIn(); equal([await say(d, r), steps(no)], ['stopped', '']);
   const b = await open(), more = standIn({ ...NOTHING, writing: () => { write(b, 1, 'I counted seven.', '<!-- too slow: see to it --> I counted seven.'); return `It is too slow. ${PLAIN}`; } }); equal([(await b.read()).state, more.length], ['done', 5], 'while it is being written');
 });
+await check('what an editor was told besides the pages goes out no more when it is closed since', async () => {
+  const KEPT = path.join('memory', 'notes', 'The Salt Road'), rule = (a, text) => { const at = path.join(a.dir, KEPT); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'Rules.md'), text); fs.writeFileSync(path.join(a.at, 'belongs.json'), JSON.stringify({ folders: ['The Salt Road'] })); return chooseRule(a.dir, { work: MS, path: 'The Salt Road/Rules.md', mode: 'always' }); };
+  const planned = (a, summary) => { const f = path.join(a.at, 'manuscript.json'), m = JSON.parse(fs.readFileSync(f, 'utf8')); if (summary) m.chapters[0].summary = summary; else delete m.chapters[0].summary; fs.writeFileSync(f, JSON.stringify(m)); };
+  const held = (a, words) => write(a, 1, 'I counted seven.', `I counted seven. <!-- ${words} -->`), END = 'Put your face down here, Lorn said. It is only slow.', PLAN = 'The priest hid the ledger behind the altar before dawn.', MEANT = 'The magistrate forged the harbor ledger before the storm broke.', VANE = 'Vane is the magistrate.';
+  for (const [what, words, about, before, close] of [
+    ['the end of the chapter before', END, 2, () => {}, (a) => note(a, 1, END)],
+    ['a plan', PLAN, 1, (a) => planned(a, PLAN), (a) => { planned(a); held(a, PLAN); }],
+    ['what was meant', MEANT, 1, async (a) => { a.e = (await a.ms('POST', '/poetics', { says: MEANT })).entry.id; }, async (a) => { equal((await a.ms('DELETE', `/poetics/${a.e}`)).status, 200); held(a, MEANT); }],
+    ['a rule', VANE, 1, (a) => rule(a, `${VANE}\n\nWrite plainly.\n`), (a) => { fs.writeFileSync(path.join(a.dir, KEPT, 'Rules.md'), 'Write plainly.\n'); held(a, VANE); }],
+  ]) {
+    const a = await open(), its = { about: { chapters: [about] } }; await before(a); let calls = standIn({ ...NOTHING, writing: () => `“${words}” stays with me. ${PLAIN}`, reading: () => ({ seen: [], bet: words, laws: [], standing: 'It stands.', remarks: [], chief: words, possibility: null, kin: null, question: '' }) });
+    const l = await a.read(its); equal([l.state, calls.some((c) => (c.prompt + (c.rules?.text || '')).includes(words))], ['done', true], what); await close(a);
+    calls = standIn(); equal([await say(a, l), steps(calls)], ['stopped', ''], what);
+    calls = standIn(NOTHING); equal([(await a.read(its)).state, calls.some((c) => (c.prompt + (c.rules?.text || '')).includes(words))], ['done', false], what);
+  }
+  // What the work is called, and a rule that still says it, are no secret where a note to yourself says them too.
+  const b = await open(); await rule(b, 'Nobody weeps here.\n'); standIn({ ...NOTHING, writing: () => `In The Salt Road nobody weeps here. ${PLAIN}` }); const m = await b.read(); held(b, 'The Salt Road: another name? Nobody weeps here.'); const on = standIn(); equal([await say(b, m), steps(on)], ['done', 'talking']);
+  const l = (more) => ({ id: 'l-2027-01-01-abcdef', date: '1', agent: 'claude', state: 'done', at: '1', ...more }), v = (n, textFile) => ({ n, textFile }), x = l({ read: { 1: { textFile: '01-a.md' } }, heard: [v(0, '00-a.md')] }), y = l({ at: '2', read: { 1: { textFile: '01-b.md' } }, heard: [v(0, '00-b.md'), v(2, '02-a.md')] });
+  for (const both of [oneLetter(x, y), oneLetter(y, x)]) equal(both.heard, [v(0, '00-a.md'), v(0, '00-b.md'), v(1, '01-a.md'), v(2, '02-a.md')], 'from two computers');
+});
 await check('closed words that you say yourself stay yours to say, and what was not answered is not said again', async () => {
   const a = await open(); standIn({ writing: () => PLAIN }); const l = await a.read({ about: { chapters: [1] } }); write(a, 1, 'It is only slow.', '<!-- cut: It is only slow. -->');
   let calls = standIn({ talking: () => ({ brought: 'reason', stand: 'held', says: '“It is only slow” was the best of it.', meant: null }) }); equal([await say(a, l, { text: 'I cut “It is only slow”. Was that right?' }), await say(a, l, { text: 'Why?' }), calls.at(-1).prompt.includes('the best of it')], ['done', 'done', true]);
   ok(!JSON.stringify((await a.ms('GET', `/letters/${l.id}`)).letter).includes('"own"'));
   standIn({ talking: () => { throw new Error('The line is down.'); } }); equal(await say(a, l, { text: 'A question about the weathercock.' }), 'stopped'); calls = standIn(); equal([await say(a, l), calls[0].prompt.includes('weathercock')], ['done', false]);
+  // The app was gone before the answer came.
+  const f = path.join(a.at, 'letters', `${l.id}.json`), it = JSON.parse(fs.readFileSync(f, 'utf8')), at = new Date().toISOString(); it.talk.push({ id: 't-00000001', by: 'you', at, text: 'A question about the ladder.' }, { id: 't-00000002', by: 'claude', at, state: 'running', text: '' }); fs.writeFileSync(f, JSON.stringify(it)); calls = standIn(); equal([await say(a, l), calls[0].prompt.includes('ladder')], ['done', false]);
 });
 
 await end();

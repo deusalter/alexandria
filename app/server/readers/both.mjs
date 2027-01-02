@@ -18,6 +18,9 @@ export function oneLetter(a, b) {
   // What either was told counts for both, since what was said on either is in it now.
   const rests = new Map([...(a.rests || []), ...(b.rests || [])].filter(isObject).map((r) => [text(r), r]));
   if (rests.size) out.rests = [...rests.keys()].sort().map((k) => rests.get(k));
+  // And what either was given: also the pages it was made of, when it was read on both.
+  const heard = new Map([a, b].flatMap((x) => [...Object.entries(x.read || {}).map(([n, r]) => ({ n: Number(n), textFile: r?.textFile })), ...(x.heard || []).filter(isObject)]).filter((v) => v.textFile && out.read?.[v.n]?.textFile !== v.textFile).map((v) => [`${v.n} ${v.textFile}`, { n: v.n, textFile: v.textFile }]));
+  delete out.heard; if (heard.size) out.heard = [...heard.keys()].sort().map((k) => heard.get(k));
   const own = [...new Set([...(a.own || []), ...(b.own || [])])].sort(); if (own.length) out.own = own;
   out.at = a.at > b.at ? a.at : b.at;
   return out;
