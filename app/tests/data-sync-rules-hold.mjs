@@ -2175,15 +2175,34 @@ try {
           const docBText = await fs.readFile(rulesB, 'utf8');
 
           if (order === 'older-to-new') {
-            // Deliver older A's file to B and sync.
+            // Deliver older A's file to B (all 3 delivery forms) and sync.
             process.env.ALEXANDRIA_APP_DATA = appB;
             await atomicWriteFile(path.join(dirB, 'privacy', fileName), olderAText, 'utf8');
             await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
             assert.equal(await isFolderAllowedForAgents(dirB, 'Diary'), false, `${variant}/${label}/${order}: Diary stays set on B`);
             assert.equal(await isFolderAllowedForAgents(dirB, 'Work'), false, `${variant}/${label}/${order}: Work stays set on B`);
             assert.equal(await isFolderAllowedForAgents(dirB, 'Notes'), true, `${variant}/${label}/${order}: Notes stays open on B`);
-          } else {
-            // Put older A's file on a fresh third archive first, then deliver B's file to it.
+          } else if (variant === 'unmarked-presses') {
+            // Strip `auto` from A's rules file and A's local journal (simulating an upgraded computer),
+            // then deliver B's file to A in all 3 delivery forms.
+            process.env.ALEXANDRIA_APP_DATA = appA;
+            await atomicWriteFile(rulesA, olderAText, 'utf8');
+            const jPathA = rulesJournalPath(dirA);
+            const rawJA = JSON.parse(await fs.readFile(jPathA, 'utf8'));
+            await atomicWriteJson(jPathA, {
+              ...rawJA,
+              presses: rawJA.presses.map((p) => {
+                const { auto: _drop, ...rest } = p;
+                return rest;
+              }),
+            });
+            await atomicWriteFile(path.join(dirA, 'privacy', fileName), docBText, 'utf8');
+            await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+            assert.equal(await isFolderAllowedForAgents(dirA, 'Diary'), false, `${variant}/${label}/${order}: Diary stays set on A`);
+            assert.equal(await isFolderAllowedForAgents(dirA, 'Work'), false, `${variant}/${label}/${order}: Work stays set on A`);
+            assert.equal(await isFolderAllowedForAgents(dirA, 'Notes'), true, `${variant}/${label}/${order}: Notes stays open on A`);
+          } else if (label !== 'main') {
+            // Legacy no-presses file sits on C, then B's file arrives beside it as a copy.
             const dirC = path.join(root, `first-older-${variant}-${label}-c`);
             const appC = path.join(root, `first-older-${variant}-${label}-appC`);
             await ensureArchiveLayout(dirC);

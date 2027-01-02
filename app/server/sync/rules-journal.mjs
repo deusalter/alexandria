@@ -15,6 +15,7 @@ import {
   appendPressesFast,
   compactPresses,
   extractPressesFromSources,
+  markLegacyAutoAllows,
   maxPressStamp,
   nextPressStamp,
   normalizePress,
@@ -156,9 +157,10 @@ function migrateLegacyJournalEntries(raw) {
 
 function normalizeJournal(raw) {
   if (!isObject(raw)) return emptyJournal();
-  const presses = Array.isArray(raw.presses)
+  const basePresses = Array.isArray(raw.presses)
     ? compactPresses(raw.presses)
     : migrateLegacyJournalEntries(raw);
+  const presses = markLegacyAutoAllows(basePresses).presses;
   const highWater = Math.max(parseStampMs(raw.highWater), maxPressStamp(presses));
   return { version: 3, highWater, presses };
 }

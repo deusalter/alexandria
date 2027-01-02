@@ -915,7 +915,7 @@ function isTopLevelFiledRef(ref) {
  * allowances without `auto: true`, recognize allowances emitted immediately after a computer's
  * first `close all:linked-notes` press for top-level folders/notes that computer never closed.
  */
-function markLegacyAutoAllows(presses) {
+export function markLegacyAutoAllows(presses) {
   if (!Array.isArray(presses) || presses.length === 0) return { presses, changed: false };
   if (presses.some((p) => p.op === 'allow' && p.auto)) return { presses, changed: false };
 
