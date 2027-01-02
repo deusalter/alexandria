@@ -37,10 +37,14 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
-/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow or unpadded while waiting for the resize event. */
 @media (max-width: 1199px) {
   html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
     left: 0;
+  }
+  html[data-nav="left"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"], [data-surface="studio"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph) {
+    padding-top: max(var(--s-5), calc(60 * var(--u)));
+    box-sizing: border-box;
   }
 }
 @media (max-width: 899px) {
@@ -419,7 +423,16 @@ html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-m
   padding-top: max(var(--s-5), calc(68 * var(--u)));
 }
 html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
-  padding-top: max(calc(max(14px, 1.8vh) + 14 * var(--u)), calc(68 * var(--u)));
+  --cd-open-top: calc(max(14px, 1.8vh) + 14 * var(--u));
+  --cd-fold-top: max(var(--cd-open-top), calc(82 * var(--u)));
+  padding-top: var(--cd-fold-top);
+  margin-bottom: calc(var(--cd-open-top) - var(--cd-fold-top));
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
+  pointer-events: auto;
 }
 html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
   padding-top: max(calc(60 * var(--u)), clamp(var(--s-5), 5vh, 7.5vh));
