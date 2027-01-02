@@ -3039,6 +3039,42 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.arc(book.waxX, fy + 1.5 * u, Math.max(1.3, 1.5 * u), 0, TAU);
         ctx.fill();
       }
+    } else if (themeId === 'selvedge') {
+      // SELVEDGE: Loom-woven raw-silk unburnt taper with basket-weave warp/weft, woven selvedge border & stitched hour ticks.
+      const rawSilk = pal.isDark ? [44, 41, 62] : [245, 236, 218];
+      const weft = pal.isDark ? [74, 70, 102] : [214, 198, 174];
+      const warp = pal.isDark ? [96, 92, 128] : [188, 174, 150];
+      ctx.fillStyle = rgbStr(rawSilk, 1);
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Interlaced basket-weave warp & weft threads
+      const cell = Math.max(3.5, 4.2 * u);
+      for (let row = 0, y = uy0 + coneH; y < book.waxBaseY; y += cell, row++) {
+        for (let col = 0, x = ux0; x < ux0 + book.waxW; x += cell, col++) {
+          const over = (row + col) % 2 === 0;
+          ctx.fillStyle = rgbStr(over ? weft : warp, pal.isDark ? 0.42 : 0.36);
+          if (over) ctx.fillRect(x, y + cell * 0.25, cell * 0.92, cell * 0.5);
+          else ctx.fillRect(x + cell * 0.25, y, cell * 0.5, cell * 0.92);
+        }
+      }
+      // Woven vertical selvedge strip along the left edge (marigold + raspberry warp threads)
+      const svW = Math.max(4, Math.min(7 * u, book.waxW * 0.22));
+      ctx.fillStyle = rgbStr(pal.warmLight, pal.isDark ? 0.82 : 0.86);
+      ctx.fillRect(ux0, uy0 + coneH, svW * 0.5, book.waxH);
+      ctx.fillStyle = rgbStr(pal.you, pal.isDark ? 0.78 : 0.82);
+      ctx.fillRect(ux0 + svW * 0.5, uy0 + coneH, svW * 0.5, book.waxH);
+      // Weft cross-ticks over the selvedge edge
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.5 : 0.42);
+      ctx.lineWidth = 0.75 * u;
+      for (let y = uy0 + coneH + 3; y < book.waxBaseY; y += Math.max(3.5, 4 * u)) {
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + svW, y); ctx.stroke();
+      }
+      // Raspberry running-stitch ticks along the right edge
+      ctx.strokeStyle = rgbStr(pal.you, pal.isDark ? 0.78 : 0.72);
+      ctx.lineWidth = 1.0 * u;
+      for (let y = book.waxBaseY - 12 * u; y > uy0 + coneH + 6 * u; y -= 14 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.66, y); ctx.lineTo(ux0 + book.waxW - 2 * u, y); ctx.stroke();
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);
