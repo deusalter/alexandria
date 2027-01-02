@@ -117,7 +117,7 @@ const LEAVE_TRANSFORM = {
 };
 
 const activeGhosts = new Set();
-function clearGhosts() {
+export function clearGhosts() {
   for (const finish of [...activeGhosts]) finish();
 }
 

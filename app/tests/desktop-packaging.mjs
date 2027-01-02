@@ -506,8 +506,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       assert.match(spreadText, /Call me Ishmael/i, 'Station 1 should show Moby-Dick from resources/starter-library');
       assert.ok(spreadText.trim().length > 200, 'Station 1 should render the opening passage');
 
-      // Press Skip -> goes to the Library, persists pharos.skipped, and a second start of the still-empty archive opens the Library directly.
-      await mainPage.locator('.page.pharos .ph-skip').click();
+      // Press Skip welcome -> goes to the Library, persists pharos.skipped, and a second start of the still-empty archive opens the Library directly.
+      await mainPage.locator('.page.pharos .ph-leave').click();
       await mainPage.locator('.lib-act').waitFor({ state: 'visible', timeout: 25000 });
       await mainPage.evaluate(() => window.AX?.store?.settled?.());
       await appInst.close();
