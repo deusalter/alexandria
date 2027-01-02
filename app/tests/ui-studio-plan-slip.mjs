@@ -747,6 +747,7 @@ await studioSuite(({ t, check, open, here, within }) => [
       () => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain. Left for library. Left for home.'),
       'letters typed before leaving to Studio front page were put behind loaded plan on disk'
     );
+    await pLeave.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pLeave.close();
 
     // 4. Letters typed while waiting survive a full page reload to Library before GET /plans answers

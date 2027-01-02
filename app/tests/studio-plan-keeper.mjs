@@ -691,6 +691,42 @@ await check('pre-read queued plan letters survive leaving, failed reads with bac
   assert.equal(afterShutRes.how, 'sent', 'new window saves recovered letters once PUT succeeds');
   assert.equal(srv.getRaw('ms-put-fail', 4).plan, 'Stone quay. Keep until saved.');
   assert.equal(mem.size, 0, 'storage cleared only after PUT confirmed letters are on disk');
+
+  // 6. If the previous window shut right after the server committed PUT (before 200 reached browser), recovery does not duplicate
+  const kLost200 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const revBefore = srv.otherWrite('ms-lost-200', 1, 'Harbour wall.').rev;
+  kLost200.queuePending('ms-lost-200', 1, ' Once only.', { send: srv.send });
+  const lost200Read = kLost200.readPlans('ms-lost-200', {
+    read: () => Promise.resolve({ plans: { '01': srv.getRaw('ms-lost-200', 1) }, emptyRev: srv.EMPTY_REV }),
+    send: async (id, n, payload) => {
+      // Server commits the write, then the window closes before the response returns
+      srv.otherWrite(id, n, payload.plan);
+      const e = new Error('Window closed');
+      e.status = 0;
+      throw e;
+    },
+  });
+  await lost200Read;
+  await Promise.resolve();
+  assert.equal(srv.getRaw('ms-lost-200', 1).plan, 'Harbour wall. Once only.');
+  assert.equal(mem.size, 1, 'entry still in storage after lost 200');
+  assert.ok([...mem.values()][0].includes(revBefore), 'stored entry records appliedAfterRev');
+  const kNext = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const nextEntries = kNext.storedPendingEntries(fakeStorage);
+  assert.equal(nextEntries.length, 1);
+  let extraPuts = 0;
+  const nextRes = await kNext.recoverStoredPending(nextEntries[0].key, {
+    api: (method) => {
+      if (method === 'GET') return Promise.resolve({ plans: { '01': srv.getRaw('ms-lost-200', 1) }, emptyRev: srv.EMPTY_REV });
+      extraPuts++;
+      return Promise.resolve({});
+    },
+    local: fakeStorage,
+  });
+  assert.equal(nextRes.how, 'sent', 'already-committed entry clears cleanly');
+  assert.equal(extraPuts, 0, 'no duplicate PUT sent when plan on disk already holds the letters');
+  assert.equal(srv.getRaw('ms-lost-200', 1).plan, 'Harbour wall. Once only.');
+  assert.equal(mem.size, 0, 'storage cleared once confirmed on disk');
 });
 
 console.log(`${passed + failed} checks, failed: ${failed}`);

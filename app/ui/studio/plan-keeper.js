@@ -70,7 +70,14 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     try {
       const it = JSON.parse(raw);
       if (it && typeof it === 'object' && typeof it.msId === 'string' && Number.isInteger(Number(it.n)) && typeof it.text === 'string' && it.text.length) {
-        return { msId: it.msId, n: Number(it.n), text: it.text, fallbackSummary: String(it.fallbackSummary || ''), at: Number(it.at || 0) };
+        return {
+          msId: it.msId,
+          n: Number(it.n),
+          text: it.text,
+          fallbackSummary: String(it.fallbackSummary || ''),
+          at: Number(it.at || 0),
+          appliedAfterRev: String(it.appliedAfterRev || ''),
+        };
       }
     } catch {}
     return null;
@@ -193,6 +200,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         pendingText: '',
         pendingFallback: '',
         pendingAt: 0,
+        pendingAppliedAfterRev: '',
         pendingRead: null,
         pendingFailCount: 0,
         recoveredPending: null,
@@ -336,8 +344,10 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         if (!fresh) return;
         const e = entryOf(fresh.msId, fresh.n);
         if (fresh.fallbackSummary && !e.pendingFallback) e.pendingFallback = fresh.fallbackSummary;
+        const hadLocalText = Boolean(e.pendingText);
         const nextText = fresh.text + e.pendingText;
         const nextAt = fresh.at || e.pendingAt || Date.now();
+        const nextAppliedRev = !hadLocalText && fresh.appliedAfterRev ? fresh.appliedAfterRev : '';
         const myKey = pendingKeyOf(e.msId, e.n);
         const wroteMine = writeStoredPending(myKey, {
           msId: e.msId,
@@ -345,9 +355,11 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
           text: nextText,
           fallbackSummary: e.pendingFallback || '',
           at: nextAt,
+          ...(nextAppliedRev ? { appliedAfterRev: nextAppliedRev } : {}),
         });
         e.pendingText = nextText;
         e.pendingAt = nextAt;
+        e.pendingAppliedAfterRev = nextAppliedRev;
         if (wroteMine) removeStoredPending(item.key);
         syncPendingLock();
       });
@@ -483,13 +495,15 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
 
     if (e.pendingText || e.recoveredPending) {
       const recovered = e.recoveredPending;
-      const typed = (recovered?.text || '') + (e.pendingText || '');
+      const localPending = e.pendingText;
+      const localAppliedRev = e.pendingAppliedAfterRev;
       const fallback = e.pendingFallback || recovered?.fallbackSummary || '';
       const at = recovered?.at || e.pendingAt || Date.now();
       e.recoveredPending = null;
       e.pendingText = '';
       e.pendingFallback = '';
       e.pendingAt = 0;
+      e.pendingAppliedAfterRev = '';
       e.pendingFailCount = 0;
       if (!hasPendingReadText(msId)) clearPendingRetryTimer(msId);
 
@@ -500,6 +514,27 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       }
       const baseForAppend = hasExistingState ? planOf(msId, n) : normalized;
       const baseText = planToText(baseForAppend, baseForAppend?.file ? '' : fallback);
+      const alreadyOnDisk = (text, appliedRev) => Boolean(
+        !hasExistingState &&
+        appliedRev &&
+        serverRev &&
+        serverRev !== appliedRev &&
+        text.trimEnd() &&
+        baseText.trimEnd().endsWith(text.trimEnd())
+      );
+      const recText = recovered && !alreadyOnDisk(recovered.text, recovered.appliedAfterRev) ? recovered.text : '';
+      const ownText = localPending && !alreadyOnDisk(localPending, localAppliedRev) ? localPending : '';
+      const typed = recText + ownText;
+      if (!typed) {
+        const myKey = pendingKeyOf(msId, n);
+        if (!e.savingPendingGen) {
+          removeStoredPending(myKey);
+          if (recovered?.key && recovered.key !== myKey) removeStoredPending(recovered.key);
+        }
+        syncPendingLock();
+        return { adopted: !hasExistingState, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
+      }
+
       const appliedText = baseText + typed;
       const parsed = textToPlan(appliedText);
 
@@ -508,7 +543,14 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       const storedText = (e.savingPendingGen ? e.savingPendingText : '') + typed;
       let keepKey = e.savingPendingGen ? e.savingPendingKey : '';
       if (storage && storedText) {
-        if (writeStoredPending(myKey, { msId, n: Number(n), text: storedText, fallbackSummary: fallback, at })) {
+        if (writeStoredPending(myKey, {
+          msId,
+          n: Number(n),
+          text: storedText,
+          fallbackSummary: fallback,
+          at,
+          ...(serverRev ? { appliedAfterRev: serverRev } : {}),
+        })) {
           if (keepKey && keepKey !== myKey) removeStoredPending(keepKey);
           keepKey = myKey;
           if (recovered?.key && recovered.key !== myKey) removeStoredPending(recovered.key);
@@ -900,7 +942,13 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         const prevSend = e.lastSend;
         if (!e.pendingRead) e.pendingRead = readFn;
         if (!e.lastSend) e.lastSend = sendFn;
-        e.recoveredPending = { key, text: item.text, fallbackSummary: item.fallbackSummary || '', at: item.at || Date.now() };
+        e.recoveredPending = {
+          key,
+          text: item.text,
+          fallbackSummary: item.fallbackSummary || '',
+          at: item.at || Date.now(),
+          appliedAfterRev: item.appliedAfterRev || '',
+        };
         const r = await readPlans(item.msId, { read: readFn, send: sendFn });
         if (!r.ok) {
           if (e.recoveredPending?.key === key) e.recoveredPending = null;
