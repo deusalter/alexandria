@@ -410,8 +410,10 @@ export function makeNotes(o) {
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
     it._fromMouse = !byKey; it._opening = true;
     if (m.further || flow().type.turned) showStart(page, it);
-    if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
+    const inLeaf = leaf.show(page, it, it.find());
+    if (!inLeaf) it.open = true;
     m._words.focus({ preventScroll: true });
+    if (!inLeaf && document.activeElement !== m._words) flow().settle(page);
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
     else bring(it.el, { caret: true });
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
@@ -578,7 +580,7 @@ export function makeNotes(o) {
   }
 
   function over() {
-    if (dead || dragging || !o.scroller?.isConnected) return;
+    if (dead || dragging || !host.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (!s.rangeCount || s.isCollapsed) { light(null); if (!held && !bar.hidden) hide(); return; }
     if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {
