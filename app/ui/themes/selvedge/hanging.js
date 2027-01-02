@@ -52,12 +52,14 @@ function draw(edge, cloth, rows, tint, night) {
 /** Beside these days, whenever the page has drawn their lines: they come after it, and again when a day has more words. */
 export function hangDays(page, tint, night) {
   const side = page.querySelector('.nts.days > .nt-side'); if (!side || 'hung' in side.dataset) return; side.dataset.hung = '';
-  const cloth = kit.h('canvas', { class: 'sv-days', 'aria-hidden': 'true' }); let edge = null; side.style.setProperty('--sv-seen', `url(${repeat(tint, 'sun', false, night, 3).toDataURL()})`);
-  const now = () => draw(edge, cloth, [...page.querySelectorAll('.db-day')], tint, night);
+  const cloth = kit.h('canvas', { class: 'sv-days', 'aria-hidden': 'true' }); let edge = null, lastW = -1, lastH = -1, ro = null; side.style.setProperty('--sv-seen', `url(${repeat(tint, 'sun', false, night, 3).toDataURL()})`);
+  const now = () => { if (!edge?.isConnected) return; lastW = edge.clientWidth; lastH = edge.clientHeight; draw(edge, cloth, [...page.querySelectorAll('.db-day')], tint, night); };
   const find = () => {
-    const it = side.querySelector(':scope > .fe'); if (!it || it === edge) return; edge = it;
+    const it = side.querySelector(':scope > .fe'); if (!it || it === edge) return; edge = it; lastW = lastH = -1; ro?.disconnect();
     if (it.previousElementSibling?.matches('.sv-days')) return; // a page drawn afresh brings its own
-    edge.before(cloth); new MutationObserver(now).observe(edge, { childList: true }); now();
+    edge.before(cloth); new MutationObserver(now).observe(edge, { childList: true });
+    ro = new ResizeObserver(() => { if (!edge?.isConnected) { ro.disconnect(); return; } if (edge.clientWidth !== lastW || edge.clientHeight !== lastH) now(); });
+    ro.observe(edge); now();
   };
   new MutationObserver(find).observe(side, { childList: true }); find();
 }
