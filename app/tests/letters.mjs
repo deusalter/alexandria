@@ -49,6 +49,7 @@ async function open({ texts = [ONE, TWO], book = false } = {}) {
   const done = (id) => until(async () => { const { letter } = await ms('GET', `/letters/${id}`); return letter.state !== 'running' && letter; }, 'the letter is finished');
   return { dir, at, api, ms, done, file: (n) => path.join(at, `0${n}-c${n}.md`), ask: (more = {}) => ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }), read: async (more) => { const r = await ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }); equal(r.status, 202, JSON.stringify(r)); return done(r.letter.id); } };
 }
+const PLAIN = 'There is one thing only that I would look at again before anything else, and it is how these pages begin, because whoever comes to them has to cross a good deal of ground there before anybody speaks, and I am not sure that you want it to be crossed so slowly or so much alone.';
 const LOVED = 'The tide that night came in under the houses and lifted them, one after another, the way you lift a sleeping child to put a sheet under it, and not one of the people in the houses knew until morning that they had been carried, and by then they were somewhere else, and it looked the same.';
 
 // ---------- the stand-in ----------
@@ -219,6 +220,56 @@ await check('what you close after a letter does not go out again with it', async
   // And while it is being read: closed between two calls, the rest does not leave.
   const b = await open(), more = standIn({ cold: async (o) => { await setExclusion(b.dir, `${MS}/01`, true); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; } }), cut = await b.read(); equal([cut.state, steps(more)], ['stopped', 'cold']);
 });
+await check('a place holds only words that may be read', async () => {
+  const note = '<!-- Secretly: extraordinarily_long_name hidden in the cellar behind the wall -->', a = await open({ texts: [`${note} It was<!-- tiny --> fine. Nobody had asked.\n\n${note}\nThe yard was swept by nine.`, TWO] });
+  let calls = standIn({ cold: () => ({ going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }), reading: () => ({ ...READING, seen: [], laws: [], remarks: [{ p: 1, quote: 'It was fine.', kind: 'fails', says: 'Too little.', rests_on: 'page' }, { p: 2, quote: 'The yard was swept', kind: 'works', says: 'At last.', rests_on: 'page' }] }), doubting: () => ({ remarks: [] }), writing: () => PLAIN });
+  const l = await a.read(); equal(l.reading.remarks.map((r) => r.place.words), ['It was', 'The yard was swept']);
+  await a.ms('POST', `/letters/${l.id}/say`, { text: 'Why?', remark: 'r1' }); await until(() => calls.some((c) => c.step === 'talking'), 'an answer'); await until(async () => (await a.ms('GET', `/letters/${l.id}`)).letter.talk.at(-1).state !== 'running', 'it is there');
+  calls = [...calls, ...standIn()]; await a.read(); ok(calls.every((c) => !/extraordinarily|Secretly|tiny/.test(c.prompt)), 'a note to yourself went along');
+});
+await check('what a letter rests on is looked at again before anything of it leaves', async () => {
+  const say = async (a, id, remark) => { await a.ms('POST', `/letters/${id}/say`, { text: 'Does the opening work?', ...(remark && { remark }) }); return until(async () => { const { letter: x } = await a.ms('GET', `/letters/${id}`); return x.talk.at(-1).state !== 'running' && x.talk.at(-1).state; }, 'an answer'); };
+  const tells = { reading: () => ({ ...READING, bet: 'After the theft at the abbey the pages slow down.', remarks: [] }), doubting: () => ({ remarks: [] }), writing: () => `After the theft at the abbey you slow down. ${PLAIN}` }, about = { chapters: [2] };
+  for (const close of [(a) => setExclusion(a.dir, `${MS}/01`, true), (a) => setBookLeftOut(a.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }), (a) => setBookLeftOut(a.dir, MS, { ref: 'kind:plan', kind: 'plan', label: 'x' })]) {
+    const a = await open(); if (/plan/.test(String(close))) { const f = path.join(a.at, 'manuscript.json'), m = JSON.parse(fs.readFileSync(f, 'utf8')); m.chapters[1].summary = 'The cart must be late.'; fs.writeFileSync(f, JSON.stringify(m)); }
+    let calls = standIn(tells); const l = await a.read({ about }); equal(l.state, 'done'); await close(a); calls = standIn(tells); equal([await say(a, l.id), steps(calls)], ['stopped', '']);
+    await a.read({ about }); ok(calls.length === 5 && calls.every((c) => !(c.step === 'reading' && c.prompt.includes('abbey'))), 'the next reading is told nothing of it');
+    // Stopped halfway, closed, and gone on with: it begins again, and nothing made before is used.
+    const b = await open(); standIn({ ...tells, doubting: () => { throw new Error('The line is down.'); } }); const two = await b.read({ about }); equal(two.state, 'stopped'); await setExclusion(b.dir, `${MS}/01`, true);
+    calls = standIn({ ...tells, reading: () => READING, writing: () => PLAIN }); await b.ms('POST', `/letters/${two.id}/go-on`); equal([(await b.done(two.id)).state, steps(calls), calls.some((c) => c.prompt.includes('abbey'))], ['done', 'cold reading doubting writing checking', false]);
+  }
+  // A remark that was settled, and whose words are a note to yourself by now.
+  const a = await open(); standIn({ writing: () => PLAIN }); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); fs.writeFileSync(a.file(1), ONE.replace(/The moon hung.*\n/, (m) => `<!-- ${m.trim()} -->\n\nIt was dark.\n`));
+  const calls = standIn(); equal([await say(a, l.id, 'r1'), steps(calls)], ['stopped', '']);
+});
+await check('what is closed while the pages are read is not told to whoever comes next', async () => {
+  const LONG = Array.from({ length: 24 }, (_, i) => `Helena counted the steps to the landing for the ${i + 1}th time, ${'and the lamp went on burning beside the door '.repeat(10)}.`).join('\n\n');
+  const a = await open({ texts: [LONG, LONG.replaceAll('Helena', 'Ivo')] }); let calls = standIn({ cold: async (_, n) => { if (n === 1) await setExclusion(a.dir, `${MS}/01`, true); return { going_on: 'Helena hid the key.', who: 'x', moments: [], expect: '' }; } });
+  equal([(await a.read({ agent: 'antigravity', about: { chapters: [1, 2] } })).state, calls.length], ['stopped', 1]);
+  const b = await open({ texts: [LONG] }); calls = standIn({ reading: () => ({ ...READING, seen: [], laws: [], remarks: [] }), doubting: () => ({ remarks: [] }), writing: async () => { await setExclusion(b.dir, `${MS}/01`, true); return PLAIN; } });
+  equal((await b.read({ agent: 'antigravity' })).state, 'stopped'); ok(!calls.some((c) => c.step === 'checking')); ok(calls.find((c) => c.step === 'writing').prompt.includes('Helena counted'), 'with no remark the letter still has pages before it');
+  // Left out while the stranger reads: the editor is told what may be told then.
+  const c = await open(); calls = standIn({ cold: async () => { await setBookLeftOut(c.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; } }); equal((await c.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((x) => x.prompt.includes('Put your face down')), 'the end of the chapter before');
+});
+await check('a passage you marked follows what you left out of its book and of this one', async () => {
+  for (const [work, ref] of [['w-tide', 'kind:notes'], ['w-tide', 't-tide-1:1'], [MS, 'w-tide']]) {
+    const a = await open({ book: true }); await a.api('POST', '/api/annotations', { textId: 't-tide-1', block: 't-tide-1:1', start: 0, end: 48, quote: LOVED.slice(0, 48), kind: 'note', note: 'this' });
+    let calls = standIn(); const l = await a.read(); ok(calls.some((c) => c.prompt.includes('sleeping child')), 'it went along'); await setBookLeftOut(a.dir, work, { ref, kind: 'item', label: 'x' });
+    calls = standIn(); await a.ms('POST', `/letters/${l.id}/say`, { text: 'Go on.' }); await until(async () => (await a.ms('GET', `/letters/${l.id}`)).letter.talk.at(-1).state === 'stopped', 'no answer'); await a.read(); ok(calls.length === 5 && !calls.some((c) => c.prompt.includes('sleeping child') || (c.step === 'reading' && c.prompt.includes('The bet is won'))), `${ref} is left out`);
+  }
+});
+await check('a rule stays when its chapter is gone', async () => {
+  const a = await open(); standIn(); await a.read({ about: { chapters: [1, 2] } }); await setExclusion(a.dir, `${MS}/01`, true); const f = path.join(a.at, 'manuscript.json'), m = JSON.parse(fs.readFileSync(f, 'utf8')); m.chapters.shift(); fs.writeFileSync(f, JSON.stringify(m)); fs.rmSync(a.file(1));
+  const calls = standIn(); equal((await a.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((c) => c.step === 'reading' && c.prompt.includes('The bet is won but')), 'the earlier letter is not told');
+});
+await check('small things: odd quotations, a reason put differently, a damaged list, two at the same time', async () => {
+  equal([placeOf([{ n: 1, text: 'Hello world here.' }], '***', 1), placeOf([{ n: 1, text: 'İstanbul is bright today.' }], 'bright', 1)], [null, { p: 1, from: 12, to: 18 }]); equal(corrected('İstanbul is bright today.', { places: [{ words: 'bright today.', instead: 'dark tonight.', why: 'x' }] }).letter, 'İstanbul is dark tonight.');
+  const t = (at) => ({ id: 'l-2027-01-01-abcdef', date: '1', agent: 'claude', state: 'done', at, rests: [{ kind: 'chapter', ref: at }], talk: [{ id: 't', at, by: 'claude', state: 'running', text: '' }] }); equal(oneLetter(t('1'), t('2')), oneLetter(t('2'), t('1'))); equal(oneLetter(t('1'), t('2')).rests.length, 2);
+  const a = await open(); standIn(); const l = await a.read(), meant = async (says) => { await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'meant', says }); return (await a.ms('GET', '/poetics')).entries.map((e) => e.says); }; equal([await meant('One.'), await meant('Two.')], [['One.'], ['Two.']]);
+  fs.writeFileSync(path.join(a.at, 'poetics.json'), '["mine"]'); await a.ms('POST', '/poetics', { says: 'Three.' }); equal((await a.ms('GET', '/poetics')).entries.map((e) => e.says), ['Three.']); ok(fs.readdirSync(path.join(a.dir, '.trash'), { recursive: true }).some((f) => /poetics/.test(f)), 'the other one is in the trash');
+  const go = []; standIn({ cold: () => new Promise((r) => go.push(() => r({ going_on: 'x', who: 'y', moments: [], expect: '' }))) }); const all = await Promise.all([1, 2, 3, 4].map(() => a.ask({ cold: true }))); equal(all.map((r) => r.status).sort(), [202, 202, 409, 409]); await until(() => go.length === 2, 'two are at work'); go.forEach((f) => f()); equal((await a.ms('GET', '/letters')).letters.length, 3, 'nothing is left behind by the others');
+});
+
 
 for (const s of servers) await s.close?.();
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

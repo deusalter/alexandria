@@ -5,9 +5,8 @@
 // like them. Somebody who has marked nothing yet gets four old passages that no single rule of good writing could hold together.
 import { getTextById } from '../archive.mjs';
 import { withArchiveIndex } from '../index-db.mjs';
-import { bookAllowance } from '../memory/book-left-out.mjs';
-import { filterOutboundItems } from '../memory/privacy.mjs';
 import { measure } from './measure.mjs';
+import { lookAgain, ofMark } from './rests.mjs';
 
 const MOST_WORDS = 170, LEAST_WORDS = 35, LOOK_AT = 80;
 
@@ -47,11 +46,11 @@ export function nearAndFar(pages, all, most = 2) {
   return out.slice(0, most).map(({ far: _, ...s }) => s);
 }
 
-/** What you marked in books and agents may read: [{ ref, workId, by, from, text }], the newest first, those with a note of yours before the others. */
-export async function markedPassages(archiveDir) {
+/** What you marked in books and agents may read, for this work: [{ ref, workId, textId, blocks, by, from, text }], the newest first, those with a note of yours before the others. */
+export async function markedPassages(archiveDir, ms) {
   const rows = await withArchiveIndex(archiveDir, (idx) => idx.db.prepare(`SELECT a.id, a.work_id, a.text_id, a.target, a.quote, a.data_json, w.title, w.author FROM annotations a JOIN works w ON w.id = a.work_id
     WHERE a.text_id IS NOT NULL AND length(a.quote) > 24 ORDER BY (length(trim(a.note)) > 0) DESC, a.date DESC LIMIT ?`).all(LOOK_AT)).catch(() => []);
-  const out = [], allows = new Map(), seen = new Set();
+  const out = [], open = lookAgain(archiveDir, ms), seen = new Set();
   for (const r of rows) {
     let more = {};
     try { more = JSON.parse(r.data_json) || {}; } catch { /* it has its columns */ }
@@ -59,22 +58,19 @@ export async function markedPassages(archiveDir) {
     const block = String(r.target).split(/[#:]/)[1]?.split(/[.@]/)[0] || '', key = `${r.text_id}:${block}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (!allows.has(r.work_id)) allows.set(r.work_id, await bookAllowance(archiveDir, r.work_id));
-    const allow = allows.get(r.work_id);
-    if (!allow.mayGo(r.id, 'mark') || !allow.mayGo(r.text_id, 'chapter') || !allow.mayGo(r.work_id, 'book')) continue;
+    const blocks = [...new Set([String(r.target).split(/[#@]/)[0], ...(Array.isArray(more.further) ? more.further.map((x) => x?.block) : []), ...(Array.isArray(more.unplacedBlocks) ? more.unplacedBlocks : [])])].filter((b) => typeof b === 'string' && b), it = { ref: r.id, workId: r.work_id, textId: r.text_id, blocks };
+    if (!await open([ofMark(it)])) continue;
     const text = await getTextById(archiveDir, r.text_id).catch(() => null), its = text?.blocks?.find((b) => b.id === block || b.id === r.target || `${r.text_id}:${b.id}` === r.target);
     const passage = around(typeof its?.text === 'string' && its.text.includes(r.quote.slice(0, 20)) ? its.text : r.quote, r.quote);
     if (count(passage) < LEAST_WORDS) continue;
-    out.push({ ref: r.id, workId: r.work_id, textId: r.text_id, by: r.author || r.title, from: [r.author, r.title].filter(Boolean).join(', '), text: passage });
+    out.push({ ...it, by: r.author || r.title, from: [r.author, r.title].filter(Boolean).join(', '), text: passage });
   }
-  if (!out.length) return [];
-  const open = new Set((await filterOutboundItems(archiveDir, out.map((s) => ({ ref: s.ref, workId: s.workId, textId: s.textId, kind: 'mark', text: s.text })))).allowed.map((x) => x.ref));
-  return out.filter((s) => open.has(s.ref));
+  return out;
 }
 
 /** { loved: passages you marked, or []; others: what remarks are tried against, never empty }. */
-export async function touchstonesFor(archiveDir, pages) {
-  const marked = await markedPassages(archiveDir), loved = marked.length ? nearAndFar(pages, marked) : [];
+export async function touchstonesFor(archiveDir, ms, pages) {
+  const marked = await markedPassages(archiveDir, ms), loved = marked.length ? nearAndFar(pages, marked) : [];
   const old = nearAndFar(pages, OLD_ONES.map((s) => ({ ...s, by: s.from })), loved.length ? 1 : 3);
   return { loved, others: [...loved, ...old] };
 }

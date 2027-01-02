@@ -1,8 +1,7 @@
 import { httpError } from '../http.mjs';
-import { askForLetter, goOnWithLetter, letterNow, lettersNow, planLetter, seenLetter, stopLetter } from '../readers/letters.mjs';
+import { askForLetter, goOnWithLetter, isReading, isTalking, letterNow, lettersNow, planLetter, seenLetter, stopLetter } from '../readers/letters.mjs';
 import { addMeant, changeMeant, dropMeant, getPoetics, putLetterAway } from '../readers/store.mjs';
-import { isTalking, sayTo, settleRemark, stopTalk } from '../readers/talk.mjs';
-import { isReading } from '../readers/letters.mjs';
+import { sayTo, settleRemark, stopTalk } from '../readers/talk.mjs';
 
 const at = '/api/manuscripts/:id/letters', meant = '/api/manuscripts/:id/poetics', paramLabels = { id: 'manuscript id', letter: 'id', remark: 'id', entry: 'id' };
 // fn(archive, parameters, body): one that takes no body is not asked for any.
