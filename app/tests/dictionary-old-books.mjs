@@ -453,6 +453,34 @@ await check('rare and technical senses never lead in old books unless the senten
   assert.deepEqual(misses, [], `${misses.length} misses:\n${misses.join('\n')}`);
 });
 
+await check('sentence context decides before book age, while book age still decides what the sentence leaves open', () => {
+  const cases = [
+    // Sentence wins over default / age in old books
+    ['spleen', 'fain to prevent harm and calm his', 'without let or hindrance;', { year: 1851 }, /resentful anger/i, /abdominal|organ/i, '1851 calm his spleen'],
+    ['spleen', 'The surgeon examined the', 'beside the stomach.', { year: 1851 }, /organ.*stomach/i, /resentful anger/i, '1851 anatomical spleen'],
+    ['spleen', 'He tried to calm his', 'before replying.', { year: 2020 }, /resentful anger/i, /abdominal|organ/i, '2020 calm his spleen'],
+    ['fancy', 'He might take a', 'to mine—heavens! look at that tomahawk!', { year: 1851 }, /predisposition to like/i, /imagination or fantasy/i, 'Moby-Dick take a fancy to'],
+    ['fancy', 'But that which takes my', 'most, in the heroic class, is the good humor', { year: 1841 }, /predisposition to like/i, /imagination or fantasy/i, 'Essays takes my fancy'],
+    ['fancy', 'Let them gnash on, according to their', ',', { year: 1321 }, /imagination or fantasy/i, null, 'Divine Comedy open fancy uses age'],
+    ['fancies', 'But at last all these', 'yielded to that one portentous something', { year: 1851 }, /imagination or fantasy/i, /many people believe that is false/i, 'Moby-Dick fancies not tripped by something'],
+    ['languor', 'I nearly sank to the ground through', 'and extreme weakness.', { year: 1818 }, /lack of energy|inactivity/i, /relaxed comfortable/i, 'Frankenstein languor and weakness'],
+    ['contained', 'The first', 'strong spirits, and was handed to Queequeg', { year: 1851 }, /include or contain/i, /hold in restraint/i, 'Moby-Dick contained strong spirits'],
+    ['bases', 'place us on the bottom, Close to the', 'of the rough-hewn rock', { year: 1321 }, /bottom or lowest part/i, /military/i, 'Divine Comedy bottom bases'],
+    ['pass', 'He showed his written', 'granting permission to enter.', { year: 1851 }, /written leave|permission|authorization/i, /mountains/i, '1851 written pass not forced to mountain pass'],
+    ['coffer', 'A gilded', 'recessed into the domed ceiling.', { year: 1851 }, /sunken panel.*ceiling or dome/i, /chest/i, '1851 ceiling coffer'],
+    ['wit', 'His sharp', 'provoked laughter across the table.', { year: 1818 }, /evoke laughter/i, /mental ability/i, '1818 wit with laughter'],
+    ['let', 'He served a', 'that struck the tennis net.', { year: 1900 }, /serve that strikes the net/i, /hindrance|retarding/i, '1900 tennis let'],
+    ['dole', 'He received his weekly', 'of food and clothing from the parish charity.', { year: 1790 }, /share of money or food or clothing/i, /grief|sorrow/i, '1790 charity dole'],
+  ];
+  const misses = [];
+  for (const [word, before, after, opts, expectRe, forbidRe, note] of cases) {
+    const def = topDef(lookup(word, { before, after, ...opts }));
+    const ok = Boolean(def) && expectRe.test(def) && (!forbidRe || !forbidRe.test(def));
+    if (!ok) misses.push(`[${note}] ${word}: "${def.slice(0, 90)}"`);
+  }
+  assert.deepEqual(misses, [], `${misses.length} misses:\n${misses.join('\n')}`);
+});
+
 await check(`modern books (after 1950) and undated lookups match the pre-PR baseline across all ${MODERN_BASELINE.length} cases`, () => {
   const topInfo = (entries) => {
     const e = entries?.[0];
