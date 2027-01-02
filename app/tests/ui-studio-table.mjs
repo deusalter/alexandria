@@ -584,7 +584,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   const taSel = '[data-plan-n="2"] .tb-slip-editor';
   await p.waitForSelector(`${taSel}:focus`);
   equal(await p.locator(taSel).inputValue(), 'Old plan for chapter two.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForFunction((sel) => document.activeElement !== document.querySelector(sel), taSel);
 
   // Replace chapter 2's plan from elsewhere with longer text
@@ -616,7 +616,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   // If the open unfocused slip DOES have an unsaved draft, an external edit surfaces the conflict choice instead of discarding it
   await p.route(`**/api/manuscripts/${t.MS}/plans/2`, (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
   await p.keyboard.type(' Local draft.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForTimeout(200);
   const mid = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
   const rev2 = mid.plans['02'].rev;
