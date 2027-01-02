@@ -149,7 +149,7 @@ await t.runner.check('spread notes start on their own page side without jumping,
   if (!await p2.evaluate(() => AX.state.page.flow.type.turned)) await p2.keyboard.press('Alt+p');
   await p2.waitForSelector('.book.turned.spread .blk');
   await p2.keyboard.press('ArrowRight');
-  await waitInPage(p2, () => document.querySelectorAll('.margin.right .gloss:not([hidden])').length === 1, null, 'right-page agent gloss in right margin');
+  await waitInPage(p2, () => document.querySelectorAll('.margin.right .gloss:not([hidden])').length === 1 && document.querySelectorAll('.margin .note:not([hidden])').length === 2, null, 'right-page agent gloss in right margin, and both notes');
   equal(await p2.evaluate(() => ({
     leftNotes: document.querySelectorAll('.margin.left .note:not([hidden])').length,
     rightNotes: document.querySelectorAll('.margin.right .note:not([hidden])').length,
