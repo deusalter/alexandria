@@ -27,7 +27,7 @@ import {
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { filterOutboundItems, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { settingsPending } from '../server/sync/archive-meta.mjs';
+import { settingsPending, writeArchiveSettingsMark } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { mergeRulesSources, settleRules } from '../server/sync/rules.mjs';
 import {
@@ -1994,6 +1994,7 @@ try {
       for (const [d, peer] of [[dirA, 'compB'], [dirB, 'compA']]) {
         await atomicWriteJson(path.join(d, '.alexandria', 'peers', `${peer}.json`), { computer: peer });
         await atomicWriteFile(path.join(d, 'memory', 'notes', 'Plain', 'entry.md'), '# Entry\n\nShared folder words.\n', 'utf8');
+        await writeArchiveSettingsMark(d, 0);
       }
 
       // B sets Plain (earlier stamp), while A has no rule on Plain and renames Plain -> Renamed.

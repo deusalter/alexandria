@@ -11,6 +11,7 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { commitRulesDiff, commitRulesPresses, readRules, withRules, writeRulesFile } from '../sync/rules.mjs';
+import { recordLocalPresses } from '../sync/rules-journal.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { settleRetiredForClosedRefs } from '../sync/identical-hold.mjs';
@@ -1014,11 +1015,28 @@ export async function rulesAlong(archiveDir, moves) {
     moveRecords.push([from, to, isFolder, { stays, keepOld: keepFolderOld }]);
   }
   const after = await rulesAfterAll(archiveDir, doc, moves, true);
-  const recordOpenFolderRename =
-    keepFolderOld &&
-    moveRecords.some(([from, to, isFolder]) => isFolder && sameName(from) !== sameName(to)) &&
-    !(await settingsPending(archiveDir).catch(() => true));
-  if (after !== doc || doc.staged || recordOpenFolderRename) await writeMoved(archiveDir, after, moveRecords);
+  const folderRenames = keepFolderOld
+    ? moveRecords.filter(([from, to, isFolder]) => isFolder && sameName(from) !== sameName(to))
+    : [];
+  if (after !== doc || doc.staged) {
+    await writeMoved(archiveDir, after, moveRecords);
+  } else if (folderRenames.length) {
+    if (!(await settingsPending(archiveDir).catch(() => true))) {
+      await writeMoved(archiveDir, after, moveRecords);
+    } else {
+      recordLocalPresses(
+        archiveDir,
+        folderRenames.map(([from, to, isFolder, opts]) => ({
+          op: 'rename',
+          from,
+          to,
+          isFolder: Boolean(isFolder),
+          ...(opts?.stays ? { stays: true } : {}),
+          ...(opts?.keepOld ? { keepOld: true } : {}),
+        }))
+      );
+    }
+  }
 }
 
 /** Update explicit privacy rules when a note or folder is renamed/moved so exclusions stay attached to the moved content. */
