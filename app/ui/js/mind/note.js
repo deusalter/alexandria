@@ -109,14 +109,15 @@ export async function note(P, at) {
   const leads = new WeakMap(); // each link on the page: what is written in it
   const bookHref = b => (b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId));
   const chooseBook = (anchorEl, list) => {
+    if (!P.page.isConnected || !list?.length) return;
     const items = list.map(b => ({
       label: [b.short || b.title, b.author, b.year || b.edition].filter(Boolean).join(' · '),
       act: () => go(bookHref(b)),
     }));
-    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a book' });
-    else if (items[0]) items[0].act();
+    openMenu(anchorEl?.isConnected ? anchorEl : null, items, { label: 'Choose a book' });
   };
   const chooseNote = (anchorEl, list, target, openBeside) => {
+    if (!P.page.isConnected || !list?.length) return;
     const items = list.map(p => ({
       label: p.replace(/\.(?:md|markdown)$/i, '').split('/').join(' › '),
       act: () => {
@@ -124,8 +125,7 @@ export async function note(P, at) {
         return lead(p, undefined, placeAfter(target, p));
       },
     }));
-    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a note' });
-    else if (items[0]) items[0].act();
+    openMenu(anchorEl?.isConnected ? anchorEl : null, items, { label: 'Choose a note' });
   };
   const link = (target, shown) => {
     target = target.trim();
@@ -204,6 +204,7 @@ export async function note(P, at) {
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home,
         nameOnly = to.split('/').pop().replace(/\.(?:md|markdown)$/i, '').trim();
+      if (openBeside && P.openBeside) return P.openBeside(null, { folder, called: nameOnly });
       const baseHref = [HOME + '/new', enc(folder)].filter(Boolean).join('/');
       go(nameOnly ? `${baseHref}?name=${encodeURIComponent(nameOnly)}` : baseHref);
     } catch (e) {
@@ -386,6 +387,12 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.write = () => body.begin();
+  P.leaf.addEventListener('keydown', e => {
+    if (e.target !== P.leaf || e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    body.begin();
+  });
   P.restoreRemoval = rec =>
     inTurn(async () => {
       clearTimeout(timer);

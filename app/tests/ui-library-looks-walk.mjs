@@ -257,6 +257,29 @@ try {
     }
   });
 
+  // 2c. Small libraries (5 and 12 books) keep the reading book facing you and never jump taller on click
+  await runner.check('5 and 12 books keep reading books facing you and do not jump taller when opening details', async () => {
+    // Mordant 1280x800: 12 books closed and 5 books open both keep Moby-Dick (being read) facing you.
+    for (const [n, hash] of [[12, '#library'], [5, '#library/w-moby-dick'], [5, '#library']]) {
+      await openView({ n, theme: 'mordant', light: 'day', width: 1280, height: 800, hash });
+      const m = await shelfMetrics();
+      const mobyFace = await page.evaluate(() => Boolean(document.querySelector('#book-w-moby-dick.face')));
+      assert.equal(mobyFace, true, `mordant 1280x800 ${n} books (${hash}): reading book Moby-Dick must face you, got ${JSON.stringify(m)}`);
+    }
+    // 5 books at 1920x1080 (Mordant, Fair Sheet, Selvedge): clicking a book to open details keeps book height and facing covers steady.
+    for (const theme of ['mordant', 'fairsheet', 'selvedge']) {
+      await openView({ n: 5, theme, light: 'day', width: 1920, height: 1080, hash: '#library' });
+      const before = await shelfMetrics();
+      assert.ok(before.facing >= 3, `${theme} 5 books closed: expected >= 3 facing covers, got ${JSON.stringify(before)}`);
+      await page.locator('#book-w-moby-dick').click();
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const after = await shelfMetrics();
+      assert.ok(after.maxH <= before.maxH + 6, `${theme} 5 books jumped taller on click: closed=${before.maxH}px open=${after.maxH}px`);
+      assert.ok(after.facing >= before.facing, `${theme} 5 books lost facing covers on click: closed=${before.facing} open=${after.facing}`);
+    }
+  });
+
   // 3. Few books (3, 6, 10) stand large and higher up; 40 books fill cleanly (Proof night 20px, Mordant day, Legenda night)
   await runner.check('3, 6, 10 and 40 books sit large and well-placed in Proof night (20px), Mordant day and Legenda night', async () => {
     // Proof night 1920x1080 at type size 20 (closed & open)

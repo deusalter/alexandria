@@ -102,6 +102,7 @@ let adoptedNotes = null; // { col, host, parent, next }
 let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
 let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
+let adoptedGraphFoot = null; // { foot, footParent, footNext }
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
@@ -374,6 +375,7 @@ function updateFoldButton() {
   }
   if (edgeBtn) {
     edgeBtn.hidden = !left || !isFolded();
+    edgeBtn.tabIndex = -1; // a strip for the pointer: the keyboard has the button at the top, once
     const info = keyed('Ctrl \\', 'Show navigation');
     edgeBtn.title = info.title;
     edgeBtn.setAttribute('aria-label', 'Show navigation');
@@ -381,6 +383,7 @@ function updateFoldButton() {
   }
 }
 
+let openedFrom = null; // where the focus was when the bar was opened over the page
 let lastLayoutSig = '';
 let lastRouteHash = '';
 let lastRouteSurface = '';
@@ -810,6 +813,7 @@ export function syncRailState() {
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
+    releaseGraphFoot();
     const here = document.getElementById('rail-here');
     if (here) here.hidden = true;
     updateFoldButton();
@@ -907,6 +911,17 @@ export function syncRailState() {
       if (foot) adoptLibraryAdd(foot);
     }
   }
+  if (state.route?.surface === 'graph') {
+    if (!handOver) {
+      if (adoptedGraphFoot) {
+        releaseGraphFoot();
+        deferredRailDraw = true;
+      }
+    } else if (!adoptedGraphFoot && here) {
+      const slot = here.querySelector('.rh-graph-foot');
+      if (slot) adoptGraphFoot(slot);
+    }
+  }
   lastRouteHash = curHash;
   lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
@@ -937,6 +952,7 @@ export function setNavMode(next) {
     releaseNotesCol();
     releaseStudioDrawer();
     releaseLibraryAdd();
+    releaseGraphFoot();
   }
   // Stay folded on narrow/auto-folded windows until the person asks for the bar.
   peeking = false;
@@ -1246,6 +1262,7 @@ export function toggleFold(force) {
   };
   if (!canDockKeep()) {
     const wantOpen = typeof force === 'boolean' ? !force : !peeking;
+    if (wantOpen && !peeking) openedFrom = document.activeElement;
     if (!wantOpen) leaveHeadFocus();
     setPeek(wantOpen, { hold: wantOpen, immediate: !wantOpen });
     if (!wantOpen) markClosedByHand();
@@ -1405,6 +1422,38 @@ function releaseLibraryAdd() {
     else urlParent.append(url);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+}
+
+/** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
+function adoptGraphFoot(slot) {
+  releaseGraphFoot();
+  if (!isLeft() || !slot || isFolded()) return false;
+  const page = document.querySelector('#main .page.graph:not(.bare)');
+  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
+  if (!foot || !foot.querySelector('.gfoot-find')) return false;
+  const active = foot.contains(document.activeElement) ? document.activeElement : null;
+  adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
+  foot.classList.add('in-rail');
+  slot.replaceChildren(foot);
+  if (active && slot.contains(active)) active.focus({ preventScroll: true });
+  emit('graph:foot');
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+  return true;
+}
+
+function releaseGraphFoot() {
+  if (!adoptedGraphFoot) return;
+  const { foot, footParent, footNext } = adoptedGraphFoot;
+  adoptedGraphFoot = null;
+  const active = foot?.contains(document.activeElement) ? document.activeElement : null;
+  foot?.classList.remove('in-rail');
+  if (foot && footParent && footParent.isConnected) {
+    if (footNext && footNext.parentNode === footParent) footParent.insertBefore(foot, footNext);
+    else footParent.append(foot);
+  }
+  if (active && active.isConnected) active.focus({ preventScroll: true });
+  emit('graph:foot');
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
 
 // ---------- Contextual content inside #rail-here ----------
@@ -1705,7 +1754,13 @@ function drawReaderRail(host, seq, { preserveAnchor = false } = {}) {
           'data-text': c.id,
           'aria-current': on ? 'location' : null,
           title: pg ? `${label} · p. ${pg}` : label,
-          onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (peeking) leaveAfterPlace(); },
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            e.preventDefault();
+            if (state.place?.jumpTo) state.place.jumpTo({ textId: c.id });
+            else go('#reader/' + c.id);
+            if (peeking) leaveAfterPlace();
+          },
         }, h('span', { class: 'rh-ch-t' }, label), pg ? h('span', { class: 'rh-ch-p', 'aria-hidden': 'true' }, pg) : null));
       }
     }
@@ -2183,7 +2238,13 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
 
 function drawGraphRail(host) {
   const arg = state.route?.arg;
-  const bare = Boolean(document.querySelector('#main .page.graph.bare')) || !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
+  const pageEl = document.querySelector('#main .page.graph');
+  const bare = pageEl ? pageEl.classList.contains('bare') : !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
+  const existingFootSlot = !bare && !isFolded()
+    && adoptedGraphFoot?.footParent?.isConnected
+    && host.querySelector(':scope > .rh-graph-foot')?.contains(adoptedGraphFoot.foot)
+    ? host.querySelector(':scope > .rh-graph-foot')
+    : null;
 
   const viewsGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Views'),
@@ -2194,7 +2255,19 @@ function drawGraphRail(host) {
     h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
   );
 
-  redrawRail(host, [h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  const footSlot = existingFootSlot || (!bare && !isFolded() ? h('div', { class: 'rh-graph-foot' }) : null);
+  redrawRail(host, [...(footSlot ? [footSlot] : []), h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  if (footSlot && !existingFootSlot) {
+    if (!adoptGraphFoot(footSlot)) {
+      requestAnimationFrame(() => {
+        if (footSlot.isConnected && state.route?.surface === 'graph' && !isFolded() && !adoptedGraphFoot) {
+          adoptGraphFoot(footSlot);
+        }
+      });
+    }
+  } else if (!footSlot) {
+    releaseGraphFoot();
+  }
 }
 
 function drawSettingsRail(host) {
@@ -2423,6 +2496,7 @@ export function drawRailContext({ background = false } = {}) {
     }
     releaseNotesCol();
     if (surface !== 'library') releaseLibraryAdd();
+    if (surface !== 'graph') releaseGraphFoot();
     const seq = ++contextSeq;
     if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
       releaseStudioDrawer();
@@ -2466,6 +2540,7 @@ export function initRail() {
       cancelAnimationFrame(railWakeRaf);
       railWakeRaf = 0;
       railDownWhileAway = false;
+      if (!peeking) openedFrom = foldBtn;
       if (!isFolded()) {
         toggleFold(true);
       } else if (peeking && peekHold) {
@@ -3176,6 +3251,27 @@ export function initRail() {
     if (peeking && isLeft() && isFolded() && !head.contains(e.target)) setPeek(false);
   }, true);
 
+  /* Open over the page, the bar is the next thing after its own buttons: Tab walks from them into it and on to the page,
+     which puts it away. The page behind it is not walked while it stands. */
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || !isLeft() || !isFolded() || !peeking || menuOpen()) return;
+    const seen = (box) => [...(box?.querySelectorAll('a[href], button, input, select, textarea, [tabindex]') || [])]
+      .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.closest('[inert], [hidden]') && el.getClientRects().length);
+    const top = seen(document.getElementById('rail-corner')), bar = seen(head);
+    if (!top.length || !bar.length) return;
+    const at = document.activeElement;
+    let to = null;
+    if (!e.shiftKey && at === top.at(-1)) to = bar[0];
+    else if (e.shiftKey && at === bar[0]) to = top.at(-1);
+    else if (!e.shiftKey && at === bar.at(-1)) {
+      setPeek(false, { immediate: true });
+      to = document.getElementById('main');
+    }
+    if (!to) return;
+    e.preventDefault();
+    to.focus({ preventScroll: true });
+  }, true);
+
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isLeft() && peeking && !e.defaultPrevented && !menuOpen() && !document.querySelector('#finder:not([hidden])')) {
@@ -3184,7 +3280,9 @@ export function initRail() {
         e.stopImmediatePropagation();
         setPeek(false, { immediate: true });
         markClosedByHand();
-        document.getElementById('main')?.focus({ preventScroll: true });
+        const back = openedFrom?.isConnected && openedFrom !== document.body && !openedFrom.closest('[inert], [hidden]') ? openedFrom : document.getElementById('main');
+        openedFrom = null;
+        back?.focus({ preventScroll: true });
       }
     }
   }, true);

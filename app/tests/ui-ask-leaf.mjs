@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test for the Ask shared leaf (facing pages):
-// - Outer margin >= 190 px (1920x1080): stands in the outer margin (left or right page), narrow and tall, covering zero words.
-// - Outer margin < 190 px (1280x800): stands over the page as tall as room allows, beside or below the passage, never over it.
+// - Outer margin >= 340 px (2560x1440 facing, 1920x1080 scrolled): stands in the outer margin at 340-420 px, covering zero words.
+// - Outer margin < 340 px (1920x1080 & 1280x800 facing): stands at 340-420 px on the facing page (or free space), never squeezed into a narrow strip and never over the passage.
 // - Long answer scrolls inside .dl-said, ends on a whole line with scroll-edge fade, keeping Reply, Send, and actions pinned.
 // - At most two footer actions show directly under Reply, with the rest tucked behind "More" (accessible by keyboard & Esc).
 // Uses mocked / stand-in agents only.
@@ -119,6 +119,7 @@ try {
     return {
       side: leaf.dataset.side,
       narrow: leaf.classList.contains('is-narrow'),
+      leafW: Math.round(lr.width),
       leafH: Math.round(lr.height),
       coversAny,
       coversAsked,
@@ -134,13 +135,16 @@ try {
     };
   });
 
-  await runner.check('1920x1080 Proof night: chosen passage on left page stands in outer margin covering zero words, tall, whole-line bottom with fade, <= 2 actions + More', async () => {
+  await runner.check('2560x1440 & 1920x1080 Proof night: wide outer margin at 2560 (>= 340px), facing page at 1920 (never squeezed to 216px), tall, whole-line bottom with fade, <= 2 actions + More', async () => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
-    if (!await page.locator('.book.turned').count()) {
-      await page.keyboard.press('p');
-      await page.waitForSelector('.book.turned .blk');
-    }
+    await page.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 18, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned .blk');
     await page.keyboard.press('j');
     await page.keyboard.press('a');
     await page.waitForSelector('.dl-leaf .dl-line');
@@ -149,7 +153,8 @@ try {
     await page.waitForSelector('.dl-leaf .dl-more');
 
     const before = await inspectLeaf();
-    assert.equal(before.side, 'margin', `1920 facing pages with >=190px outer margin must stand in margin: ${JSON.stringify(before)}`);
+    assert.equal(before.side, 'margin', `2560 facing pages with >=340px outer margin must stand in margin: ${JSON.stringify(before)}`);
+    assert.ok(before.leafW >= 340 && before.leafW <= 424, `2560 margin Ask leaf must have readable 340-420px width: ${JSON.stringify(before)}`);
     assert.equal(before.coversAny, false, `Margin Ask leaf must cover zero words or title: ${JSON.stringify(before)}`);
     assert.ok(before.leafH >= 700, `Margin Ask leaf with long answer should use full page height, got ${before.leafH}`);
     assert.ok(before.saidScrollable && before.saidAtTop, `Long answer starts at top and scrolls: ${JSON.stringify(before)}`);
@@ -217,7 +222,18 @@ try {
       return { overlapsHead, side, leafLeft: Math.round(lr.left), headRight: Math.round(hr.right), diag };
     });
     assert.equal(movedClear.overlapsHead, false, `Ask leaf must move clear when left bar comes out: ${JSON.stringify(movedClear)}`);
-    assert.equal(movedClear.side, 'margin', `With left bar open over left margin at 1920, leaf takes the other outer margin: ${JSON.stringify(movedClear)}`);
+    assert.equal(movedClear.side, 'margin', `With left bar open over left margin at 2560, leaf takes the other outer margin: ${JSON.stringify(movedClear)}`);
+
+    // At 1920x1080 facing pages (outer margin < 340px), Ask leaf never squeezes into the narrow margin:
+    // it stands at 340-420px on the facing page, tall, whole-line bottom, never covering the chosen passage.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(200);
+    const at1920 = await inspectLeaf();
+    assert.ok(['facing', 'clear'].includes(at1920.side), `1920 facing pages (<340px margin) must stand on facing page or free space: ${JSON.stringify(at1920)}`);
+    assert.ok(at1920.leafW >= 340 && at1920.leafW <= 424, `1920 facing Ask leaf must keep 340-420px readable width: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.narrow, false, `1920 facing Ask leaf must not be squeezed into is-narrow: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.coversAsked, false, `1920 facing Ask leaf must never cover the chosen passage: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.sliced, false, `1920 facing Ask leaf must end on a whole line: ${JSON.stringify(at1920)}`);
 
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });

@@ -337,7 +337,7 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   const items = pruneNested(raw.filter(x => x && x.path));
   if (!items.length) return;
   moving = items;
-  movingFocusDest = !!opts.focusDest;
+  movingFocusDest = true; // a Move begins where you say which folder: its name is the quickest way there
   movingQuery = '';
   movingOrigin = viewFolder;
   movingOriginHash = location.hash;
@@ -1155,6 +1155,11 @@ export function column(P) {
           }
           return;
         }
+        if (e.key === 'ArrowDown' && !destInput.value.trim()) {
+          e.preventDefault();
+          (P.col.querySelector('.nc-tree a[role="treeitem"]') || putHereBtn)?.focus({ preventScroll: true });
+          return;
+        }
         if (e.key === 'ArrowDown' && destMatches.length) {
           e.preventDefault();
           destActive = (destActive + 1) % destMatches.length;
@@ -1234,7 +1239,7 @@ export function column(P) {
     if (movingFocusDest && destInput) {
       movingFocusDest = false;
       destInput.focus({ preventScroll: true });
-    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you went into a folder: put it here, or in one of the list under this
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
@@ -2187,6 +2192,26 @@ export function column(P) {
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
     const isNoteItem = isTreeItem && at.classList.contains('nc-note');
     const isMoveAct = Boolean(moving && at?.matches?.('.nc-top-move button'));
+    const bare = !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    if (e.key === 'F2' && (isDir || isNoteItem) && !moving && bare) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isDir) renameFolder(P, at.dataset.id);
+      else renameNote(P, at.dataset.id);
+      return;
+    }
+    // Enter opens a note; Enter on the note that is open takes you into its words, as a second Enter opens a book.
+    if (isNoteItem && e.key === 'Enter' && P.path === at.dataset.id && P.write && !moving && bare) {
+      e.preventDefault();
+      P.write();
+      return;
+    }
+    // While you move, what you type looks for a folder.
+    if (moving && !inInput && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.stopPropagation();
+      P.col.querySelector('.nc-dest')?.focus({ preventScroll: true });
+      return;
+    }
     if (isDir && (e.key === 'Enter' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       void enterFolder(at.dataset.id, { focusFirst: true });
@@ -2323,6 +2348,12 @@ export function column(P) {
     if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
     nextEl.focus({ preventScroll: true });
   });
+  P.focusRow = id => {
+    const at = flatIndex.find(x => x.id === id);
+    if (at) focusLogical(at, { align: 'nearest' });
+    else [...list.querySelectorAll('.nc-tree a[data-id]')].find(a => a.dataset.id === id)?.focus({ preventScroll: true });
+    return document.activeElement?.dataset?.id === id;
+  };
   P.showFolderInBar = async target => {
     const dest = normFolder(target);
     if (sought.trim()) {
@@ -2389,12 +2420,14 @@ const newFolder = (P, targetFolder = viewFolder) => {
   const anchor = dir && dir !== viewFolder
     ? P.col.querySelector(`.nc-row[data-branch="${CSS.escape(dir)}"]`)
     : P.col.querySelector('.nc-tree');
+  let made = '';
   nameIt(P, '', async name => {
     const created = (dir ? dir + '/' : '') + name;
     await api('POST', '/api/notes/folder', { path: created });
+    made = created;
     forget(dir);
     await P.redrawColumn(true);
-  }, anchor, !dir || dir === viewFolder);
+  }, anchor, !dir || dir === viewFolder, () => made);
 };
 async function noteRowMenu(P, button, notePath) {
   const dir = normFolder(parent(notePath));
@@ -2402,16 +2435,10 @@ async function noteRowMenu(P, button, notePath) {
   const entry = at?.notes?.find(n => n.path === notePath) || at?.files?.find(f => f.path === notePath);
   const allowAgents = entry ? entry.allowAgents !== false : true;
   if (!button.isConnected) return;
-  const rowAnchor = P.col.querySelector(`.nc-note-row[data-note-row="${CSS.escape(notePath)}"]`);
-  const ext = notePath.match(/\.(md|markdown|txt|canvas|base|excalidraw)$/i)?.[0] || '.md';
   openMenu(button, [
     {
       label: 'Rename',
-      act: () => nameIt(P, stem(notePath), name => {
-        const clean = fileName(name);
-        if (!clean) return Promise.resolve();
-        return move(notePath, [dir, clean + ext].filter(Boolean).join('/'), false);
-      }, rowAnchor),
+      act: () => renameNote(P, notePath),
     },
     {
       label: 'Move',
@@ -2425,14 +2452,31 @@ async function noteRowMenu(P, button, notePath) {
       label: 'Move to the trash',
       act: () => throwAway(notePath, P.path === notePath ? toFolder(dir) : location.hash),
     },
-  ], { label: stem(notePath) });
+  ], { label: stem(notePath), first: true });
+}
+/* A name given to a row leaves you in the list, on that row. */
+function renameNote(P, notePath) {
+  const dir = normFolder(parent(notePath)), ext = notePath.match(/\.(md|markdown|txt|canvas|base|excalidraw)$/i)?.[0] || '.md';
+  let to = notePath;
+  nameIt(P, stem(notePath), async name => {
+    const clean = fileName(name);
+    if (!clean) return;
+    to = [dir, clean + ext].filter(Boolean).join('/');
+    await move(notePath, to, false, { stay: true });
+  }, P.col.querySelector(`.nc-note-row[data-note-row="${CSS.escape(notePath)}"]`), false, () => to);
+}
+function renameFolder(P, folder) {
+  let to = folder;
+  nameIt(P, folder.split('/').pop(), async name => {
+    to = [parent(folder), name].filter(Boolean).join('/');
+    await move(folder, to, true, { stay: true });
+  }, P.col.querySelector(`.nc-row[data-branch="${CSS.escape(folder)}"]`), false, () => normFolder(to));
 }
 async function folderMenu(P, button, targetFolder = viewFolder) {
   const at = await level(targetFolder).catch(() => P.at),
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: (at?.folders || []).map(f => ({ folder: f.path, ...f })) })),
     shut = folders.some(f => within(f.folder, targetFolder) && !f.allowAgents);
   if (!button.isConnected) return;
-  const rowAnchor = P.col.querySelector(`.nc-row[data-branch="${CSS.escape(targetFolder)}"]`);
   openMenu(button, [
     {
       label: 'New folder',
@@ -2440,7 +2484,7 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     },
     {
       label: 'Rename',
-      act: () => nameIt(P, targetFolder.split('/').pop(), name => move(targetFolder, [parent(targetFolder), name].filter(Boolean).join('/'), true), rowAnchor),
+      act: () => renameFolder(P, targetFolder),
     },
     {
       label: 'Move',
@@ -2454,7 +2498,7 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     { label: 'Agent rules', act: () => openFolderRules(P, targetFolder) },
     null,
     { label: 'Move to the trash', act: () => throwAway(targetFolder, toFolder(parent(targetFolder))) },
-  ].filter(x => x !== false), { label: 'This folder' });
+  ].filter(x => x !== false), { label: 'This folder', first: true });
 }
 async function openFolderRules(P, targetFolder) {
   const target = normFolder(targetFolder);
@@ -2465,7 +2509,7 @@ async function openFolderRules(P, targetFolder) {
   if (rulesEl) rulesEl.dispatchEvent(new Event('rules:open'));
 }
 /** One line in the column to write a name on. */
-function nameIt(P, was, done, anchor, prepend = false) {
+function nameIt(P, was, done, anchor, prepend = false, row = null) {
   const returnTo = anchor?.querySelector?.('a, button') || null;
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
   if (anchor && prepend) anchor.prepend(box);
@@ -2474,6 +2518,9 @@ function nameIt(P, was, done, anchor, prepend = false) {
   box.focus();
   box.select();
   const giveBack = () => {
+    // To the row that now has the name, unless you have gone to another one yourself.
+    const id = row?.(), at = document.activeElement;
+    if (id && (nowhere() || at === returnTo) && openPage?.focusRow?.(id)) return;
     if (!nowhere()) return;
     if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
     else (P.col.querySelector('.nc-tree a.on') || P.col.querySelector('.nc-find') || P.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
@@ -2522,8 +2569,11 @@ export function movesAhead() {
   return { any: () => next < moves.length, next: () => moves[next++].done };
 }
 let casts = null; const cast = () => import('./cast.js').then(m => (casts = m)); // the portraits come when a folder is first opened, and so do its pictures
-async function move(from, to, isFolder) {
+async function move(from, to, isFolder, { stay = false } = {}) {
   const here = openPage, portraits = cast().catch(() => null);
+  // Named from its row, you stay on the row. Only a folder that holds what you look at takes you along, asked before the open note takes its new name.
+  const at = here?.path || here?.folder, inside = !!at && newName(at, { from, to }) !== null;
+  const elsewhere = stay && !(inside && (isFolder || !here.shift));
   await openPage?.save?.(); // the last words go with it
   markMovingAway(from);
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
@@ -2542,7 +2592,8 @@ async function move(from, to, isFolder) {
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
-  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
+  if (openPage === here && elsewhere) await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
+  else if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
   else {
     openPage?.redrawColumn?.().catch(() => {});

@@ -1445,7 +1445,7 @@ async function missingAncestorFolders(root, relPath, isFolder) {
  */
 export async function createNote(
   archiveDir,
-  { path: rawPath, folder = '', title = '', content = '', clientKey = null, expectedRev = null, unique = false, keepClosed = false, startClosed = false } = {}
+  { path: rawPath, folder = '', title = '', content = '', clientKey = null, expectedRev = null, unique = false, keepClosed = false, keepHeld = false, startClosed = false } = {}
 ) {
   if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
     throw httpError(400, 'Note path must be a string.');
@@ -1589,16 +1589,16 @@ export async function createNote(
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
-    if (!keepClosed && !startClosed) {
+    if (!startClosed) {
       if (!relPath.includes('/')) {
-        await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
-        await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+        if (!keepClosed) await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+        if (!keepHeld) await noteOwnAppFile(archiveDir, relPath).catch(() => {});
       } else if (newlyCreatedFolders.length > 0) {
-        if (!newlyCreatedFolders[0].includes('/')) {
+        if (!keepClosed && !newlyCreatedFolders[0].includes('/')) {
           await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
         }
-        await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
-      } else {
+        if (!keepHeld) await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
+      } else if (!keepHeld) {
         await noteOwnAppFile(archiveDir, relPath).catch(() => {});
       }
     }
@@ -1630,7 +1630,7 @@ export async function keepBeside(archiveDir, relPath, content, { closed = false 
     if (there) continue;
     await closeAsBefore(archiveDir, at, its, false, { closed: saved });
     try {
-      return await createNote(archiveDir, { path: its, content, keepClosed });
+      return await createNote(archiveDir, { path: its, content, keepClosed, keepHeld: keepClosed });
     } catch (err) {
       if (err.statusCode !== 409 || k > 50) throw err;
     }
@@ -1786,7 +1786,7 @@ export async function createFolder(archiveDir, folderPath) {
 /**
  * Save a binary or text attachment atomically inside `memory/notes/`.
  */
-export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false } = {}) {
+export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false, keepClosed = false } = {}) {
   const requested = validateRelPath(relPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
@@ -1811,10 +1811,10 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
     if (!existingStat) {
       if (!normPath.includes('/')) {
-        await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+        if (!keepClosed) await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
         await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       } else if (newlyCreatedFolders.length > 0) {
-        if (!newlyCreatedFolders[0].includes('/')) {
+        if (!keepClosed && !newlyCreatedFolders[0].includes('/')) {
           await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
         }
         await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [normPath] }).catch(() => {});

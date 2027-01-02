@@ -21,6 +21,7 @@ import { createVersionSnapshot } from '../manuscripts/versions.mjs';
 import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
+  buildSiblingLookup,
   canonicalPathKey,
   checkPortableFilename,
   classifyArchiveFile,
@@ -612,6 +613,7 @@ export async function reconcileSyncArchive(
     const fileEntries = entries.filter((e) => e.isFile());
     const dirEntries = entries.filter((e) => e.isDirectory());
     const siblingFileNames = fileEntries.map((e) => e.name);
+    const siblingLookup = buildSiblingLookup(siblingFileNames);
     const dirSig = dirEntrySignature(entries);
 
     // 1. Detect case-only and Unicode NFC/NFD name collisions among siblings in this directory.
@@ -769,14 +771,15 @@ export async function reconcileSyncArchive(
       const info = await inspectFileIntegrity(abs, name, stat, { archiveDir: base, relPath: noteRel });
       return { stat, info };
     }
-    const knownHosts = notes ? await getPeerMachines() : null;
+    const peersNow = await getPeerMachines();
+    const knownHosts = notes ? peersNow : null;
     for (let i = 0; i < fileEntries.length; i++) {
       if (notes && i % batch === 0) {
         const group = fileEntries.slice(i, i + batch);
         // Fast path skips full sync parse only when no file in the group even looks like a copy.
         const maybeCopyInGroup = (e) => {
-          if (copyOfNote(e.name, siblingFileNames)) return true;
-          const maybe = parseConflictFilename(e.name, siblingFileNames, { allowAmbiguous: true, knownHosts });
+          if (copyOfNote(e.name, siblingLookup)) return true;
+          const maybe = parseConflictFilename(e.name, siblingLookup, { allowAmbiguous: true, knownHosts, oneDriveDeviceOnly: true });
           return Boolean(maybe && maybe.matchedSibling && maybe.provider === 'onedrive' && maybe.device);
         };
         inspected = group.some(maybeCopyInGroup) ? null : await Promise.all(group.map(inspectNote));
@@ -795,7 +798,7 @@ export async function reconcileSyncArchive(
           !name.startsWith('.') &&
           !isSyncTempFile(name) &&
           !collisionSecondaryNames.has(name) &&
-          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: await getPeerMachines() });
+          parseConflictFilename(name, siblingLookup, { allowAmbiguous: true, knownHosts: peersNow });
         if (!namePlaceholder && !nameConflict) {
           if (!name.startsWith('.') && !isSyncTempFile(name)) {
             const portableProblems = checkPortableFilename(name);
@@ -831,8 +834,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const peersNow = await getPeerMachines();
-      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingLookup, {
         archiveDir: base,
         peers: peersNow,
         seenNotes: `${relPrefix}/`.startsWith('memory/notes/') ? getSeenNotes() : null,
@@ -840,7 +842,7 @@ export async function reconcileSyncArchive(
       // Unwrap chained copies ("copy of a copy") back to the root file for auto-mergeable archive files
       // (rules, archive metadata, state.json, and append-only JSONL lists).
       if (!inspected && isStructuredArchiveDir(relPrefix)) {
-        const rootUnwrapped = unwrapConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: peersNow });
+        const rootUnwrapped = unwrapConflictFilename(name, siblingLookup, { allowAmbiguous: true, knownHosts: peersNow });
         if (rootUnwrapped) {
           const rootName = rootUnwrapped.matchedSibling || rootUnwrapped.originalName;
           const rootRel = relPrefix ? `${relPrefix}/${rootName}` : rootName;

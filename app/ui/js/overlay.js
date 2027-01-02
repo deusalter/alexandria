@@ -300,14 +300,19 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
     if (!it.dismissOutside) continue;
     if (it.el.contains(e.target)) continue;
     if (it.trigger?.contains?.(e.target)) continue;
-    if (it.ignoreOutside?.(e.target)) continue;
+    if (it.ignoreOutside?.(e.target, e)) continue;
     hit.push(it);
   }
   if (!hit.length) return;
   const onControl = isRealControl(e.target);
-  if (!onControl && e.button === 0) swallowPress(e);
+  const passPage = !onControl && e.button === 0 && hit.every((it) => it.swallowPress === false);
+  if (!onControl && e.button === 0) {
+    if (passPage) endPress(e);
+    else swallowPress(e);
+  }
+  const passed = passPage && pressClosed(e);
   const reason = onControl ? 'outside-control' : 'outside-page';
-  for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined, event: e });
+  for (const it of hit) it.close({ reason, restoreFocus: (onControl || passed) ? false : undefined, event: e });
 }, true);
 
 /** Closes the topmost open overlay (or topmost in a given group). Returns true if one closed. */
@@ -334,6 +339,7 @@ export function registerOverlay({
   group = 'panel',
   coexist = false,
   dismissOutside = true,
+  swallowPress = true,
   trigger = null,
   ignoreOutside = null,
   onClose = null,
@@ -347,6 +353,7 @@ export function registerOverlay({
     group,
     coexist,
     dismissOutside,
+    swallowPress,
     trigger,
     ignoreOutside,
     onClose,
@@ -440,4 +447,5 @@ if (typeof addEventListener === 'function') {
   addEventListener('focusin', comeBack, true);
   addEventListener('pointerdown', () => { standing(document.activeElement); pressed = true; }, true);
   for (const what of ['pointerup', 'pointercancel']) addEventListener(what, () => { pressed = false; }, true);
+  addEventListener('blur', () => { pressed = false; });
 }

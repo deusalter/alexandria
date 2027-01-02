@@ -96,8 +96,11 @@ html[data-theme=proof] .gloss[data-agent=codex],
 html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid color-mix(in srgb, var(--a) 45%, transparent); }
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
+html[data-theme=proof] .mk-agent.mk-inferred .who::after {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px;
+  border: 1.5px solid var(--a); border-radius: 50%; vertical-align: 0.08em; opacity: 0.78;
+}
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
-html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " · inferred"; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }
 html[data-theme=proof] .mk-name[data-agent=codex] { color: var(--p-codex); }
 html[data-theme=proof] .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
@@ -521,7 +524,7 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
   #head, #head .place, #head .rail-morning, #head .tool, #stamp, #skip,
   .read-foot button, .read-status, .p-author, .pn, .book .text-head .chap, .writing-page [data-label]::before,
   .label, .word:not(.lib-details, .lw-folder), .primary, .mbt.main, .live-action,
-  .menu-list, .menu-list button, #hand, #toast,
+  .menu-list:not(.sheet-links), .menu-list:not(.sheet-links) button, .sheet-links .sl-where, #hand, #toast,
   .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button, .pp-count,
   .lib-by, .lib-of, .lib-trace, .lib-index button, .modes, .choice button,
   .p-days button, .ocr-notice, .ocr-foot button, .original button,
@@ -530,11 +533,11 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 ) { font-size-adjust: none; }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button, .book .margin .dlg > .dl-foot .mbt
+  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button, .book .margin .dlg > .dl-foot .mbt, .sheet-links .sl-where
 ) { font-size: var(--pf-t1, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  #skip, #stamp, .read-foot button, .read-status, .menu-list, .menu-list button,
+  #skip, #stamp, .read-foot button, .read-status, .menu-list:not(.sheet-links), .menu-list:not(.sheet-links) button,
   .type-line, .type-line button:where(:not(.faces *)), .pp-tabs button,
   .lib-by, .lib-of, .lib-trace, .lib-index button, .ocr-notice, .original button,
   .he :is(.hr, .hw, .ho), .hand-part, .pp-foot, .pp-end, .pp-acts, .selbar, .selbar button,

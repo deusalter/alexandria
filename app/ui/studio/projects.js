@@ -9,7 +9,7 @@ import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { renderFormattedInline } from './table-plan.js';
 import { projectLayersOf } from './table-ledger.js';
-import { nn, UNTITLED } from './basics.js';
+import { nn, savedChapterOf, UNTITLED } from './basics.js';
 
 const projHomeHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/home`);
 const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
@@ -119,7 +119,8 @@ function renderRecentLine(proj, work, { isEmptyLeaf = false } = {}) {
   let text = '';
   if (change.kind === 'running') {
     href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    text = change.text ? `${change.who} is working on “${change.text}”` : `${change.who} is working on the draft…`;
+    const verb = change.many || /\s&\s/.test(change.who || '') ? 'are' : 'is';
+    text = change.text ? `${change.who} ${verb} working on “${change.text}”` : `${change.who} ${verb} working on the draft…`;
   } else if (change.kind === 'suggestion') {
     href = `#studio/${work.id}/${nn(change.n)}?panel=suggest${change.id ? '&item=' + encodeURIComponent(change.id) : ''}`;
     text = `${change.who} · Ch. ${change.n}: ${change.text}`;
@@ -263,9 +264,17 @@ export function mountProjects(host, route, ctx) {
               const isChosen = wk.id === w.id;
               return h('button', {
                 type: 'button', class: 'sp-work-tab' + (isChosen ? ' is-chosen' : ''), 'aria-pressed': String(isChosen),
-                onclick: () => {
+                'data-proj': proj.key, 'data-work': wk.id,
+                onclick: (e) => {
                   if (isChosen) ctx.go(`#studio/${wk.id}/home`);
-                  else { chosenByProj.set(proj.key, wk.id); render(); }
+                  else {
+                    const keepFocus = document.activeElement === e.currentTarget;
+                    chosenByProj.set(proj.key, wk.id);
+                    render();
+                    if (keepFocus) {
+                      root.querySelector(`.sp-work-tab[data-proj="${CSS.escape(proj.key)}"][data-work="${CSS.escape(wk.id)}"]`)?.focus({ preventScroll: true });
+                    }
+                  }
                 },
               }, h('span', { class: 'sp-work-tab-name' }, wk.title), h('span', { class: 'sp-work-tab-meta' }, workStateLabel(wk)));
             }))
@@ -329,12 +338,10 @@ export function mountProjects(host, route, ctx) {
 
   function projectsQuery() {
     const params = new URLSearchParams();
-    const pairs = [];
-    const lastStudio = String(ctx.store?.get?.('last.studio', '') || '');
-    const [lastId, lastCh] = lastStudio.split('/');
+    const pairs = [], lastId = String(ctx.store?.get?.('last.studio', '') || '').split('/')[0];
     for (const m of ctx.A?.manuscripts || []) {
-      const saved = ctx.store?.get?.('place.' + m.id, null);
-      const n = Number(saved?.n) || (m.id === lastId ? Number(lastCh) : 0);
+      const saved = savedChapterOf(m, ctx.store);
+      const n = Number(saved?.n || 0);
       if (Number.isInteger(n) && n > 0) pairs.push(`${m.id}:${n}`);
     }
     if (pairs.length) params.set('places', pairs.join(','));

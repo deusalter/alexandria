@@ -228,7 +228,7 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
+      const { keepHeld: _ignored, ...body } = (await readJsonBody(req)) || {};
       try {
         const note = await makeNote(archiveDir, body);
         sendJson(res, 201, { note });
@@ -653,8 +653,9 @@ export const routes = [
       const relPath = query.get('path') || String(req.headers['x-path'] || '').trim();
       if (!relPath) throw httpError(400, 'Attachment "path" query parameter is required.');
       const overwrite = parseBoolParam(query.get('overwrite'), false);
+      const keepClosed = parseBoolParam(query.get('keepClosed'), false);
       const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
-      const note = await saveAttachment(archiveDir, relPath, buf, { overwrite });
+      const note = await saveAttachment(archiveDir, relPath, buf, { overwrite, keepClosed });
       sendJson(res, 201, { note });
     },
   },

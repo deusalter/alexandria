@@ -15,9 +15,9 @@ import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
-import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { buildSiblingLookup, canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from '../sync/unreadable.mjs';
-import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
+import { copyOfNote, copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
 
@@ -374,6 +374,36 @@ async function isTakenIn(archiveDir, entry, pendingFiles) {
 }
 
 /**
+ * Return already-indexed sibling names in `sortedIndexed` whose name begins with `name`'s stem
+ * followed by a conflict separator (`-`, ` `, `(`, `.`, `_`). Every conflict copy starts with
+ * the original's stem, so binary searching a per-folder sorted list avoids O(N*M) scans on large arrivals.
+ */
+function indexedPrefixNeighbors(sortedIndexed, name) {
+  if (!sortedIndexed.length) return [];
+  const ext = path.posix.extname(name);
+  const stemLow = (ext ? name.slice(0, -ext.length) : name).normalize('NFC').toLowerCase();
+  if (!stemLow) return [];
+  let lo = 0;
+  let hi = sortedIndexed.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedIndexed[mid].low < stemLow) lo = mid + 1;
+    else hi = mid;
+  }
+  const out = [];
+  for (let i = lo; i < sortedIndexed.length; i += 1) {
+    const item = sortedIndexed[i];
+    if (!item.low.startsWith(stemLow)) break;
+    if (item.sib === name) continue;
+    const sep = item.low[stemLow.length];
+    if (sep === '-' || sep === ' ' || sep === '(' || sep === '.' || sep === '_') {
+      out.push(item.sib);
+    }
+  }
+  return out;
+}
+
+/**
  * Fast incremental watcher sync for a small batch of externally modified/created
  * regular files when the index is already fully synced. Falls back to false (full
  * syncNoteIndex) for directories, deletions/renames, symlinks, new folders, or any
@@ -390,10 +420,12 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     'SELECT mtime_ms, size, stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
   );
   const isFolder = db.prepare('SELECT 1 FROM folders WHERE path = ?');
+  const indexedInDir = db.prepare('SELECT name FROM files WHERE folder = ?');
 
   const toParse = [];
   const newFiles = [];
   const siblingCache = new Map();
+  const indexedCache = new Map();
   let peers = null;
 
   for (const rel of pendingFiles) {
@@ -446,6 +478,22 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
+      // If a sibling already indexed alone is now an unambiguous sync copy of this newly arrived
+      // file (copy-first sync arrival), fall back to a full sync so the copy leaves the note list.
+      // Ambiguous names already in the list before their partner arrived stay notes of their own.
+      let sortedIndexed = indexedCache.get(parentAbs);
+      if (!sortedIndexed) {
+        const indexedNames = new Set(indexedInDir.all(dir).map((r) => r.name));
+        sortedIndexed = sibs
+          .filter((sib) => indexedNames.has(sib))
+          .map((sib) => ({ sib, low: sib.normalize('NFC').toLowerCase() }))
+          .sort((a, b) => (a.low < b.low ? -1 : a.low > b.low ? 1 : 0));
+        indexedCache.set(parentAbs, sortedIndexed);
+      }
+      for (const sib of indexedPrefixNeighbors(sortedIndexed, name)) {
+        const match = copyOfNote(sib, sibs);
+        if (match?.matchedSibling === name) return false;
+      }
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
     }
     toParse.push({ path: rel, absPath: abs, mtimeMs, size: st.size, prev: prev || null });
@@ -731,6 +779,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
     }
 
     const siblingFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+    const siblingLookup = buildSiblingLookup(siblingFileNames);
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
@@ -742,7 +791,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
         entry.isFile() &&
         (isSyncTempFile(name) ||
           detectCloudPlaceholder(name) ||
-          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingLookup, { peers, seenNotes: knownSeen, relPrefix })) ||
           (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relChild}`, { siblingNames: siblingFileNames })))
       ) {
         continue;

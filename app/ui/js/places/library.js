@@ -476,13 +476,18 @@ export function mount(main, r, app) {
     stillPatch.hidden = false;
   };
   const armStillPress = (id, x, y) => {
-    stillPress = { id, x, y, scrollTop: shelf.scrollTop };
+    stillPress = { id, x, y, scrollTop: shelf.scrollTop, scrollLeft: shelf.scrollLeft };
   };
   if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
-    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop };
+    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop, scrollLeft: shelf.scrollLeft };
   }
   const captureFlapOpen = id => {
     if (!shelf.isConnected) return;
+    const cs = getComputedStyle(shelf);
+    const idxEl = page.querySelector('.lib-index');
+    const idxW = idxEl && !idxEl.hidden ? idxEl.getBoundingClientRect().width : 0;
+    const preWidth = Math.max(0, shelf.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - idxW);
+    const preRoom = ctx.room();
     const rowsInfo = shelf._rows?.();
     const isGrid = shelf.classList.contains('cells');
     const firstBook = isGrid ? rowsInfo?.p?.rows?.[0]?.books?.[0] : null;
@@ -490,8 +495,8 @@ export function mount(main, r, app) {
     const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : (shelf._rowH?.() || 0);
     const cellW = firstBook?.w || 0;
     const cellH = firstBook?.h || 0;
-    preFlap = { id, scrollTop: shelf.scrollTop };
-    ctx.flapLock = { mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
+    preFlap = { id, scrollTop: shelf.scrollTop, scrollLeft: shelf.scrollLeft };
+    ctx.flapLock = { width: preWidth >= 700 ? preWidth : 0, height: preRoom.case, rowHeight: preRoom.row, mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
     const bookEl = document.getElementById('book-' + id);
     if (bookEl) {
       ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
@@ -550,6 +555,7 @@ export function mount(main, r, app) {
       ctx.selected = null;
       body.classList.remove('has-flap');
       draw();
+      if (shelf.scrollLeft) shelf.scrollLeft = 0;
       ctx.restoreScrollTop = null;
       ctx.anchorY = null;
     },
@@ -632,7 +638,7 @@ export function mount(main, r, app) {
   const offRailShift = on('rail:layout', onLayoutShift);
   const onShelfScroll = () => {
     if (!stillPress) return;
-    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2) clearStillPress();
+    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2 || Math.abs(shelf.scrollLeft - (stillPress.scrollLeft || 0)) > 2) clearStillPress();
   };
   shelf.addEventListener('scroll', onShelfScroll, { passive: true });
   page.addEventListener('wheel', onStillWheel, { passive: true });
@@ -693,6 +699,7 @@ export function mount(main, r, app) {
           ctx.anchorY = null;
           if (stillPress) {
             stillPress.scrollTop = shelf.scrollTop;
+            stillPress.scrollLeft = shelf.scrollLeft;
             syncStillPatch();
           }
         }
