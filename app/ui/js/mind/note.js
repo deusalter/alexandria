@@ -769,6 +769,7 @@ export async function note(P, at) {
   let dropPendingAlias = null;
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
+    clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
     await write();
