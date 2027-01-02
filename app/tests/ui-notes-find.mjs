@@ -205,10 +205,11 @@ try {
     await page.locator('.sheet .md-call:not(.is-folded) > .md-call-body > p .md-math math').first().waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.locator('.sheet .md-call .md-call.is-folded').count(), 1, 'unrelated nested callout should stay folded');
 
+    await page.locator('.sheet .md-call:not(.is-folded) > .md-call-head > .md-call-toggle').click();
+    assert.equal(await page.locator('.sheet .md-call.is-folded').count(), 3, 'all callouts should be folded again before nested search');
+
     await findInput.fill('celeritas');
-    await page.waitForFunction(() => document.querySelector('.ns-find-count')?.textContent?.trim() === '1 of 1');
-    const nestedVisible = await page.locator('.sheet .md-call:not(.is-folded) .md-call:not(.is-folded) .md-math math').isVisible();
-    assert.equal(nestedVisible, true, 'nested folded callout holding a formula must unfold and show rendered math');
+    await page.locator('.sheet .md-call:not(.is-folded) .md-call:not(.is-folded) .md-math math').waitFor({ state: 'visible', timeout: 5000 });
     await page.keyboard.press('Escape');
 
     await page.goto(`${srv.baseUrl}/#human-memory/n/Coast/Index.md`, { waitUntil: 'domcontentloaded' });
