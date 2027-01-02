@@ -577,7 +577,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       if (hm - gm - bm >= 145 * u) {
         const coverWhole = (bk) => {
           const item = by.get(bk.id);
-          if (!item || item.pic) return true;
+          if (!item) return true;
           if (item.least && bk.w < item.least) return false;
           const room = bk.w - 62 * u, high = bk.h - 110 * u;
           if (room <= 24 * u || high <= 24 * u) return false;

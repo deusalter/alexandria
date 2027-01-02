@@ -20,9 +20,9 @@ const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y
 /** The cloth as painted, and whether its lettering is dark. A cloth on which neither reads is dyed a little further. */
 export function clothOf(colour, night) {
   let c = rgb(/^#[0-9a-f]{6}$/i.test(colour || '') ? colour : '#7a6a58');
-  if (night) { // by lamplight every cloth is dark enough for light lettering
+  if (night) { // by lamplight every cloth is dark enough for light lettering (#D8C8AC >= 4.5:1)
     let k = .74; const at = () => c.map((v) => Math.min(1, v * k + .035));
-    while (k > .2 && lum(at()) > .13) k -= .03;
+    while (k > .15 && lum(at()) > .085) k -= .03;
     return { c: at(), dark: false };
   }
   const light = rgb(LIGHT), dark = rgb(DARK), isDark = contrast(c, dark) * 1.15 > contrast(c, light);
@@ -665,7 +665,7 @@ export function shelf(el, ctx) {
     const totalH = (p.over || 0) + p.rows.length * p.rowH;
     top = Math.max(0, Math.min(top, Math.max(0, totalH - viewH)));
     el.scrollTop = top; holdStill();
-    watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '240px 0px' });
+    watch = new IntersectionObserver((seen) => { if (el.scrollTop > 0) noteShelfScroll(); for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '240px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     paintNear(top, viewH);
     syncPin();

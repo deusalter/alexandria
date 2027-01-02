@@ -347,7 +347,6 @@ export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
   };
   const img = picture(src, {
     class: 'st-bound-img',
-    decoding: 'async',
     draggable: 'false',
     onerror,
     onload() {
@@ -834,7 +833,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const totalH = (p.over || 0) + p.rows.length * p.rowH + (look.sag || 0);
     top = Math.max(0, Math.min(top, Math.max(0, totalH - viewH)));
     el.scrollTop = top; holdStill();
-    watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '240px 0px' });
+    watch = new IntersectionObserver(seen => { if (el.scrollTop > 0) noteShelfScroll(); let some = false; for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '240px 0px' });
     rows.forEach(r => watch.observe(r.el)); fillNear(top, viewH);
     syncPin();
     return top;
