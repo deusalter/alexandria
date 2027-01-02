@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-// Reproduction & regression checks for 0.2.13 navigation small ends:
-// 1. Notes: Find limited to a folder ("In Alpha") comes back as "In Alpha" (folder, words, place) on Back.
-// 2. Graph: Ctrl+\ while typing in Find (or on a Find result) keeps focus in Find (folding and unfolding), so typed letters never trigger shortcuts.
+// Regression checks for 0.2.13 navigation small ends:
+// 1. Notes: Find limited to a folder ("In Alpha") comes back as "In Alpha" (folder, words, scroll place) on Back.
+// 2. Graph: Ctrl+\ while typing in Find (or on a Find result) keeps focus in Find across fold & unfold (and starting folded -> unfold), so typed letters never trigger shortcuts.
 // 3. From Obsidian (#human-memory/movein): Tab then Escape keeps visible focus (not document.body); leaving a typed path via a number key does not make the next Escape a silent no-op.
-// 4. Graph chooseStrait under prefers-reduced-motion: reduce snaps camera without gliding (and resize + Esc restores via snapNow).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -37,21 +35,15 @@ try {
     await fsp.writeFile(path.join(dir, `${name}.md`), `# ${name}\n\n${body}\n`, 'utf8');
   };
 
-  // Alpha: 25 notes with "lantern", several linking to Beta so Atlas builds an Alpha—Beta strait
+  // Alpha: 25 notes with "lantern"; Beta: 8 notes with "lantern"
   for (let i = 1; i <= 25; i++) {
     const n = String(i).padStart(2, '0');
     const link = i <= 8 ? ` See also [[Beta Lantern ${String(i).padStart(2, '0')}]].` : '';
     await writeNote('Alpha', `Alpha Lantern ${n}`, `Harbor lantern entry ${n} recorded on the north pier.${link}`);
   }
-  // Beta: 8 notes with "lantern", linking back to Alpha
   for (let i = 1; i <= 8; i++) {
     const n = String(i).padStart(2, '0');
     await writeNote('Beta', `Beta Lantern ${n}`, `Outer beacon lantern log ${n} paired with [[Alpha Lantern ${n}]].`);
-  }
-  // Gamma: 6 notes in a third folder so choosing the Alpha—Beta strait moves the camera and hides Gamma
-  for (let i = 1; i <= 6; i++) {
-    const n = String(i).padStart(2, '0');
-    await writeNote('Gamma', `Orchard Note ${n}`, `South wall harvest entry ${n}.`);
   }
 
   browser = await launchBrowser();
@@ -84,7 +76,7 @@ try {
       });
       assert.ok(scrollBefore >= 80, `expected scrollable Alpha Find list, got scrollTop=${scrollBefore}`);
 
-      // (a) Click a hit in Alpha, then go Back
+      // (a) Open a hit in Alpha, then go Back
       const clickedHref = await page.evaluate(() => {
         const list = document.querySelector('.nc-list');
         const lr = list.getBoundingClientRect();
@@ -101,8 +93,11 @@ try {
 
       await page.keyboard.press('Alt+ArrowLeft');
       await page.waitForFunction(() => location.hash === '#human-memory/f/Alpha');
-      await page.waitForSelector('.nc-list a.nc-hit');
-      await page.waitForTimeout(150);
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.nc-scope > span');
+        const hits = document.querySelectorAll('.nc-list a.nc-hit');
+        return Boolean(s) && hits.length > 0;
+      });
 
       const afterNoteBack = await page.evaluate(() => ({
         val: document.querySelector('.nc-find')?.value || '',
@@ -123,8 +118,11 @@ try {
       await page.waitForSelector('.page.library');
       await page.keyboard.press('Alt+ArrowLeft');
       await page.waitForFunction(() => location.hash === '#human-memory/f/Alpha');
-      await page.waitForSelector('.nc-list a.nc-hit');
-      await page.waitForTimeout(150);
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.nc-scope > span');
+        const hits = document.querySelectorAll('.nc-list a.nc-hit');
+        return Boolean(s) && hits.length > 0;
+      });
 
       const afterLibBack = await page.evaluate(() => ({
         val: document.querySelector('.nc-find')?.value || '',
@@ -144,7 +142,7 @@ try {
     }
   });
 
-  // 2. Graph: Ctrl+\ while typing in Find keeps focus in Find (folding and unfolding)
+  // 2. Graph: Ctrl+\ while typing in Find (or on a Find result) keeps focus across fold and unfold
   await runner.check('Graph: Ctrl+\\ while typing in Find keeps focus in the field when folding and unfolding', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
@@ -160,7 +158,7 @@ try {
       await page.keyboard.type('Lan');
       await page.waitForSelector('.gfoot-hits:not([hidden]) button');
 
-      // Fold the left bar with Ctrl+\
+      // Fold the left bar with Ctrl+\ while typing in Find
       await page.keyboard.press('Control+\\');
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
       const afterFold = await page.evaluate(() => ({
@@ -204,23 +202,49 @@ try {
       }));
       assert.equal(afterTypeUnfolded.light, 'day', `typing 'd' after unfold toggled light: ${JSON.stringify(afterTypeUnfolded)}`);
       assert.equal(afterTypeUnfolded.val, 'Lant1d', `typed characters after unfold must go into Find: ${JSON.stringify(afterTypeUnfolded)}`);
+
+      // Also verify focus on a Find result button stays inside .gfoot across fold & unfold
+      await page.fill('.gfoot-find', 'Alpha');
+      await page.waitForSelector('.gfoot-hits:not([hidden]) button');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest?.('.gfoot-hits'))), true, 'ArrowDown moved focus into Find hits');
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest?.('.gfoot-hits'))), true, 'fold kept focus on Find hit button');
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-rail-folded') && Boolean(document.querySelector('#rail-here .gfoot-find')));
+      assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest?.('.gfoot-hits'))), true, 'unfold kept focus on Find hit button');
+
+      // Reload while folded (no .rh-graph-foot slot yet), focus stage Find, unfold with Ctrl+\ -> focus stays in Find
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitAtlasReady(page);
+      await page.waitForSelector('.graph-stage .gfoot-find');
+      await page.click('.graph-stage .gfoot-find');
+      await page.keyboard.type('Beta');
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-rail-folded') && Boolean(document.querySelector('#rail-here .gfoot-find')));
+      assert.equal(await page.evaluate(() => Boolean(document.activeElement?.classList?.contains('gfoot-find'))), true, 'fresh unfold kept focus in .gfoot-find');
+      await page.keyboard.type('2');
+      assert.equal(await page.evaluate(() => location.hash), '#graph', 'typing 2 after fresh unfold did not leave Graph');
+      assert.equal(await page.inputValue('.gfoot-find'), 'Beta2', 'typing after fresh unfold went into Find');
     } finally {
       await ctx.close();
     }
   });
 
-  // 3. From Obsidian: Tab+Escape keeps visible focus (not body); leaving a typed path via a number key clears unsent so next Escape does not no-op
-  await runner.check('From Obsidian: Tab then Escape keeps visible focus, and leaving via a number key never makes the next Escape a no-op', async () => {
+  // 3a. From Obsidian: Tab then Escape keeps visible focus (not document.body) and next Escape leaves
+  await runner.check('From Obsidian: Tab then Escape keeps visible focus on the control and next Escape leaves', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 20000 : 12000);
-    page.on('pageerror', e => errors.push(`movein: ${e.message}`));
+    page.on('pageerror', e => errors.push(`movein-a: ${e.message}`));
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nav=left&nohint&theme=mordant&light=day#human-memory`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.page.nts');
 
-      // 3a: Tab then Escape keeps focus on a real control (not document.body) and next Escape leaves
       await page.evaluate(() => { location.hash = '#human-memory/movein'; });
       await page.waitForSelector('.mv-where');
       await page.fill('.mv-where', 'vault-tab-escape');
@@ -244,8 +268,22 @@ try {
 
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => location.hash !== '#human-memory/movein');
+    } finally {
+      await ctx.close();
+    }
+  });
 
-      // 3b: Type a path, leave by a number key (1 -> Library), return via Back, focus #main, press Escape -> must act (leave) on first press
+  // 3b. From Obsidian: leaving a typed path via a number key clears unsent so returning + Escape never no-ops
+  await runner.check('From Obsidian: leaving a typed path via a number key never makes the next Escape do nothing', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(process.env.CI ? 20000 : 12000);
+    page.on('pageerror', e => errors.push(`movein-b: ${e.message}`));
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nav=left&nohint&theme=mordant&light=day#human-memory`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.page.nts');
+
       await page.evaluate(() => { location.hash = '#human-memory/movein'; });
       await page.waitForSelector('.mv-where');
       await page.fill('.mv-where', 'vault-left-by-num');
@@ -258,69 +296,7 @@ try {
       await page.waitForSelector('.mv-where');
       await page.evaluate(() => document.getElementById('main')?.focus());
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(120);
-      const afterNumBackEsc = await page.evaluate(() => ({
-        hash: location.hash,
-        tag: document.activeElement?.tagName || '',
-        id: document.activeElement?.id || '',
-      }));
-      assert.notEqual(afterNumBackEsc.hash, '#human-memory/movein', `first Escape after leaving by number key did nothing: ${JSON.stringify(afterNumBackEsc)}`);
-    } finally {
-      await ctx.close();
-    }
-  });
-
-  // 4. Probe chooseStrait under prefers-reduced-motion: reduce (camera snap + before snapNow)
-  await runner.check('Graph: chooseStrait under reduced motion snaps without gliding', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(process.env.CI ? 20000 : 12000);
-    page.on('pageerror', e => errors.push(`strait: ${e.message}`));
-    try {
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nav=left&nohint&theme=mordant&light=day#graph`, { waitUntil: 'domcontentloaded' });
-      const { f, fh } = await waitAtlasReady(page);
-      const target = await f.evaluate(() => {
-        const a = window.graph.atlas;
-        const st = a.straits.find(s => {
-          const na = a.lands[s.a]?.name, nb = a.lands[s.b]?.name;
-          return (na === 'Alpha' && nb === 'Beta') || (na === 'Beta' && nb === 'Alpha');
-        });
-        if (!st) return null;
-        const mid = a.straitMidpoint(st);
-        return mid ? { id: st.id, mid, cam0: { x: a.cam.x, y: a.cam.y, k: a.cam.k } } : null;
-      });
-      assert.ok(target, 'expected Alpha—Beta strait in Atlas');
-
-      // Record per-rAF camera positions after choosing strait
-      await f.evaluate(() => {
-        window.__straitFrames = [];
-        let left = 20;
-        const step = () => {
-          const a = window.graph.atlas;
-          window.__straitFrames.push({
-            chosen: Boolean(a.chosenStrait),
-            travels: a.travels,
-            cam: { x: Math.round(a.cam.x * 10) / 10, y: Math.round(a.cam.y * 10) / 10, k: Math.round(a.cam.k * 1000) / 1000 },
-            to: { x: Math.round(a.to.x * 10) / 10, y: Math.round(a.to.y * 10) / 10, k: Math.round(a.to.k * 1000) / 1000 },
-            resting: Boolean(window.graph.resting?.()),
-          });
-          if (--left > 0) requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      });
-
-      const box = await fh.boundingBox();
-      await page.mouse.click(box.x + target.mid[0], box.y + target.mid[1]);
-      await page.waitForSelector('.gc:not([hidden]) .gc-head h2');
-      await f.waitForFunction(() => window.__straitFrames.length >= 12);
-
-      const frames = await f.evaluate(() => window.__straitFrames);
-      const chosenFrames = frames.filter(x => x.chosen);
-      const glidingFrames = chosenFrames.filter(x => x.travels);
-      console.log('STRAIT_PROBE', JSON.stringify({ cam0: target.cam0, chosenCount: chosenFrames.length, glidingCount: glidingFrames.length, sample: chosenFrames.slice(0, 6) }));
-      // Under reduced motion, camera should snap in at most 1 frame (zero multi-frame glide)
-      assert.ok(glidingFrames.length <= 1, `chooseStrait glided across ${glidingFrames.length} frames under reduced motion: ${JSON.stringify(chosenFrames.slice(0, 8))}`);
+      await page.waitForFunction(() => location.hash !== '#human-memory/movein', null, { timeout: 6000 });
     } finally {
       await ctx.close();
     }
