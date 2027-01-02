@@ -89,7 +89,9 @@ export function mount(host, route, ctx) {
     type: word('Type', 'Alt Y', (b) => toggle('type', b)),
   };
   const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [buttons.find];
-  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
+  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label);
+  if (ms.title) place.textContent = ms.title;
+  host.append(root);
 
 
   function setFace(id = chosenFace(store, 'writing'), cut = family(id)) {
@@ -204,7 +206,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -936,6 +938,7 @@ export function mount(host, route, ctx) {
     resizeFrame = requestAnimationFrame(check);
   }
   const ro = new ResizeObserver(scheduleResizeDress); ro.observe(page); const wider = new ResizeObserver(() => { if (!parked) beside?.resize(); }); wider.observe(host); const faces = () => { if (dead || parked || !geo || !shown()) return; const next = letters(page, type, ctx); if (next.wide === geo.measure && next.write === geo.write && next.line === geo.line && next.scale === geo.scale) { sides?.soon(); return; } dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  if (!parked) measure();
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   function park(yes, deskSeed = null) {
@@ -950,6 +953,10 @@ export function mount(host, route, ctx) {
       away(false);
       ctx.quiet?.(false); ctx.only?.(false);
     } else if (view && !dead) {
+      // Detaching while parked cleared the browser's DOM selection while CodeMirror kept its cached
+      // observer range; force the next focus/update to write state.selection back to the DOM.
+      view.observer?.readSelectionRange?.();
+      if (view.docView) view.docView.forceSelection = true;
       if (!deskStarted && desk) { deskStarted = true; desk.start(deskSeed); }
       plans?.load();
       tell();

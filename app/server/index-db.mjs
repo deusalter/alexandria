@@ -24,10 +24,9 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';

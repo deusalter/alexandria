@@ -215,11 +215,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -1120,10 +1116,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1488,11 +1481,14 @@ function drawStudioRail(host, seq) {
   if (cached && Date.now() - cached.at < 30000) {
     paintExtras(cached);
   } else {
-    api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
-      if (seq !== contextSeq) return;
-      const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
-      studioExtraCache.set(ms.id, extra);
-      paintExtras(extra);
+    Promise.resolve(state.place?.arriving).catch(() => {}).then(() => {
+      if (seq !== contextSeq || !notesLink.isConnected) return;
+      return api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
+        if (seq !== contextSeq) return;
+        const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
+        studioExtraCache.set(ms.id, extra);
+        paintExtras(extra);
+      });
     }).catch(() => {});
   }
 }
