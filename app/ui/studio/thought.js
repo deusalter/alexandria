@@ -3,7 +3,7 @@
 // (automatically meshing with folder auto-filing), falling back to a chapter plan question only when confirmed folderless.
 import { h } from '../js/dom.js';
 import { planKeeper } from './plan-keeper.js';
-import { nn, UNTITLED } from './text.js';
+import { nn, UNTITLED } from './basics.js';
 
 function shortTitle(text) {
   const clean = String(text || '').replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim();
