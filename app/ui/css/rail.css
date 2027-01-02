@@ -911,6 +911,8 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top {
   margin-top: var(--s-1);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   height: calc(40 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
