@@ -222,6 +222,61 @@ try {
     must(backInSight, 'active note reached via Back was not scrolled into sight');
   });
 
+  await runner.check('large folders virtualize rows in the tree while keeping scroll, keyboard and direct links intact', async () => {
+    for (let i = 1; i <= 140; i++) {
+      const n = String(i).padStart(3, '0');
+      put(`Big/Entry ${n}.md`, `# Entry ${n}\n\nNote ${n} in a large folder.\n`);
+    }
+    for (let i = 1; i <= 65; i++) {
+      const n = String(i).padStart(2, '0');
+      put(`Many/Sub ${n}/Item.md`, `# Item ${n}\n\nNested folder ${n}.\n`);
+    }
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&v=virt&nohint&theme=proof&light=night#human-memory/f/Big`);
+    await page.waitForSelector('.nc-branch[data-branch="Big"] > .nc-kids a.nc-note');
+    const initialCount = await page.evaluate(() => document.querySelectorAll('.nc-branch[data-branch="Big"] > .nc-kids a.nc-note').length);
+    must(initialCount > 0 && initialCount < 70, `expected virtualized window (< 70 rows) for 140 notes, got ${initialCount}`);
+
+    // Scroll to the bottom of Big: Entry 140 mounts and count stays bounded
+    await page.evaluate(() => {
+      const list = document.querySelector('.nc-list');
+      const kids = document.querySelector('.nc-branch[data-branch="Big"] > .nc-kids');
+      const lr = list.getBoundingClientRect(), kr = kids.getBoundingClientRect();
+      list.scrollTop = Math.round(kr.top - lr.top + list.scrollTop + Math.max(0, kr.height - list.clientHeight));
+      list.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Big/Entry 140.md"]');
+    const scrolledCount = await page.evaluate(() => document.querySelectorAll('.nc-branch[data-branch="Big"] > .nc-kids a.nc-note').length);
+    must(scrolledCount > 0 && scrolledCount < 70, `expected bounded rows after scroll, got ${scrolledCount}`);
+
+    // Direct navigation to note #125 mounts it with .on and scrolls it into sight
+    await go('/n/' + encodeURIComponent('Big/Entry 125.md'), true);
+    await page.waitForSelector('.nc-tree a.nc-note.on[data-id="Big/Entry 125.md"]');
+    const directInfo = await page.evaluate(() => {
+      const list = document.querySelector('.nc-list'), on = list.querySelector('.nc-note.on');
+      const lr = list.getBoundingClientRect(), hr = on.getBoundingClientRect();
+      return {
+        inSight: hr.top >= lr.top - 2 && hr.bottom <= lr.bottom + 2,
+        count: document.querySelectorAll('.nc-branch[data-branch="Big"] > .nc-kids a.nc-note').length,
+      };
+    });
+    must(directInfo.inSight && directInfo.count < 70, 'direct open in large folder failed: ' + JSON.stringify(directInfo));
+
+    // Keyboard Home / End traverse logical tree beyond mounted rows
+    await page.locator('.nc-tree a.nc-note.on').focus();
+    await page.keyboard.press('Home');
+    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'A Very Long Folder Name That Wraps Across Two Lines', 'Home did not jump to top of tree');
+    await page.keyboard.press('End');
+    must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Zeta', 'End did not jump to bottom of tree');
+
+    // Large sibling folder list also virtualizes
+    await go('/f/Many', true);
+    await page.waitForSelector('.nc-branch[data-branch="Many"] > .nc-kids a.nc-dir');
+    const dirCount = await page.evaluate(() => document.querySelectorAll('.nc-branch[data-branch="Many"] > .nc-kids a.nc-dir').length);
+    must(dirCount > 0 && dirCount < 60, `expected virtualized folder list (< 60) for 65 folders, got ${dirCount}`);
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

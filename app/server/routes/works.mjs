@@ -10,6 +10,7 @@ import {
   restoreWork,
 } from '../import/works.mjs';
 import { marksBack, placeMarksIn } from '../import/place-marks.mjs';
+import { restoreBookAsItWas } from '../import/mend-existing.mjs';
 import { passageNow } from '../import/same-words.mjs';
 import { shelfOf } from '../scholar/quotations.mjs';
 
@@ -46,6 +47,16 @@ export const routes = [
       const { go } = (await readJsonBody(req)) || {}; if (go !== 'back' && go !== 'on') throw httpError(400, 'go must be "back" or "on".');
       const result = go === 'back' ? { moved: await marksBack(archiveDir, params.id) } : await placeMarksIn(archiveDir, params.id, { again: true });
       await notifyArchiveChanged(archiveDir, ['notes']).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    // Step back an automatic scan-hyphen mend on a book, restoring its exact prior text, marks, and places.
+    method: 'POST',
+    path: '/api/works/:id/mend/back',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await restoreBookAsItWas(archiveDir, params.id);
       sendJson(res, 200, result);
     },
   },

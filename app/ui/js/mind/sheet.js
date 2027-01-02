@@ -953,7 +953,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       const begin = next?.src === src ? next.to : null;
       next = null;
       if (begin != null) return write(begin);
-      const i = blocks.findIndex(b => b.kind !== 'front');
+      const i = blocks.findIndex((b, idx) => b.kind !== 'front' && !el.querySelector(`:scope > [data-i="${idx}"].is-name`));
       if (i < 0) atEnd();
       else enter(i, blocks[i].end - blocks[i].start);
     },

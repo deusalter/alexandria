@@ -1,13 +1,16 @@
 /* Quick question at the chosen words: one line, Enter, a short answer in the shared leaf,
    signed with agent and reported model, with "Ask <Stronger>" and "Keep". Gone on Esc unless kept. */
-import { agentName, api } from './archive.js';
+import { A, agentName, api } from './archive.js';
 import { h } from './dom.js';
 import { openLeaf } from './leaf.js';
 import { paragraphs } from './mind/dialogue.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, signatureParts } from './models.js';
-import { announce } from './pieces.js';
+import { announce, whyNow } from './pieces.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { toAgentsSettings } from './yours.js';
+import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
+
+const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
+const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
 
 let active = null;
 let savedDraft = '';
@@ -230,21 +233,64 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
         if (run?.name !== name) return;
         run = null;
         answerEl.hidden = !lastAnswer;
-        errorEl.textContent = message || 'No answer came.';
-        errorEl.hidden = false;
         const buttons = [];
-        if (said?.code === 'model_unavailable') {
+        if (said?.private) {
+          const shut = said.private;
+          errorEl.textContent = shutName(shut) + ' is private.';
+          let opening = false;
           buttons.push(h('button', {
             type: 'button',
             class: 'mbt',
-            onclick: () => ask(q, { trigger, quick, modelOverride: '' }),
-          }, `Ask again as in ${agentName(agent)}`));
+            onclick: async () => {
+              if (opening) return;
+              opening = true;
+              try {
+                const { letRead } = await import('./places/agents-see.js');
+                await letRead(shut, shutName(shut));
+                ask(q, { trigger, quick, modelOverride });
+              } catch (err) {
+                errorEl.textContent = err?.message || 'Could not allow agents to read this item.';
+                retryRow.replaceChildren(h('button', {
+                  type: 'button',
+                  class: 'mbt',
+                  onclick: () => ask(q, { trigger, quick, modelOverride }),
+                }, 'Try again'));
+                drawFoot();
+              } finally {
+                opening = false;
+              }
+            },
+          }, 'Agents may read it'));
+        } else {
+          errorEl.textContent = whyNow(message || 'No answer came.', said?.at);
+          if (said?.code === 'model_unavailable') {
+            buttons.push(h('button', {
+              type: 'button',
+              class: 'mbt',
+              onclick: () => ask(q, { trigger, quick, modelOverride: '' }),
+            }, `Ask again as in ${agentName(agent)}`));
+          }
+          buttons.push(h('button', {
+            type: 'button',
+            class: 'mbt',
+            onclick: () => ask(q, { trigger, quick, modelOverride }),
+          }, 'Try again'));
+          const others = usableAgents(knownAgentList() || []).filter((id) => id !== agent);
+          for (const otherId of others) {
+            buttons.push(h('button', {
+              type: 'button',
+              class: 'mbt mk-name',
+              'data-agent': otherId,
+              onclick: () => {
+                agent = otherId;
+                answerEl.dataset.agent = otherId;
+                leaf.setAgent(otherId);
+                ask(q, { trigger, quick, modelOverride: undefined });
+              },
+            }, 'Ask ' + plainAgent(otherId)));
+          }
         }
-        buttons.push(h('button', {
-          type: 'button',
-          class: 'mbt',
-          onclick: () => ask(q, { trigger, quick, modelOverride }),
-        }, 'Try again'));
+        errorEl.hidden = false;
         retryRow.replaceChildren(...buttons);
         retryRow.hidden = false;
         drawFoot();
