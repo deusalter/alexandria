@@ -634,7 +634,7 @@ export async function runThemeAudit(theme, lightsOverride = null) {
         headers: { ...srv.headers, 'content-type': 'application/json' },
         body: JSON.stringify({ key: `place.${msId}`, value: { n: 1 } }),
       });
-      await go(`#studio/${msId}/home`, '.page.studio.studio-home .sh-chapter, .page.studio .tb-sheet');
+      await go(`#studio/${msId}/home`, '.page.studio.studio-home .sh-chapter, .page.studio-front .sf-sheet');
       found.push(...await sweepPlace('studio-home'));
 
       await go(`#studio/${msId}/01`, '.writing-page .cm-content');
@@ -968,7 +968,7 @@ export async function runWholeScreenAudit(theme, light, { part = 'all', reportOn
           headers: { ...srv.headers, 'content-type': 'application/json' },
           body: JSON.stringify({ key: `place.${msId}`, value: { n: 1 } }),
         });
-        await go(`#studio/${msId}/home`, '.page.studio.studio-home .sh-chapter, .page.studio .tb-sheet');
+        await go(`#studio/${msId}/home`, '.page.studio.studio-home .sh-chapter, .page.studio-front .sf-sheet');
         found.push(...await sweep('studio-dashboard'));
 
         await go(`#studio/${msId}/01`, '.writing-page .cm-content');

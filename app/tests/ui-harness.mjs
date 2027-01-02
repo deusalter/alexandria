@@ -891,7 +891,7 @@ export const nav = {
       const item = page.locator('#rail-here.is-studio .rh-pinned .rh-item').filter({ hasText: exactRe(name) }).first();
       if (await item.count()) { await item.click(); return; }
     }
-    await page.locator('#main .tb-ways, #main .sh-tools, #main .sh-works, #main .read-foot')
+    await page.locator('#main .sf-head, #main .sh-tools, #main .sh-works, #main .read-foot')
       .locator('a, button').filter({ hasText: exactRe(name) }).first().click();
   },
 

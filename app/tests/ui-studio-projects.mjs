@@ -18,7 +18,7 @@ async function open(a, hash = '#studio/projects', theme = 'mordant') {
   return p;
 }
 
-await check('1 project opens the dashboard with the prologue, Part 1 and its notes', async () => {
+await check('1 project passes through to the front page showing the stopped chapter and whole book strip', async () => {
   const a = await t.archive({
     title: 'Volume I · Low Water',
     parts: [{ n: 1, title: 'Low Water' }],
@@ -33,11 +33,10 @@ await check('1 project opens the dashboard with the prologue, Part 1 and its not
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Volume I · Low Water'], showFirst: false });
 
   const p = await open(a, '#studio/projects');
-  await p.waitForSelector('.tb-folio h3');
-  equal(await p.locator('.tb-part-tab').count(), 2, 'the prologue and Part 1 both have tabs');
-  equal(await p.locator('.tb-folio h3 small').textContent(), '40', 'all research notes counted');
-  const shownNotes = await p.locator('.tb-folio > a:visible').count();
-  ok(shownNotes >= 2 && shownNotes <= 5, `newest notes shown within room (${shownNotes})`);
+  await p.waitForSelector('.page.studio-front .sf-sheet');
+  equal(await p.locator('.sf-title').textContent(), 'Volume I · Low Water', 'single project passes through to its front page');
+  equal(await p.locator('.sf-gait-options [role="option"]').count(), 2, 'both prologue and Part 1 chapter stand in the gait strip');
+  ok((await p.locator('.sf-page-now .sf-prose').textContent()).includes('Ines stood beside the low-water stake.'), 'stopped chapter prose shown on the right page');
   await p.close();
 });
 

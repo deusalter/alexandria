@@ -72,10 +72,10 @@ await Promise.all([
     // Studio dashboard uses unboxed pen-hatched codex plates and swallowtail bookmark ribbon primary button
     await p.keyboard.press('Escape');
     await p.evaluate(() => { location.hash = '#studio/ms-the-salt-road/table'; });
-    await p.waitForSelector('.tb-open-sheet');
+    await p.waitForSelector('.sf-sheet');
     const codex = await p.evaluate(() => {
       const btn = getComputedStyle(document.querySelector('.tb-head .primary'));
-      const open = getComputedStyle(document.querySelector('.tb-open-sheet'));
+      const open = getComputedStyle(document.querySelector('.sf-sheet'));
       return {
         ribbon: btn.clipPath.includes('polygon'),
         hatched: open.backgroundImage.includes('repeating-linear-gradient'),

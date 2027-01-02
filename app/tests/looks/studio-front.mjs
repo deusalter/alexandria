@@ -109,6 +109,16 @@ export async function prepare(dir) {
 
   draft('ms-none', 'Untitled Draft', 'novel', []);
 
+  draft(
+    'ms-sixty',
+    'Sixty Days on the River',
+    'novel',
+    Array.from({ length: 60 }, (_, i) => [
+      `Day ${i + 1}`,
+      makeChapterProse(i + 1, 6 + ((i * 7) % 24)),
+    ])
+  );
+
   put('scholar/sources/thoreau-1854.json', {
     id: 'thoreau-1854',
     type: 'book',

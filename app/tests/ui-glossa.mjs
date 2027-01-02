@@ -94,8 +94,8 @@ try {
       await wear(page, 'glossa');
 
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#studio/${testMs.id}/table`);
-      await page.waitForSelector('.tb-open-sheet');
-      const studioSels = ['.tb-title-text', '.tb-stats', '.tb-open-title', '.tb-open-prose', '.tb-sheet-no', '.tb-sheet-title', '.tb-sheet-excerpt', '.tb-ledger-h', '.tb-going-line'];
+      await page.waitForSelector('.sf-sheet');
+      const studioSels = ['.sf-title', '.sf-ch-no', '.sf-ch-title', '.sf-prose', '.sf-gait-echo'];
       const gStudio = await measurePage(page, studioSels);
       await wear(page, 'mordant');
       const mStudio = await measurePage(page, studioSels);

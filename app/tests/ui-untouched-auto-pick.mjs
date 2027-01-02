@@ -275,11 +275,11 @@ try {
     await freshGoto(`#reader/t-${WALDEN}-1`);
     await page.waitForSelector('.book .blk');
     await page.keyboard.press('3');
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    await page.locator('.tb-write-btn').click();
+    await page.waitForSelector('.page.studio-front .sf-write');
+    await page.locator('.sf-write').click();
     await page.waitForSelector('.writing-page .cm-content');
     await page.locator('#back').click();
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
+    await page.waitForSelector('.page.studio-front .sf-write');
     await page.locator('#back').click();
     await page.waitForFunction((w) => location.hash.startsWith(`#reader/t-${w}`), WALDEN);
 
@@ -293,7 +293,7 @@ try {
     await ensureRailOpen();
     await page.waitForSelector('#rail-here .rh-proj-list a');
     await page.locator('#rail-here .rh-proj-list a').first().click();
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
+    await page.waitForSelector('.page.studio-front .sf-write');
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf');
 

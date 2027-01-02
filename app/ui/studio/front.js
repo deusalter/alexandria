@@ -1,5 +1,5 @@
 // Studio's new front page (#studio, #studio/<id>/home, #studio/<id>/table):
-//   1. Head: book title with quiet switcher (▾) and one Write button.
+//   1. Head: book title with quiet switcher and one Write button.
 //   2. Top stage: your real sheet where you stopped + newest letter at the right
 //      (or an open book of two facing pages when no letter stands yet; one empty sheet with caret if no words yet).
 //   3. Bottom strip: the whole book drawn from its own sentences on a single canvas,
@@ -10,6 +10,7 @@ import { sentences } from '../desk/sentences.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
 import { buildSourceIndex } from './cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
+import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
 import { makeStudioSwitcher } from './switcher.js';
 import { renderFormattedInline } from './table-plan.js';
@@ -63,42 +64,125 @@ function caretOffsetInChapter(ch, prose, store, msId) {
   return Math.max(0, Math.min(prose.length, Math.round(off)));
 }
 
-/** Render a paragraph with an inline caret inserted at `caretInBlock` (relative to `blk.rawFrom`). */
-function renderParagraphWithCaret(blk, caretInBlock, sources) {
+/** Render a slice of `blk.raw` starting at `startOff` into `p`, preserving an inline caret if present. */
+function fillParagraphFrom(p, blk, startOff, caretInBlock, sources, { ellipsis = false } = {}) {
   const raw = blk.raw;
-  if (caretInBlock == null) return h('p', { class: 'sf-p', 'data-block-from': String(blk.rawFrom), 'data-raw-from': String(blk.rawFrom), 'data-raw-to': String(blk.rawTo) }, renderFormattedInline(raw, { open: true, sources }));
-  const cut = Math.max(0, Math.min(raw.length, caretInBlock));
-  const before = raw.slice(0, cut);
-  const after = raw.slice(cut);
-  const p = h('p', { class: 'sf-p has-caret', 'data-block-from': String(blk.rawFrom), 'data-raw-from': String(blk.rawFrom), 'data-raw-to': String(blk.rawTo) });
-  if (before) p.append(renderFormattedInline(before, { open: true, sources }));
+  const from = Math.max(0, Math.min(raw.length, startOff));
+  const slice = raw.slice(from);
+  p.replaceChildren();
+  p.classList.toggle('is-mid-para', from > 0);
+  p.dataset.rawFrom = String(blk.rawFrom + from);
+  p.dataset.offsetInBlock = String(from);
+  if (ellipsis && from > 0) {
+    p.append(h('span', { class: 'sf-ellipsis', 'aria-hidden': 'true' }, '… '));
+  }
+  const open = from === 0;
+  if (caretInBlock == null || caretInBlock < from) {
+    if (slice) p.append(renderFormattedInline(slice, { open, sources }));
+    return;
+  }
+  const rel = Math.max(0, Math.min(slice.length, caretInBlock - from));
+  const before = slice.slice(0, rel);
+  const after = slice.slice(rel);
+  if (before) p.append(renderFormattedInline(before, { open, sources }));
   p.append(h('span', { class: 'sf-caret', 'aria-hidden': 'true' }));
   if (after) p.append(renderFormattedInline(after, { open: false, sources }));
+}
+
+/** Render a paragraph with an inline caret inserted at `caretInBlock` (relative to `blk.rawFrom`). */
+function renderParagraphWithCaret(blk, blkIdx, caretInBlock, sources) {
+  const p = h('p', {
+    class: caretInBlock != null ? 'sf-p has-caret' : 'sf-p',
+    'data-block-idx': String(blkIdx),
+    'data-block-from': String(blk.rawFrom),
+    'data-raw-from': String(blk.rawFrom),
+    'data-raw-to': String(blk.rawTo),
+    'data-offset-in-block': '0',
+  });
+  p._blk = blk;
+  p._blkIdx = blkIdx;
+  p._caretInBlock = caretInBlock;
+  fillParagraphFrom(p, blk, 0, caretInBlock, sources);
   return p;
+}
+
+/** Collect atomic inline ranges in `raw` that a page split must never cut inside (*…*, **…**, [@…], [[…]], quotes). */
+function atomicSpansOf(raw) {
+  const spans = [];
+  for (const p of pieces(raw, 0, [], { open: true })) {
+    if (p.to > p.from) spans.push([p.from, p.to]);
+  }
+  // Keep quoted spans (“…” and "…") unsplit across a mid-sentence word cut if short, and never cut right before a closing quote.
+  return spans;
+}
+
+function insideAnySpan(pos, spans) {
+  for (const [from, to] of spans) {
+    if (from < pos && pos < to) return true;
+  }
+  return false;
+}
+
+/** Safe raw sentence starts in `raw` strictly within (0, limit), never inside inline markup or before a closing quote. */
+function safeRawSentenceStarts(raw, limit, spans) {
+  const out = [];
+  for (const [from, to] of sentences(raw)) {
+    let pos = from;
+    while (pos < to && /\s/.test(raw[pos])) pos++;
+    if (pos <= 0 || pos >= limit) continue;
+    // Never leave a closing quote or closing paren orphaned at the start of the next page.
+    if (/^[”’"')\].,;:!?]/.test(raw[pos])) continue;
+    if (insideAnySpan(pos, spans)) continue;
+    if (out.at(-1) !== pos) out.push(pos);
+  }
+  return out;
+}
+
+/** Safe raw word starts in `raw` strictly within (0, limit), never inside a word, inline markup, or quote delimiter. */
+function safeRawWordStarts(raw, limit, spans) {
+  const out = [];
+  for (let i = 1; i < limit; i++) {
+    if (!/\s/.test(raw[i - 1]) || /\s/.test(raw[i])) continue;
+    if (/^[”’"')\].,;:!?]/.test(raw[i])) continue;
+    if (insideAnySpan(i, spans)) continue;
+    out.push(i);
+  }
+  return out;
 }
 
 /**
  * Trim paragraphs from the TOP of `proseEl` until `targetEl` (or the bottom of `proseEl`) fits
- * inside `proseEl.clientHeight`. Prefers whole paragraphs, then whole sentences via `sentences()`,
- * falling back to word-boundary cut with a leading `… ` only when a single sentence exceeds the sheet.
- * Returns the raw start offset of the first surviving visible character (for seamless facing-page split).
+ * inside `proseEl.clientHeight`. Always splits at exact raw Markdown boundaries (whole paragraphs,
+ * then whole sentences via `sentences()`, falling back to safe word boundaries with leading `… `
+ * only when a single sentence exceeds the sheet) and NEVER cuts inside inline markup (`*…*`, `[@…]`),
+ * quotation marks, or words.
+ * Returns `{ blockIdx, offsetInBlock }` identifying the exact raw start of the surviving text.
  */
-function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null } = {}) {
-  if (!proseEl || proseEl.clientHeight <= 0) return Number(proseEl?.firstElementChild?.dataset?.rawFrom || 0);
+function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null, sources = null } = {}) {
+  const readStart = () => {
+    const first = proseEl?.firstElementChild;
+    return {
+      blockIdx: Number(first?.dataset?.blockIdx || 0),
+      offsetInBlock: Number(first?.dataset?.offsetInBlock || 0),
+    };
+  };
+  if (!proseEl || proseEl.clientHeight <= 0) return readStart();
 
+  const currentTarget = () => (targetEl ? proseEl.querySelector('.sf-caret') : null);
   const overflows = () => {
-    if (targetEl && targetEl.isConnected) {
+    const t = currentTarget();
+    if (t && t.isConnected) {
       const br = proseEl.getBoundingClientRect();
-      const tr = targetEl.getBoundingClientRect();
+      const tr = t.getBoundingClientRect();
       return tr.bottom > br.bottom + 1;
     }
     return proseEl.scrollHeight > proseEl.clientHeight + 1;
   };
 
-  if (!overflows()) return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+  if (!overflows()) return readStart();
   if (onDropHeader) {
     onDropHeader();
-    if (!overflows()) return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+    if (!overflows()) return readStart();
   }
 
   let safety = 0;
@@ -106,10 +190,11 @@ function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null } = {}
     // Drop whole leading paragraphs that don't contain the target while still overflowing.
     while (proseEl.children.length > 1 && overflows()) {
       const first = proseEl.firstElementChild;
-      if (targetEl && first.contains(targetEl)) break;
+      const t = currentTarget();
+      if (t && first.contains(t)) break;
       const second = first.nextElementSibling;
       const removedH = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
-      if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4 || (targetEl && targetEl.getBoundingClientRect().bottom - removedH > proseEl.getBoundingClientRect().bottom + 2)) {
+      if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4 || (t && t.getBoundingClientRect().bottom - removedH > proseEl.getBoundingClientRect().bottom + 2)) {
         first.remove();
       } else {
         break;
@@ -118,107 +203,54 @@ function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null } = {}
     if (!overflows()) break;
 
     const first = proseEl.firstElementChild;
-    if (!first) break;
-    first.querySelector('.sf-ellipsis')?.remove();
-
-    const nodes = [];
-    const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
-    let totalLen = 0;
-    for (let n; (n = walker.nextNode()); ) {
-      if (n.parentElement?.closest?.('.sf-caret, .sf-ellipsis')) continue;
-      if (targetEl && first.contains(targetEl) && (n.compareDocumentPosition(targetEl) & Node.DOCUMENT_POSITION_PRECEDING)) {
-        // Never trim past the caret itself.
-        break;
-      }
-      if (n.nodeValue) {
-        nodes.push({ node: n, orig: n.nodeValue, start: totalLen, end: totalLen + n.nodeValue.length });
-        totalLen += n.nodeValue.length;
-      }
-    }
-    if (!nodes.length) {
-      if (proseEl.children.length > 1 && (!targetEl || !first.contains(targetEl))) { first.remove(); continue; }
-      break;
-    }
-
-    const flat = nodes.map((x) => x.orig).join('');
-    const sentStarts = [];
-    let ni = 0;
-    for (const [from, to] of sentences(flat)) {
-      let pos = from;
-      while (pos < to && /\s/.test(flat[pos])) pos++;
-      if (pos >= to) continue;
-      while (ni < nodes.length - 1 && pos >= nodes[ni].end) ni++;
-      if (pos >= nodes[ni].start && pos < nodes[ni].end) {
-        sentStarts.push({ ni, off: pos - nodes[ni].start, charPos: pos });
-      }
-    }
-
-    const applyAt = (st) => {
-      for (let j = 0; j < nodes.length; j++) {
-        nodes[j].node.nodeValue = j < st.ni ? '' : j === st.ni ? nodes[j].orig.slice(st.off) : nodes[j].orig;
-      }
-    };
-    const pruneEmpty = () => {
-      for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
-        if (!el.textContent && !el.querySelector('.sf-caret')) el.remove();
-      }
-    };
+    const blk = first?._blk;
+    if (!first || !blk) break;
+    const hasCaret = Boolean(currentTarget() && first.contains(currentTarget()));
+    const limit = hasCaret && first._caretInBlock != null ? Math.min(blk.raw.length, first._caretInBlock) : blk.raw.length;
+    const spans = atomicSpansOf(blk.raw);
+    const sentStarts = safeRawSentenceStarts(blk.raw, limit, spans);
 
     let best = -1;
-    if (sentStarts.length > 1) {
-      let lo = 1, hi = sentStarts.length - 1;
-      first.classList.add('is-mid-para');
+    if (sentStarts.length > 0) {
+      let lo = 0, hi = sentStarts.length - 1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        applyAt(sentStarts[mid]);
+        fillParagraphFrom(first, blk, sentStarts[mid], first._caretInBlock, sources);
         if (!overflows()) { best = mid; hi = mid - 1; } else lo = mid + 1;
       }
     }
 
     if (best >= 0) {
-      applyAt(sentStarts[best]);
-      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + sentStarts[best].charPos);
-      pruneEmpty();
+      fillParagraphFrom(first, blk, sentStarts[best], first._caretInBlock, sources);
       break;
     }
 
-    if (proseEl.children.length > 1 && (!targetEl || !first.contains(targetEl))) {
+    // Restore `first` before deciding whether to drop the whole paragraph or cut a giant sentence.
+    fillParagraphFrom(first, blk, 0, first._caretInBlock, sources);
+
+    if (proseEl.children.length > 1 && !hasCaret) {
       first.remove();
       continue;
     }
 
-    // Single overflowing sentence or unpunctuated verse: cut at a word boundary with leading "… ".
-    for (const item of nodes) item.node.nodeValue = item.orig;
-    const wordStarts = [];
-    for (let k = 0; k < nodes.length; k++) {
-      const s = nodes[k].orig;
-      for (let i = 0; i < s.length; i++) {
-        const prev = i > 0 ? s[i - 1] : (k > 0 ? nodes[k - 1].orig.at(-1) : ' ');
-        if (/\s/.test(prev) && !/\s/.test(s[i])) wordStarts.push({ ni: k, off: i, charPos: nodes[k].start + i });
-      }
-    }
-    if (wordStarts.length > 1) {
-      const ell = h('span', { class: 'sf-ellipsis', 'aria-hidden': 'true' }, '… ');
-      first.prepend(ell);
-      first.classList.add('is-mid-para');
-      let lo = 1, hi = wordStarts.length - 1, wBest = -1;
+    // Single overflowing sentence or unpunctuated verse: cut at a safe raw word boundary with leading "… ".
+    const wordStarts = safeRawWordStarts(blk.raw, limit, spans);
+    if (wordStarts.length > 0) {
+      let lo = 0, hi = wordStarts.length - 1, wBest = -1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        applyAt(wordStarts[mid]);
+        fillParagraphFrom(first, blk, wordStarts[mid], first._caretInBlock, sources, { ellipsis: true });
         if (!overflows()) { wBest = mid; hi = mid - 1; } else lo = mid + 1;
       }
       if (wBest < 0) wBest = wordStarts.length - 1;
-      applyAt(wordStarts[wBest]);
-      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + wordStarts[wBest].charPos);
-      pruneEmpty();
+      fillParagraphFrom(first, blk, wordStarts[wBest], first._caretInBlock, sources, { ellipsis: true });
       break;
     }
 
-    first.classList.remove('is-mid-para');
     break;
   }
 
-  return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+  return readStart();
 }
 
 /** Map a pointer click inside `.sf-prose` to the exact UTF-16 offset in that chapter's raw text. */
@@ -313,6 +345,7 @@ export function mountFront(host, route, ctx) {
   let marks = []; // [{ n, at, colour }] — empty for now, ready for letter/remarks integration
   let letterHandle = null;
   let letterChecked = false;
+  let letterAvailable = false;
   let reloadEpoch = 0;
   let needFollow = false;
 
@@ -433,7 +466,20 @@ export function mountFront(host, route, ctx) {
       onclick: () => openStoppedForWriting(),
     }, 'Write');
 
-    headEl.replaceChildren(titleWrap, writeBtn);
+    const haveReadLink = letterAvailable && !letterHandle?.has
+      ? h('a', {
+          class: 'sf-have-read',
+          href: `#studio/${encodeURIComponent(msId)}/letters`,
+          onclick: (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            ctx.go(`#studio/${encodeURIComponent(msId)}/letters`);
+          },
+        }, 'Have it read')
+      : null;
+
+    const actions = h('div', { class: 'sf-head-actions' }, haveReadLink, writeBtn);
+    headEl.replaceChildren(titleWrap, actions);
   }
 
   function buildPageEl({ ch, chIdx, rawText, blocks, caretOff, showHeading, roleClass, label }) {
@@ -458,7 +504,7 @@ export function mountFront(host, route, ctx) {
       if (idx === caretParaIdx && caretOff != null) {
         cOff = Math.max(0, Math.min(blk.raw.length, caretOff - blk.rawFrom));
       }
-      proseEl.append(renderParagraphWithCaret(blk, cOff, sourceIndex));
+      proseEl.append(renderParagraphWithCaret(blk, idx, cOff, sourceIndex));
     });
 
     const pageEl = h('div', {
@@ -532,7 +578,7 @@ export function mountFront(host, route, ctx) {
         label: `Write in ${chapterTitleOf(openCh, openIdx)}`,
       });
       stageEl.replaceChildren(sheet.pageEl, letterEl);
-      fitProseToBottom(sheet.proseEl, { targetEl: sheet.proseEl.querySelector('.sf-caret') });
+      fitProseToBottom(sheet.proseEl, { targetEl: true, sources: sourceIndex });
       return;
     }
 
@@ -552,62 +598,79 @@ export function mountFront(host, route, ctx) {
     const spreadEl = h('div', { class: 'sf-spread' }, leftPlaceholder, right.pageEl);
     stageEl.replaceChildren(spreadEl);
 
-    const firstBlockFrom = blocks[0]?.rawFrom ?? 0;
-    const caretEl = right.proseEl.querySelector('.sf-caret');
-    const rightStartOff = fitProseToBottom(right.proseEl, {
-      targetEl: caretEl,
-      onDropHeader: () => {
-        if (right.headingEl && right.headingEl.isConnected) right.headingEl.hidden = true;
-      },
-    });
-
-    // Determine what belongs on the facing left page:
-    // 1. Earlier prose of the same chapter before `rightStartOff`, OR
-    // 2. Closing page of the previous drafted chapter, OR
-    // 3. Quiet half-title verso facing a short Chapter 1.
-    const earlierRaw = rightStartOff > firstBlockFrom ? raw.slice(0, rightStartOff).trimEnd() : '';
-    const earlier = earlierRaw ? proseBlocksOf(earlierRaw) : null;
-
-    if (earlier && earlier.blocks.length) {
-      // Chapter opened on the left page and flows across the gutter onto the right page.
-      if (right.headingEl) right.headingEl.remove();
-      // Re-fit right page now that it has its full height without the chapter header.
-      const rightStart2 = fitProseToBottom(right.proseEl, { targetEl: caretEl });
-      const leftBlocks = proseBlocksOf(raw.slice(0, Math.max(rightStart2, rightStartOff)).trimEnd()).blocks;
-      const left = buildPageEl({
-        ch: openCh,
-        chIdx: openIdx,
-        rawText: raw,
-        blocks: leftBlocks,
-        caretOff: null,
-        showHeading: true,
-        roleClass: 'sf-page sf-page-prev',
-        label: `Earlier in ${chapterTitleOf(openCh, openIdx)}`,
-      });
-      leftPlaceholder.replaceWith(left.pageEl);
-      let leftDroppedHeading = false;
-      fitProseToBottom(left.proseEl, {
-        onDropHeader: () => {
-          if (left.headingEl && left.headingEl.isConnected) {
-            left.headingEl.hidden = true;
-            leftDroppedHeading = true;
-          }
-        },
-      });
-      if (leftDroppedHeading) {
-        left.pageEl.prepend(
-          h('div', { class: 'sf-running', 'aria-hidden': 'true' },
-            h('span', { class: 'sf-running-no' }, String(openIdx + 1)),
-            h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
-        );
-        fitProseToBottom(left.proseEl);
+    const rightOverflowsWithHeading = () => {
+      const t = right.proseEl.querySelector('.sf-caret');
+      if (t && t.isConnected) {
+        return t.getBoundingClientRect().bottom > right.proseEl.getBoundingClientRect().bottom + 1;
       }
-      return;
-    }
+      return right.proseEl.scrollHeight > right.proseEl.clientHeight + 1;
+    };
 
-    // Whole stopped chapter starts on the right page -> ensure heading is visible on the right.
-    if (right.headingEl) right.headingEl.hidden = false;
-    fitProseToBottom(right.proseEl, { targetEl: caretEl });
+    if (rightOverflowsWithHeading()) {
+      // Chapter spans onto at least two facing pages: keep heading on the left page and split cleanly at an exact raw boundary.
+      if (right.headingEl) right.headingEl.hidden = true;
+      let split = fitProseToBottom(right.proseEl, { targetEl: true, sources: sourceIndex });
+      if (split.blockIdx === 0 && split.offsetInBlock === 0) {
+        // Fits on one page without the heading, overflows with it: split cleanly with heading height so opening stands on left.
+        if (right.headingEl) right.headingEl.hidden = false;
+        split = fitProseToBottom(right.proseEl, { targetEl: true, sources: sourceIndex });
+      }
+      if (right.headingEl) right.headingEl.remove();
+
+      if (split.blockIdx > 0 || split.offsetInBlock > 0) {
+        const leftBlocks = blocks.slice(0, split.blockIdx);
+        if (split.offsetInBlock > 0) {
+          const splitBlk = blocks[split.blockIdx];
+          const prefixRaw = splitBlk.raw.slice(0, split.offsetInBlock).trimEnd();
+          if (prefixRaw) {
+            leftBlocks.push({
+              raw: prefixRaw,
+              rawFrom: splitBlk.rawFrom,
+              rawTo: splitBlk.rawFrom + prefixRaw.length,
+            });
+          }
+        }
+        if (leftBlocks.length) {
+          const left = buildPageEl({
+            ch: openCh,
+            chIdx: openIdx,
+            rawText: raw,
+            blocks: leftBlocks,
+            caretOff: null,
+            showHeading: true,
+            roleClass: 'sf-page sf-page-prev',
+            label: `Earlier in ${chapterTitleOf(openCh, openIdx)}`,
+          });
+          leftPlaceholder.replaceWith(left.pageEl);
+          let leftDroppedHeading = false;
+          fitProseToBottom(left.proseEl, {
+            sources: sourceIndex,
+            onDropHeader: () => {
+              if (left.headingEl && left.headingEl.isConnected) {
+                left.headingEl.hidden = true;
+                leftDroppedHeading = true;
+              }
+            },
+          });
+          if (leftDroppedHeading) {
+            left.pageEl.prepend(
+              h('div', { class: 'sf-running', 'aria-hidden': 'true' },
+                h('span', { class: 'sf-running-no' }, String(openIdx + 1)),
+                h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
+            );
+            fitProseToBottom(left.proseEl, { sources: sourceIndex });
+          }
+          return;
+        }
+      }
+      // Fallback: single giant sentence that could not split cleanly -> show quiet running head on right and prev chapter on left.
+      right.pageEl.prepend(
+        h('div', { class: 'sf-running', 'aria-hidden': 'true' },
+          h('span', { class: 'sf-running-no' }, String(openIdx + 1)),
+          h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
+      );
+      fitProseToBottom(right.proseEl, { targetEl: true, sources: sourceIndex });
+    }
 
     let prevCh = null, prevIdx = -1;
     for (let i = openIdx - 1; i >= 0; i--) {
@@ -629,6 +692,7 @@ export function mountFront(host, route, ctx) {
       });
       leftPlaceholder.replaceWith(left.pageEl);
       fitProseToBottom(left.proseEl, {
+        sources: sourceIndex,
         onDropHeader: () => {
           if (left.headingEl && left.headingEl.isConnected) left.headingEl.hidden = true;
         },
@@ -721,8 +785,8 @@ export function mountFront(host, route, ctx) {
 
     const css = getComputedStyle(root);
     const theme = document.documentElement.dataset.theme || 'mordant';
-    const ink = css.getPropertyValue('--ink').trim() || '#D4D1C6';
-    const soft = css.getPropertyValue('--ink-soft').trim() || '#9698A4';
+    const ink = css.getPropertyValue('--ground-ink').trim() || css.getPropertyValue('--ink').trim() || '#D4D1C6';
+    const soft = css.getPropertyValue('--ground-soft').trim() || css.getPropertyValue('--ink-soft').trim() || '#9698A4';
     const rule = css.getPropertyValue('--rule').trim() || '#2E303A';
     const accent = css.getPropertyValue('--accent').trim() || '#8C9AFF';
     const fText = css.getPropertyValue('--f-text').trim() || 'serif';
@@ -746,12 +810,14 @@ export function mountFront(host, route, ctx) {
       ? Math.min(190, (W - gap * (n - 1)) / n)
       : Math.min(190, (W - gap * (perRow - 1)) / perRow);
     const dense = rows === 2 || cw < 68;
-    const labelH = dense ? 24 : 52;
+    const labelH = dense ? 24 : (cw < 100 ? 60 : 56);
     const rowGap = rows === 2 ? 12 : 0;
     const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
     const strokeAreaH = Math.max(40, rowTotalH - labelH);
-    const baseLh = rows === 2 ? 2.5 : (H_avail < 205 ? 2.85 : 3.5);
-    const strokeH = theme === 'legenda' ? (rows === 2 ? 1.2 : 1.4) : (rows === 2 ? 1.4 : 1.7);
+    const baseLh = rows === 2 ? 2.5 : (H_avail < 210 ? 2.8 : 3.5);
+    const strokeH = (theme === 'legenda' || theme === 'tacet' || theme === 'glossa')
+      ? (rows === 2 ? 1.15 : 1.35)
+      : (theme === 'engine' ? (rows === 2 ? 1.6 : 1.95) : (rows === 2 ? 1.4 : 1.7));
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
     layoutBoxes = [];
@@ -812,21 +878,53 @@ export function mountFront(host, route, ctx) {
             g.globalAlpha = isFocusedCh ? 0.84 : 0.62;
           }
 
-          if (theme === 'mordant') {
-            // Drypoint etched stroke: slightly fuller body with soft tapered ends.
+          if (theme === 'mordant' || theme === 'lucubration') {
+            // Drypoint etched (Mordant) / lamplit warm pen (Lucubration): tapered rounded ends.
             const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
             g.beginPath();
             g.roundRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw, hDraw * 0.45);
             g.fill();
-          } else if (theme === 'legenda') {
-            // Codex pen stroke: fine hairline with a crisp start nib on highlighted/first strokes.
+          } else if (theme === 'selvedge') {
+            // Woven linen thread: fine weft thread with a crisp selvedge knot at the start edge.
+            const hDraw = isHitSent ? strokeH + 0.6 : Math.max(1.2, strokeH - 0.2);
+            g.fillRect(cx + 2, y, Math.max(1, sw - 2), hDraw);
+            g.globalAlpha = Math.min(1, g.globalAlpha + 0.22);
+            g.fillRect(cx, y - 0.25, 1.5, hDraw + 0.5);
+          } else if (theme === 'tacet') {
+            // Musical silence & sound: whisper-faint measure line across the full width, crisp sound bar on top.
+            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
+            const prevAlpha = g.globalAlpha;
+            g.fillStyle = ink;
+            g.globalAlpha = 0.09;
+            g.fillRect(cx, y + hDraw * 0.35, subW, 0.75);
+            g.fillStyle = isHitSent || isNow ? accent : ink;
+            g.globalAlpha = prevAlpha;
+            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
+          } else if (theme === 'engine') {
+            // Cut paper strips: crisp slightly thicker slip with a hairline underside cut shadow.
+            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
+            const prevAlpha = g.globalAlpha;
+            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
+            g.fillStyle = rule;
+            g.globalAlpha = prevAlpha * 0.45;
+            g.fillRect(cx + 0.5, y + hDraw, Math.max(1, sw - 0.5), 0.7);
+          } else if (theme === 'glossa') {
+            // Scholarly quill line: fine hairline tapering gently at the right end.
+            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
+            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), Math.max(1.5, sw - 1.5), hDraw);
+            if (sw > 4) {
+              g.globalAlpha *= 0.65;
+              g.fillRect(cx + sw - 1.5, y + 0.2, 1.5, Math.max(0.8, hDraw - 0.4));
+            }
+          } else if (theme === 'legenda' || theme === 'fairsheet') {
+            // Codex pen (Legenda) / press proof hairline (Fair Sheet): crisp fine stroke with nib tick on focus.
             const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
             g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
             if (isHitSent) {
               g.fillRect(cx - 4, y - 1, 2, hDraw + 2);
             }
           } else {
-            // Proof (and default): crisp pixel-sharp bar, exact match to draw-a.png.
+            // Proof, Habitus, Zwischenraum: crisp pixel-sharp bar, exact match to draw-a.png.
             const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
             g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
             if (isHitSent) {
@@ -894,14 +992,22 @@ export function mountFront(host, route, ctx) {
       if (!dense) {
         const title = ch.title?.trim() || '';
         if (title) {
-          g.font = `400 ${titlePx}px ${fText}`;
+          let drawTitlePx = titlePx;
+          g.font = `400 ${drawTitlePx}px ${fText}`;
           g.fillStyle = ink;
           g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
           g.textBaseline = 'alphabetic';
           const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
           const maxTitleW = i === n - 1 ? cw - numPad - 1 : cw - numPad + Math.min(gap * 0.25, 4);
-          const lines = wrapTitleLines(g, title, maxTitleW, 2);
-          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * (titlePx + 3.5)));
+          let lines = wrapTitleLines(g, title, maxTitleW, 2);
+          // If a title still truncates at 2 lines (e.g. wider serif faces at 1280×800), step down slightly and allow 3 lines before ellipsizing.
+          if (lines.at(-1)?.endsWith('…') && !title.endsWith('…')) {
+            drawTitlePx = Math.max(10.5, titlePx - 1.5);
+            g.font = `400 ${drawTitlePx}px ${fText}`;
+            lines = wrapTitleLines(g, title, maxTitleW, 3);
+          }
+          const lineStep = lines.length >= 3 ? drawTitlePx + 2.5 : drawTitlePx + 3.5;
+          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * lineStep));
         }
       }
       g.restore();
@@ -1041,11 +1147,26 @@ export function mountFront(host, route, ctx) {
     try {
       const mod = await import(LETTER_MODULE);
       if (dead || !mod?.mountLetterCard) return;
+      letterAvailable = true;
       const chs = chapters();
       const openCh = chapterByN(stoppedN) || chs[0] || null;
-      const res = await mod.mountLetterCard(letterEl, { id: msId, chapters: chs, chapter: openCh });
+      const res = await mod.mountLetterCard(letterEl, {
+        id: msId,
+        chapters: chs,
+        chapter: openCh,
+        onMarks: (list) => {
+          if (dead) return;
+          marks = Array.isArray(list) ? list : [];
+          drawGait();
+        },
+      });
       if (dead) { res?.unmount?.(); return; }
       letterHandle = res && typeof res === 'object' ? res : null;
+      if (Array.isArray(letterHandle?.marks)) {
+        marks = letterHandle.marks;
+        drawGait();
+      }
+      renderHead();
       if (letterHandle?.has) renderStage();
     } catch {
       // letter-card.js not joined yet: open book of two facing pages stands instead.

@@ -151,9 +151,9 @@ try {
 
   await runner.check('Mordant night Studio dashboard folio and Book details focus carry copperplate styling', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=mordant&light=night&nohint#studio/${msId}/table`, { waitUntil: 'load' });
-    await page.waitForSelector('.tb-open-sheet', { timeout: 15000 });
+    await page.waitForSelector('.sf-sheet', { timeout: 15000 });
     const studio = await page.evaluate(() => {
-      const sheet = document.querySelector('.tb-open-sheet');
+      const sheet = document.querySelector('.sf-sheet');
       const cs = getComputedStyle(sheet);
       return { bg: cs.backgroundColor, border: cs.borderTopColor, outline: cs.outlineStyle };
     });
