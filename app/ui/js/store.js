@@ -91,8 +91,9 @@ const canKeepalive = payload => {
   } catch { return false; }
 };
 
-// What waits goes together, but at most 64 things and about 40 kB in one go. All of it leaves at once: a window may be closing.
-async function sendBatch(keys, opts) {
+// What waits goes together, but at most 64 things and about 40 kB in one go, one lot after the other: a browser lets no more
+// than that outlive the page at a time. All of it leaves at once when the window closes, for then there is no after.
+async function sendBatch(keys, opts, atOnce = false) {
   const lots = [];
   let lot = [], size = 0;
   for (const key of keys) {
@@ -102,7 +103,10 @@ async function sendBatch(keys, opts) {
     lot.push(key); size += n;
   }
   if (lot.length) lots.push(lot);
-  await Promise.all(lots.map(one => sendLot(one, opts)));
+  if (atOnce) { await Promise.all(lots.map(one => sendLot(one, opts))); return; }
+  let failed = null;
+  for (const one of lots) await sendLot(one, opts).catch(err => { failed ||= err; });
+  if (failed) throw failed;
 }
 
 async function sendLot(keys, opts) {
@@ -371,7 +375,7 @@ const flushAll = () => {
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   const keys = [...new Set([...unsent, ...inFlight])];
   for (const key of keys) { clearTimeout(timers[key]); unsent.add(key); }
-  if (keys.length) sendBatch(keys).catch(() => {});
+  if (keys.length) sendBatch(keys, undefined, true).catch(() => {});
 };
 if (typeof addEventListener === 'function') {
   addEventListener('pagehide', flushAll);
