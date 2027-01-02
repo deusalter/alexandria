@@ -38,7 +38,8 @@ export function makeFacing(c) {
   const leadOn = (P) => (P?.lead && paired() ? 1 : 0);
   const complete = (P) => !P._chunked || Boolean(P._chunksComplete);
   const words = (P) => Math.max(1, (P.sheets || 1) - (P.tail || 0));
-  const begin = (P) => { P.lead = paired() ? side(P.id) ?? 0 : 0; };
+  // Not yet known, because a chapter before it is not counted: it stays as it stands, so that no page moves under you.
+  const begin = (P) => { P.lead = paired() ? side(P.id) ?? P.lead ?? 0 : 0; };
   // Before a chapter's pages are counted: the empty column is there or it is not.
   function lay(P) {
     let el = P.col.querySelector(':scope > .lead');
@@ -224,7 +225,7 @@ export function makeFacing(c) {
   return {
     begin, lay, counted, leadOn, sync, clear, wants, cross, owns, take, beside, before, arrive, walk, mateFor, pair, folios,
     shows: (P) => mate?.P === P, get mate() { return mate?.P || null; },
-    again() { cancelLater(); mate = null; for (const P of pages.values()) { if (P.page) P.lead = 0; } for (const P of pages.values()) if (P.page) P.lead = paired() ? side(P.id) ?? 0 : 0; },
+    again() { cancelLater(); mate = null; for (const P of pages.values()) if (P.page) begin(P); },
     destroy() { gone = true; cancelLater(); clearTimeout(writing); },
   };
 }
