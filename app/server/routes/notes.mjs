@@ -336,7 +336,11 @@ export const routes = [
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
       await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to)).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
-      const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
+      const told = [
+        ...followed,
+        ...(result.atlasFollowed && !followed.includes('state.json') ? ['state.json'] : []),
+        ...(result.updatedBeyond || []).map((f) => f.path),
+      ];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
     },

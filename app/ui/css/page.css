@@ -144,7 +144,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded:has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.book .gloss.folded:has(.gf .mk-asked) > :not(.gf, .gx) { display: none; }
+.book .gloss.folded:has(.gf .mk-asked) > .who { display: none; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book .gloss[data-two].folded:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
@@ -492,7 +492,7 @@ html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
 .folded-left .margin > .gloss > :not(.who, .gx) { display: none; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.folded-left .margin > .gloss:has(.gf .mk-asked) > :not(.gf, .gx) { display: none; }
+.folded-left .margin > .gloss:has(.gf .mk-asked) > .who { display: none; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .folded-left .margin > .gloss[data-two]:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
@@ -555,6 +555,8 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .word-leaf .lw-also-pos { margin: var(--s-2) 0 0; color: var(--ink-soft); }
 .word-leaf .lw-other[hidden] { display: none; }
 .word.lw-ref { display: inline; height: auto; padding: 0; margin: 0; font: inherit; color: var(--ink); white-space: normal; text-align: left; }
+.word-leaf .lw-w { cursor: pointer; border-radius: 1px; transition: background-color var(--m-1, 120ms); }
+.word-leaf .lw-w:hover { background: var(--wash-1); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: .18em; }
 .word-leaf .lw-body { max-height: none; overflow: visible; font-size: var(--t-2); line-height: 1.5; overflow-wrap: anywhere; }
 .word-leaf .lw-foot { margin-top: var(--s-1); }
 .word-leaf .lf-foot .lw-src { margin-inline-start: auto; white-space: nowrap; }

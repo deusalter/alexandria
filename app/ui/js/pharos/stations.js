@@ -49,7 +49,7 @@ const SKY_SLOTS = [
   { x: 43, y: 15 }, { x: 64, y: 9.5 }, { x: 83, y: 15 },
   { x: 37, y: 37 }, { x: 38, y: 59 },
   { x: 60, y: 27 }, // Moby-Dick (index 5)
-  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 51, y: 73 }, { x: 75, y: 73 },
+  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 48, y: 66.8 }, { x: 76, y: 66.8 },
 ];
 const PHONE_SKY_SLOTS = [
   { x: 24, y: 10 }, { x: 72, y: 10 }, { x: 22, y: 21 },
@@ -332,7 +332,11 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
     const graphKind = currentTheme()?.graph || 'cloisonne';
     const sky = h('div', { class: 'ph-sky', 'data-graph': graphKind, role: 'region', 'aria-label': 'The sky of ten books' });
     const cue = h('p', { class: 'ph-cue' }, 'Touch it.');
-    let opened = false, litBtn = null, nextBtn = null;
+    let opened = false, litBtn = null, nextBtn = null, cardQuoteEl = null, cardRo = null;
+    const syncScrollFade = (el) => {
+      if (!el) return;
+      el.classList.toggle('is-more', el.scrollHeight > el.clientHeight + 2 && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+    };
 
     const moby = mat.books.find((b) => b.name === 'moby-dick') || mat.books[0];
     const others = mat.books.filter((b) => b !== moby).slice(0, 9);
@@ -345,11 +349,18 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       cue.hidden = true;
       if (litBtn) litBtn.setAttribute('aria-expanded', 'true');
       nextBtn = h('button', { type: 'button', class: 'ph-card-next', onclick: () => enter(3) }, 'Continue');
+      cardQuoteEl = h('blockquote', { class: 'ph-stone-quote' }, `\u201c${markedQuote}\u201d`);
+      cardQuoteEl.addEventListener('scroll', () => syncScrollFade(cardQuoteEl), { passive: true });
       const card = h('div', { class: 'ph-stone-card', role: 'status' },
-        h('blockquote', { class: 'ph-stone-quote' }, `\u201c${markedQuote}\u201d`),
+        cardQuoteEl,
         h('div', { class: 'ph-stone-foot' }, h('span', { class: 'ph-stone-src' }, 'Moby-Dick \u00b7 Loomings'), nextBtn),
       );
       sky.append(card);
+      if (typeof ResizeObserver === 'function') {
+        cardRo = new ResizeObserver(() => syncScrollFade(cardQuoteEl));
+        cardRo.observe(cardQuoteEl);
+      }
+      requestAnimationFrame(() => syncScrollFade(cardQuoteEl));
       announce('Moby-Dick: ' + markedQuote);
       if (!autoOpen && fromKey) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
     };
@@ -361,6 +372,7 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
         stone.style.left = `${slot.x}%`;
         stone.style.top = `${slot.y}%`;
       });
+      syncScrollFade(cardQuoteEl);
     };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -498,7 +510,7 @@ function engravedStar(name, isLit) {
     });
     placeStones();
     window.addEventListener('resize', placeStones);
-    cleanupStation = () => window.removeEventListener('resize', placeStones);
+    cleanupStation = () => { window.removeEventListener('resize', placeStones); cardRo?.disconnect(); cardRo = null; };
 
     const wrap = h('div', { class: 'ph-station ph-s2' }, sky, cue);
     layer.append(wrap);
@@ -537,8 +549,13 @@ function engravedStar(name, isLit) {
       announce('Returned quotation to card.');
     };
     const unquoteBtn = h('button', { type: 'button', class: 'ph-unquote-btn', onclick: unquoteFromSheet }, 'Undo');
+    const sqText = h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`);
+    const syncSqFade = () => {
+      sqText.classList.toggle('is-more', sqText.scrollHeight > sqText.clientHeight + 2 && sqText.scrollTop + sqText.clientHeight < sqText.scrollHeight - 2);
+    };
+    sqText.addEventListener('scroll', syncSqFade, { passive: true });
     const sheetQuote = h('figure', { class: 'ph-sheet-quote', hidden: !quotedOnSheet },
-      h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`),
+      sqText,
       h('div', { class: 'ph-sq-foot' },
         h('figcaption', { class: 'ph-sq-src' }, h('em', null, 'Moby-Dick'), ', Loomings'),
         unquoteBtn,
@@ -557,6 +574,7 @@ function engravedStar(name, isLit) {
       carry.hidden = true;
       quoteBtn.classList.add('is-used');
       syncCue();
+      requestAnimationFrame(syncSqFade);
       editor.focus({ preventScroll: true });
       announce('Quoted Moby-Dick onto your page.');
     };
@@ -618,6 +636,11 @@ function engravedStar(name, isLit) {
     syncCue();
     const wrap = h('div', { class: 'ph-station ph-s3' }, desk, cue);
     layer.append(wrap);
+    const sqRo = typeof ResizeObserver === 'function' ? new ResizeObserver(syncSqFade) : null;
+    sqRo?.observe(sqText);
+    window.addEventListener('resize', syncSqFade);
+    cleanupStation = () => { window.removeEventListener('resize', syncSqFade); sqRo?.disconnect(); };
+    if (quotedOnSheet) requestAnimationFrame(syncSqFade);
 
     editor.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); finish(); }
