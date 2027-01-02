@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -371,10 +371,19 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:has(.desk-beside.whole:not([hidden])) #rail-corner {
   display: none;
 }
-/* Pure paper while reading/writing quietly (folded & not peeking); wakes on hover, focus, or peek. */
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-corner:not(:hover):not(:focus-within) {
+/* Pure paper while reading/writing quietly (folded & not peeking); visible whenever .read-foot is visible or anything is chosen, looked up, explained, asked, or noted. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .chrome-quiet, .book-away):not(:has(.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within),
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.quiet:not(:has(.reading-host:not(.away), .selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
+}
+/* Studio with Beside open while the left bar is folded: start the writing viewport below #rail-corner so the corner
+   never sits on manuscript lines at 1280x800, while the paper leaf still reaches the top edge. */
+html[data-nav="left"][data-rail-folded="true"] .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(56 * var(--u));
+}
+html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(54 * var(--u));
 }
 html[data-nav="left"] body.in-pharos #rail-corner,
 html.desktop-focus-mode #rail-corner {
@@ -486,6 +495,7 @@ html[data-nav="left"] #places .rail-morning {
   color: inherit;
   transition: background-color var(--m-1);
 }
+html[data-nav="left"] #places .rail-morning[hidden] { display: none; }
 html[data-nav="left"] #places .rail-morning:hover { background: var(--wash-1); }
 html[data-nav="left"] #places .rail-morning { grid-row: 1; grid-column: 1 / -1; }
 html[data-nav="left"] #places .place[href="#library"] { grid-row: 2; grid-column: 1 / -1; }
