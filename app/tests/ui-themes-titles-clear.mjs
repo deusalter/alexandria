@@ -133,12 +133,13 @@ const measureOpening = async (p, { theme, surface, chapterId = null }) => p.eval
     const r = el.getBoundingClientRect();
     return r.width > 0.5 && r.height > 0.5 ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
   };
-  const textRects = (el, { skipFirstChar = false } = {}) => {
+  const textRects = (el, { skipFirstChar = false, skipMeta = false } = {}) => {
     const out = [];
     const range = document.createRange();
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let skipped = !skipFirstChar;
     for (let n; (n = walk.nextNode());) {
+      if (skipMeta && n.parentElement?.closest('[data-x], .pn, .leaf-no')) continue;
       if (!n.nodeValue || !n.nodeValue.trim()) continue;
       let start = 0;
       if (!skipped) {
@@ -217,12 +218,14 @@ const measureOpening = async (p, { theme, surface, chapterId = null }) => p.eval
     const firstP = book?.querySelector('.column > .text-head + .blk');
     if (firstP) {
       const isDrop = firstP.matches('.drop');
-      for (const r of textRects(firstP, { skipFirstChar: isDrop })) bodyRects.push(r);
+      const rects = textRects(firstP, { skipFirstChar: isDrop, skipMeta: true });
+      for (const r of rects) bodyRects.push(r);
       if (isDrop) {
         const fb = firstP.getClientRects()[0] || firstP.getBoundingClientRect();
         const line = parseFloat(getComputedStyle(book).getPropertyValue('--line')) || 30;
         const n = Math.round(parseFloat(getComputedStyle(firstP, '::first-letter').initialLetter)) || 5;
-        dropCapRect = { left: fb.left - 44, top: fb.top - 10, right: fb.left + line * n * 0.96, bottom: fb.top + line * n + 14 };
+        const secondLeft = rects[0]?.left ?? (fb.left + line * n * 0.96);
+        dropCapRect = { left: fb.left - 8, top: fb.top - 6, right: Math.max(fb.left + 20, secondLeft - 2), bottom: fb.top + line * n + 6 };
       }
     }
     if (theme === 'glossa') {
