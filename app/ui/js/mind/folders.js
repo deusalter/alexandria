@@ -1042,7 +1042,6 @@ export function column(P) {
         const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
         if (avg >= 16 && avg <= 96) {
           w.rowH = Math.round(avg * 2) / 2;
-          w.el._rowH = w.rowH;
           padTop.style.height = lo * w.rowH + 'px';
           padBot.style.height = (total - 1 - hi) * w.rowH + 'px';
         }
@@ -1095,16 +1094,6 @@ export function column(P) {
     }
     w.keepIdx = -1;
     updateWindows();
-  };
-  list._bring = id => {
-    const existing = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (existing) return existing;
-    const item = flatIndex.find(x => x.id === id);
-    if (!item?.win || !item.win.el.isConnected) return null;
-    item.win.keepIdx = item.winIdx;
-    renderWindow(item.win, { force: true });
-    item.win.keepIdx = -1;
-    return item.win.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || null;
   };
   const focusLogical = item => {
     if (!item) return;
@@ -1226,7 +1215,6 @@ export function column(P) {
       onFolderPage = day.startsWith('f/'),
       curFolder = normFolder(P.folder);
     P.at = levels.get(curFolder) || root;
-    const prevSight = placed && list.scrollHeight > list.clientHeight + 1 ? sightOf(list) : null;
     const seenFolders = new Set();
     const nextWindows = [];
     const nextFlat = [];
@@ -1234,7 +1222,7 @@ export function column(P) {
     const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
       const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
       if (activeIdx < 0) el._heads = null;
-      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: 0 };
       nextWindows.push(w);
       return w;
     };
@@ -1428,10 +1416,6 @@ export function column(P) {
     );
     if (!moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
     updateWindows({ force: true });
-    if (prevSight) {
-      toSight(list, prevSight);
-      updateWindows({ force: true });
-    }
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
       placed = true;
@@ -1542,16 +1526,52 @@ export function column(P) {
           h('span', { class: 'nc-say ' + (yours ? 'mk-you' : 'mk-book') }, pieces(yours ? a.note : a.quote, q).map(([words, is]) => is ? h('mark', null, words) : words)));
       });
     if (last.length && marks.length > FEW) last.push(h('a', { class: 'nc-all', href: HOME + '/marks' }, `All ${marks.length} marks`));
-    const rows = books.concat((isTag && !found.tagged ? [] : found.notes || [])
-      .map(n =>
-        h(
-          'a',
-          { class: 'nc-hit', href: toNote(n.path) },
-          h('span', { class: 'nc-t' }, n.title || stem(n.path)),
-          n.match ? say(n.match.text) : null,
-          n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
-        ),
-      ))
+    const noteHit = n => h(
+      'a',
+      { class: 'nc-hit', href: toNote(n.path) },
+      h('span', { class: 'nc-t' }, n.title || stem(n.path)),
+      n.match ? say(n.match.text) : null,
+      n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
+    );
+    const noteBatch = isTag && !found.tagged ? [] : (found.notes || []);
+    const noteTotal = isTag && !found.tagged ? 0 : Math.max(noteBatch.length, Number(found.total) || 0);
+    let loaded = noteBatch.length, loadingMore = false;
+    let moreBtn = null;
+    if (loaded < noteTotal) {
+      moreBtn = h('button', {
+        type: 'button',
+        class: 'word nc-all nc-more-hits',
+        onclick: async () => {
+          if (loadingMore || mine !== turn) return;
+          loadingMore = true;
+          moreBtn.disabled = true;
+          try {
+            const next = await ask('/api/notes/list', scoped
+              ? { q, folder: searchFolder, recursive: true, limit: 60, offset: loaded }
+              : { q, limit: 60, offset: loaded });
+            if (mine !== turn || !moreBtn.isConnected) return;
+            const added = (next.notes || []).map(noteHit);
+            loaded += added.length;
+            if (added.length) moreBtn.before(...added);
+            const totalNow = Math.max(loaded, Number(next.total) || noteTotal);
+            const left = totalNow - loaded;
+            if (left > 0 && added.length > 0) {
+              moreBtn.textContent = `${left} more`;
+              moreBtn.disabled = false;
+            } else {
+              moreBtn.remove();
+            }
+            if (added.length) added[0].focus({ preventScroll: true });
+          } catch {
+            if (moreBtn.isConnected) moreBtn.disabled = false;
+          } finally {
+            loadingMore = false;
+          }
+        },
+      }, `${noteTotal - loaded} more`);
+    }
+    const rows = books.concat(noteBatch.map(noteHit))
+      .concat(moreBtn ? [moreBtn] : [])
       .concat(
         days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))),
       )
@@ -1587,7 +1607,7 @@ export function column(P) {
     list.replaceChildren(...(scopeBar ? [scopeBar] : []), ...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
     // How much there is, for who does not see it, once you have stopped typing.
     clearTimeout(telling);
-    const count = rows.length - books.length - last.length + marks.length;
+    const count = noteTotal + days.length + marks.length;
     if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
     if (same) same.focus({ preventScroll: !!stood });
@@ -1597,7 +1617,7 @@ export function column(P) {
   let typeBuf = '', typeTimer = 0;
   P.stop.push(() => clearTimeout(typeTimer));
   const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
-  const focusableRows = () => [...list.querySelectorAll('a.nc-day, a.nc-book, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit')];
+  const focusableRows = () => [...list.querySelectorAll('a.nc-day, a.nc-book, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, button.nc-more-hits')];
   P.col.addEventListener('keydown', e => {
     if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
     if (e.key === 'Escape' && moving) {

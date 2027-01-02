@@ -150,7 +150,7 @@ export function mountClassics(page, app, fitTitle) {
     if (gone) return;
     learn(got, before);
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
-    guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
+    guide = !document.body.classList.contains('in-preview') && got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
     ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { const other = id !== ctx.selected; ctx.selected = last = id; if (other && state.route.query?.has('book')) replace('#library/classics'); /* Back comes to this one, and not to the one Search had opened */ draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
