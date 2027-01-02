@@ -81,10 +81,12 @@ export function makePlanCards(o) {
       watchingAway = true;
       document.addEventListener('focusin', onAwayFocus, true);
       document.addEventListener('pointerdown', onAwayPointer, true);
+      document.addEventListener('wheel', onAwayWheel, { capture: true, passive: true });
     } else if (!need && watchingAway) {
       watchingAway = false;
       document.removeEventListener('focusin', onAwayFocus, true);
       document.removeEventListener('pointerdown', onAwayPointer, true);
+      document.removeEventListener('wheel', onAwayWheel, { capture: true });
     }
   }
 
@@ -110,6 +112,12 @@ export function makePlanCards(o) {
     const t = e.target;
     if (!t) return;
     noteMovedAway(t);
+  }
+
+  function onAwayWheel(e) {
+    if (!e || (!e.deltaY && !e.deltaX) || loadState === 'loaded') return;
+    pendingFocus.clear();
+    syncAwayWatch();
   }
 
   function stopKeyCapture({ flushToKeeper = false } = {}) {
@@ -414,6 +422,14 @@ export function makePlanCards(o) {
             e.preventDefault();
             e.stopPropagation();
             close(n, true);
+            return;
+          }
+          if (loadState === 'loaded' && e.target === sheet && !area.hidden && !area.disabled && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (e.key === 'Backspace' || e.key === 'Enter' || e.key.length === 1)) {
+            e.preventDefault();
+            area.focus({ preventScroll: true });
+            area.value = e.key === 'Backspace' ? area.value.slice(0, -1) : area.value + (e.key === 'Enter' ? '\n' : e.key);
+            area.setSelectionRange(area.value.length, area.value.length);
+            area.dispatchEvent(new Event('input', { bubbles: true }));
           }
         },
       },
@@ -800,6 +816,7 @@ export function makePlanCards(o) {
             stopKeyCapture({ flushToKeeper: true });
           }
         }
+        if (keyCapture && !pendingFocus.has(keyCapture.num)) stopKeyCapture({ flushToKeeper: true });
         syncAwayWatch();
         return true;
       } catch {
