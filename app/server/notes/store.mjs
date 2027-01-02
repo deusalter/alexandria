@@ -72,10 +72,11 @@ import {
   openIfNeededForApp,
   openIfNeededForAppLocked,
 } from './privacy.mjs';
-import { isFolderHeldArrived, listNoteFolders, noteOwnAppFolder } from '../sync/folder-arrival.mjs';
+import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
+import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
@@ -1365,11 +1366,14 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     if (!relPath.includes('/')) {
       await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
     } else if (newlyCreatedFolders.length > 0) {
       if (!newlyCreatedFolders[0].includes('/')) {
         await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
       }
-      await noteOwnAppFolder(archiveDir, newlyCreatedFolders).catch(() => {});
+      await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
+    } else {
+      await noteOwnAppFile(archiveDir, relPath).catch(() => {});
     }
     if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1574,11 +1578,14 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     if (!existingStat) {
       if (!normPath.includes('/')) {
         await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       } else if (newlyCreatedFolders.length > 0) {
         if (!newlyCreatedFolders[0].includes('/')) {
           await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
         }
-        await noteOwnAppFolder(archiveDir, newlyCreatedFolders).catch(() => {});
+        await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [normPath] }).catch(() => {});
+      } else {
+        await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       }
     }
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
@@ -1736,8 +1743,11 @@ async function carry(archiveDir, plan, free) {
       try {
         const doc = await readPrivacyDoc(archiveDir);
         if (!evaluateAgentAccess(doc, fromPath, { isFolder: isDir }).allowed) return false;
-        const checkFolder = isDir ? fromPath : (fromPath.includes('/') ? path.posix.dirname(fromPath) : '');
-        if (checkFolder && (await isFolderHeldArrived(archiveDir, checkFolder))) return false;
+        if (isDir) {
+          if (await isFolderHeldArrived(archiveDir, fromPath)) return false;
+        } else {
+          if (await isFileHeldArrived(archiveDir, fromPath)) return false;
+        }
         return true;
       } catch {
         return false;
@@ -1784,10 +1794,18 @@ async function carry(archiveDir, plan, free) {
     });
     await rulesMoved();
     if (isDir && wasOpenBefore) {
-      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
-        (f) => f === toPath || f.startsWith(`${toPath}/`)
-      );
-      await noteOwnAppFolder(archiveDir, [...newlyCreatedParentFolders, toPath, ...subFolders]).catch(() => {});
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === toPath || f.startsWith(`${toPath}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${toPath}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedParentFolders, toPath, ...subFolders],
+        files: subFiles,
+      }).catch(() => {});
+    } else if (!isDir && wasOpenBefore) {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedParentFolders,
+        files: [toPath],
+      }).catch(() => {});
     } else if (newlyCreatedParentFolders.length > 0) {
       await noteOwnAppFolder(archiveDir, newlyCreatedParentFolders).catch(() => {});
     }
@@ -2221,6 +2239,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
     }
 
+    const atlasFollowed = isDir
+      ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
+      : false;
+
     return {
       moved: {
         from: fromPath,
@@ -2232,6 +2254,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       updatedFiles,
       ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
+      ...(atlasFollowed ? { atlasFollowed: true } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
@@ -2444,12 +2467,18 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       }
     }
     if (entry.isDir) {
-      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
-        (f) => f === destRel || f.startsWith(`${destRel}/`)
-      );
-      await noteOwnAppFolder(archiveDir, [...newlyCreatedFolders, destRel, ...subFolders]).catch(() => {});
-    } else if (newlyCreatedFolders.length > 0) {
-      await noteOwnAppFolder(archiveDir, newlyCreatedFolders).catch(() => {});
+      const { folders: allFolders, files: allFiles } = await listNotePaths(archiveDir).catch(() => ({ folders: [], files: [] }));
+      const subFolders = allFolders.filter((f) => f === destRel || f.startsWith(`${destRel}/`));
+      const subFiles = allFiles.filter((f) => f.startsWith(`${destRel}/`));
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...newlyCreatedFolders, destRel, ...subFolders],
+        files: entry.rules?.closed ? [] : subFiles,
+      }).catch(() => {});
+    } else {
+      await noteOwnAppPaths(archiveDir, {
+        folders: newlyCreatedFolders,
+        files: entry.rules?.closed ? [] : [destRel],
+      }).catch(() => {});
     }
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});

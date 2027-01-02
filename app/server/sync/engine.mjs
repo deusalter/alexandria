@@ -44,7 +44,7 @@ import {
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
 import { ARCHIVE_META_REL, initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
-import { initKnownFolders } from './folder-arrival.mjs';
+import { initKnownFolders, isFileHeldArrived, noteOwnAppFile } from './folder-arrival.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
 import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -1461,6 +1461,14 @@ async function settleConflict(base, item, body, choice) {
     }
   }
 
+  if (createdPath && createdPath.startsWith('memory/notes/')) {
+    const srcNoteRel = detail.relPath.startsWith('memory/notes/') ? detail.relPath.slice('memory/notes/'.length) : '';
+    const heldSrc = srcNoteRel ? await isFileHeldArrived(base, srcNoteRel).catch(() => false) : false;
+    if (!heldSrc) {
+      await noteOwnAppFile(base, createdPath.slice('memory/notes/'.length)).catch(() => {});
+    }
+  }
+
   invalidateSyncCache(base);
   const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
@@ -1529,6 +1537,13 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
   const conflictAbs = path.join(dirAbs, conflictName);
   await atomicWriteFile(conflictAbs, text, 'utf8');
   const otherRelPath = path.relative(base, conflictAbs).replace(/\\/g, '/');
+  if (otherRelPath.startsWith('memory/notes/')) {
+    const srcNoteRel = cleanRel.startsWith('memory/notes/') ? cleanRel.slice('memory/notes/'.length) : '';
+    const heldSrc = srcNoteRel ? await isFileHeldArrived(base, srcNoteRel).catch(() => false) : false;
+    if (!heldSrc) {
+      await noteOwnAppFile(base, otherRelPath.slice('memory/notes/'.length)).catch(() => {});
+    }
+  }
 
   invalidateSyncCache(base);
   const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });

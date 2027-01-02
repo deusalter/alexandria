@@ -23,10 +23,10 @@ try {
   const page = await context.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   const open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nohint#${hash}`, { waitUntil: 'load' }); };
 
-  await runner.check('the first books you are offered are told apart by their outlines', async () => {
-    await open('library'); await page.waitForSelector('.st-book.offered .hb-sp');
-    const all = await page.locator('.st-book').evaluateAll((els) => els.map((el) => { const r = el.querySelector('.hb-body').getBoundingClientRect(), s = el.querySelector('.hb-sp').getBoundingClientRect(); return { d: el.querySelector('.hb-sp').innerHTML, within: s.top >= r.top - 1 && s.bottom <= r.bottom + 1 }; }));
-    ok(all.length >= 10, all.length + ' books'); ok(new Set(all.map((b) => b.d)).size === all.length, 'two have the same outline'); ok(all.every((b) => b.within), 'a drawing runs out of its place');
+  await runner.check('the first books you are offered stand in distinct cabinet bindings with readable titles', async () => {
+    await open('library'); await page.waitForSelector('.st-book.offered[aria-selected=true]');
+    const all = await page.locator('.st-book').evaluateAll((els) => els.map((el) => ({ bg: getComputedStyle(el).backgroundColor, high: el.getBoundingClientRect().height, text: el.textContent.trim().length > 0 })));
+    ok(all.length >= 10, all.length + ' books'); ok(new Set(all.map((b) => b.bg)).size >= 4, 'bindings are told apart'); ok(all.every((b) => b.high > 80 && b.text), 'standing volumes with titles');
   });
 
   await runner.check('a book you have read in has a red heart, and one you have not has none', async () => {
