@@ -8,6 +8,7 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
+import { estimatePageAt, headingAt, headingIndexAt, headingsOf } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -1148,7 +1149,36 @@ function drawReaderRail(host, seq) {
   const list = h('div', { class: 'rh-scroll rh-list', 'data-work': work.id });
 
   if (readerTab === 'contents') {
-    if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
+    const found = headingsOf(work);
+    if (found.length) {
+      const liveIdx = state.place?.headingIndex?.();
+      const savedPlace = store.get('place.' + work.id, null);
+      const activeIdx = typeof liveIdx === 'number' && liveIdx >= 0
+        ? liveIdx
+        : headingIndexAt(work, savedPlace || { textId: activeTextId });
+      for (let i = 0; i < found.length; i++) {
+        const hd = found[i];
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+        const on = i === activeIdx;
+        const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
+        list.append(h('a', {
+          href: target,
+          class: 'rh-item rh-ch' + (on ? ' on' : ''),
+          'data-text': hd.textId,
+          'data-block': hd.blockId,
+          'data-heading-idx': String(i),
+          'aria-current': on ? 'location' : null,
+          title: pg ? `${hd.title}, p.\u00a0${pg}` : hd.title,
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            e.preventDefault();
+            if (state.place?.jumpTo) state.place.jumpTo({ textId: hd.textId, block: hd.blockId, at: 0 });
+            else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
+            if (isOverlayMode()) setPeek(false);
+          },
+        }, h('span', { class: 'rh-ch-t' }, hd.title), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
+      }
+    } else if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
       list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
       openBook(work.id).then(() => {
         if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq);
@@ -1189,7 +1219,8 @@ function drawReaderRail(host, seq) {
   } else if (readerTab === 'questions') {
     for (const q of questionsList) {
       const ch = A.get(q.textId);
-      const chName = ch?.title || ch?.label || '';
+      const foundHd = headingsOf(work).length ? headingAt(work, q) : null;
+      const chName = foundHd ? foundHd.title : (ch?.title || ch?.label || '');
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
@@ -2188,6 +2219,39 @@ export function initRail() {
     const host = document.getElementById('rail-here');
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
+  });
+  on('reader:place', ({ workId, headingIndex, counted } = {}) => {
+    if (!isLeft() || state.route?.surface !== 'reader' || readerTab !== 'contents') return;
+    const list = document.querySelector('#rail-here .rh-list[data-work]');
+    if (!list || (workId && list.dataset.work !== workId)) return;
+    const work = workId ? A.get(workId) : activeWorkForReader();
+    const found = headingsOf(work);
+    if (!found.length) return;
+    const rows = list.querySelectorAll('.rh-ch[data-heading-idx]');
+    if (rows.length !== found.length) {
+      if (isRailOpen()) drawReaderRail(document.getElementById('rail-here'), ++contextSeq);
+      return;
+    }
+    if (typeof headingIndex === 'number') {
+      rows.forEach((row, i) => {
+        const on = i === headingIndex;
+        row.classList.toggle('on', on);
+        if (on) row.setAttribute('aria-current', 'location');
+        else row.removeAttribute('aria-current');
+      });
+      if (isRailOpen()) revealActiveInPane(list, '.rh-ch.on');
+    }
+    if (counted) {
+      rows.forEach((row, i) => {
+        const hd = found[i];
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+        const badge = row.querySelector('.rh-ch-p');
+        if (badge && pg && badge.textContent !== pg) {
+          badge.textContent = pg;
+          row.title = `${hd.title}, p.\u00a0${pg}`;
+        }
+      });
+    }
   });
 
   syncRailState();

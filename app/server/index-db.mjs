@@ -1,4 +1,5 @@
 import { displayBook, displayChapter } from './book-title.mjs';
+import { detectBookHeadings, needsHeadingDetection } from './book-headings.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -32,7 +33,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 12; // all paragraphs of notes and questions
+export const SCHEMA_VERSION = 13; // discovered chapter headings cache for page-range/single-entry books
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -1042,6 +1043,13 @@ CREATE TABLE IF NOT EXISTS target_refs (
   target_type TEXT NOT NULL,
   PRIMARY KEY (dir_name, file_name, target_id)
 );
+
+CREATE TABLE IF NOT EXISTS book_headings (
+  dir_name TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  headings_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_book_headings_work ON book_headings(work_id);
 CREATE INDEX IF NOT EXISTS idx_target_refs_target ON target_refs(target_id);
 CREATE INDEX IF NOT EXISTS idx_target_refs_dir ON target_refs(dir_name);
 
@@ -1246,13 +1254,19 @@ function refreshBookLabels(db) {
       return false;
     }
     if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
+      db.exec(`CREATE TABLE IF NOT EXISTS book_headings (
+        dir_name TEXT PRIMARY KEY,
+        work_id TEXT NOT NULL,
+        headings_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_book_headings_work ON book_headings(work_id);`);
       const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
       for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
         const meta = JSON.parse(raw_meta_json);
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '12' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '13' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1260,7 +1274,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '12';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '13';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1373,7 +1387,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 12 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 13 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -1542,7 +1556,12 @@ export class ArchiveIndex extends EventEmitter {
       deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
       sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
       listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
+      listTextMetaForDir: db.prepare('SELECT id, file_name, title, short, label, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC'),
       updateTextSeq: db.prepare('UPDATE texts SET seq = ? WHERE dir_name = ? AND file_name = ?'),
+      upsertBookHeadings: db.prepare('INSERT OR REPLACE INTO book_headings (dir_name, work_id, headings_json) VALUES (?, ?, ?)'),
+      deleteBookHeadingsByDir: db.prepare('DELETE FROM book_headings WHERE dir_name = ?'),
+      getBookHeadingsByWork: db.prepare('SELECT headings_json FROM book_headings WHERE work_id = ? ORDER BY dir_name ASC LIMIT 1'),
+      allBookHeadings: db.prepare('SELECT dir_name, work_id, headings_json FROM book_headings'),
 
       deleteTargetRefsByDir: db.prepare('DELETE FROM target_refs WHERE dir_name = ?'),
       deleteTargetRefsByDirFile: db.prepare('DELETE FROM target_refs WHERE dir_name = ? AND file_name = ?'),
@@ -3630,6 +3649,7 @@ export class ArchiveIndex extends EventEmitter {
     }
     this._stmts.deleteTextsByDir.run(dirName);
     this._stmts.deleteTargetRefsByDir.run(dirName);
+    this._stmts.deleteBookHeadingsByDir.run(dirName);
 
     if (existingWork) {
       this._stmts.deleteSearchByKey.run(`work-dir:${dirName}`);
@@ -4030,6 +4050,27 @@ export class ArchiveIndex extends EventEmitter {
       const sumRow = this._stmts.sumWorkWordsByDir.get(dirName);
       const totalWords = sumRow ? Number(sumRow.total) || 0 : 0;
       const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
+
+      // Recompute discovered chapter headings cache for books whose stored contents are only page ranges or one entry.
+      const dirTextRows = this._stmts.listTextMetaForDir.all(dirName);
+      if (needsHeadingDetection(cleanWorkObj, dirTextRows)) {
+        const parsedByFile = new Map(parsedTexts.filter((x) => x.ch && !Array.isArray(x.ch)).map((x) => [x.fileName, x.ch]));
+        const headingChapters = dirTextRows.map((tr) => {
+          const cached = parsedByFile.get(tr.file_name);
+          const blocks = Array.isArray(cached?.blocks)
+            ? cached.blocks
+            : this._readChapterBlocksSync(tr.id, dirName, tr.file_name).blocks;
+          return { id: tr.id, title: tr.title, short: tr.short, label: tr.label, blocks };
+        });
+        const foundHeadings = detectBookHeadings({ work: cleanWorkObj, chapters: headingChapters });
+        if (foundHeadings.length > 0) {
+          this._stmts.upsertBookHeadings.run(sqlStr(dirName), sqlStr(cleanWorkObj.id), JSON.stringify(foundHeadings));
+        } else {
+          this._stmts.deleteBookHeadingsByDir.run(dirName);
+        }
+      } else {
+        this._stmts.deleteBookHeadingsByDir.run(dirName);
+      }
 
       this._stmts.upsertWork.run(
         sqlStr(dirName),
@@ -5851,6 +5892,14 @@ export class ArchiveIndex extends EventEmitter {
       list.push(w);
     }
 
+    // Attach cached discovered headings (for books with synthetic page-range or single-entry contents).
+    for (const hRow of this._stmts.allBookHeadings.all()) {
+      const w = workByDir.get(hRow.dir_name);
+      if (!w) continue;
+      const parsed = parseCachedJson(hRow.headings_json);
+      if (Array.isArray(parsed) && parsed.length > 0) w.foundHeadings = parsed;
+    }
+
     // 2. Texts (full chapter list OR fast per-work count + essential chapter records when includeTexts=false)
     let texts;
     let totalTextCount = 0;
@@ -6213,6 +6262,19 @@ export class ArchiveIndex extends EventEmitter {
     return base;
   }
 
+  getBookHeadings(workId) {
+    this._ensureOpen();
+    if (!workId) return [];
+    const row = this._stmts.getBookHeadingsByWork.get(workId);
+    if (!row?.headings_json) return [];
+    try {
+      const parsed = parseCachedJson(row.headings_json);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Accent- and case-insensitive chapter title lookup for Go to (`GET /api/texts?q=&limit=40`).
    * Matches when every query word appears across work title, work short name, chapter title, or chapter short name.
@@ -6232,12 +6294,42 @@ export class ArchiveIndex extends EventEmitter {
       for (const w of this.db.prepare('SELECT dir_name, title, short FROM works').all()) {
         worksByDir.set(w.dir_name, `${w.title || ''} ${w.short || ''}`);
       }
+      const headingsByDir = new Map();
+      for (const hr of this._stmts.allBookHeadings.all()) {
+        try {
+          const parsed = parseCachedJson(hr.headings_json);
+          if (Array.isArray(parsed) && parsed.length > 0) headingsByDir.set(hr.dir_name, { workId: hr.work_id, headings: parsed });
+        } catch {}
+      }
       const rows = this.db
         .prepare('SELECT dir_name, seq, id, work_id, title, short FROM texts ORDER BY dir_name ASC, seq ASC')
         .all();
       const seen = new Set();
+      const addedHeadingDirs = new Set();
       const entries = [];
       for (const r of rows) {
+        if (headingsByDir.has(r.dir_name)) {
+          if (!addedHeadingDirs.has(r.dir_name)) {
+            addedHeadingDirs.add(r.dir_name);
+            const { workId, headings } = headingsByDir.get(r.dir_name);
+            const wStr = worksByDir.get(r.dir_name) || '';
+            for (const hd of headings) {
+              entries.push({
+                id: hd.textId,
+                blockId: hd.blockId,
+                workId,
+                title: hd.title,
+                short: hd.title,
+                frac: hd.frac,
+                ...(hd.page != null ? { page: hd.page } : {}),
+                ...(hd.pageLabel ? { pageLabel: hd.pageLabel } : {}),
+                haystack: norm(`${wStr} ${hd.title || ''}`),
+                own: norm(hd.title || ''),
+              });
+            }
+          }
+          continue;
+        }
         if (seen.has(r.id)) continue;
         seen.add(r.id);
         const wStr = worksByDir.get(r.dir_name) || '';
@@ -6267,7 +6359,18 @@ export class ArchiveIndex extends EventEmitter {
       }
       if (ok) {
         const list = words.some((w) => e.own.includes(w)) ? out : others;
-        if (list.length < cap) list.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
+        if (list.length < cap) {
+          list.push({
+            id: e.id,
+            workId: e.workId,
+            title: e.title,
+            short: e.short,
+            ...(e.blockId ? { blockId: e.blockId } : {}),
+            ...(e.frac != null ? { frac: e.frac } : {}),
+            ...(e.page != null ? { page: e.page } : {}),
+            ...(e.pageLabel ? { pageLabel: e.pageLabel } : {}),
+          });
+        }
       }
     }
     return out.concat(others).slice(0, cap);

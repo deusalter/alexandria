@@ -309,6 +309,8 @@ export function mount(main, route, shell) {
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',
+    headingIndex: () => it.reader?.headingIndex?.() ?? -1,
+    jumpTo: place => it.reader?.jumpTo?.(place) || Promise.resolve(false),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
