@@ -4,6 +4,19 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { headSpace } from './head-space.js';
 import { calm, leaveAndRemove, registerOverlay, setOrigin } from './overlay.js';
+import { state } from './state.js';
+
+const hashNow = () => (typeof location === 'object' ? String(location.hash || '') : '');
+const queryOf = hash => { const i = hash.indexOf('?'); return i >= 0 ? hash.slice(i + 1) : ''; };
+/** Which Studio manuscript is open for writing at an address, or null for any other place
+    (including Studio dashboards, project list, and folders). */
+function studioWritingOf(hash) {
+  const parts = hash.replace(/^#/, '').split('?')[0].split('/');
+  if (parts[0] !== 'studio') return null;
+  const [, id, tail] = parts;
+  if (!id || id === 'projects' || id === 'folder' || tail === 'home' || tail === 'table') return null;
+  return id;
+}
 
 let open = null; // { el, button, reg }
 let leaving = null; // finish handle for a menu still fading out
@@ -90,7 +103,8 @@ export function openMenu(button, items, { within = document.body, label = button
     handleFocus: false,
     onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
   });
-  open = { el, button, reg };
+  const openedHash = hashNow();
+  open = { el, button, reg, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
   reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
@@ -118,10 +132,20 @@ export function openMenu(button, items, { within = document.body, label = button
   return el;
 }
 
+const sameStudioProject = () => {
+  if (!open || !open.studioProject || !open.button.isConnected) return false;
+  const h = hashNow();
+  return studioWritingOf(h) === open.studioProject && queryOf(h) === open.query;
+};
+
 // A press inside a graph's frame is not seen from here, but the window loses the focus to it.
 if (typeof addEventListener === 'function') {
   addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
   addEventListener('resize', () => closeMenu(true, { immediate: true }));
-  addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+  addEventListener('hashchange', () => { if (!sameStudioProject()) closeMenu(false, { immediate: true }); });
 }
-for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false, { immediate: true }));
+on('route', o => {
+  if (sameStudioProject() && !state.route?.dir && o?.restore == null) return;
+  closeMenu(false, { immediate: true });
+});
+on('theme', () => closeMenu(false, { immediate: true }));
