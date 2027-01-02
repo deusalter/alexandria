@@ -180,7 +180,7 @@ export function normalizePress(raw) {
     ...(shared ? { shared } : {}),
     ...(fromRename ? { fromRename } : {}),
     ...(keepFromRename ? { keepFromRename } : {}),
-    ...(raw.op === 'allow' && raw.auto ? { auto: true } : {}),
+    ...(raw.auto && (raw.op === 'allow' || (raw.op === 'close' && NOTE_SCOPES.includes(ref))) ? { auto: true } : {}),
   };
 }
 
@@ -689,13 +689,21 @@ function applyRename(state, press) {
   return withoutHiddenRules({ items, allow });
 }
 
+function pruneAutoAllows(autoAllows, allowList) {
+  if (!autoAllows || autoAllows.size === 0) return;
+  const present = new Set(allowList.map((x) => (isFiled(x.ref) ? openedName(x.ref) : x.ref)));
+  for (const k of [...autoAllows]) {
+    if (!present.has(k)) autoAllows.delete(k);
+  }
+}
+
 /** Apply one normalized press to `{ items, allow }`, returning the next `{ items, allow }`. */
-export function applyOnePress(state, press, { includeOpen = true, revoked = null } = {}) {
+export function applyOnePress(state, press, { includeOpen = true, revoked = null, autoAllows = null, autoScopes = null } = {}) {
   if (!includeOpen && (press.op === 'open' || press.op === 'allow')) return state;
 
   if (press.op === 'rename') {
+    const { from, to, isFolder } = press;
     if (revoked && revoked.size > 0) {
-      const { from, to, isFolder } = press;
       const ownFrom = sameName(`${isFolder ? 'note-folder' : 'note'}:${from}`);
       const ownTo = sameName(`${isFolder ? 'note-folder' : 'note'}:${to}`);
       const prefF = isFolder && from ? sameName(`note-folder:${from}/`) : '';
@@ -706,11 +714,61 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
         else if (prefN && k.startsWith(prefN)) revoked.add(sameName(`note:${to}/${k.slice(prefN.length)}`));
       }
     }
-    return applyRename(state, press);
+    if (autoAllows && autoAllows.size > 0) {
+      const ownFromOpen = openedName(`${isFolder ? 'note-folder' : 'note'}:${from}`);
+      const ownToOpen = openedName(`${isFolder ? 'note-folder' : 'note'}:${to}`);
+      const prefFOpen = isFolder && from ? openedName(`note-folder:${from}/`) : '';
+      const prefNOpen = isFolder && from ? openedName(`note:${from}/`) : '';
+      for (const k of [...autoAllows]) {
+        if (k === ownFromOpen) {
+          autoAllows.delete(k);
+          autoAllows.add(ownToOpen);
+        } else if (prefFOpen && k.startsWith(prefFOpen)) {
+          autoAllows.delete(k);
+          autoAllows.add(openedName(`note-folder:${to}/${k.slice(prefFOpen.length)}`));
+        } else if (prefNOpen && k.startsWith(prefNOpen)) {
+          autoAllows.delete(k);
+          autoAllows.add(openedName(`note:${to}/${k.slice(prefNOpen.length)}`));
+        }
+      }
+    }
+    const next = applyRename(state, press);
+    pruneAutoAllows(autoAllows, next.allow);
+    return next;
   }
 
   if (press.op === 'close') {
-    const allow = state.allow.filter((x) => !matchesAllowRule(x, press, { forClose: true }));
+    const isScope = NOTE_SCOPES.includes(press.ref);
+    const isAutoScopeClose = Boolean(press.auto) && isScope;
+    const isRootClose = !press.auto && (isScope || press.ref === 'note-folder:.');
+    const folderRel =
+      !press.auto && press.ref.startsWith('note-folder:') && press.ref !== 'note-folder:.'
+        ? press.ref.slice('note-folder:'.length)
+        : null;
+    const folderPrefF = folderRel ? sameName(`note-folder:${folderRel}/`) : '';
+    const folderPrefN = folderRel ? sameName(`note:${folderRel}/`) : '';
+
+    if (isAutoScopeClose) {
+      if (!state.items.some((x) => x.ref === press.ref)) {
+        autoScopes?.add(press.ref);
+      }
+    } else if (isScope) {
+      autoScopes?.delete(press.ref);
+    }
+
+    const allow = state.allow.filter((x) => {
+      if (matchesAllowRule(x, press, { forClose: true })) return false;
+      if (!press.auto && autoAllows && autoAllows.size > 0 && isFiled(x.ref) && autoAllows.has(openedName(x.ref))) {
+        if (isRootClose) return false;
+        if (folderRel) {
+          const sx = sameName(x.ref);
+          if (sx.startsWith(folderPrefF) || sx.startsWith(folderPrefN)) return false;
+        }
+      }
+      return true;
+    });
+    pruneAutoAllows(autoAllows, allow);
+
     // Memory entry with same `h-*` ref but disjoint `files` -> keep both (park the one with `files` as waiting).
     if (press.ref.startsWith('h-')) {
       const sameRef = state.items.find((x) => x.ref === press.ref);
@@ -741,6 +799,7 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
   if (press.op === 'open') {
     const key = ruleKeyOf(press.ref);
     if (revoked) revoked.delete(key);
+    if (NOTE_SCOPES.includes(press.ref)) autoScopes?.delete(press.ref);
     const keepSet = new Set(press.keepFromRename || []);
     const items = state.items.filter((x) => {
       if (matchesRule(x, press)) return false;
@@ -750,11 +809,14 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
       return true;
     });
     // `open` removes direct exclusion (and `withoutHiddenRules` drops any now-redundant inner allows).
-    return withoutHiddenRules({ items, allow: state.allow });
+    const next = withoutHiddenRules({ items, allow: state.allow });
+    pruneAutoAllows(autoAllows, next.allow);
+    return next;
   }
 
   if (press.op === 'allow') {
     const key = ruleKeyOf(press.ref);
+    const allowKey = isFiled(press.ref) ? openedName(press.ref) : press.ref;
     if (press.auto) {
       if (revoked?.has(key)) return state;
       if (isFiled(press.ref)) {
@@ -762,15 +824,16 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
         const rawRel = press.ref.slice(press.ref.indexOf(':') + 1);
         const rel = rawRel === '.' ? '' : rawRel;
         const withoutAutoScope = {
-          items: state.items.filter((x) => x.ref !== NOTE_SCOPES[0]),
+          items: autoScopes?.size ? state.items.filter((x) => !autoScopes.has(x.ref)) : state.items,
           allow: state.allow,
         };
         if (!evaluateAccess(withoutAutoScope, rel, { isFolder }).allowed) return state;
       } else if (state.items.some((x) => matchesRule(x, press))) {
         return state;
       }
-    } else if (revoked) {
-      revoked.delete(key);
+    } else {
+      if (revoked) revoked.delete(key);
+      if (autoAllows) autoAllows.delete(allowKey);
     }
     const keepSet = new Set(press.keepFromRename || []);
     const items = state.items.filter((x) => {
@@ -782,16 +845,22 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
     });
     const prevIdx = state.allow.findIndex((x) => matchesAllowRule(x, press));
     const prev = prevIdx >= 0 ? state.allow[prevIdx] : null;
+    if (press.auto && prevIdx < 0) {
+      autoAllows?.add(allowKey);
+    }
     const entry = ruleEntryFromPress(press, prev);
     const allow = prevIdx >= 0
       ? state.allow.map((x, i) => (i === prevIdx ? entry : x))
       : [...state.allow, entry];
-    return withoutHiddenRules({ items, allow });
+    const next = withoutHiddenRules({ items, allow });
+    pruneAutoAllows(autoAllows, next.allow);
+    return next;
   }
 
   if (press.op === 'revoke') {
     // `revoke` ONLY removes from `allow` and NEVER touches `items`.
     if (revoked) revoked.add(ruleKeyOf(press.ref));
+    if (autoAllows) autoAllows.delete(isFiled(press.ref) ? openedName(press.ref) : press.ref);
     const allow = state.allow.filter((x) => !matchesAllowRule(x, press));
     return { items: state.items, allow };
   }
@@ -807,34 +876,41 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
 export function replayIncremental(baseState, addedPresses, { includeOpen = true, alreadyNormalized = false, returnMeta = false } = {}) {
   const sorted = alreadyNormalized ? addedPresses : compactPresses(addedPresses);
   const revoked = new Set(baseState?.revoked || []);
+  const autoAllows = new Set(baseState?.autoAllows || []);
+  const autoScopes = new Set(baseState?.autoScopes || []);
   let state = {
     items: Array.isArray(baseState?.items) ? [...baseState.items] : [],
     allow: Array.isArray(baseState?.allow) ? [...baseState.allow] : [],
   };
   for (const press of sorted) {
-    state = applyOnePress(state, press, { includeOpen, revoked });
+    state = applyOnePress(state, press, { includeOpen, revoked, autoAllows, autoScopes });
   }
   const byRef = (a, b) => cmpStr(a.ref, b.ref);
   const items = state.items.sort(byRef);
   const allow = state.allow.sort(byRef);
-  return returnMeta ? { items, allow, revoked } : { items, allow };
+  return returnMeta ? { items, allow, revoked, autoAllows, autoScopes } : { items, allow };
 }
 
 /**
- * Pure replay of a press set into `{ items, allow, revoked }` (internal metadata for incremental replay).
+ * Pure replay of a press set into `{ items, allow, revoked, autoAllows, autoScopes }`
+ * (internal metadata for incremental replay).
  */
 export function replayPressesWithMeta(rawPresses, { includeOpen = true, alreadyCompacted = false } = {}) {
   const sorted = alreadyCompacted ? rawPresses : compactPresses(rawPresses);
   const revoked = new Set();
+  const autoAllows = new Set();
+  const autoScopes = new Set();
   let state = { items: [], allow: [] };
   for (const press of sorted) {
-    state = applyOnePress(state, press, { includeOpen, revoked });
+    state = applyOnePress(state, press, { includeOpen, revoked, autoAllows, autoScopes });
   }
   const byRef = (a, b) => cmpStr(a.ref, b.ref);
   return {
     items: state.items.sort(byRef),
     allow: state.allow.sort(byRef),
     revoked,
+    autoAllows,
+    autoScopes,
   };
 }
 
@@ -912,12 +988,15 @@ function isTopLevelFiledRef(ref) {
 
 /**
  * For files from an earlier press-bearing build that wrote automatic `ensureSharedNotesClosedOnce`
- * allowances without `auto: true`, recognize allowances emitted immediately after a computer's
- * first `close all:linked-notes` press for top-level folders/notes that computer never closed.
+ * or `closeNotesToCome` presses without `auto: true`, recognize both the automatic `close
+ * all:linked-notes` scope press and the consecutive top-level allowances emitted immediately
+ * after it for folders/notes that computer never closed.
  */
 export function markLegacyAutoAllows(presses) {
   if (!Array.isArray(presses) || presses.length === 0) return { presses, changed: false };
-  if (presses.some((p) => p.op === 'allow' && p.auto)) return { presses, changed: false };
+  if (!presses.some((p) => p.op === 'close' && p.ref === NOTE_SCOPES[0] && !p.auto)) {
+    return { presses, changed: false };
+  }
 
   const byComputer = new Map();
   for (let i = 0; i < presses.length; i += 1) {
@@ -939,7 +1018,10 @@ export function markLegacyAutoAllows(presses) {
       if (p.op === 'close') closedBefore.add(ruleKeyOf(p.ref));
     }
     if (scopePos < 0) continue;
-    let expectStamp = presses[indices[scopePos]].stamp + 1;
+    const scopeIdx = indices[scopePos];
+    if (presses[scopeIdx].auto) continue;
+    let expectStamp = presses[scopeIdx].stamp + 1;
+    let foundAutoAllows = 0;
     for (let k = scopePos + 1; k < indices.length; k += 1) {
       const idx = indices[k];
       const p = presses[idx];
@@ -949,11 +1031,15 @@ export function markLegacyAutoAllows(presses) {
         continue;
       }
       if (p.op === 'allow' && isTopLevelFiledRef(p.ref) && !closedBefore.has(ruleKeyOf(p.ref))) {
-        autoIdx.add(idx);
+        if (!p.auto) autoIdx.add(idx);
+        foundAutoAllows += 1;
         expectStamp += 1;
         continue;
       }
       break;
+    }
+    if (foundAutoAllows > 0) {
+      autoIdx.add(scopeIdx);
     }
   }
 
@@ -990,10 +1076,8 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
     );
 
     if (!addedItems.length && !removedItems.length && !addedAllow.length && !removedAllow.length) {
-      if (doc.sharedNotesClosedOnce) {
-        const { presses: upgraded, changed } = markLegacyAutoAllows(base);
-        if (changed) return returnProjected ? { presses: upgraded, projected: null } : upgraded;
-      }
+      const { presses: upgraded, changed } = markLegacyAutoAllows(base);
+      if (changed) return returnProjected ? { presses: upgraded, projected: null } : upgraded;
       return returnProjected ? { presses: base, projected } : base;
     }
 
@@ -1067,14 +1151,16 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
       );
     }
     let merged = compactPresses([...base, ...synthetic.filter(Boolean)]);
-    if (doc.sharedNotesClosedOnce) {
-      merged = markLegacyAutoAllows(merged).presses;
-    }
+    merged = markLegacyAutoAllows(merged).presses;
     return returnProjected ? { presses: merged, projected: null } : merged;
   }
 
   // Legacy file (no `presses` array) or brand-new hand-written file.
   const baseStamp = updatedMs || mtime || 1;
+  const hasAutoScope =
+    Boolean(doc.sharedNotesClosedOnce) &&
+    docItems.some((x) => x.ref === NOTE_SCOPES[0]) &&
+    docAllow.some((x) => parseStampMs(x.openedAt) === 0 && isTopLevelFiledRef(x.ref));
   const out = [];
   for (const x of docItems) {
     out.push(
@@ -1092,10 +1178,10 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
         numbered: x.numbered,
         shared: x.shared,
         fromRename: x.fromRename,
+        ...(hasAutoScope && x.ref === NOTE_SCOPES[0] ? { auto: true } : {}),
       })
     );
   }
-  const hasAutoScope = Boolean(doc.sharedNotesClosedOnce) && docItems.some((x) => x.ref === NOTE_SCOPES[0]);
   for (const x of docAllow) {
     const openedStamp = parseStampMs(x.openedAt);
     const isLegacyAuto = hasAutoScope && openedStamp === 0 && isTopLevelFiledRef(x.ref);

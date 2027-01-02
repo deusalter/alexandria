@@ -585,6 +585,8 @@ export async function commitRulesPresses(
         items: [...state.baseState.items],
         allow: [...state.baseState.allow],
         revoked: new Set(state.baseState.revoked || []),
+        autoAllows: new Set(state.baseState.autoAllows || []),
+        autoScopes: new Set(state.baseState.autoScopes || []),
       };
     } else if (prepared.presses[0].stamp > maxPressStamp(state.basePresses)) {
       precomputedMeta = replayIncremental(state.baseState, prepared.presses, { alreadyNormalized: true, returnMeta: true });

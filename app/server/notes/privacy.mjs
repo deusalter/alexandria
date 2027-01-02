@@ -437,7 +437,7 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
     }
 
     const presses = [];
-    if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added });
+    if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added, auto: true });
     if (doc.allow.some((x) => x.ref === everything)) presses.push({ op: 'revoke', ref: everything });
     for (const x of [...open.values()].sort(byRef)) {
       presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added, auto: true });
@@ -472,7 +472,7 @@ export async function openIfNeededForAppLocked(archiveDir, relPath, isFolder) {
   if (doc.allow.some((x) => openedName(x.ref) === key)) return false;
 
   await commitRulesPresses(archiveDir, [
-    { op: 'allow', ref, kind: top === null ? 'linked-note' : 'note-folder', label: top ?? norm, added: todayIso() },
+    { op: 'allow', ref, kind: top === null ? 'linked-note' : 'note-folder', label: top ?? norm, added: todayIso(), auto: true },
   ]);
   rulesChanged.emit('change', archiveDir);
   return true;
@@ -507,7 +507,7 @@ export async function closeNotesToCome(archiveDir, rels) {
     }
     const byRef = (a, b) => a.ref.localeCompare(b.ref);
     const presses = [];
-    if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added });
+    if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added, auto: true });
     if (doc.allow.some((x) => x.ref === everything)) presses.push({ op: 'revoke', ref: everything });
     for (const x of [...open.values()].sort(byRef)) {
       presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added, auto: true });
