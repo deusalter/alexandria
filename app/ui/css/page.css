@@ -205,14 +205,15 @@ html.book-edge #ornament { display: none; }
 html.book-edge .book.turned .furniture > :not(.lg-art-mark, .lg-rule-v) { display: none; }
 html[data-theme].book-pages #head { background: color-mix(in srgb, var(--leaf) 92%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-1, 120ms) var(--ease); }
 html:not([data-nav="left"]).book-pages.book-away #head, html:not([data-nav="left"]) body.book-away #head { opacity: 0; pointer-events: none; }
-html:not([data-nav="left"]).book-pages.book-away #head *, html:not([data-nav="left"]) body.book-away #head * { pointer-events: none; }
+/* Avoid universal * under body.book-away, which invalidates the whole chapter subtree on every page turn. */
+html:not([data-nav="left"]).book-pages.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark), html:not([data-nav="left"]) body.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark) { pointer-events: none; }
 .reading-host.turning.full-book > .read-foot { background: color-mix(in srgb, var(--leaf-paper) 92%, transparent); border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); backdrop-filter: blur(8px); color: var(--ink-soft); transition: background var(--m-1, 120ms) var(--ease), border-color var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease); }
 .reading-host.turning.full-book > .read-foot :is(.read-place, .read-left) { color: var(--ink-soft); }
 .reading-host.turning.full-book > .read-foot .read-book { color: var(--ink); }
 .reading-host.turning.full-book > .read-foot .read-n:hover { color: var(--ink); }
 .reading-host.turning.full-book > .read-thread { transition: opacity var(--m-1, 120ms) var(--ease), height var(--m-1, 120ms); }
 body.book-away .reading-host.turning.full-book > :is(.read-foot, .read-thread) { opacity: 0; pointer-events: none; }
-body.book-away .reading-host.turning.full-book > .read-foot > * { pointer-events: none; }
+body.book-away .reading-host.turning.full-book > .read-foot > :is(.acts, .middle) { pointer-events: none; }
 .reading-host.turning > .page-run { position: relative; }
 .reading-host.beside.turning > .page-run { right: auto; }
 html[data-theme] .book.turned { padding: 0; margin: 0; background: transparent; }

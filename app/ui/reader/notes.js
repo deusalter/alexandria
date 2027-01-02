@@ -410,8 +410,10 @@ export function makeNotes(o) {
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
     it._fromMouse = !byKey; it._opening = true;
     if (m.further || flow().type.turned) showStart(page, it);
-    if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
+    const inLeaf = leaf.show(page, it, it.find());
+    if (!inLeaf) it.open = true;
     m._words.focus({ preventScroll: true });
+    if (!inLeaf && document.activeElement !== m._words) flow().settle(page);
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
     else bring(it.el, { caret: true });
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
