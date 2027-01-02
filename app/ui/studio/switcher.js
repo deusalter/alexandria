@@ -126,6 +126,12 @@ export function makeStudioSwitcher({
         return true;
       }
     }
+    if (!switcherOpen && e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.target === getTrigger?.()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openSwitcher({ focusFirst: true });
+      return true;
+    }
     if (switcherOpen && /^(ArrowDown|ArrowUp|Home|End)$/.test(e.key) && (menuEl.contains(e.target) || e.target === getTrigger?.())) {
       e.preventDefault();
       e.stopImmediatePropagation();

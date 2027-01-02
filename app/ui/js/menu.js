@@ -74,7 +74,7 @@ export function closeMenu(focus = true, { immediate = false } = {}) {
 
 // A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
 if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
-  const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
+  const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which, .sf-switch)'); // .sf-switch hears its own (studio/switcher.js)
   if (!button) return;
   e.preventDefault(); e.stopPropagation();
   if (!e.repeat && open?.button !== button) button.click();

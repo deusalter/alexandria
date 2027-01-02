@@ -206,6 +206,9 @@ await check('with thirty projects the menu ends inside the window, the projects 
   await p.waitForSelector('.tb-switcher-menu', { state: 'hidden' });
   equal(await p.getAttribute('.sf-switch', 'aria-expanded'), 'false');
   ok(await p.evaluate(() => document.activeElement?.classList.contains('sf-switch')), 'Esc gives the keyboard back');
+  await p.keyboard.press('ArrowDown');
+  await p.waitForSelector('.tb-switcher-menu:not([hidden])');
+  ok(await p.evaluate(() => Boolean(document.activeElement.closest('.sh-works-list'))), 'arrow down opens it again, on the first project');
   await p.close();
 });
 
