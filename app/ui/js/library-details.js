@@ -313,7 +313,8 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
       const totalChapters = sum.chapterTotal ?? chaps.length;
       const key = 'b|' + totalChapters + '|' + (chaps.length > limit ? '1' : '0') + '|' + slice.map(c => {
         const isHere = isFound ? (c.headingIdx === sum.currentHeadingIdx) : (c.id === sum.currentChapterId);
-        return `${c.id}:${c.blockId || ''}:${c.cleanLabel}:${sum.pageModel?.hasPages ? sum.pageModel.formatPage(c.startPage) : ''}:${isHere ? 1 : 0}`;
+        const exact = sum.pageModel?.hasPages ? (c.found ? sum.pageModel.isHeadingPageExact(c) : sum.pageModel.isChapterStartExact(c.index)) : true;
+        return `${c.id}:${c.blockId || ''}:${c.cleanLabel}:${sum.pageModel?.hasPages ? `${exact ? '' : '~'}${sum.pageModel.formatPage(c.startPage)}` : ''}:${isHere ? 1 : 0}`;
       }).join('|');
       const node = h('section', { class: 'lib-flap-section lib-flap-chapters' },
         h('div', { class: 'lib-flap-sec-head' },
@@ -324,6 +325,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
         h('ol', { class: 'lib-flap-chap-list' }, ...slice.map(c => {
           const isHere = isFound ? (c.headingIdx === sum.currentHeadingIdx) : (c.id === sum.currentChapterId);
           const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : '#reader/' + c.id;
+          const exact = sum.pageModel?.hasPages ? (c.found ? sum.pageModel.isHeadingPageExact(c) : sum.pageModel.isChapterStartExact(c.index)) : true;
           return h('li', null, h('a', {
             class: 'lib-flap-ch' + (isHere ? ' here' : ''),
             href,
@@ -337,7 +339,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
           },
           h('span', { class: 'lib-flap-ch-name', dir: 'auto' }, c.cleanLabel),
           sum.pageModel?.hasPages
-            ? h('span', { class: 'lib-flap-ch-pg' }, `p.\u00a0${sum.pageModel.formatPage(c.startPage)}`)
+            ? h('span', { class: 'lib-flap-ch-pg' }, `${exact ? '' : '~'}p.\u00a0${sum.pageModel.formatPage(c.startPage)}`)
             : null));
         })));
       return { key, node };

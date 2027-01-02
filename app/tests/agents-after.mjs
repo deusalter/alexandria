@@ -110,4 +110,24 @@ await check('the words a statement is about are named only while they stand open
   const b = await open(), it = await answered(b, { entry: await placed(b) }); const g = path.join(b.at, 'manuscript.json'), book = JSON.parse(fs.readFileSync(g, 'utf8')); book.chapters[0].title = 'The foundry'; fs.writeFileSync(g, JSON.stringify(book)); equal(await goesOn(b, it), every, 'the chapter has another name'); const p = answering(); await ask(b); ok(p[0].includes('Of chapter 1 (“The foundry”)'));
 });
 
+await check('a note to yourself beginning with Set aside is not taken for the mark of something set aside', async () => {
+  const a = await open(), work = async (more = {}) => { const r = await a.ms('POST', '/asked', { agent: 'claude', ask: 'Make the founding clearer.', about: { n: 1 }, ...more }); equal(r.status, 202, r.error); return until(async () => { const { asked } = await a.ms('GET', `/asked/${r.asked.id}`); return asked.state !== 'running' && asked; }, 'the work is done'); };
+  standIn(); const l = await a.read(); equal((await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' })).status, 200);
+  await mean(a, AIM); await mean(a, HERE, 1);
+  write(a, 1, (t) => `<!-- Set aside -->\n<!-- Set aside: check the dates later -->\n%% Set aside. Move to chapter 4. %%\n<!-- --- -->\n\n${t}`);
+  const reply = 'The trade does the grieving, so I left it.';
+  let p = answering(reply); const first = await work();
+  equal([first.state, p.length], ['done', 1]);
+  ok(/<after-\w+>\n- /.test(p[0]) && p[0].includes(AIM) && p[0].includes(HERE), 'the aim still goes along despite a Set aside note');
+  ok(/<kept-\w+>\n- “like a forgotten coin/.test(p[0]), 'what was set aside still goes along despite a Set aside note');
+  p = answering(); await ask(a);
+  ok(p[0].includes(AIM) && p[0].includes(HERE) && p[0].includes(ASIDE), 'Ask still receives aim and set-aside remark');
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' });
+  ok(p[0].includes(reply), 'an earlier answer still goes on with Set aside notes in the chapter');
+  // A note to yourself that actually hides the kept words still holds it back.
+  write(a, 1, (t) => t.replace(COIN, `<!-- ${COIN} -->`));
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' });
+  ok(!p[0].includes(reply) && !/<kept-/.test(p[0]), 'a note hiding the kept words is still held back');
+});
+
 await end();

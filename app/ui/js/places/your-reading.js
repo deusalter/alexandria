@@ -45,6 +45,33 @@ export function eveningSpan(passages) {
   return pageSpan(formatPage(Math.min(...spans.map(p => p.p0))), formatPage(Math.max(...spans.map(p => p.p1))));
 }
 
+/**
+ * Chapter label for one book's rows in an evening caption:
+ * - Single chapter: that chapter's name (when it is a real chapter name).
+ * - Multiple chapters (or multiple discovered headings): "Start to End" when both ends
+ *   have real chapter names, or "" (pages only) so a multi-chapter span is never
+ *   attributed to only one of its chapters.
+ */
+export function eveningChapterLabel(rows, getPassage, bookTitle = '') {
+  if (!rows?.length) return '';
+  let loRow = rows[0], hiRow = rows.at(-1);
+  let loP = Infinity, hiP = -Infinity;
+  for (const r of rows) {
+    const info = getPassage(r);
+    if (info?.p0 != null && info.p0 < loP) { loP = info.p0; loRow = r; }
+    if (info?.p1 != null && info.p1 > hiP) { hiP = info.p1; hiRow = r; }
+  }
+  const loInfo = getPassage(loRow);
+  const hiInfo = getPassage(hiRow);
+  const startName = realChapterName(loInfo?.startChTitle ?? loInfo?.chTitle, bookTitle);
+  const endName = realChapterName(hiInfo?.chTitle ?? hiInfo?.startChTitle, bookTitle);
+  const multi = rows.some(r => r.chapter !== rows[0].chapter)
+    || Boolean(startName && endName && startName !== endName);
+  if (!multi) return endName || startName || '';
+  if (startName && endName) return startName === endName ? startName : `${startName} to ${endName}`;
+  return '';
+}
+
 async function resolvePassage(row) {
   const work = A.get(row.book);
   if (!work) return null;
@@ -53,7 +80,10 @@ async function resolvePassage(row) {
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
-  const endFrac = row.to > 0 ? Math.min(1, row.to / Math.max(1, chapter.words || row.to)) : 0;
+  const denom = Math.max(1, chapter.words || row.to || row.from || 1);
+  const startFrac = row.from > 0 ? Math.min(1, row.from / denom) : 0;
+  const endFrac = row.to > 0 ? Math.min(1, row.to / Math.max(1, chapter.words || row.to)) : startFrac;
+  const startChTitle = chapterNameAt(work, { textId: row.chapter, frac: startFrac }, chapter, { hideRange: true });
   const chTitle = chapterNameAt(work, { textId: row.chapter, frac: endFrac }, chapter, { hideRange: true });
   let p0 = null, p1 = null;
   if (row.to > row.from) {
@@ -66,7 +96,7 @@ async function resolvePassage(row) {
       p1 = at(row.to - 1);
     }
   }
-  return { chTitle, p0, p1 };
+  return { startChTitle, chTitle, p0, p1 };
 }
 
 export function mount(main, route, ctx) {
@@ -83,6 +113,7 @@ export function mount(main, route, ctx) {
   let activeMonth = rs?.month || null;
   let selectedDate = rs?.date || null;
   let hoverDate = null;
+  let hoverBook = false;
   let focusedKeyboardDate = null;
   let editingDate = null;
   let remaining = null;
@@ -114,7 +145,33 @@ export function mount(main, route, ctx) {
     headRightEl);
 
   let currentOnStillReading = null;
-  const bookHitEl = h('a', { class: 'cd-book-hit' });
+  const bookHitEl = h('a', {
+    class: 'cd-book-hit',
+    onpointerenter() {
+      if (editingDate || hoverBook) return;
+      hoverBook = true;
+      hoverDate = null;
+      focusedKeyboardDate = null;
+      repaintPointer();
+    },
+    onpointerleave() {
+      if (!hoverBook) return;
+      hoverBook = false;
+      repaintPointer();
+    },
+    onfocus() {
+      if (editingDate || hoverBook) return;
+      hoverBook = true;
+      hoverDate = null;
+      focusedKeyboardDate = null;
+      repaintPointer();
+    },
+    onblur() {
+      if (!hoverBook) return;
+      hoverBook = false;
+      repaintPointer();
+    },
+  });
   const waxLeftEl = h('div', { class: 'cd-book-left cd-wax-left' });
   const bookInfoEl = h('div', { class: 'cd-book-info' });
   const bookGoLinkEl = h('a', { class: 'cd-laid-go' });
@@ -301,8 +358,7 @@ export function mount(main, route, ctx) {
         if (el.textContent !== name) el.textContent = name;
       }
       keep.add(el);
-      const info = passageCache.get(last);
-      const chName = byBook.length === 1 ? realChapterName(info?.chTitle, name) : '';
+      const chName = byBook.length === 1 ? eveningChapterLabel(grp.rows, r => passageCache.get(r), name) : '';
       const pages = eveningSpan(grp.rows.map(row => passageCache.get(row)));
       if (chName || pages) {
         let headSpan = el.parentElement?.classList.contains('cd-cap-head') ? el.parentElement : null;
@@ -898,8 +954,8 @@ export function mount(main, route, ctx) {
       if (best.overlap > 0 || obstacleOverlap(placedBox, { pad: 10, ignore: pc, includeBook: true }) > 0) {
         leaf.classList.add('has-ground');
       }
-    } else if (table.mode === 'laid') {
-      // Laid table before the first evening: no candle callout above the unlit wax.
+    } else if (table.mode === 'laid' || (hoverBook && !editingDate)) {
+      // Laid table or hovering the resting book/unlit wax: keep the sky clear for its own callout.
       pruneNotes();
     } else {
       const todayCandle = layout.candles.find(c => c.slot.isToday) || layout.candles.at(-1);
@@ -907,7 +963,7 @@ export function mount(main, route, ctx) {
         || (table.activeChain?.dates.length >= 2 && todayCandle?.slot.isToday ? { members: [todayCandle.slot], length: table.activeChain.dates.length, active: true } : null)
         || table.runs.find(r => r.longest && r.length >= 2);
       const streakText = activeRun
-        ? (activeRun.active ? `${activeRun.length} days in a row` : `Longest · ${activeRun.length} days in a row`)
+        ? (activeRun.active ? `${activeRun.length} days in a row` : `Longest run · ${activeRun.length} days in a row`)
         : '';
 
       let todayNote = null;
@@ -1119,12 +1175,33 @@ export function mount(main, route, ctx) {
         bookHitEl.remove();
       }
 
+      const waxLabel = !done && remaining && !remaining.finished
+        ? (!choice && remaining.remainingSeconds
+          ? `${formatDuration(remaining.remainingSeconds)} left`
+          : table.mode === 'laid' && remaining.remainingPages > 0
+            ? `${plural(remaining.remainingPages, 'page')} left to read`
+            : `${Math.max(1, Math.min(100, Math.round(remaining.remainingFrac * 100)))}% left to read`)
+        : '';
+      const placeWaxLabel = () => {
+        if (waxLabel) {
+          const waxTop = Math.max(8, Math.round(b.waxTopY - 34 * scale));
+          const waxRightMargin = Math.max(54 * scale, layout.W - b.waxX);
+          const waxLeft = Math.min(layout.W - 60 * scale, b.waxX);
+          waxLeftEl.style.left = Math.round(waxLeft) + 'px';
+          waxLeftEl.style.top = waxTop + 'px';
+          waxLeftEl.style.maxWidth = Math.round(Math.max(110, waxRightMargin * 2)) + 'px';
+          if (waxLeftEl.textContent !== waxLabel) waxLeftEl.textContent = waxLabel;
+          if (waxLeftEl.parentElement !== calloutsLayer) calloutsLayer.append(waxLeftEl);
+        } else {
+          waxLeftEl.remove();
+        }
+      };
+
       if (table.mode === 'laid') {
-        waxLeftEl.remove();
+        placeWaxLabel();
         bookTitleLinkEl.remove();
         bookTitleDivEl.remove();
         bookPaceEl.remove();
-
         const place = store.get('place.' + cur.id, null);
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
         const chName = realChapterName(chapterNameAt(work, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, cur.chapterTitle || ch), bookName);
@@ -1166,19 +1243,7 @@ export function mount(main, route, ctx) {
         const waxTimeText = !choice && remaining && !remaining.finished && remaining.remainingSeconds
           ? `${formatDuration(remaining.remainingSeconds)} left`
           : '';
-        if (waxTimeText) {
-          const waxTop = Math.max(8, Math.round(b.waxTopY - 34 * scale));
-          const waxRightMargin = Math.max(54 * scale, layout.W - b.waxX);
-          const waxLeft = Math.min(layout.W - 60 * scale, b.waxX);
-          waxLeftEl.style.left = Math.round(waxLeft) + 'px';
-          waxLeftEl.style.top = waxTop + 'px';
-          waxLeftEl.style.maxWidth = Math.round(Math.max(110, waxRightMargin * 2)) + 'px';
-          if (waxLeftEl.textContent !== waxTimeText) waxLeftEl.textContent = waxTimeText;
-          if (waxLeftEl.parentElement !== calloutsLayer) calloutsLayer.append(waxLeftEl);
-        } else {
-          waxLeftEl.remove();
-        }
-
+        placeWaxLabel();
         const subText = choice === 'reading' ? 'Reading' : done ? 'Finished' : remaining
           ? (remaining.finished
             ? 'Finished'
@@ -1238,6 +1303,32 @@ export function mount(main, route, ctx) {
         }
 
         if (bookInfoEl.parentElement !== calloutsLayer) calloutsLayer.append(bookInfoEl);
+      }
+
+      if (hoverBook && !editingDate && !pointedCandle) {
+        const pctLeft = remaining ? Math.max(1, Math.min(100, Math.round(remaining.remainingFrac * 100))) : 0;
+        const detailParts = done
+          ? ['Finished', 'Read again']
+          : [
+              remaining?.remainingPages > 0 ? `${plural(remaining.remainingPages, 'page')} left` : '',
+              remaining?.remainingSeconds
+                ? `about ${formatDuration(remaining.remainingSeconds, { long: true })} at your pace`
+                : pctLeft ? `${pctLeft}% of the book left` : '',
+            ].filter(Boolean);
+        const leafMaxW = Math.round(Math.min(300 * scale, Math.max(200, layout.W * 0.22)));
+        const bookLeaf = h('div', {
+          class: 'cd-note cd-follow cd-book-follow is-left has-ground',
+          style: { left: '0px', top: '0px', maxWidth: leafMaxW + 'px' },
+        },
+        h('div', { class: 'cd-cap-head' }, done ? bookName : `Left in ${bookName}`),
+        detailParts.length ? h('div', { class: 'cd-cap-sub' }, detailParts.join(' · ')) : null);
+        calloutsLayer.append(bookLeaf);
+        const lw = bookLeaf.offsetWidth, lh = bookLeaf.offsetHeight;
+        const edgePad = 10;
+        const lx = Math.max(edgePad, Math.min(layout.W - lw - edgePad, Math.round(b.x - lw - 16 * scale)));
+        const ly = Math.max(minTop, Math.min(maxBottom - lh, Math.round(Math.min(b.y - lh - 12 * scale, b.waxTopY + 8 * scale))));
+        bookLeaf.style.left = lx + 'px';
+        bookLeaf.style.top = ly + 'px';
       }
 
       if (focusBookAfterRepaint) {
@@ -1341,6 +1432,7 @@ export function mount(main, route, ctx) {
             if (!s || editingDate) return;
             if (e.isTrusted && focusedKeyboardDate && e.clientX === lastPtrX && e.clientY === lastPtrY) return;
             if (e.isTrusted) { lastPtrX = e.clientX; lastPtrY = e.clientY; }
+            hoverBook = false;
             hoverDate = s.date;
             focusedKeyboardDate = null;
             ensurePassages(s);
@@ -1354,6 +1446,7 @@ export function mount(main, route, ctx) {
             lastPtrX = e.clientX;
             lastPtrY = e.clientY;
             if (hoverDate === s.date && !focusedKeyboardDate) return;
+            hoverBook = false;
             hoverDate = s.date;
             focusedKeyboardDate = null;
             ensurePassages(s);
@@ -1371,6 +1464,7 @@ export function mount(main, route, ctx) {
           onfocus() {
             const s = btn._slot;
             if (!s || editingDate) return;
+            hoverBook = false;
             hoverDate = null;
             selectedDate = s.date;
             focusedKeyboardDate = s.date;
@@ -1460,8 +1554,8 @@ export function mount(main, route, ctx) {
         if (!keepPop) popLayer.append(pop);
         positionPopover(pop, candle, layout);
       } else if (table.mode === 'laid') {
-      // Laid table before the first evening: no candle callout above the unlit wax.
-    } else {
+        // Laid table has no candle popover.
+      } else {
         popLayer.replaceChildren();
       }
     } else if (pendingFocusRestore) {
@@ -1601,7 +1695,11 @@ export function mount(main, route, ctx) {
         if (!cur.chapterTitle) {
           cur.chapterTitle = realChapterName(chapterNameAt(w, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, ch), titleOf(cur.id));
         }
-        remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
+        const curPage = place?.textId && typeof model.pageForPlace === 'function'
+          ? model.pageForPlace(place, cur.placeFrac).page
+          : model.pageForFraction(cur.placeFrac);
+        const remainingPages = model.hasPages && cur.placeFrac < 0.985 ? Math.max(0, model.total - curPage) : 0;
+        remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages, remainingSeconds: 0 };
       } else {
         const bookPace = pace(countedRows(cur.rows)) || overallPace;
         remaining = bookRemaining(chapters, { ...cur, place: store.get('place.' + cur.id, null), pace: bookPace }, model);
@@ -1677,7 +1775,12 @@ export function mount(main, route, ctx) {
       selectedDate = table.candles.at(-1)?.date || null;
     }
 
-    if (headPeriodEl.textContent !== (table.heading || '')) headPeriodEl.textContent = table.heading || '';
+    const minDaySeconds = (data?.rules?.minutes ?? 1) * 60;
+    const readingDays = table.candles.filter(c => c.seconds >= minDaySeconds).length;
+    const periodText = table.heading && readingDays >= 2
+      ? `${table.heading} · ${plural(readingDays, 'day')}`
+      : (table.heading || '');
+    if (headPeriodEl.textContent !== periodText) headPeriodEl.textContent = periodText;
     if (trash) {
       if (headUndoBtn.parentElement !== headRightEl) headRightEl.prepend(headUndoBtn);
     } else {
@@ -1711,7 +1814,9 @@ export function mount(main, route, ctx) {
     const res = await api('GET', '/api/reading/sessions');
     sessions = res.rows || [];
     activeLive = res.active || null;
-    data = readingDays(countedRows(sessions), store.get('reading.days', {}));
+    // Every day that earns a candle on the table (>= 1 min) counts toward consecutive days in a row
+    // unless the user explicitly configured a higher minute threshold in reading.days.
+    data = readingDays(countedRows(sessions), { minutes: 1, ...store.get('reading.days', {}) });
     if (dead || !page.isConnected) return;
     rebuild();
     scheduleLiveRefresh();

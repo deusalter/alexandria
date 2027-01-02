@@ -129,6 +129,7 @@ function drawWaitingCords() {
 }
 
 export const hasUnsavedPlans = () => planKeeper.hasUnsaved();
+export const settleUnsavedPlans = () => planKeeper.settle();
 
 export function mountFolderHome(host, route, ctx) {
   const folder = dec(String(route.arg || '').replace(/^folder\//, '')).replace(/^\/+|\/+$/g, '');

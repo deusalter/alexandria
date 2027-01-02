@@ -23,7 +23,7 @@ async function openFront(a, msId = t.MS) {
   return p;
 }
 
-await check('title switcher (click and Alt+P) lists other projects, Bring in, New project, All projects, and quick thought saves without leaving', async () => {
+await check('title switcher (click and Alt+P) lists other projects, Bring in, New, All projects, and quick thought saves without leaving', async () => {
   const a = await t.archive({
     title: 'The Salt Assize',
     chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }],
@@ -38,10 +38,12 @@ await check('title switcher (click and Alt+P) lists other projects, Bring in, Ne
   await p.locator('.sf-switch').click();
   await p.waitForSelector('.tb-switcher-menu:not([hidden])');
   const menuItems = await p.locator('.tb-switcher-menu .sh-works-item').allTextContents();
-  ok(menuItems.includes('Glass Islands'), `lists other project: ${menuItems.join(', ')}`);
+  const projectNames = await p.locator('.tb-switcher-menu .sh-works-name').allTextContents();
+  ok(projectNames.includes('Glass Islands'), `lists other project: ${projectNames.join(', ')}`);
   ok(menuItems.includes('All projects'), 'lists All projects');
   ok(menuItems.includes('Note a thought'), 'lists Note a thought');
-  ok(menuItems.includes('New project'), 'lists New project');
+  ok(menuItems.includes('New'), 'lists New');
+  equal(await p.locator('.tb-switcher-menu .sh-works-new').getAttribute('href'), '#studio/new', 'New leads to #studio/new');
   ok(menuItems.includes('Bring in'), 'lists Bring in');
   await p.keyboard.press('Escape');
   await p.waitForSelector('.tb-switcher-menu', { state: 'hidden' });
@@ -96,7 +98,15 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('Enter');
   await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForSelector('.ch-plan-text[aria-label="Plan for chapter 2"]:not([hidden]):not([disabled])');
   ok(p.url().includes(`#studio/${t.MS}/02?panel=plan`), 'planned chapter opens directly into its plan panel');
+  const planVal = await p.inputValue('.ch-plan-text[aria-label="Plan for chapter 2"]');
+  ok(
+    planVal.includes('Opening beat on the salt marsh.') &&
+    planVal.includes('Arrival at the weir') &&
+    planVal.includes('Who left the gate unlocked?'),
+    'planned chapter box displays the existing plan text: ' + planVal
+  );
   const savedPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   equal(savedPlan.scenes, ['Arrival at the weir', 'Opening the brass ledger'], 'existing scenes preserved');
   equal(savedPlan.questions, ['Who left the gate unlocked?'], 'existing questions preserved');

@@ -191,52 +191,38 @@ try {
       blockId: document.querySelector('.reader .column [data-block]')?.dataset.block || '',
     }));
 
-    // Seed a saved conversation via /api/summon stub so Search offers "Last answer".
+    // Persist a real conversation via /api/conversations/keep when /api/summon is stubbed,
+    // so ask.js's post-done refresh() (/api/corpus.json) and GET /api/conversations/:id see it on disk instead of wiping it.
     await page.route('**/api/summon', async r => {
       const body = JSON.parse(r.request().postData() || '{}');
-      const conv = {
-        id: 's-sev3-last',
+      const { status, json: kept } = await api('POST', '/api/conversations/keep', {
         agent: body.agent || 'claude',
         prompt: body.prompt || 'What marks the tide?',
         response: 'A fixed datum marks the low-water tide.',
-        date: '2026-12-31',
+        place: 'reader',
         anchor: body.anchor || { textId: firstChapter, block: blockId },
-        turns: [
-          { id: 't1', by: 'you', text: body.prompt || 'What marks the tide?', status: 'done', at: '2026-12-31T20:00:00.000Z' },
-          { id: 't2', by: body.agent || 'claude', text: 'A fixed datum marks the low-water tide.', status: 'done', at: '2026-12-31T20:00:05.000Z' },
-        ],
-      };
+      });
+      assert.equal(status, 200, `POST /api/conversations/keep failed: ${JSON.stringify(kept)}`);
+      const conv = kept.conversation;
+      const ansTurn = conv.turns.find(t => t.by !== 'you') || { id: 'turn-2', by: conv.agent, text: 'A fixed datum marks the low-water tide.' };
       const payload = [
-        `event: meta\ndata: ${JSON.stringify({ id: conv.id, turnId: 't2', agent: conv.agent })}\n\n`,
-        `event: delta\ndata: ${JSON.stringify({ text: conv.response })}\n\n`,
-        `event: done\ndata: ${JSON.stringify({ id: conv.id, turnId: 't2', text: conv.response, conversation: conv })}\n\n`,
+        `event: meta\ndata: ${JSON.stringify({ id: conv.id, turnId: ansTurn.id, agent: conv.agent })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: ansTurn.text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ id: conv.id, turnId: ansTurn.id, text: ansTurn.text, conversation: conv })}\n\n`,
       ].join('');
       await r.fulfill({ status: 200, contentType: 'text/event-stream', body: payload });
     });
-    await page.route('**/api/conversations/s-sev3-last', r => r.fulfill({
-      json: {
-        conversation: {
-          id: 's-sev3-last',
-          agent: 'claude',
-          prompt: 'What marks the tide?',
-          response: 'A fixed datum marks the low-water tide.',
-          date: '2026-12-31',
-          anchor: { textId: firstChapter, block: blockId },
-          turns: [
-            { id: 't1', by: 'you', text: 'What marks the tide?', status: 'done', at: '2026-12-31T20:00:00.000Z' },
-            { id: 't2', by: 'claude', text: 'A fixed datum marks the low-water tide.', status: 'done', at: '2026-12-31T20:00:05.000Z' },
-          ],
-        },
-      },
-    }));
 
-    // Ask once, close, then open "Last answer" from Search and close with Esc.
+    // Ask once, wait for done (not only delta), close, then open "Last answer" from Search and close with Esc.
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('a');
     await page.waitForSelector('.dlg textarea');
     await page.fill('.dlg textarea', 'What marks the tide?');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.querySelector('.dlg .ans-body')?.textContent.includes('fixed datum'));
+    await page.waitForFunction(() =>
+      document.querySelector('.dlg .ans-body')?.textContent.includes('fixed datum')
+      && ![...document.querySelectorAll('.dlg button')].some(b => b.textContent.trim() === 'Stop'),
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
 
@@ -276,7 +262,6 @@ try {
     assert.notEqual(afterNote.id, 'main', `Notes Esc after Ask fell back to #main: ${JSON.stringify(afterNote)}`);
 
     await page.unroute('**/api/summon');
-    await page.unroute('**/api/conversations/s-sev3-last');
   });
 
   // 4. Escape consistency across Export (Studio overlay & standalone page), Questions, From Obsidian (Tab then Escape), and Calibre archive refresh.
