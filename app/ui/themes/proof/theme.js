@@ -322,7 +322,7 @@ kit.registerTheme({
           const dpr = window.devicePixelRatio || 1;
           const mine = w.id.startsWith('ms-'), name = nameOf(w), wide = plate(b.w / u, b.h / u) * u;
           // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
-          const dotPx = wide >= 64 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
+          const dotPx = wide >= 56 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
           const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
           const fit = (px) => Math.max(step, Math.round(px / step) * step);
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
