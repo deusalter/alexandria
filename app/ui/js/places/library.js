@@ -311,6 +311,8 @@ let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (
 let keepFlapLockOnRedraw = null; // preserves flap column/row lock across background Library redraws
 let keepPreFlapOnRedraw = null; // preserves pre-flap scroll position across background Library redraws
 let keepStillPressOnRedraw = null; // preserves still-hand second press across background Library redraws
+let keepPanLeftOnRedraw = null; // preserves horizontal shelf pan across background Library redraws
+let keepScrollTopOnRedraw = null; // preserves vertical shelf scroll across background Library redraws
 let focusFlapOpenOnRedraw = false;
 
 on('library:choose', id => {
@@ -319,6 +321,8 @@ on('library:choose', id => {
   keepFlapLockOnRedraw = null;
   keepPreFlapOnRedraw = null;
   keepStillPressOnRedraw = null;
+  keepPanLeftOnRedraw = null;
+  keepScrollTopOnRedraw = null;
 });
 on('route', () => {
   if (state.route?.surface !== 'library') {
@@ -327,6 +331,8 @@ on('route', () => {
     keepFlapLockOnRedraw = null;
     keepPreFlapOnRedraw = null;
     keepStillPressOnRedraw = null;
+    keepPanLeftOnRedraw = null;
+    keepScrollTopOnRedraw = null;
     focusFlapOpenOnRedraw = false;
   }
 });
@@ -406,14 +412,18 @@ export function mount(main, r, app) {
   const restoredFlapLock = keepFlapLockOnRedraw;
   const restoredPreFlap = keepPreFlapOnRedraw;
   const restoredStillPress = keepStillPressOnRedraw;
+  const restoredPanLeft = keepPanLeftOnRedraw;
+  const restoredScrollTop = keepScrollTopOnRedraw;
   keepFlapLockOnRedraw = null;
   keepPreFlapOnRedraw = null;
   keepStillPressOnRedraw = null;
+  keepPanLeftOnRedraw = null;
+  keepScrollTopOnRedraw = null;
   if (initialChosen) store.set('libSel', initialChosen);
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
-  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); keepChosenOnRedraw = ctx.selected; keepFlapLockOnRedraw = null; keepPreFlapOnRedraw = null; keepStillPressOnRedraw = null; ctx.flapLock = null; preFlap = null; clearStillPress(); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
+  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); keepChosenOnRedraw = ctx.selected; keepFlapLockOnRedraw = null; keepPreFlapOnRedraw = null; keepStillPressOnRedraw = null; keepPanLeftOnRedraw = null; keepScrollTopOnRedraw = null; ctx.flapLock = null; preFlap = null; clearStillPress(); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
   const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
@@ -480,8 +490,15 @@ export function mount(main, r, app) {
   const armStillPress = (id, x, y) => {
     stillPress = { id, x, y, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
   };
+  const hasRestoredFlap = Boolean(sameShelf && initialChosen && restoredFlapLock?.theme === state.theme);
   if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
-    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
+    stillPress = {
+      id: restoredStillPress.id,
+      x: restoredStillPress.x,
+      y: restoredStillPress.y,
+      scrollTop: hasRestoredFlap && typeof restoredScrollTop === 'number' ? restoredScrollTop : shelf.scrollTop,
+      scrollLeft: hasRestoredFlap && typeof restoredPanLeft === 'number' ? restoredPanLeft : panLeft(),
+    };
   }
   const hasWordGroups = groups.some(g => [...(g.name || '')].length > 2);
   const captureFlapOpen = id => {
@@ -511,10 +528,12 @@ export function mount(main, r, app) {
     all, groups, works: all.filter(w => !isManuscript(w)), sort,
     selected: initialChosen,
     cursor: initialChosen || cursorInit,
-    flapLock: sameShelf && initialChosen && restoredFlapLock?.theme === state.theme ? restoredFlapLock : null,
+    flapLock: hasRestoredFlap ? restoredFlapLock : null,
+    restorePanLeft: hasRestoredFlap && typeof restoredPanLeft === 'number' ? restoredPanLeft : null,
+    restoreScrollTop: hasRestoredFlap && typeof restoredScrollTop === 'number' ? restoredScrollTop : null,
     still: true,
     unseen: cameFromBook ? null : unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id, { keepStillPress = false } = {}) {
+    select(id, { keepStillPress = false, keepView = false } = {}) {
       if (!A.get(id)) return;
       if (!keepStillPress) clearStillPress();
       if (id !== named) unname();
@@ -522,8 +541,12 @@ export function mount(main, r, app) {
       const openedSame = !ctx.selected && id === ctx.cursor;
       ctx.selected = id;
       ctx.cursor = id;
+      ctx.restorePanLeft = null;
+      ctx.restoreScrollTop = null;
       store.set('libSel', id);
+      ctx.keepView = keepView;
       draw();
+      ctx.keepView = false;
       const w = A.get(id);
       if (openedSame && shelf.contains(document.activeElement)) announce(`${w.title || w.id}, chosen.`);
       else if (other) told(w.title || w.id, linesOf(w).by);
@@ -542,6 +565,8 @@ export function mount(main, r, app) {
     },
     unlockFlap() {
       ctx.flapLock = null;
+      ctx.restorePanLeft = null;
+      ctx.restoreScrollTop = null;
       preFlap = null;
     },
     clear() {
@@ -585,16 +610,16 @@ export function mount(main, r, app) {
     },
     press(id, e) {
       if (!A.get(id)) return;
-      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { clearStillPress(); ctx.select(id); return; }
+      const wasClosed = !ctx.selected;
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { clearStillPress(); ctx.select(id, { keepView: !wasClosed }); return; }
       if (e && e.detail >= 2) { clearStillPress(); ctx.open(id); return; }
       if (ctx.selected === id) {
         clearStillPress();
         ctx.open(id);
         return;
       }
-      const wasClosed = !ctx.selected;
       if (wasClosed) captureFlapOpen(id);
-      ctx.select(id, { keepStillPress: true });
+      ctx.select(id, { keepStillPress: true, keepView: !wasClosed });
       if (come.flap) ctx.anchorY = null;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
         armStillPress(id, e.clientX, e.clientY);
@@ -607,7 +632,7 @@ export function mount(main, r, app) {
       const w = A.get(id);
       if (!w) return;
       e.preventDefault();
-      ctx.select(id);
+      ctx.select(id, { keepView: Boolean(ctx.selected) });
       const anchor = document.getElementById('book-' + id) || e.currentTarget;
       const items = [
         { label: openLabel(w), act: () => ctx.open(id) },
@@ -636,6 +661,8 @@ export function mount(main, r, app) {
   const onLayoutShift = () => {
     const hadLock = Boolean(ctx.flapLock);
     ctx.flapLock = null;
+    ctx.restorePanLeft = null;
+    ctx.restoreScrollTop = null;
     preFlap = null;
     clearStillPress();
     if (hadLock && shelf.isConnected) {
@@ -799,6 +826,8 @@ export function mount(main, r, app) {
         if (!keepFlapLockOnRedraw && ctx.flapLock) keepFlapLockOnRedraw = ctx.flapLock;
         if (!keepPreFlapOnRedraw && preFlap) keepPreFlapOnRedraw = preFlap;
         if (!keepStillPressOnRedraw && savedStill && savedStill.id === ctx.selected) keepStillPressOnRedraw = savedStill;
+        if (keepPanLeftOnRedraw === null) keepPanLeftOnRedraw = panLeft();
+        if (keepScrollTopOnRedraw === null) keepScrollTopOnRedraw = shelf.scrollTop;
       }
       flap.destroy();
       const focusId = ctx.selected || ctx.cursor;

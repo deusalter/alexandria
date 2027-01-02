@@ -156,10 +156,12 @@ try {
     }));
     const otherVisible = await page.evaluate((mobyId) => {
       const shelf = document.querySelector('.shelf'), sr = shelf.getBoundingClientRect();
+      const flap = document.querySelector('.lib-flap:not([hidden])')?.getBoundingClientRect();
+      const maxX = flap ? Math.min(sr.right, flap.left) : sr.right;
       const hit = [...shelf.querySelectorAll('[role=option]')].find(el => {
         if (el.id === 'book-w-' + mobyId) return false;
         const r = el.getBoundingClientRect();
-        return r.width > 10 && r.height > 10 && r.top >= sr.top + 2 && r.bottom <= sr.bottom - 2;
+        return r.width > 10 && r.height > 10 && r.left >= sr.left + 2 && r.right <= maxX - 2 && r.top >= sr.top + 2 && r.bottom <= sr.bottom - 2;
       });
       return hit ? hit.id : null;
     }, MOBY);
