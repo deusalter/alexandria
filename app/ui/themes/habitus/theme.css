@@ -1042,12 +1042,12 @@ html[data-nav="left"][data-theme=habitus] #head {
   box-shadow: inset -5px 0 0 var(--ground), inset -6px 0 0 color-mix(in srgb, var(--ink) 16%, transparent);
   padding-right: calc(6 * var(--u));
 }
-html[data-nav="left"][data-theme=habitus] #places .place.here { color: var(--ink); background: transparent; }
-html[data-nav="left"][data-theme=habitus] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=habitus] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here::after { display: block; }
 }
