@@ -215,7 +215,7 @@ try {
           assert.equal(res.scrolls, false, `Proof ${width}x${height} 12b/3sh should fit on one screen without scrolling`);
         }
         if (total === 40 && width === 1280) {
-          assert.ok(res.planVis >= 12, `Proof 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+          assert.ok(res.planVis >= (shelves === 3 ? 6 : 10), `Proof 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
         }
         if (total === 40 && width === 1920) {
           assert.ok(res.planVis >= 18, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);

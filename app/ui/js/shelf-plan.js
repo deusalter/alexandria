@@ -948,7 +948,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   );
   const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
   const rowH = drawn(
-    whole ? Math.min(caseH / whole, air + h + Math.max(gy * 2.5, 32 * u))
+    whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)
     : tight ? air + h + gy
     : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.2 + gy, Math.max(air + h + gy, preferRowH)))
     : Math.min(air + h * 1.3 + gy, maxRowH)

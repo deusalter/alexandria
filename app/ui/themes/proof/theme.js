@@ -354,7 +354,7 @@ kit.registerTheme({
       };
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 130, most: few ? 236 : 198, across: few ? 28 : 16, down: few ? 18 : 10, head: 2, grow: 1,
+        least: 136, most: few ? 236 : 198, across: few ? 28 : 16, down: few ? 18 : 10, head: 2, grow: 1,
         tall: w => Math.round(w * 1.32 + 9),
         good: (w, high) => Math.min(w, high / 1.32),
         row(at, { floor, wide, runs: segs, u }) {
@@ -458,8 +458,8 @@ kit.registerTheme({
               style: { '--pf-band-pad': padX + 'px' },
               'aria-hidden': 'true',
             },
-              h('div', { class: 'p-cov-title', ...titleRun, style: { fontSize: titlePx + 'px' } }, titleText),
-              author.text ? h('div', { class: 'p-cov-author', ...runs(author.text, w.lang), style: { fontSize: author.px + 'px' } }, author.text) : null,
+              h('span', { class: 'p-cov-title', ...titleRun, style: { fontSize: titlePx + 'px' } }, titleText),
+              author.text ? h('span', { class: 'p-cov-author', ...runs(author.text, w.lang), style: { fontSize: author.px + 'px' } }, author.text) : null,
             );
           };
           const coverBand = makeCoverBand();
