@@ -560,6 +560,8 @@ try {
     const sumDir = path.join(root, 'summons');
     fs.mkdirSync(propDir, { recursive: true });
     fs.mkdirSync(sumDir, { recursive: true });
+    // Clear summons from earlier checks so only this check's spaced glosses stand in the margin (no crowding-fold).
+    for (const f of fs.readdirSync(sumDir)) if (f.endsWith('.json')) fs.rmSync(path.join(sumDir, f), { force: true });
 
     const blockIds = await page.evaluate(() => [...document.querySelectorAll('.book [data-block]')].map((b) => b.dataset.block));
     assert.ok(blockIds.length >= 18, `Expected >= 18 blocks in chapter, got ${blockIds.length}`);
