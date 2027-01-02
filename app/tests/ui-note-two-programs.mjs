@@ -77,7 +77,7 @@ try {
 
   await runner.check('lost save answer followed by another program writing and typing on keeps both versions', async () => {
     const page = await writingIn('LostType');
-    let droppedOnce = false, firstHitDisk = false;
+    let droppedOnce = false, firstHandled = false, firstHitDisk = false;
     await page.route((url) => url.pathname === '/api/notes/file', async (route) => {
       if (route.request().method() === 'PUT' && !droppedOnce) {
         droppedOnce = true;
@@ -86,12 +86,13 @@ try {
         await route.fetch();
         firstHitDisk = is('LostType') === 'High at noon. Mine.\n\nLow at six.\n';
         put('LostType', 'High at midnight, says the other program.\n\nLow at six.\n');
+        firstHandled = true;
         return route.abort('failed');
       }
       return route.continue();
     });
     await page.keyboard.type(' Mine.');
-    await waitForCondition(() => droppedOnce, 'first write never reached server');
+    await waitForCondition(() => firstHandled, 'first write never reached server');
     must(firstHitDisk, 'first write never hit disk');
     // Wait for the 4 s retry to run and move yours to a (yours) copy instead of claiming success.
     await waitForCondition(() => yours('LostType').length === 1, 'retry did not keep yours beside the other program: ' + JSON.stringify(fs.readdirSync(root)), 12000);
