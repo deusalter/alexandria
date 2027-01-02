@@ -1644,6 +1644,7 @@ export async function runConversationTurn(
         ...knowsCtx,
         beforeBlocks: knowsCtx.beforeBlocks.filter((b) => allowedRefs.has(b.ref)),
         passageBlocks: knowsCtx.passageBlocks.filter((b) => allowedRefs.has(b.ref)),
+        afterBlocks: (knowsCtx.afterBlocks || []).filter((b) => allowedRefs.has(b.ref)),
         earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
         otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
         bookNotes: knowsCtx.bookNotes.filter((n) => allowedRefs.has(n.ref)),
@@ -1723,15 +1724,18 @@ export async function runConversationTurn(
     }
   }
 
-  const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const priorForIntent = existingThread?.turns || [];
-  const wantsFullRearrange = effectiveAllowRearrange && asksForRearrange(effectivePrompt, {
+  const wantsFullRearrange = !explainSpec && !isQuick && allowRearrange && asksForRearrange(effectivePrompt, {
     place: resolvedPlace,
     priorTurns: priorForIntent,
   });
+  const readerBookPlainQuestion = Boolean(
+    !explainSpec && !isQuick && resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
+  );
+  const effectiveAllowRearrange = (explainSpec || isQuick || readerBookPlainQuestion) ? false : allowRearrange;
   const rearrangeDetail = wantsFullRearrange ? 'full' : 'short';
 
-  // Build compact archive context only when full rearrangement vocabulary is included (or on Graph with lastOpen).
+  // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
   const archiveLines = [];
   const clientAdvertisesArchiveVerbs = effectiveAllowRearrange &&
