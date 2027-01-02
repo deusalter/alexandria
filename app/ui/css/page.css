@@ -207,7 +207,7 @@ html[data-theme][data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"
 html.book-pages .pe-wheel-wrap { top: 0; }
 html.book-edge #ornament { display: none; }
 html.book-edge .book.turned .furniture > :not(.lg-art-mark, .lg-rule-v) { display: none; }
-html[data-theme].book-pages #head { background: color-mix(in srgb, var(--leaf) 92%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-1, 120ms) var(--ease); }
+html[data-theme]:not([data-nav="left"]).book-pages #head { background: color-mix(in srgb, var(--leaf) 92%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-1, 120ms) var(--ease); }
 html:not([data-nav="left"]).book-pages.book-away #head, html:not([data-nav="left"]) body.book-away #head { opacity: 0; pointer-events: none; }
 /* Avoid universal * under body.book-away, which invalidates the whole chapter subtree on every page turn. */
 html:not([data-nav="left"]).book-pages.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark), html:not([data-nav="left"]) body.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark) { pointer-events: none; }
@@ -481,7 +481,9 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 
 /* Your notes: written where they stand. */
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; } .book .margin > .folded { cursor: pointer; }
-.book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
+.book .note .nt { position: relative; display: block; width: 100%; outline: none; white-space: pre-wrap; min-height: 1.45em; min-height: 1lh; min-width: 1ch; cursor: text; }
+.book .note .nt[data-empty]::before { content: attr(data-placeholder) / ""; position: absolute; inset-block-start: 0; inset-inline-start: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; pointer-events: none; user-select: none; color: var(--ink-soft); opacity: .72; white-space: nowrap; }
+.book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
 .book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible, .book .text-title:focus-visible, .book .blk:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
@@ -576,9 +578,14 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .word-leaf .lw-also-pos { margin: var(--s-2) 0 0; color: var(--ink-soft); }
 .word-leaf .lw-other[hidden] { display: none; }
 .word.lw-ref { display: inline; height: auto; padding: 0; margin: 0; font: inherit; color: var(--ink); white-space: normal; text-align: left; }
+.word-leaf .lw-keep { white-space: nowrap; }
 .word-leaf .lw-w { cursor: pointer; border-radius: 1px; transition: background-color var(--m-1, 120ms); }
 .word-leaf .lw-w:hover { background: var(--wash-1); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: .18em; }
-.word-leaf .lw-body { max-height: none; overflow: visible; font-size: var(--t-2); line-height: 1.5; overflow-wrap: anywhere; }
+.word-leaf .lw-w.is-walk, .word-leaf .lw-ref.is-walk { background: var(--wash-2, var(--wash-1)); text-decoration: underline; text-decoration-thickness: 1.5px; text-decoration-color: var(--focus, var(--accent)); text-underline-offset: .18em; outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; border-radius: 2px; }
+.word-leaf.lw-quiet-focus > .lf-body:focus-visible,
+.word-leaf.is-walking > .lf-body:focus-visible { outline: none !important; }
+.word-leaf .lw-walk-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.word-leaf .lw-body { max-height: none; overflow: visible; font-size: var(--t-2); line-height: 1.5; overflow-wrap: break-word; }
 .word-leaf .lw-foot { margin-top: var(--s-1); }
 .word-leaf .lf-foot .lw-src { margin-inline-start: auto; white-space: nowrap; }
 .word-leaf .lf-foot .lw-yours { margin: 0 0 0 auto; }
