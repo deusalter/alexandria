@@ -663,6 +663,8 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
   await ensurePages(q, true, { spread: true });
   await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
+  // The opening chapter was counted while scrolled by the quicker box; facing pages set it again, a moment after they come.
+  await q.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith('ax.sides.') && localStorage.getItem(key).includes('t-moby-dick-pre-1')), null, { timeout: 25000 });
   const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
   const facingStr = facingTotal.toLocaleString('en-US');
   await waitForCondition(() => JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
