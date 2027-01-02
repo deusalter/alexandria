@@ -1560,7 +1560,7 @@ export function mount(host, route, ctx) {
     if (changed) { wake(); notes.resume(); return false; }
     flow.rejoin();
     if (flow.active) { voices(flow.active); flow.settle(flow.active); }
-    bookPages?.sync(flow.active, 'settle');
+    bookPages?.sync(flow.active, 'open');
     flow.syncFolios();
     tellPlace();
     paint();
