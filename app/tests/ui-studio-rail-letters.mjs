@@ -127,7 +127,7 @@ await check('the first words of a blank piece bring Letters without leaving the 
 });
 
 await check('a first request that fails is asked again when the bar is next drawn; another archive keeps no answer', async () => {
-  standIn({ writing: async () => 'You let the trade do the grieving, and it can. The one thing I would look at again is the moon, which nobody in that yard would speak of in that way, and I wonder whether you meant it.' });
+  standIn({ writing: async () => 'You let the trade do the grieving, and it can. The one thing I would look at again is the moon, which nobody in that yard would speak of in that way, and I wonder whether you meant it. Stay longer with the last vent, and let the hands say what the teller does not.' });
   const a = await open();
   const started = await a.ask();
   await a.done(started.letter.id);
