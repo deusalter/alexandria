@@ -11,7 +11,7 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
-import { isArchiveSeenShared, listNoteFolders } from '../sync/folder-arrival.mjs';
+import { isArchiveSeenShared, listNoteFolders, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
@@ -334,6 +334,10 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
+  const opened = normalized.filter((e) => e.allowAgents && e.folder).map((e) => e.folder);
+  if (opened.length) {
+    await releaseArrivedFolders(archiveDir, opened).catch(() => {});
+  }
   if (normalized.some((e) => !e.allowAgents)) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
   }
