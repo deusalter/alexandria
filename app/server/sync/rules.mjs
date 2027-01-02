@@ -10,6 +10,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
+import { writeArchiveSettingsMark } from './archive-meta.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -170,6 +171,7 @@ export async function settleRules(archiveDir) {
   if (!copies.length && !two) return false;
   await copyToTrash(archiveDir, file).catch(() => {});
   await atomicWriteJson(file, rules);
+  await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
   for (const copy of copies) await moveToTrash(archiveDir, copy);
   return true;
 }

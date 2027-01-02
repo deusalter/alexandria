@@ -15,8 +15,10 @@ if (!binary()) console.log('SKIP desktop studio (no Electron binary or no displa
 else {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-desktop-studio-')), archive = path.join(root, 'archive'), MS = 'ms-ferry', dir = path.join(archive, 'manuscripts', MS);
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, '01-low-water.md'), 'The tide went out.'); fs.writeFileSync(path.join(dir, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Ferry', kind: 'novel', parts: [], chapters: [{ id: MS + '/01', n: 1, title: 'Low Water', file: '01-low-water.md' }] }));
+  let t = null;
   const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const start = async () => {
+    if (t) { const left = t; t = null; left.app.process().kill(); await left.gone; } // a check that failed left its app open, and one archive has one app
     const app = await electron.launch({ executablePath: binary(), args: [path.join(APP, 'desktop', 'main.mjs'), '--archive', archive, '--user-data-dir', path.join(root, 'user')], cwd: APP, env });
     const proc = app.process(); proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });   // the app has ended by then, but the debugger may not let go
     const page = await app.firstWindow(); await page.waitForFunction(() => window.AX?.state?.route, null, { timeout: 20000 });
@@ -27,7 +29,6 @@ else {
   const close = async (t) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); let timer; const left = await Promise.race([t.gone.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 15000); })]); clearTimeout(timer); ok(left, 'the app has closed'); };
   const file = () => fs.readFileSync(path.join(dir, '01-low-water.md'), 'utf8'), name = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')).chapters[0].title;
   const copies = () => { try { return fs.readFileSync(path.join(root, 'user', 'recovery', 'drafts.json'), 'utf8'); } catch { return ''; } };
-  let t = null;
   try {
     await runner.check('words just saved can be undone when the app opens again', async () => {
       t = await start(); await put(t.page, 'went out.'); await t.page.keyboard.type(' Nobody saw it.'); await waitForCondition(() => file().includes('Nobody saw it.'), 'saved', 8000); await close(t); t = null;
@@ -49,7 +50,9 @@ else {
       await t.page.unroute('**/draft'); await put(t.page, 'some'); await t.page.keyboard.type(' more'); await waitForCondition(() => file().includes('And then some more'), 'saved after all', 15000); await close(t); t = null;
     });
     await runner.check('a question half typed beside the manuscript is asked about before the window closes', async () => {
-      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
+      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line');
+      await t.page.waitForFunction(() => document.activeElement.matches('.dl-line') && document.activeElement.value === 'Does the tide turn?', null, { timeout: 10000 }); // what was not sent when the app closed stands here again
+      await line.fill(''); await line.click(); await t.page.keyboard.type('Who saw the tide');
       const asked = () => t.app.evaluate(() => globalThis.asked.map((d) => d.buttons.join())), answer = (n) => t.app.evaluate(({ dialog }, n) => { globalThis.asked = []; dialog.showMessageBoxSync = (_w, o) => { globalThis.asked.push(o); return n; }; }, n);
       await t.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); }); // the system asks, as above
       await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(async () => (await asked()).length === 1, 'not asked about', 8000);

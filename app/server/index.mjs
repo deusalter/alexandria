@@ -592,6 +592,7 @@ export async function startServer({
           }
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+      clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
