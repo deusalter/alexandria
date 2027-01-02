@@ -223,7 +223,7 @@ export function makeContents(o) {
   const head = (r) => { if (r.inner) return r.pos; const s = section(st(), r.i) || r.s; return s.kind === 'chapter' ? s.body : s.name; };
   // Into a chapter a template has just written you go to the place it left for you.
   const into = (r) => (!r.inner ? beginIn(st(), section(st(), r.i)) : null) ?? head(r);
-  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = () => { clearTimeout(wait); wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
+  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = (now = false) => { clearTimeout(wait); if (now && open && !drag) { draw(rows[on]?.key, true); return; } wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
 
   // ---- changing it ----
@@ -289,7 +289,7 @@ export function makeContents(o) {
   let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; twice = e.detail === 2 ? pressed : null; if (e.detail === 1) pressed = null; });
   // Where the chapter above has folded in between, the second press meets no row, or the wrong one.
   list.addEventListener('dblclick', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = open && twice && rows.find((x) => x.key === twice); if (r) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } });
-  list.addEventListener('pointerdown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
+  list.addEventListener('pointerdown', (e) => { if (e.target.closest('.pp-more, .pp-edit, .pp-end')) return; const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; const wasFocused = document.activeElement; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null, wasFocused }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
     drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
@@ -309,29 +309,49 @@ export function makeContents(o) {
     const next = may.find((x) => { const r = x.el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); drag.to = next || null; drag.at = true;
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
   }
+  function restoreFocus(g) {
+    if (!embedded) return;
+    const prev = g?.wasFocused;
+    if (!prev || prev === document.body || el.contains(prev)) return;
+    if (view.dom.contains(prev)) view.focus();
+    else if (prev.isConnected) prev.focus({ preventScroll: true });
+  }
   function drop(yes) {
     const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { const f = origin(); if (!embedded) close(true); else openedAt = null; o.go(into(r), { jumpFrom: f }); } else if (embedded) { const f = origin(); openedAt = null; o.go(head(r), { focus: false, y: r.inner ? 60 : undefined, jumpFrom: f }); draw(r.key); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
-    if (!yes || !g.at) return;
+    if (!yes || !g.at) { restoreFocus(g); return; }
     const state = st(), l = state.field(places);
-    if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
-    if (g.r.heading != null) { const s = section(state, g.r.i), l = kin(headings(state, s), g.r.heading), i = l.indexOf(g.r.heading), to = g.to ? l.indexOf(g.to.heading) : l.length; return settle(moveHeading(state, s, g.r.heading, (to > i ? to - 1 : to) - i), g.r); }
-    if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { send(t, g.r); draw(`s${g.r.s.n}.${to}`); } return; }
+    if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } restoreFocus(g); return; }
+    if (g.r.heading != null) { const s = section(state, g.r.i), l = kin(headings(state, s), g.r.heading), i = l.indexOf(g.r.heading), to = g.to ? l.indexOf(g.to.heading) : l.length; settle(moveHeading(state, s, g.r.heading, (to > i ? to - 1 : to) - i), g.r); restoreFocus(g); return; }
+    if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { send(t, g.r); draw(`s${g.r.s.n}.${to}`); } restoreFocus(g); return; }
     const t = move(state, g.r.i, g.to ? g.to.i : l.length);
     if (t) {
+      const { anchor: curAnchor, head: curHead } = state.selection.main;
+      const preview = state.update(t);
+      const mapEndpoint = (pos) => {
+        const ch = section(state, indexAt(state, pos));
+        const nextCh = ch && sectionOf(preview.state, ch.kind, ch.n);
+        if (nextCh) return Math.min(nextCh.end, Math.max(nextCh.pos, nextCh.pos + (pos - ch.pos)));
+        return preview.changes.mapPos(pos, 1);
+      };
+      const nextAnchor = mapEndpoint(curAnchor), nextHead = mapEndpoint(curHead);
+      const keepRange = curAnchor !== curHead
+        && Math.abs(nextHead - nextAnchor) === Math.abs(curHead - curAnchor)
+        && preview.state.sliceDoc(Math.min(nextAnchor, nextHead), Math.max(nextAnchor, nextHead))
+          === state.sliceDoc(Math.min(curAnchor, curHead), Math.max(curAnchor, curHead));
+      const nextSel = keepRange ? { anchor: nextAnchor, head: nextHead } : { anchor: nextHead };
       if (embedded) {
-        const curPos = state.selection.main.head, curCh = section(state, indexAt(state, curPos)), curOff = curCh ? curPos - curCh.pos : 0;
-        const scRect = view.scrollDOM.getBoundingClientRect(), curCoords = view.coordsAtPos(curPos);
+        const scRect = view.scrollDOM.getBoundingClientRect(), curCoords = view.coordsAtPos(curHead);
         const anchorRel = curCoords && curCoords.top >= scRect.top && curCoords.bottom <= scRect.bottom
           ? Math.max(0, Math.round(curCoords.top - scRect.top))
           : Math.round(scRect.height * 0.42);
-        const preview = state.update(t);
-        const nextCh = curCh && sectionOf(preview.state, curCh.kind, curCh.n);
-        const nextPos = nextCh ? Math.min(nextCh.end, nextCh.pos + Math.max(0, curOff)) : preview.changes.mapPos(curPos, 1);
-        send({ ...t, selection: { anchor: nextPos }, effects: EditorView.scrollIntoView(nextPos, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
+        send({ ...t, selection: nextSel, effects: EditorView.scrollIntoView(nextHead, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
         draw(g.r.key, true);
+        restoreFocus(g);
         return;
       }
-      send(t, g.r); draw(g.r.key); see(rows[on]);
+      send(keepRange ? { ...t, selection: nextSel } : t, g.r); draw(g.r.key); see(rows[on]);
+    } else {
+      restoreFocus(g);
     }
   }
   list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));

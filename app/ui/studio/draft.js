@@ -90,7 +90,7 @@ async function load(id, o, KEY, free, both) {
   const missing = () => `${lost.length} chapters have lost their words here. The archive still has them.`;
   let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
   let wrote = Date.parse(kept?.at) || 0;             // when the last word was written, not when it was last kept
-  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
+  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', undoUrgent = false, trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
@@ -115,13 +115,16 @@ async function load(id, o, KEY, free, both) {
   }
   async function once() {
     const state = st; if (!state) return true; const all = dirty(state); lost = emptied(state, all); const words = all.filter(([k]) => !lost.includes(k)), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; if (!lost.length) came = []; say(lost.length ? missing() : null); journal(); return !lost.length; }
+    const emptiedAny = words.some(([k, body]) => !body.trim() && had.get(k)?.body.trim());
+    if (emptiedAny) undoUrgent = true;
     const whole = came, taken = given.length; tried.add(named);
     try {
       o.onSaving?.();
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
       for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(lost.length ? missing() : null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
-      says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
+      says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear();
+      if (undoUrgent) { undoUrgent = false; journal(true); keepUndo(); } else { journal(); undoing ||= setTimeout(keepUndo, UNDO); }
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return !lost.length;
     } catch (e) {
@@ -209,7 +212,7 @@ async function load(id, o, KEY, free, both) {
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, check, follow, settled: () => !st || settled(st),
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, persistUndo() { undoUrgent = true; journal(true); if (st && settled(st)) keepUndo(); }, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     // What to do about chapters that have lost their words: put them back as the archive has them, or leave them empty there too.
     bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept', annotations: [structural.of(true), isolateHistory.of('full')] })); return save(); },
