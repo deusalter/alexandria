@@ -473,14 +473,14 @@ export function setting(o = {}) {
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
-        else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
+        else if (p.kind === 'esc') { if (!placed(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else if (p.kind === 'link') {
           const on = placed(p.from, p.to), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
           deco.push(Decoration.mark({ class: 'ed-link wl', attributes: { 'data-link': p.target } }).range(a, b), sign.range(p.from, a), sign.range(b, p.to));
           const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-sub', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
         }
         else {
-          const on = touch(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
+          const on = placed(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
           if (b > a) {
             if (p.kind === 'em' || p.kind === 'both') deco.push(EM.range(a, b));
             if (p.kind === 'strong' || p.kind === 'both') deco.push(STRONG.range(a, b));
@@ -512,7 +512,7 @@ export function setting(o = {}) {
       Object.assign(this, draw(u.view, this.sel, this.live));
     }
     destroy() { for (const e of ['pointerup', 'pointercancel', 'dragend']) this.page.removeEventListener(e, this.up, true); this.page.removeEventListener('blur', this.up); }
-  }, { eventObservers: { pointerdown(e) { if (e.button === 0) this.down = true; } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
+  }, { eventObservers: { pointerdown(e) { if (e.button === 0) { this.down = true; if (!this.yours) { this.yours = true; this.waits = true; } } } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
   if (!o.follow) return drawn;
   // Alt Enter, or a press with Ctrl (⌘), opens what the link names.
   const open = (view, pos) => { const p = linkAt(view.state, pos); if (p) o.follow(p.target); return !!p; };

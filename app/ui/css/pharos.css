@@ -43,7 +43,7 @@
 .ph-skip[hidden], .ph-leave[hidden] { display: none; }
 
 body.in-pharos { background: #040404 !important; }
-body.in-pharos #head, body.in-pharos #ornament,
+body.in-pharos #head, body.in-pharos #ornament, body.in-pharos #rail-edge,
 html[data-nav="left"] body.in-pharos #head,
 html[data-nav="left"] body.in-pharos #rail-edge,
 html[data-nav="left"] body.in-pharos #win-drag { display: none !important; }
@@ -363,6 +363,7 @@ html[data-nav="left"] .ph-setup {
   font-size: clamp(20px, 1.5vw, 26px); line-height: 1; cursor: pointer;
 }
 .ph-back-setup:hover { color: var(--ground-ink, var(--ink)); }
+html[data-nav="left"] .ph-setup { min-height: 100vh; }
 .ph-setup h1 {
   margin: 0; font-family: var(--f-display, "Newsreader", Georgia, serif);
   font-style: var(--title-style, italic); font-weight: var(--title-weight, 400);

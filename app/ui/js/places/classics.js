@@ -4,7 +4,7 @@ import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } 
 import { A, api, refresh } from '../archive.js';
 import { bind } from '../library-leaf.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, pageOne } from '../dom.js';
 import { openGuide } from '../guide.js';
 import { menuOpen } from '../menu.js';
 import { announce, shelfSaid, toast } from '../pieces.js';
@@ -118,7 +118,8 @@ export function mountClassics(page, app, fitTitle) {
     if (mine && !lead.children[2]) {
       const from = lead.querySelector('.lib-from'), focused = from === document.activeElement;
       const add = addFrom(web.open, { ten: true, files: true });
-      from.replaceWith(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
+      if (from) from.replaceWith(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
+      else lead.append(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
       if (focused) add.focus({ preventScroll: true });
     }
     const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
@@ -134,7 +135,7 @@ export function mountClassics(page, app, fitTitle) {
   }
   changed = draw;
   // The press that closed the menu is let finish first: drawn again under it, what you press would not hear it.
-  const pressed = () => { if (!gone) document.querySelector('#main :active') ? setTimeout(pressed, 100) : draw(); }, shut = on('menu:shut', () => setTimeout(pressed));
+  const pressed = () => { if (!gone) pageOne(':active') ? setTimeout(pressed, 100) : draw(); }, shut = on('menu:shut', () => setTimeout(pressed));
   const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: shown().map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
   // What came to the archive meanwhile is drawn on the page that is here, so that the focus stays where it is.

@@ -298,10 +298,70 @@ try {
     must(read('Garden/Sunny wall.md') === 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n', 'its own words changed');
   });
 
+  await runner.check('renaming a note whose first heading is its name renames both, never shows both, and one Step back undoes both', async () => {
+    put('Garden/Old Title.md', '# Old Title\n\n## Details\n\nStill here.\n');
+    put('Garden/Keep Heading.md', '# Different Heading\n\nUntouched.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    await at('/n/Garden/Old Title.md');
+    await page.waitForSelector('textarea.ns-title');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'matching H1 hidden before rename');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('New Title');
+    await page.keyboard.press('Enter');
+    await open('Garden/New Title.md');
+    await waitForCondition(() => has('Garden/New Title.md') && read('Garden/New Title.md').startsWith('# New Title\n'), 'leading heading did not rename with title');
+    must(!has('Garden/Old Title.md'), 'old file still exists');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'both title and heading visible after rename');
+    const visibleH2s = await page.locator('.sheet h2:visible').allTextContents();
+    must(!visibleH2s.some(t => t.trim() === 'Old Title' || t.trim() === 'New Title'), 'duplicate heading visible on page: ' + visibleH2s.join(', '));
+    // One Step back undoes both filename and heading
+    await page.waitForSelector('#toast >> text=Step back');
+    await page.click('#toast >> text=Step back');
+    await open('Garden/Old Title.md');
+    await waitForCondition(() => has('Garden/Old Title.md') && read('Garden/Old Title.md').startsWith('# Old Title\n'), 'Step back did not restore filename and heading together');
+    must(!has('Garden/New Title.md'), 'new file still exists after Step back');
+    must((await page.locator('textarea.ns-title').inputValue()) === 'Old Title', 'title did not revert on Step back');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'heading became visible after Step back');
+
+    // A heading that says something else is left alone
+    await at('/n/Garden/Keep Heading.md');
+    await page.waitForSelector('textarea.ns-title');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Renamed Keep');
+    await page.keyboard.press('Enter');
+    await open('Garden/Renamed Keep.md');
+    await waitForCondition(() => has('Garden/Renamed Keep.md'), 'file did not rename');
+    await page.keyboard.press('Escape');
+    must(read('Garden/Renamed Keep.md') === '# Different Heading\n\nUntouched.\n', 'non-matching heading was altered: ' + read('Garden/Renamed Keep.md'));
+    must(await page.locator('.sheet h2', { hasText: 'Different Heading' }).isVisible(), 'non-matching heading should remain visible');
+
+    // Return to Sunny wall for the subsequent move/trash test
+    await at('/n/Garden/Sunny wall.md');
+    await page.waitForSelector('.ns-head .nc-more');
+  });
+
   await runner.check('a note is moved into another folder, thrown away, and put back', async () => {
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    const moveGeom = await page.evaluate(() => {
+      const name = document.querySelector('.nc-moving');
+      const acts = document.querySelector('.nc-move-acts');
+      const put = acts?.querySelector('button');
+      const cancel = acts?.querySelectorAll('button')[1];
+      return {
+        text: name?.textContent,
+        overflow: name ? name.scrollWidth > name.clientWidth + 1 : true,
+        nameRect: name?.getBoundingClientRect(),
+        putRect: put?.getBoundingClientRect(),
+        cancelRect: cancel?.getBoundingClientRect(),
+      };
+    });
+    must(moveGeom.text === 'Sunny wall' && !moveGeom.overflow, `Move header must show whole note name (${JSON.stringify(moveGeom)})`);
+    must(moveGeom.putRect && moveGeom.cancelRect && moveGeom.putRect.top >= moveGeom.nameRect.bottom - 1 && Math.abs(moveGeom.putRect.top - moveGeom.cancelRect.top) < 6, `Put it here and Cancel stand on one row under the name (${JSON.stringify(moveGeom)})`);
     await row('.nc-dir', 'Beds').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Beds');
     await page.click('text=Put it here');
@@ -311,10 +371,24 @@ try {
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
-    must(!has('Garden/Beds/Sunny wall.md'), 'it is still in its folder');
+    await waitForCondition(() => !has('Garden/Beds/Sunny wall.md'), 'it is still in its folder');
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+    await waitForCondition(() => page.evaluate(() => document.getElementById('toast')?.hidden === true), 'Put back clears the stale In the trash Undo toast');
+    // A foot message never outlives the place it speaks of.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Garden/Beds/Sunny%20wall.md'; });
+    await page.waitForSelector('.ns-head .nc-more');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.lib-lead');
+    await waitForCondition(() => page.evaluate(() => document.getElementById('toast')?.hidden === true), 'leaving Notes clears the foot toast');
+    await page.evaluate(() => { location.hash = '#human-memory/trash'; });
+    await page.waitForSelector('.tr-row:has-text("Sunny wall")');
+    await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
+    await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it came back after leaving and returning');
     // Another has its name by then: it stands beside that one, and you are told under what name.
     const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
     await post('/api/notes/trash', { path: 'Garden/Beds/Sunny wall.md' });
@@ -376,7 +450,8 @@ try {
     const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
     put('Foot.canvas', '{"nodes":[],"edges":[]}');
     await at('/n/Foot.canvas');
-    await page.waitForSelector(`${narrow} .nc-foot`);
+    await page.waitForSelector('.nts .is-canvas');
+    await page.waitForSelector('.nc-foot');
     const beside = await stands();
     must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
     await at(was);

@@ -10,7 +10,7 @@ export function sheet(el, name, x, y, w, hi) {
 }
 /** The same, not shown: to be laid on another. */
 export const spare = (x, y, w, hi) => paper(document.createElement('canvas'), x, y, w, hi);
-function paper(c, x, y, w, hi) { const dpr = Math.min(2, devicePixelRatio || 1); c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(hi * dpr)); const g = c.getContext('2d', { willReadFrequently: true }); g.setTransform(dpr, 0, 0, dpr, -x * dpr, -y * dpr); g.textBaseline = 'alphabetic'; g.lineCap = 'round'; g.lineJoin = 'round'; return g; }
+function paper(c, x, y, w, hi) { const dpr = Math.min(2, devicePixelRatio || 1); c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(hi * dpr)); const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -x * dpr, -y * dpr); g.textBaseline = 'alphabetic'; g.lineCap = 'round'; g.lineJoin = 'round'; return g; }
 /** Lays one of them on another of the same size and place. */
 export function lay(g, over, how = 'source-over') { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = how; g.drawImage(over.canvas, 0, 0); g.restore(); }
 

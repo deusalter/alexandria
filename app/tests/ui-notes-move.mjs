@@ -136,6 +136,112 @@ try {
     must(read('Inbox/Ref.md').endsWith('Written after moving.\n'), 'Step back erased a later edit');
   });
 
+  await runner.check('slowed server: move shows at once, rolls back visibly with reason on refusal, queues two quick moves, and Step back right after press works', async () => {
+    // Expand Archive in the tree so we can observe both Inbox and Archive rows live
+    await page.locator('.nc-branch[data-branch="Archive"] > .nc-row .nc-twisty').click();
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Archive/Old.md"]');
+
+    const drag = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+      const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
+      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, [fromId, toBranch]);
+
+    // 1. Server refusal (409: Projects/Alpha.md already exists) on a slowed server:
+    //    optimistic move appears immediately, then visibly reverts with the server's reason.
+    let releaseRefuse;
+    const holdRefuse = new Promise(r => (releaseRefuse = r));
+    await page.route('**/api/notes/move', async route => {
+      await holdRefuse;
+      await route.continue();
+    }, { times: 1 });
+    await drag('Inbox/Alpha.md', 'Projects');
+    // Immediately removed from Inbox in tree before server responds
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]').count()) === 0, 'optimistic move did not hide source row immediately');
+    releaseRefuse();
+    // Server returns 409 -> Alpha visibly returns to Inbox and error reason is shown
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]').count()) === 1, 'refused move did not visibly roll back source row');
+    await page.locator('#toast', { hasText: 'already a note called Alpha' }).waitFor({ state: 'visible' });
+    must(has('Inbox/Alpha.md'), 'Alpha missing on disk after 409');
+
+    // 2. Two quick moves one after the other on a slowed server:
+    //    Move 1: Inbox/Delta.md -> Archive; Move 2 (while Move 1 is still held): Archive/Delta.md -> Projects
+    let releaseFirst;
+    const holdFirst = new Promise(r => (releaseFirst = r));
+    let moveCalls = 0;
+    await page.route('**/api/notes/move', async route => {
+      moveCalls++;
+      if (moveCalls === 1) await holdFirst;
+      await route.continue();
+    });
+    await drag('Inbox/Delta.md', 'Archive');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 1, 'first move not shown immediately in Archive');
+    // While Move 1 is still held on server, immediately move Archive/Delta.md -> Projects!
+    await drag('Archive/Delta.md', 'Projects');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 0, 'second quick move not shown immediately');
+    releaseFirst();
+    await waitForCondition(() => has('Projects/Delta.md') && !has('Inbox/Delta.md') && !has('Archive/Delta.md'), 'two quick moves did not settle cleanly in Projects');
+    await page.unroute('**/api/notes/move');
+
+    // 3. Step back pressed RIGHT AFTER move while server is still slowed
+    let releaseSlow;
+    const holdSlow = new Promise(r => (releaseSlow = r));
+    let sawSlow = false;
+    await page.route('**/api/notes/move', async route => {
+      if (!sawSlow) { sawSlow = true; await holdSlow; }
+      await route.continue();
+    });
+    await drag('Inbox/Gamma.md', 'Archive');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Gamma.md"]').count()) === 1, 'slow move did not show immediately');
+    const stepBack = page.locator('#toast button', { hasText: 'Step back' });
+    await stepBack.waitFor({ state: 'visible' });
+    await stepBack.click();
+    // Visibly back in Inbox before server even finishes Move 1
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Gamma.md"]').count()) === 1, 'immediate Step back did not restore row in tree');
+    releaseSlow();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
+    await waitForCondition(() => has('Inbox/Gamma.md') && !has('Archive/Gamma.md'), 'immediate Step back did not restore Gamma on disk');
+    await page.unroute('**/api/notes/move');
+
+    // 4. Trash on a slowed server: refusal rolls back visibly with reason, and immediate Undo restores on disk
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Gamma.md`);
+    await page.waitForSelector('.ns-head .nc-more');
+    let releaseFailTrash;
+    const holdFailTrash = new Promise(r => (releaseFailTrash = r));
+    await page.route('**/api/notes/trash', async route => {
+      await holdFailTrash;
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Trash storage full.' }) });
+    }, { times: 1 });
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.locator('#toast', { hasText: 'In the trash.' }).waitFor({ state: 'visible' });
+    releaseFailTrash();
+    await page.locator('#toast', { hasText: 'Trash storage full.' }).waitFor({ state: 'visible' });
+    await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Inbox/Gamma.md', 'failed trash did not return to note');
+    must(has('Inbox/Gamma.md'), 'Gamma missing after refused trash');
+
+    // Immediate Undo while Trash is slowed on server
+    let releaseSlowTrash;
+    const holdSlowTrash = new Promise(r => (releaseSlowTrash = r));
+    await page.route('**/api/notes/trash', async route => {
+      await holdSlowTrash;
+      await route.continue();
+    }, { times: 1 });
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    const undoBtn = page.locator('#toast button', { hasText: 'Undo' });
+    await undoBtn.waitFor({ state: 'visible' });
+    await undoBtn.click();
+    releaseSlowTrash();
+    await waitForCondition(async () => has('Inbox/Gamma.md') && decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Inbox/Gamma.md', 'immediate Undo during slowed trash did not restore Gamma');
+    must(read('Inbox/Gamma.md') === '# Gamma\n\nThird draft.\n', 'Gamma content changed after slowed trash + Undo');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

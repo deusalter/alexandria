@@ -1,5 +1,6 @@
 // What ui-pictures-again, -another and -failed share: painting one while you do something else, going away and coming back, and wearing it.
 import { MADE, picturesSuite } from './pictures.mjs';
+import { nav } from '../ui-harness.mjs';
 
 export const LONG = {
   ...MADE,
@@ -33,7 +34,7 @@ export const againSuite = checks => picturesSuite(async t => {
     await says('done', { done: true });
   };
   const library = async () => {
-    await page.click('#places a[href="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
   };
   const back = async () => {
