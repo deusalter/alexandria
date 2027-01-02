@@ -251,13 +251,30 @@ export function makeContents(o) {
   function next(r, d) { let i = r.i + d; const l = st().field(places); while (l[i] && l[i].kind !== 'chapter') i += d; return l[i] ? section(st(), i) : null; }
   // What you move takes the place along that Esc goes back to, when that is in it, and one undo gives it back too. After an
   // undo what you had moved is chosen again, where it stands now: wound() -> its row.
-  const mark = (key) => trail.push({ doc: st().doc, key, was: was && { sel: was.sel, top: was.top } });
-  function wound() { const t = trail.findLast((x) => x.doc.eq(st().doc)); if (was && t?.was) Object.assign(was, t.was); return t?.key; }
+  const copyWas = (w) => w && { sel: w.sel, selRef: w.selRef && { ...w.selRef }, place: w.place && { ...w.place } };
+  const mark = (key) => trail.push({ doc: st().doc, key, was: copyWas(was) });
+  function wound() { const t = trail.findLast((x) => x.doc.eq(st().doc)); if (was && t?.was) Object.assign(was, copyWas(t.was)); return t?.key; }
   // The rows of a chapter's scenes are there while you are in it.
   function beIn(key) { const [, kind, n, k] = /^([sh])(\d+)\.(\d+)$/.exec(key) || [], s = kind && sectionOf(st(), 'chapter', Number(n)); if (s && indexAt(st(), st().selection.main.head) !== s.i) o.go((kind === 's' ? scenes : headings)(st(), s)[k]?.from ?? s.body, { focus: false, y: 60 }); }
   function send(t, r) {
-    const s = section(st(), r.i), { from, to } = r.heading != null ? headings(st(), s)[r.heading] : r.scene != null ? scenes(st(), s)[r.scene] : { from: s.name, to: section(st(), r.i + reach(st(), r.i) - 1).end }, at = was ? was.sel.main.head : -1; mark(r.key);
-    view.dispatch({ ...t, scrollIntoView: false }); const now = at < 0 ? null : t.goes ? t.goes(at) : at >= from && at <= to ? st().selection.main.head + at - from : null; if (now != null) { was.sel = EditorSelection.single(Math.min(now, st().doc.length)); was.top = null; } mark();
+    const oldState = st(), at = was ? was.sel.main.head : -1;
+    const oldPlacePos = was?.place ? (() => { const ps = sectionOf(oldState, was.place.kind, was.place.n); return ps ? Math.min(ps.end, ps.pos + was.place.at) : -1; })() : -1;
+    mark(r.key);
+    view.dispatch({ ...t, scrollIntoView: false });
+    if (was && t.goes) {
+      const now = at >= 0 ? t.goes(at) : null;
+      if (now != null) {
+        const clamped = Math.min(now, st().doc.length), ns = section(st(), indexAt(st(), clamped));
+        was.sel = EditorSelection.single(clamped);
+        if (ns) was.selRef = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos) };
+      }
+      const nextPlace = oldPlacePos >= 0 ? t.goes(oldPlacePos) : null;
+      if (nextPlace != null) {
+        const clamped = Math.min(nextPlace, st().doc.length), ns = section(st(), indexAt(st(), clamped));
+        if (ns) was.place = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos), off: was.place.off };
+      }
+    }
+    mark();
   }
   // A heading is known again by the place it came to.
   function settle(t, r) { if (!t) return false; send(t, r); const at = st().selection.main.head; draw('c' + r.s.n); choose(Math.max(0, rows.findIndex((x) => x.heading != null && x.pos === at))); see(rows[on]); return true; }
@@ -364,7 +381,7 @@ export function makeContents(o) {
         const anchorRel = curCoords && curCoords.top >= scRect.top && curCoords.bottom <= scRect.bottom
           ? Math.max(0, Math.round(curCoords.top - scRect.top))
           : Math.round(scRect.height * 0.42);
-        send({ ...t, selection: nextSel, effects: EditorView.scrollIntoView(nextHead, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
+        send({ ...t, selection: nextSel, effects: [].concat(t.effects || [], EditorView.scrollIntoView(nextHead, { y: 'start', yMargin: anchorRel })), scrollIntoView: false }, g.r);
         draw(g.r.key, true);
         restoreFocus(g);
         return;
