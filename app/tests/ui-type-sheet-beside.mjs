@@ -381,6 +381,33 @@ try {
     await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
   });
 
+  await runner.check('Hovering face options in Facing pages keeps Type sheet width and rows steady under the pointer', async () => {
+    await openBook(proseCh, { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: true, keepBar: false });
+    await page.keyboard.press('y');
+    await page.waitForSelector('.type-sheet:not([hidden]) .face-option[aria-pressed="false"]', { timeout: 8000 });
+    await page.waitForTimeout(120);
+    const snap = () => page.evaluate(() => {
+      const sheet = document.querySelector('.type-sheet');
+      const rows = [...sheet.querySelectorAll('.face-option')].slice(0, 4).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), left: Math.round(r.left), w: Math.round(r.width) };
+      });
+      return { sheetW: Math.round(sheet.getBoundingClientRect().width), rows };
+    });
+    const before = await snap();
+    const candidates = page.locator('.type-sheet .face-option[aria-pressed="false"]');
+    const count = Math.min(3, await candidates.count());
+    assert.ok(count >= 1, 'expected at least one alternate face option');
+    for (let i = 0; i < count; i++) {
+      await candidates.nth(i).hover();
+      await page.waitForTimeout(60);
+      const after = await snap();
+      assert.deepEqual(after, before, `face preview #${i} shifted Type sheet or rows: before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
+  });
+
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } finally {
   await browser?.close();

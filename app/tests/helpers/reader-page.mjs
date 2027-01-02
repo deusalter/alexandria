@@ -17,7 +17,7 @@ await t.together(mine([
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
   }),
   () => check('a theme that measures the paragraphs does not lay a long chapter out again for each of them', async () => {
-    const p = await t.page('#reader/t-phaedrus-1', { scroll: true }), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
+    const p = await t.page('#reader/t-phaedrus-2', { scroll: true }), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
     for (const theme of ['tacet', 'engine', 'habitus', 'lucubration', 'selvedge']) { const was = await layouts(); await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await settle(p); await settle(p); const n = await layouts() - was; ok(n < many / 2, `${theme}: ${n} times for ${many} paragraphs`); }
   }),
   () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
