@@ -88,12 +88,12 @@ html.desktop-mac:not([data-nav="left"]) #head {
 }
 html.desktop-mac[data-nav="left"] #head {
   -webkit-app-region: drag;
-  padding-top: calc(var(--s-4) + 28px);
+  padding-top: 52px;
 }
 html.desktop-mac[data-nav="left"] #win-drag {
   pointer-events: auto;
   -webkit-app-region: drag;
-  left: 84px;
+  left: 192px;
   height: max(20px, calc(var(--bar-h) - 4px));
 }
 html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
@@ -115,6 +115,8 @@ html.desktop-mac #head [role="option"],
 html.desktop-mac #head [role="tab"],
 html.desktop-mac #head [tabindex],
 html.desktop-mac[data-nav="left"] #rail-here,
+html.desktop-mac[data-nav="left"] #rail-corner,
+html.desktop-mac[data-nav="left"] #rail-corner button,
 html.desktop-mac #stamp.stamp-floating {
   -webkit-app-region: no-drag;
 }
