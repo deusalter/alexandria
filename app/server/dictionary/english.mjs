@@ -310,7 +310,7 @@ function websterBriefFrom(text, { skipObsolete = false, interrogative = false } 
     // If a brief inflection pointer ("archaic imp. & p. p. of Wit, v.") is followed by a short gloss ("Knew."), include it.
     if (BARE_POINTER.test(defLine) && parts[i + 1] && !/^(?:Syn|Note|Etym)\b/i.test(parts[i + 1])) {
       const gloss = cleanWebsterPart(parts[i + 1]);
-      if (gloss && gloss.length <= 60 && !/\b(?:See|Same as)\b/i.test(gloss)) {
+      if (gloss && gloss.length <= 60 && !defLine.endsWith(gloss) && !/\b(?:See|Same as)\b/i.test(gloss)) {
         defLine = `${defLine} ${gloss}`;
       }
     }
