@@ -86,7 +86,9 @@ await runner.check('in a grid a long name stands over its own books: not over th
   for (const [least, most] of [[136, 720], [260, 1184]]) for (const [W, H, u] of [[560, 300, 1], [836, 370, 1], [1176, 450, 1], [1800, 640, 1.167]]) for (const n of [4, 11, 40, 200]) for (const each of [1, 2, 5]) {
     const books = shelf(n), made = (name) => { const groups = Array.from({ length: Math.ceil(n / each) }, (_, g) => ({ name: name + g, ids: books.slice(g * each, g * each + each).map((b) => b.id) })); return layGrid({ books, groups, W, H, caseH: H + 90 * u, u, least, most, across: 12, down: 8, tall: (w) => w * .62 + 66, partsOf }); };
     const p = made(long), at = `${n} books, ${each} to a group, at ${W}`; ok(all(p).map((b) => b.id).join() === books.map((b) => b.id).join(), at + ': the books are not all there, in their order'); ok(p.rows.every((r, i) => i === p.rows.length - 1 || r.books.length === p.rows[0].books.length), at + ': an empty place in a row');
-    ok(p.rows.flatMap((r) => r.names).length === Math.ceil(n / each), at + ': a name is missing'); ok(p.scrolls || p.rows.length * p.rowH + p.over <= H + 98 * u + .5, `${at}: ${p.rows.length} rows of ${p.rowH.toFixed()}, and it does not scroll`);
+    const groupOf = (id) => long + Math.floor(Number(id.slice(1)) / each);
+    ok(p.rows.every((r) => (Math.ceil(n / each) <= 1 ? true : r.names[0]?.x === 0 && r.names[0]?.name === groupOf(r.books[0].id))), at + ': a wrapped row lost its name');
+    ok(new Set(p.rows.flatMap((r) => r.names.map((x) => x.name))).size === Math.ceil(n / each), at + ': a name is missing'); ok(p.scrolls || p.rows.length * p.rowH + p.over <= H + 98 * u + .5, `${at}: ${p.rows.length} rows of ${p.rowH.toFixed()}, and it does not scroll`);
     for (const r of p.rows) r.names.forEach((x, i) => { const end = x.x + (x.w || nameWide(x.name)), next = r.names[i + 1]; ok(end <= W + 10 * u + .5 && (!next || end < next.x), `${at}: “${x.name}” ends at ${end.toFixed()}`); ok(!x.w || x.y + 40 * u <= p.growth, at + ': two lines have no room'); ok(x.name.split(' ').every((w) => nameWide(w) <= (x.w || Infinity)), `${at}: a word is wider than ${x.w}`); });
     ok(made(short).rows.every((r) => r.names.every((x) => !x.w && !x.y)), at + ': a short name moved');
   }
@@ -104,9 +106,15 @@ await runner.check('no name reaches past the end of the shelf, also when it is w
   const p = lay(10, { W: 1000, groups: [{ name: 'Today', ids: shelf(9).map((b) => b.id) }, { name: 'Not opened yet, not even once', ids: ['w9'] }] }), last = p.rows.at(-1).names.at(-1);
   ok(last.x + measure(last.name, 15) <= 1000, last.name + ' ends at ' + (last.x + measure(last.name, 15)));
 });
-await runner.check('a group that runs on is named again only where nothing else is named', () => {
+await runner.check('a group that runs on keeps its name on every wrapped row, also when another group begins on it', () => {
   const books = shelf(200), p = lay(200, { groups: [{ name: 'A', ids: books.slice(0, 150).map((b) => b.id) }, { name: 'B', ids: books.slice(150).map((b) => b.id) }] });
-  ok(p.rows.every((r) => r.names.length === 1 || r.names.map((n) => n.name).join() === 'B'), JSON.stringify(p.rows.map((r) => r.names.map((n) => n.name)))); ok(p.rows[1].names[0].name === 'A', 'the second row says nothing');
+  const shared = p.rows.find((r) => r.books.some((b) => Number(b.id.slice(1)) < 150) && r.books.some((b) => Number(b.id.slice(1)) >= 150));
+  ok(p.rows.every((r) => r.names.length >= 1 && r.names[0].x === 0), JSON.stringify(p.rows.map((r) => r.names)));
+  ok(p.rows[1].names[0].name === 'A', 'the second row says nothing');
+  if (shared) {
+    ok(shared.names.map((n) => n.name).join() === 'A,B', JSON.stringify(shared.names));
+    ok(shared.names[1].x >= shared.names[0].x + measure('A', 15), 'wrapped name overlaps the next group');
+  }
 });
 await runner.check('up and down go to the nearest book in the next row', () => {
   const p = lay(70), a = p.rows[0].books[5], b = beside(p, a.id, 1); ok(p.rows[1].books.some((x) => x.id === b), 'not in the next row'); ok(beside(p, a.id, -1) === null, 'above the first row'); ok(beside(p, 'nobody', 1) === null, 'unknown');

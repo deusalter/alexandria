@@ -132,6 +132,12 @@ const checks = [
       await within(async () => { x = await look(); return !x.seen || x.cut <= 1; }, 'whole at ' + width); if (width === 1600) equal(x.says, '1,200 words  ·  0 of 1,500 today', 'all of it'); if (!x.seen) continue; ok(/0 of 1,500 today$/.test(x.says), `${width}: ${x.says}`); if (!/words/.test(x.says)) less++;
     }
     console.log('     in ' + less + ' of them the words of the chapter gave way'); await p.setViewportSize({ width: 1600, height: 800 }); await p.waitForFunction(() => /words.*today$/.test(document.querySelector('.read-n').textContent));
+    // Writing updates today's count immediately without waiting for save or reload, and stays accurate after save.
+    await put(p, 'word0', false);
+    await p.keyboard.insertText('seven crisp new words written right now ');
+    await p.waitForFunction(() => /7 of 1,500 today$/.test(document.querySelector('.read-n').textContent), null, { timeout: 600 });
+    await p.waitForTimeout(1600);
+    await p.waitForFunction(() => /7 of 1,500 today$/.test(document.querySelector('.read-n').textContent), null, { timeout: 4000 });
   }),
   () => check('Backspace takes the number of an item whole, and those below count back', async () => {
     const LIST = '1. One.\n2. Two.\n3. Three.\n\n1986. That was the year.', { a, p } = await open([['One', LIST]]), now = async (want, name) => equal((await doc(p)).split('\n').slice(1).join('\n').trim(), want, name);
