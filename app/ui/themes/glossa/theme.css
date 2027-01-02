@@ -9,6 +9,8 @@ html[data-theme=glossa] {
   --ink-soft: #55514A;
   --rule: #BFB8A6;
   --accent: #9E2813;
+  --act: #8F2411;
+  --on-act: #F5F1E6;
   --ground-ink: #1B1A17;
   --ground-soft: #55514A;
 
@@ -78,6 +80,8 @@ html[data-theme=glossa][data-light=night] {
   --ink-soft: #A19A8B;
   --rule: #4A463D;
   --accent: #E8735A;
+  --act: #A8321C;
+  --on-act: #F5F1E6;
   --ground-ink: #CFC8B8;
   --ground-soft: #A19A8B;
 
@@ -667,4 +671,178 @@ html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here
 html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: none; }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ── Finish pass: Swiss-Talmudic commentary craft across Studio, Search, Book, Sheets, Graph & Settings ── */
+html[data-theme=glossa] .primary {
+  box-shadow: inset 0 0 0 1px rgba(245, 241, 230, .24);
+}
+html[data-theme=glossa] .primary:hover {
+  background: color-mix(in srgb, var(--act) 86%, #000);
+}
+html[data-theme=glossa][data-light=night] .primary:hover {
+  background: color-mix(in srgb, var(--act) 84%, #fff);
+}
+
+/* Studio Dashboard: Talmudic commentary folio desk */
+html[data-theme=glossa] .page.studio-table {
+  --tb-paper: #FAF7EE;
+  --tb-paper-edge: var(--rule);
+  --tb-pile-leaf: #EFEAE0;
+  --tb-pile-rule: var(--rule);
+  --tb-slip-bg: #F4EFE2;
+  --tb-slip-edge: color-mix(in srgb, var(--accent) 44%, var(--rule));
+  --tb-here-ink: var(--accent);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=glossa][data-light=night] .page.studio-table {
+  --tb-paper: #1F1D1A;
+  --tb-paper-edge: #4E4A40;
+  --tb-pile-leaf: #181714;
+  --tb-pile-rule: #3B3831;
+  --tb-slip-bg: #25221E;
+  --tb-slip-edge: color-mix(in srgb, var(--accent) 48%, #4E4A40);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=glossa] .tb-open-sheet {
+  border-top: 2px solid var(--accent);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+}
+html[data-theme=glossa][data-light=night] .tb-open-sheet {
+  outline-color: #3B3831;
+}
+html[data-theme=glossa] .tb-sheet.form-draft {
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -4px;
+}
+html[data-theme=glossa][data-light=night] .tb-sheet.form-draft {
+  outline-color: #34312B;
+}
+html[data-theme=glossa] .tb-sheet.is-here {
+  border-color: var(--accent);
+  border-left: 3px solid var(--accent);
+}
+html[data-theme=glossa] :is(.tb-plan-card, .tb-sheet.form-plan, .tb-proj-pile.is-slip) {
+  border-left: 2px solid var(--accent);
+}
+html[data-theme=glossa] .tb-sheet-slip {
+  border-top: 2px solid var(--accent);
+}
+html[data-theme=glossa] .tb-folio {
+  border-left: 3px double var(--rule);
+  padding-left: 12px;
+}
+
+/* Search sheet (#finder): ruled Talmudic commentary index */
+html[data-theme=glossa] #finder .fi-sheet {
+  background: #FAF7EE;
+  border: 1px solid var(--rule);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+  box-shadow: 0 18px 46px rgba(27, 26, 23, .18);
+}
+html[data-theme=glossa][data-light=night] #finder .fi-sheet {
+  background: #201E1B;
+  border-color: #545045;
+  outline-color: #38352E;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, .62);
+}
+html[data-theme=glossa] #finder .fi-field {
+  border-bottom: 3px double var(--rule);
+}
+html[data-theme=glossa] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: rgba(214, 166, 68, .28);
+  color: inherit;
+  border-bottom: 1.5px solid var(--accent);
+  padding: 0 2px;
+}
+html[data-theme=glossa][data-light=night] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: rgba(232, 115, 90, .24);
+  border-bottom-color: var(--accent);
+}
+html[data-theme=glossa] #finder .fi-hit.on,
+html[data-theme=glossa] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--ground-2) 72%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-theme=glossa][data-light=night] #finder .fi-hit.on,
+html[data-theme=glossa][data-light=night] #finder .fi-hit:hover {
+  background: rgba(232, 115, 90, .12);
+}
+html[data-theme=glossa] #finder .fi-preview {
+  border-inline-start: 3px double var(--rule);
+}
+
+/* Book details page: commentary folio column */
+html[data-theme=glossa] .page.library.book-sheet .bs-margin {
+  background: #FAF7EE;
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--accent);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -5px;
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  margin-block: calc(14 * var(--u)) calc(20 * var(--u));
+  box-sizing: border-box;
+}
+html[data-theme=glossa][data-light=night] .page.library.book-sheet .bs-margin {
+  background: #1F1D1A;
+  border-color: #4E4A40;
+  outline-color: #34312B;
+}
+html[data-theme=glossa] .page.library.book-sheet .bs-focus {
+  border-left: 3px double var(--accent);
+  padding-left: calc(14 * var(--u));
+}
+html[data-theme=glossa] .page.library.book-sheet .bs-tab.on::after {
+  background: var(--accent);
+}
+
+/* Reader & Studio side sheets: lifted folio stock with nested double hairline edge */
+html[data-theme=glossa] :is(.page-panel, .desk-panel) {
+  background: #FAF7EE;
+  border-inline-end: 1px solid var(--rule);
+  box-shadow: 10px 0 28px rgba(27, 26, 23, .12), inset -4px 0 0 #FAF7EE, inset -5px 0 0 var(--gl-faint);
+}
+html[data-theme=glossa][data-light=night] :is(.page-panel, .desk-panel) {
+  background: #201E1B;
+  border-inline-end-color: #545045;
+  box-shadow: 12px 0 34px rgba(0, 0, 0, .54), inset -4px 0 0 #201E1B, inset -5px 0 0 #38352E;
+}
+html[data-theme=glossa] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: color-mix(in srgb, var(--ground-2) 72%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-theme=glossa][data-light=night] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: rgba(232, 115, 90, .14);
+}
+html[data-theme=glossa][data-light=night] .selbar {
+  background: #22201C;
+  color: #E3DDD0;
+  border-color: #545045;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .56), inset 0 0 0 1px #38352E;
+}
+
+/* Graph floating controls & cards: calm folio stock */
+html[data-theme=glossa] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: #FAF7EE;
+  color: var(--ink);
+  border-color: var(--rule);
+}
+html[data-theme=glossa][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: #201E1B;
+  color: #E3DDD0;
+  border-color: #545045;
+}
+
+/* Settings: double hairline commentary preview frame */
+html[data-theme=glossa] .page.settings .set-sample {
+  border: 1px solid var(--rule);
+  outline: 1px solid var(--gl-faint);
+  outline-offset: -4px;
+}
+html[data-theme=glossa][data-light=night] .page.settings .set-sample {
+  outline-color: #38352E;
 }

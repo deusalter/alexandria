@@ -89,7 +89,9 @@ export function mount(host, route, ctx) {
     type: word('Type', 'Alt Y', (b) => toggle('type', b)),
   };
   const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [buttons.find];
-  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
+  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label);
+  if (ms.title) place.textContent = ms.title;
+  host.append(root);
 
 
   function setFace(id = chosenFace(store, 'writing'), cut = family(id)) {
@@ -147,8 +149,11 @@ export function mount(host, route, ctx) {
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
     fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
-    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small); const wordsRoom = 24 + least() / geo.scale, middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
-    for (const more of ['tight', 'closer', ...spare]) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
+    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
+    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 : 0;
+    const wordsRoom = Math.max(24 + least() / geo.scale, wbRoom), middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
+    const steps = wb ? ['tight', ...spare, 'closer'] : ['tight', 'closer', ...spare];
+    for (const more of steps) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
   const full = new ResizeObserver(() => { if (!dead && !parked) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
   // Only while something comes to stand beside the page: at any other time a new width or a new face leaves the page where you have it.
@@ -201,7 +206,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -231,27 +236,60 @@ export function mount(host, route, ctx) {
   // What an agent laid here and you leave as it is becomes yours with what you change.
   const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { ctx.aimed?.(ms.id); noteDay(); tell(); }); };
   // What you wrote today by hand, as the archive counts it. Live edits move the count at once; saves reconcile it with the archive.
-  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0, prevTotal = null;
+  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0;
   const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
   const resetHandIfNewDay = () => { const k = date(); if (handDay !== k) { handDay = k; handAdded = savingHand = savedHand = 0; } };
   function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { resetHandIfNewDay(); const k = date(), at = savedHand; try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, at, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
   const today = () => { if (written?.day !== date()) return null; resetHandIfNewDay(); return Math.max(0, written.n + (handAdded - written.at)); };
+  function wordsDelta(u) {
+    let minA = Infinity, maxA = -1, minB = Infinity, maxB = -1;
+    u.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (fromA < minA) minA = fromA;
+      if (toA > maxA) maxA = toA;
+      if (fromB < minB) minB = fromB;
+      if (toB > maxB) maxB = toB;
+    });
+    if (maxA < 0) return 0;
+    const oldState = u.startState, newState = u.state;
+    const iOldA = indexAt(oldState, minA), iOldB = indexAt(oldState, maxA);
+    const iNewA = indexAt(newState, minB), iNewB = indexAt(newState, maxB);
+    if (iOldA === iOldB && iNewA === iNewB) {
+      const sOld = section(oldState, iOldA), sNew = section(newState, iNewA);
+      if (sOld && sNew && sOld.n === sNew.n && sOld.kind === 'chapter' && sNew.kind === 'chapter') {
+        if (maxA <= sOld.body && maxB <= sNew.body) return 0;
+        if (minA >= sOld.body && maxA <= sOld.end && minB >= sNew.body && maxB <= sNew.end) {
+          const lineA1 = Math.max(sOld.body, oldState.doc.lineAt(minA).from);
+          const lineA2 = Math.min(sOld.end, oldState.doc.lineAt(maxA).to);
+          const lineB1 = Math.max(sNew.body, newState.doc.lineAt(minB).from);
+          const lineB2 = Math.min(sNew.end, newState.doc.lineAt(maxB).to);
+          const oldSlice = oldState.doc.sliceString(lineA1, lineA2);
+          const newSlice = newState.doc.sliceString(lineB1, lineB2);
+          const complex = oldSlice.includes('<!--') || oldSlice.includes('-->') || newSlice.includes('<!--') || newSlice.includes('-->')
+            || ((lineA1 === sOld.body || lineB1 === sNew.body) && (oldSlice.startsWith('---') || newSlice.startsWith('---')))
+            || oldSlice.includes('\uE000') || newSlice.includes('\uE000');
+          if (!complex) return wordsIn(newSlice) - wordsIn(oldSlice);
+        }
+        const before = words(sOld, oldState);
+        return words(sNew, newState) - before;
+      }
+    }
+    const sum = (state) => sections(state).reduce((n, s) => n + (s.kind === 'chapter' ? words(s, state) : 0), 0);
+    const before = sum(oldState);
+    return sum(newState) - before;
+  }
   function trackToday(u) {
-    const nowTotal = total();
-    const prev = prevTotal;
-    prevTotal = nowTotal;
-    if (prev === null || !u.docChanged) return;
-    resetHandIfNewDay();
-    const delta = nowTotal - prev;
-    if (!delta) return;
+    if (!u.docChanged) return;
     const trs = (u.transactions || []).filter((t) => t.docChanged);
     if (!trs.length) return;
     const isWholeOnly = trs.every((t) => ['input.quote', 'suggestion.take', 'input.replace', 'structure.kept', 'undo', 'redo'].some((ev) => t.isUserEvent(ev)));
     if (isWholeOnly) return;
-    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
-    if (isLargePaste) return;
     const isHand = trs.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'));
     if (!isHand) return;
+    resetHandIfNewDay();
+    const delta = wordsDelta(u);
+    if (!delta) return;
+    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
+    if (isLargePaste) return;
     if (delta > 0) handAdded += delta;
     else handAdded = Math.max(written?.day === date() ? written.at - written.n : 0, handAdded + delta);
   }
@@ -304,6 +342,7 @@ export function mount(host, route, ctx) {
   function told(name, all, first) {
     numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
     const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
+    const wasWb = !!place.querySelector('.way-back');
     const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
     const showSteps = count > 1;
     if (showSteps) {
@@ -316,9 +355,19 @@ export function mount(host, route, ctx) {
     const same = place.children.length === want.length && want.every((el, i) => place.children[i] === el);
     if (same) numEl.textContent = '';
     else place.replaceChildren(...want);
+    if (wasWb !== !!to) roomy();
     brief();
   }
-  function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of yields) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
+  function brief() {
+    const n = place.querySelector('.read-n'); if (!n) return;
+    let left = numbers; n.textContent = left.join(AND);
+    const wb = place.querySelector('.way-back');
+    for (const x of yields) {
+      if ((!wb && left.length < 2) || place.scrollWidth <= place.clientWidth) return;
+      left = left.filter((y) => y !== x); n.textContent = left.join(AND);
+    }
+    if (wb && place.scrollWidth > place.clientWidth && left.length) n.textContent = '';
+  }
   /** Your place, for the next time and for the morning page. */
   // ---- the way back ----
   // Where you wrote last, or where you were when the Studio opened. Gone from there to look at something, by whichever way,
@@ -629,7 +678,7 @@ export function mount(host, route, ctx) {
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
   function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(null, there); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
-  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); noteAside('beside'); besides(() => beside.show(by, to, { fresh: by === buttons.beside })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); noteAside('beside'); besides(() => beside.show(by, to)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
@@ -648,7 +697,7 @@ export function mount(host, route, ctx) {
   const entitle = (title) => draft.patch({ title }).catch(() => say('The title could not be saved.'));
   // ---- keys ----
   const doing = {
-    'alt+h': () => ctx.go?.('#studio/' + ms.id + '/home'), 'alt+m': () => ctx.go?.('#studio/' + ms.id + '/table'), 'alt+c': () => toggle('contents'), 'alt+i': () => { const s = now(); if (s?.kind === 'chapter') plans?.toggle(s.n, true); }, 'alt+o': () => toggle('people'), 'alt+v': () => toggle('versions'), 'alt+j': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+k': () => work(), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => onPage(() => sides.note()), 'mod+alt+f': () => onPage(() => sides.foot()), 'mod+alt+p': () => onPage(() => desk?.pictures.choose()), 'alt+z': () => desk?.pictures.look(), 'alt+w': () => { onlyPage(false); desk?.near.open(); }, 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
+    'alt+h': () => ctx.go?.('#studio/' + ms.id + '/home'), 'alt+m': () => ctx.go?.('#studio/' + ms.id + '/table'), 'alt+c': () => toggle('contents'), 'alt+i': () => { const s = now(); if (s?.kind === 'chapter') plans?.toggle(s.n, true); }, 'alt+o': () => toggle('people'), 'alt+v': () => toggle('versions'), 'alt+j': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+k': () => work(), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+r': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => onPage(() => sides.note()), 'mod+alt+f': () => onPage(() => sides.foot()), 'mod+alt+p': () => onPage(() => desk?.pictures.choose()), 'alt+z': () => desk?.pictures.look(), 'alt+w': () => { onlyPage(false); desk?.near.open(); }, 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
     'mod+g': (back) => onPage(() => find.next(back ? -1 : 1)), 'f3': (back) => onPage(() => find.next(back ? -1 : 1)), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => splitHere(true), 'alt+pageup': () => contents.leap(-1) || onPage(() => step(-1)), 'alt+pagedown': () => contents.leap(1) || onPage(() => step(1)),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { sides?.soon(true); go(s.kind === 'chapter' ? s.body : s.name, { immediate: true }); if (!naming()) ctx.announce?.(nameOf(s)); } };
@@ -830,7 +879,7 @@ export function mount(host, route, ctx) {
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; prevTotal = total(); if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
     if (!parked) {
       const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
       if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
@@ -889,6 +938,7 @@ export function mount(host, route, ctx) {
     resizeFrame = requestAnimationFrame(check);
   }
   const ro = new ResizeObserver(scheduleResizeDress); ro.observe(page); const wider = new ResizeObserver(() => { if (!parked) beside?.resize(); }); wider.observe(host); const faces = () => { if (dead || parked || !geo || !shown()) return; const next = letters(page, type, ctx); if (next.wide === geo.measure && next.write === geo.write && next.line === geo.line && next.scale === geo.scale) { sides?.soon(); return; } dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  if (!parked) measure();
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   function park(yes, deskSeed = null) {
@@ -903,6 +953,10 @@ export function mount(host, route, ctx) {
       away(false);
       ctx.quiet?.(false); ctx.only?.(false);
     } else if (view && !dead) {
+      // Detaching while parked cleared the browser's DOM selection while CodeMirror kept its cached
+      // observer range; force the next focus/update to write state.selection back to the DOM.
+      view.observer?.readSelectionRange?.();
+      if (view.docView) view.docView.forceSelection = true;
       if (!deskStarted && desk) { deskStarted = true; desk.start(deskSeed); }
       plans?.load();
       tell();
