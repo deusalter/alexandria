@@ -13,6 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
+import { formatChapterId, formatChapterKey } from '../manuscripts/paths.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
 import { wordNote } from '../../ui/studio/word-note.js';
@@ -4479,8 +4480,8 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
   for (let i = 0; i < parsed.chapters.length; i++) {
     const ch = parsed.chapters[i];
     const n = i + 1;
-    const nn = String(n).padStart(2, '0');
-    const chId = `${msId}/${nn}`;
+    const nn = formatChapterKey(n);
+    const chId = formatChapterId(msId, n);
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');

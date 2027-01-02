@@ -39,7 +39,7 @@ export function offer(kind, { empty, vars = () => ({}), give, back, drawn, start
     try {
       const r = await api('POST', '/api/templates/render', { id: t.id, vars: vars() });
       if (!own) store.set(USED, { ...store.get(USED, {}), [t.id]: Date.now() });
-      if (el.isConnected && empty(which)) give(r.text, r.cursorOffset ?? r.text.length, own, which, t.name, Boolean(r.template?.startClosed));
+      if (el.isConnected && empty(which)) await give(r.text, r.cursorOffset ?? r.text.length, own, which, t.name, Boolean(r.template?.startClosed));
       sync();
     } catch (e) {
       toast('That template could not be read.');
@@ -103,7 +103,7 @@ async function create(body) {
 }
 
 /** A copy of this page becomes a template. A page with no name of its own opens as one, its name ready to be typed. */
-export async function useAsTemplate(kind, { name, content, fromNote, startClosed }) {
+export async function useAsTemplate(kind, { name, content, fromNote, fromEntry, startClosed }) {
   try {
     const made = await create({
       kind,
@@ -112,6 +112,7 @@ export async function useAsTemplate(kind, { name, content, fromNote, startClosed
       fromPage: true,
       replace: !!name,
       ...(fromNote ? { fromNote } : {}),
+      ...(fromEntry ? { fromEntry } : {}),
       ...(startClosed ? { startClosed: true } : {}),
     });
     if (!name) return go(toTemplate(made.id) + '?name');
