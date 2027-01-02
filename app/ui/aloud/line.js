@@ -27,6 +27,7 @@ export function makeVoiceLine({ host, voice, onClose }) {
   const reg = registerOverlay({
     el,
     group: 'voice',
+    lies: false,
     coexist: true,
     dismissOutside: false,
     handleFocus: false,

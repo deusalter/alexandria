@@ -2339,6 +2339,7 @@ function goResult(r) {
 }
 sInput.addEventListener('input', renderResults);
 sInput.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) { e.stopPropagation(); return; }
   if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
   else if (e.key === 'Enter') { e.preventDefault(); goResult(sResults[sIdx]); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

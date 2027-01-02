@@ -67,7 +67,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   }),
   () => check('in a panel Tab goes round, forwards and backwards, and Esc leads back to your words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
-    for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['Versions', 'Alt+v'], ['Sources', 'Alt+s']]) {
+    for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['History', 'Alt+v'], ['Sources', 'Alt+s']]) {
       const panel = `.desk-panel[aria-label="${name}"]`; await p.keyboard.press(keys); await p.waitForFunction((s) => document.querySelector(s + ':not([hidden])')?.contains(document.activeElement), panel); await settle(p);
       const at = () => p.evaluate((s) => { const x = document.activeElement; if (!document.querySelector(s).contains(x)) return 'outside, on ' + (x.id || x.className || x.tagName); return { on: [x.tagName, x.getAttribute('aria-label') || x.textContent.trim().slice(0, 30), x.type || ''].join(' ') }; }, panel);
       for (const press of ['Tab', 'Shift+Tab']) { const been = []; let round = false; for (let i = 0; i < 40 && !round; i++) { await p.keyboard.press(press); const x = await at(); equal(typeof x, 'object', `${press} in ${name} stays there, but is ${x}`); round = been.length > 1 && x.on === been[0]; been.push(x.on); } ok(round, `${press} in ${name} comes round: ${been.join(', ')}`); }
@@ -90,7 +90,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const p = await open(a, `/${t.MS}/01`), panel = (s) => `.desk-panel[aria-label="${s}"]`, at = (s) => p.waitForFunction((s) => !!document.activeElement.closest(s), s), offered = () => p.waitForFunction(() => document.querySelector('.read-foot.saying .read-status button')?.textContent === 'Undo').catch(async () => { throw new Error('the foot offers no Undo: ' + await p.textContent('.read-foot')); }), chapters = (n) => p.waitForFunction((n) => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).length === n + 1, n); await here(p);
     await p.evaluate(() => { const was = window.setTimeout; window.setTimeout = (fn, ms, ...o) => was.call(window, fn, ms === 9000 ? 120000 : ms, ...o); });   // how long the offer stands is not asked here, and a slow machine needs longer
     const undo = async () => { await offered(); await p.focus('.read-foot .read-status button'); await p.keyboard.press('Enter'); }, remove = async () => { await p.keyboard.press('Alt+c'); await p.waitForSelector(panel('Contents') + ' .pp-list:focus'); await p.keyboard.press('Delete'); await chapters(2); await offered(); };
-    for (const [key, where] of [['Alt+v', panel('Versions')], ['Control+f', panel('Find')], ['Alt+s', panel('Sources')], ['Alt+g', '.sug-line']]) { await remove(); await p.keyboard.press(key); await at(where); if (key === 'Alt+s') await p.waitForSelector(where + ' .src'); if (key === 'Alt+v') { await p.waitForFunction(() => document.querySelector('.desk-then')?.checkVisibility()); await undo(); await chapters(3); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); continue; } /* an older version covers the page, and what Undo changes is shown */ await undo(); await chapters(3); await at(where); await p.keyboard.press(key === 'Control+f' ? 'Escape' : key); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); }
+    for (const [key, where] of [['Alt+v', panel('History')], ['Control+f', panel('Find')], ['Alt+s', panel('Sources')], ['Alt+g', '.sug-line']]) { await remove(); await p.keyboard.press(key); await at(where); if (key === 'Alt+s') await p.waitForSelector(where + ' .src'); if (key === 'Alt+v') { await p.waitForFunction(() => document.querySelector('.desk-then')?.checkVisibility()); await undo(); await chapters(3); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); continue; } /* an older version covers the page, and what Undo changes is shown */ await undo(); await chapters(3); await at(where); await p.keyboard.press(key === 'Control+f' ? 'Escape' : key); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); }
     let go = null; const list = (u) => u.pathname === '/api/scholar/sources'; await p.route(list, async (r) => { if (r.request().method() === 'GET') await new Promise((f) => { go = f; }); await r.continue(); });
     await p.keyboard.press('Alt+s'); await p.waitForSelector(panel('Sources') + ' .src'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await within(() => go, 'the list asked for'); const answered = p.waitForResponse((r) => list(new URL(r.url()))); go(); await answered; await p.unroute(list); await settle(p);   // the list comes late: what you opened meanwhile stays open
     await p.locator(panel('Sources') + ' button', { hasText: 'Remove' }).focus(); await p.keyboard.press('Enter'); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 1, 'the source taken away'); await undo(); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 2, 'the source back'); await at(panel('Sources')); await p.keyboard.press('Alt+s'); await at('.cm-content');
@@ -320,6 +320,14 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.click('#rail-here a[data-ch="13"]');
     await here(p);
     await p.waitForFunction(() => document.querySelector('.desk-host .read-name')?.textContent?.includes('Chapter 13'));
+    equal(
+      await p.evaluate(() => ({
+        folded: document.documentElement.dataset.railFolded === 'true',
+        peek: Boolean(document.documentElement.dataset.railPeek),
+      })),
+      { folded: true, peek: false },
+      'opening a chapter from the Studio front page left bar folds the bar away instead of leaving it peeking over the page'
+    );
     equal(await p.locator('.desk-host .way-back').count(), 0, 'opening a chapter from Dashboard shows no spurious Back to Part I');
 
     // Type a line in Chapter 13 so we have an active writing place

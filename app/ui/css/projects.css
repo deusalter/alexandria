@@ -1,28 +1,11 @@
-/* All Projects desk (#studio/projects): several manuscripts lying open on one desk,
-   no card grids or forms, tailored through each theme's paper and rule tokens. */
-html:has(.studio-projects) { --sp-leaf-ink: var(--ink); --sp-leaf-soft: var(--ink-soft); }
+/* All projects (#studio/projects): one line for each. Themes colour it through their paper and rule tokens. */
 .page.studio-projects {
   --ink: var(--ground-ink); --ink-soft: var(--ground-soft);
-  --sp-draft-paper: color-mix(in srgb, var(--leaf) 64%, #ffffff);
-  --sp-draft-edge: color-mix(in srgb, var(--ink) 26%, var(--rule));
-  --sp-draft-pile: color-mix(in srgb, var(--leaf) 48%, var(--ground));
-  --sp-draft-shadow: color-mix(in srgb, var(--ink) 15%, transparent);
-  --sp-slip-bg: color-mix(in srgb, var(--leaf) 52%, #fffdf6);
-  --sp-slip-edge: color-mix(in srgb, var(--ink) 22%, var(--rule));
-  --sp-meter-ink: var(--accent-ink, var(--accent));
   height: 100%; overflow-y: auto; overflow-x: hidden;
   padding: 16px var(--edge, 48px) 32px;
   display: flex; flex-direction: column; gap: 18px;
   color: var(--ink); box-sizing: border-box;
   scrollbar-width: thin; scrollbar-color: transparent transparent;
-}
-html[data-light=night] .page.studio-projects {
-  --sp-draft-paper: var(--leaf);
-  --sp-draft-edge: color-mix(in srgb, var(--sp-leaf-ink) 28%, var(--rule));
-  --sp-draft-pile: color-mix(in srgb, var(--leaf) 76%, var(--ground));
-  --sp-draft-shadow: rgba(0, 0, 0, .44);
-  --sp-slip-bg: var(--leaf);
-  --sp-slip-edge: color-mix(in srgb, var(--sp-leaf-ink) 26%, var(--rule));
 }
 .studio-projects :where(button, a, input, select):focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .sp-empty { margin: auto; }
@@ -48,166 +31,15 @@ html[data-light=night] .page.studio-projects {
 .sp-quick-err[hidden] { display: none; }
 .sp-notice { font-family: var(--f-label); font-size: max(13.5px, var(--t-2)); color: var(--ink-soft); padding: 2px 0; }
 
-/* The desk itself: open manuscripts lying side by side, separated by breath and hairlines, never boxed cards */
-.sp-desk { display: grid; column-gap: 44px; row-gap: 34px; align-items: start; flex: none; }
-.sp-desk.cols-1 { grid-template-columns: minmax(0, 720px); }
-.sp-desk.cols-2 { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
-.sp-desk.cols-3 { grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr) minmax(0, 1fr); column-gap: 36px; }
-.sp-desk.is-compact { row-gap: 24px; }
-
-.sp-folio { display: flex; flex-direction: column; gap: 12px; min-width: 0; position: relative; }
-.sp-folio-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; min-height: 40px; }
-.sp-folio-heading { margin: 0; font-weight: inherit; min-width: 0; flex: 1 1 auto; }
-.sp-folio-title {
-  display: inline-block; max-width: 100%;
-  font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal);
-  font-size: clamp(22px, 2.0vw, 27px); line-height: 1.15; letter-spacing: -.01em;
-  color: var(--ink); text-decoration: none;
-  overflow-wrap: anywhere; word-break: break-word;
-}
-.sp-folio.is-last .sp-folio-title { font-size: clamp(24px, 2.15vw, 29px); }
-.sp-folio-title:hover { color: var(--accent-ink); }
-
-.sp-continue-btn {
-  display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; flex: none;
-  background: var(--ink); color: var(--ground); border: 1px solid var(--ink);
-  font-family: var(--f-label); font-size: max(13.5px, var(--t-2)); font-weight: 500;
-  text-decoration: none; white-space: nowrap;
-}
-.sp-continue-btn:hover { opacity: .86; }
-.sp-continue-quiet {
-  display: inline-flex; align-items: center; min-height: 30px; padding: 0 2px; flex: none;
-  color: var(--ink-soft); font-family: var(--f-label); font-size: max(13.5px, var(--t-2));
-  text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--rule) 90%, transparent); white-space: nowrap;
-}
-.sp-continue-quiet:hover { color: var(--ink); border-bottom-color: var(--ink); }
-
-.sp-work-tabs { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-top: -4px; }
-.sp-work-tab { display: inline-flex; align-items: baseline; gap: 6px; padding: 0 0 2px; font-family: var(--f-text); font-size: max(14px, var(--t-2)); color: var(--ink-soft); border-bottom: 1.5px solid transparent; }
-.sp-work-tab.is-chosen { color: var(--ink); border-bottom-color: var(--accent); }
-.sp-work-tab:hover { color: var(--ink); }
-.sp-work-tab-meta { font-family: var(--f-label); font-size: max(12.5px, var(--t-1)); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
-
-/* The open manuscript sheet lying on the desk */
-.sp-folio-visual { display: block; text-decoration: none; color: inherit; }
-.sp-leaf-stack { position: relative; width: 100%; box-sizing: border-box; padding: 0 6px 6px 0; }
-.sp-leaf-front {
-  position: relative; z-index: 2; width: 100%; min-height: 176px; box-sizing: border-box;
-  --ink: var(--sp-leaf-ink); --ink-soft: var(--sp-leaf-soft); color: var(--ink);
-  background: var(--sp-draft-paper);
-  border: 1px solid var(--sp-draft-edge);
-  box-shadow: 0 10px 22px -14px var(--sp-draft-shadow);
-  padding: 16px 20px 18px;
-  display: flex; flex-direction: column; gap: 10px;
-  transition: transform var(--m-1, 120ms) var(--ease, ease), border-color var(--m-1, 120ms) var(--ease, ease);
-}
-.sp-leaf-stack.is-compact .sp-leaf-front { min-height: 152px; padding: 14px 16px 16px; }
-.sp-leaf-stack.layers-2 .sp-leaf-front {
-  box-shadow: 3px 3px 0 var(--sp-draft-pile), 3px 3px 0 1px var(--sp-draft-edge), 0 12px 22px -14px var(--sp-draft-shadow);
-}
-.sp-leaf-stack.layers-3 .sp-leaf-front,
-.sp-leaf-stack.layers-4 .sp-leaf-front,
-.sp-leaf-stack.layers-5 .sp-leaf-front {
-  box-shadow: 3px 3px 0 var(--sp-draft-pile), 3px 3px 0 1px var(--sp-draft-edge), 6px 6px 0 var(--sp-draft-pile), 6px 6px 0 1px var(--sp-draft-edge), 0 14px 24px -14px var(--sp-draft-shadow);
-}
-.sp-folio.is-last .sp-leaf-front { border-color: color-mix(in srgb, var(--accent) 55%, var(--sp-draft-edge)); }
-.sp-leaf-front.is-empty { background: transparent; border: 1px dashed color-mix(in srgb, var(--rule) 95%, transparent); box-shadow: none; --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
-.sp-folio-visual:hover .sp-leaf-front { transform: translateY(-2px); border-color: var(--accent); }
-
-.sp-leaf-head {
-  flex: none; font-family: var(--f-label); font-style: italic; font-size: max(13px, var(--t-1)); line-height: 1.3;
-  color: var(--ink-soft); padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.sp-leaf-prose {
-  flex: 1 1 auto; font-family: var(--f-you); font-size: max(15px, var(--t-2)); line-height: 1.56;
-  color: var(--ink); overflow: hidden;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5;
-}
-.sp-leaf-stack.is-compact .sp-leaf-prose { font-size: max(14.5px, var(--t-2)); line-height: 1.5; -webkit-line-clamp: 4; }
-.sp-leaf-prose p { margin: 0 0 8px; }
-.sp-leaf-prose p:last-of-type { display: inline; }
-.sp-leaf-caret {
-  display: inline-block; width: 1.5px; height: 1em; vertical-align: -0.14em; margin-left: 3px;
-  background: var(--accent); opacity: 0; transition: opacity var(--m-1, 120ms) var(--ease, ease);
-}
-.sp-leaf-caret.is-live, .sp-folio:hover .sp-leaf-caret, .sp-folio:focus-within .sp-leaf-caret { opacity: .82; }
-
-/* Thought slip for notes-only or thought-only projects */
-.sp-thought-frame { position: relative; width: 100%; min-height: 176px; display: flex; align-items: center; justify-content: center; padding: 14px 10px; box-sizing: border-box; }
-.sp-thought-frame.is-compact { min-height: 152px; padding: 10px 6px; }
-.sp-thought-cords { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.sp-thought-cord { fill: none; stroke: color-mix(in srgb, var(--rule) 82%, transparent); stroke-width: 1; }
-.sp-thought-peg { fill: color-mix(in srgb, var(--ink-soft) 55%, transparent); }
-.sp-thought-slip {
-  position: relative; z-index: 2; width: 92%; min-height: 112px; padding: 16px 18px 16px; box-sizing: border-box;
-  --ink: var(--sp-leaf-ink); --ink-soft: var(--sp-leaf-soft); color: var(--ink);
-  background: var(--sp-slip-bg); border: 1px solid var(--sp-slip-edge);
-  box-shadow: 0 12px 22px -14px var(--sp-draft-shadow);
-  transition: transform var(--m-1, 120ms) var(--ease, ease), border-color var(--m-1, 120ms) var(--ease, ease);
-}
-.sp-folio-visual:hover .sp-thought-slip { transform: translateY(-2px); border-color: var(--accent); }
-.sp-thought-pin { position: absolute; top: -4px; left: 50%; width: 8px; height: 8px; transform: translateX(-50%); border-radius: 50%; background: var(--accent); box-shadow: 0 2px 4px rgba(0, 0, 0, .24); }
-.sp-thought-text { margin: 0; font-family: var(--f-you); font-style: italic; font-size: max(15.5px, var(--t-2)); line-height: 1.48; color: var(--ink); }
-
-/* Three quiet desk lines directly on the ground below the leaf */
-.sp-ledger { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
-.sp-far { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
-.sp-meta { font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
-.sp-meter { flex: 0 0 88px; height: 3px; background: color-mix(in srgb, var(--rule) 85%, transparent); position: relative; overflow: hidden; }
-.sp-meter-fill { display: block; height: 100%; background: var(--sp-meter-ink); }
-.sp-cadence { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 11px; flex: none; }
-.sp-cad-mark { width: 4px; height: 11px; display: block; }
-.sp-cad-mark.form-draft { background: color-mix(in srgb, var(--ink) 62%, transparent); }
-.sp-cad-mark.form-plan { height: 8px; border: 1px solid var(--ink-soft); box-sizing: border-box; }
-.sp-cad-mark.form-thought { height: 5px; background: color-mix(in srgb, var(--ink-soft) 55%, transparent); }
-.sp-cad-mark.form-empty { height: 8px; border: 1px dashed color-mix(in srgb, var(--rule) 95%, transparent); box-sizing: border-box; }
-.sp-cad-mark.is-here { background: var(--sp-meter-ink); border-color: var(--sp-meter-ink); }
-
-.sp-line {
-  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: baseline; gap: 10px;
-  padding: 2px 0; text-decoration: none; color: var(--ink);
-  font-size: max(13.5px, var(--t-1)); line-height: 1.4;
-}
-.sp-line:hover .sp-line-body { color: var(--accent-ink); }
-.sp-line-tag { font-family: var(--f-label); font-size: max(12px, var(--t-1)); color: var(--ink-soft); letter-spacing: .02em; }
-.sp-line-body { font-family: var(--f-text); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-line-body.is-italic { font-style: italic; }
-.sp-line-when { font-family: var(--f-label); font-size: max(12.5px, var(--t-1)); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; white-space: nowrap; }
-.sp-line.is-running .sp-line-tag { color: var(--accent-ink); }
-
-/* Calm hairline ledger for Resting and Finished projects */
-.sp-quiet { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); flex: none; margin-top: 4px; }
-.sp-quiet-head { margin: 0 0 2px; font-family: var(--f-label); font-size: max(13.5px, var(--t-2)); font-weight: 500; color: var(--ink-soft); }
-.sp-quiet-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 44px; }
-.sp-quiet-row { border-bottom: 1px solid color-mix(in srgb, var(--rule) 58%, transparent); }
-.sp-quiet-link { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 8px 2px; text-decoration: none; color: var(--ink); }
-.sp-quiet-link:hover .sp-quiet-title { color: var(--accent-ink); }
-.sp-micro { display: flex; flex-direction: column; gap: 3px; min-width: 34px; }
-.sp-micro-bars { display: flex; align-items: flex-end; gap: 3px; height: 12px; }
-.sp-micro-bar { width: 5px; height: 12px; display: block; }
-.sp-micro-bar.form-draft { background: var(--ink); opacity: .68; }
-.sp-micro-bar.form-plan { height: 10px; border: 1px solid var(--ink-soft); box-sizing: border-box; }
-.sp-micro-bar.form-thought { height: 6px; background: color-mix(in srgb, var(--ink-soft) 55%, transparent); }
-.sp-micro-bar.form-empty { height: 10px; border: 1px dashed color-mix(in srgb, var(--rule) 95%, transparent); box-sizing: border-box; }
-.sp-micro-threads { display: flex; gap: 4px; }
-.sp-micro-dot { width: 10px; height: 2px; display: block; opacity: .8; }
-.sp-quiet-title { font-family: var(--f-text); font-size: max(15px, var(--t-2)); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-quiet-meta, .sp-quiet-stage { font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; white-space: nowrap; }
-.sp-quiet-stage { font-style: italic; }
-.sp-quiet-stage.is-done { font-style: normal; color: var(--ink); }
-
-@media (max-width: 1479px) {
-  .page.studio-projects { padding: 14px var(--edge, 36px) 24px; gap: 14px; }
-  .sp-desk.cols-3 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 32px; row-gap: 26px; }
-  .sp-desk.cols-2 { column-gap: 32px; row-gap: 26px; }
-  .sp-leaf-front { min-height: 158px; padding: 14px 16px 16px; }
-  .sp-thought-frame { min-height: 158px; }
-}
-@media (max-width: 1120px) {
-  .sp-quiet-list { grid-template-columns: 1fr; }
-}
-@media (max-width: 960px) {
-  .sp-desk.cols-2, .sp-desk.cols-3 { grid-template-columns: minmax(0, 1fr); }
-}
+/* One line for each: its name, and the last words you wrote in it. */
+.sp-list { list-style: none; margin: 0; padding: 0; flex: none; max-width: 1100px; }
+.sp-row { display: grid; grid-template-columns: minmax(0, 16em) minmax(0, 1fr); column-gap: 32px; align-items: baseline; padding: 11px 0; color: var(--ink); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.sp-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: clamp(19px, 1.5vw, 24px); line-height: 1.25; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.sp-words { font-family: var(--f-you); font-size: max(15px, var(--t-2)); color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.sp-row:hover .sp-name { color: var(--accent-ink, var(--accent)); }
+.sp-row:hover .sp-words { color: var(--ink); }
+.sp-quiet { flex: none; }
+.sp-quiet > summary { cursor: pointer; font-family: var(--f-label); font-size: max(13.5px, var(--t-2)); color: var(--ink-soft); padding: 4px 0; width: max-content; max-width: 100%; }
+.sp-quiet > summary:hover { color: var(--ink); }
+.sp-quiet .sp-name { color: var(--ink-soft); }
+@media (max-width: 760px) { .sp-row { grid-template-columns: minmax(0, 1fr); } }

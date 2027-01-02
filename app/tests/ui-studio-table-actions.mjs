@@ -103,4 +103,42 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   await p.close();
 });
 
+await check('left bar Note folder opens a quiet chooser when unlinked, lists nested folders, creates/attaches a folder, and preserves showFirst', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }],
+  });
+  writeFile(a.dir, 'memory/notes/Writing/Salt Notes/Ledger.md', '# Ledger\nTide heights.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: [], showFirst: true });
+
+  const p = await openFront(a);
+  const notesBtn = p.locator('#rail-here .rh-studio-notes');
+  await notesBtn.waitFor({ state: 'visible' });
+  await notesBtn.click();
+  await p.waitForSelector('.rh-notes-leaf .rh-notes-leaf-item');
+
+  const items = await p.locator('.rh-notes-leaf .rh-notes-leaf-item').allTextContents();
+  ok(items.includes('Writing/Salt Notes'), `chooser lists nested folder: ${items.join(', ')}`);
+
+  // Escape closes chooser and returns focus to Note folder
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.rh-notes-leaf', { state: 'detached' });
+  ok(await p.evaluate(() => document.activeElement?.classList?.contains('rh-studio-notes')), 'Escape returns focus to Note folder link');
+
+  // Reopen and create a brand-new folder, verifying belongs.showFirst stays intact
+  await notesBtn.click();
+  await p.waitForSelector('.rh-notes-leaf .rh-notes-leaf-input');
+  await p.fill('.rh-notes-leaf .rh-notes-leaf-input', 'Salt Research');
+  await p.click('.rh-notes-leaf .rh-notes-leaf-btn');
+  await p.waitForSelector('.rh-notes-leaf', { state: 'detached' });
+
+  const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
+  equal(belongs.folders, ['Salt Research'], 'created folder attached to manuscript');
+  equal(belongs.showFirst, true, 'attaching a notes folder preserves showFirst');
+  const href = await notesBtn.getAttribute('href');
+  equal(href, '#human-memory/f/Salt%20Research', 'Note folder link now points straight at the attached folder');
+  await p.close();
+});
+
 await t.finish();

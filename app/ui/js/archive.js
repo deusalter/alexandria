@@ -82,6 +82,9 @@ export async function api(method, url, body, opts = {}) {
       e.data = data;
       throw e;
     }
+    if (m !== 'GET' && /^\/api\/(?:scholar\/sources|sources|works\/[^/]+\/source)(?:\/|\?|$)/.test(String(url || ''))) {
+      emit('sources:changed');
+    }
     return data;
   } finally {
     if (waitTimer) clearTimeout(waitTimer);

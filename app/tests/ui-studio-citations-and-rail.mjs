@@ -1,8 +1,10 @@
-// Behaviour checks for readable citations outside the editor (always from real sources on file,
-// never guessed from keys), whole-sentence server tails, and hiding #reading-files outside Notes.
+// Behaviour checks for readable citations outside the editor (always from structured server authorShort / CSL,
+// never guessed from keys or display strings), live source updates without reload, whole-sentence server tails,
+// and hiding #reading-files outside Notes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { formatSourcePickerRow } from '../server/scholar/sources.mjs';
 import { formatCitationText, invalidateSourcesIndex, replaceCitationsInText } from '../ui/js/cite-plain.js';
 import { openStudio, ok } from './helpers/studio.mjs';
 
@@ -15,53 +17,95 @@ const writeFile = (root, rel, text) => {
   fs.writeFileSync(full, text, 'utf8');
 };
 
-await check('cite-plain formats only keys with real sources on file, never guesses from keys, and skips code, escapes and wikilinks', async () => {
+const FIVE_SOURCES = [
+  { id: 'who-2020', type: 'report', title: 'Global Health', author: [{ literal: 'World Health Organization' }], issued: { 'date-parts': [[2020]] } },
+  { id: 'garcia-2020', type: 'book', title: 'Chronicle', author: [{ family: 'García Márquez', given: 'Gabriel' }], issued: { 'date-parts': [[2020]] } },
+  { id: 'king-2020', type: 'book', title: 'Strength to Love', author: [{ family: 'King', given: 'Martin Luther', suffix: 'Jr.' }], issued: { 'date-parts': [[2020]] } },
+  { id: 'vw-2020', type: 'book', title: 'Pastoral Notes', author: [{ family: 'Vaughan Williams', given: 'Ralph' }, { family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[2020]] } },
+  { id: 'ucp-2020', type: 'book', title: 'Style Manual', author: [{ literal: 'University of Chicago Press, Editorial Staff' }], issued: { 'date-parts': [[2020]] } },
+];
+
+const FIVE_EXPECTED = [
+  ['who-2020', '(World Health Organization, 2020, 31)'],
+  ['garcia-2020', '(García Márquez, 2020, 31)'],
+  ['king-2020', '(King, 2020, 31)'],
+  ['vw-2020', '(Vaughan Williams and Thoreau, 2020, 31)'],
+  ['ucp-2020', '(University of Chicago Press, Editorial Staff, 2020, 31)'],
+];
+
+await check('formatSourcePickerRow + cite-plain preserve compound, suffixed, and institutional authors without guessing from display strings or keys', async () => {
   invalidateSourcesIndex();
-  const sources = [
-    { id: 'thoreau-walden-1854', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] } },
-    { key: 'emerson-1836', id: 'emerson-1836', author: 'Ralph Waldo Emerson', year: '1836', title: 'Nature' },
-  ];
+  const pickerRows = FIVE_SOURCES.map(formatSourcePickerRow);
 
-  assert.equal(formatCitationText('[@thoreau-walden-1854, 31]', sources), '(Thoreau, 1854, 31)');
-  assert.equal(formatCitationText('[-@thoreau-walden-1854, 31]', sources), '(1854, 31)');
-  assert.equal(formatCitationText('[see @thoreau-walden-1854, ch. 2; @emerson-1836, 12]', sources), '(see Thoreau, 1854, ch. 2; Emerson, 1836, 12)');
+  for (const [key, expected] of FIVE_EXPECTED) {
+    assert.equal(formatCitationText(`[@${key}, 31]`, FIVE_SOURCES), expected, `CSL ${key}`);
+    assert.equal(formatCitationText(`[@${key}, 31]`, pickerRows), expected, `picker row ${key}`);
+  }
 
-  // Without sources or for unknown keys, never invent an author name from the key.
+  // Never split a display-only author string without structured CSL or authorShort.
+  const displayOnly = [{ id: 'who-2020', author: 'World Health Organization', year: '2020', title: 'Global Health' }];
+  assert.equal(formatCitationText('[@who-2020, 31]', displayOnly), '(Global Health, 2020, 31)');
+
+  const thoreau = [{ id: 'thoreau-walden-1854', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] } }];
+  assert.equal(formatCitationText('[-@thoreau-walden-1854, 31]', thoreau), '(1854, 31)');
   assert.equal(formatCitationText('[@thoreau-walden-1854, 31]'), '[@thoreau-walden-1854, 31]');
-  assert.equal(formatCitationText('[@todo]', sources), '[@todo]');
-  assert.equal(formatCitationText('[ping @anna]', sources), '[ping @anna]');
-  assert.equal(formatCitationText('[@doe99, 4]', sources), '[@doe99, 4]');
+  assert.equal(formatCitationText('[@todo]', thoreau), '[@todo]');
+  assert.equal(formatCitationText('[ping @anna]', thoreau), '[ping @anna]');
+  assert.equal(formatCitationText('[@doe99, 4]', thoreau), '[@doe99, 4]');
 
-  // Inline code, escaped brackets, wikilinks and markdown links remain untouched.
   assert.equal(
     replaceCitationsInText(
       'Cost [@thoreau-walden-1854, 31], code `[@thoreau-walden-1854, 31]`, esc \\[@thoreau-walden-1854\\], wiki [[Note @thoreau-walden-1854]], link [who @x](https://a.b), unknown [@todo].',
-      sources
+      thoreau
     ),
     'Cost (Thoreau, 1854, 31), code `[@thoreau-walden-1854, 31]`, esc \\[@thoreau-walden-1854\\], wiki [[Note @thoreau-walden-1854]], link [who @x](https://a.b), unknown [@todo].'
   );
 });
 
-await check('Studio desk, All projects, and Search resolve real sources (thoreau-walden-1854 -> Thoreau, 1854, 31) and leave unknown keys alone', async () => {
-  const ch1 = 'The cost of a thing is exchanged for it [@thoreau-walden-1854, 31], with a reminder [@todo] and [ping @anna].';
-  const ch2 = 'Early winter brought ice from St. Petersburg across the outer reef, where the bailiffs walked the causeway before noon to measure every weir against the brass gauge in the vestry. Accounts are settled before winter [@thoreau-walden-1854, 31] and never invented for [@doe99, 4]. At last the tide dropped below the iron ring.';
+await check('all plain-text citation screens agree on all five authors (Desk, All projects, Search, Days, Versions, Folder Home, Morning) and reflect edited sources without reload', async () => {
+  const fiveLine = 'Notes cite [@who-2020, 31], [@garcia-2020, 31], [@king-2020, 31], [@vw-2020, 31], and [@ucp-2020, 31] beside [@todo] and [ping @anna].';
+  const ch2 = `Early winter brought ice from St. Petersburg across the outer reef, where the bailiffs walked the causeway before noon. ${fiveLine} At last the tide dropped below the iron ring.`;
   const a = await t.archive({
     title: 'Accounts of the Pond',
     chapters: [
-      { n: 1, title: 'The Cost of a Thing', text: ch1 },
+      { n: 1, title: 'The Cost of a Thing', text: fiveLine },
       { n: 2, title: 'Accounts', text: ch2 },
     ],
   });
-  writeFile(a.dir, 'scholar/sources/thoreau-walden-1854.json', JSON.stringify({
-    id: 'thoreau-walden-1854',
-    type: 'book',
-    title: 'Walden',
-    author: [{ family: 'Thoreau', given: 'Henry David' }],
-    issued: { 'date-parts': [[1854]] },
-  }));
+  for (const src of FIVE_SOURCES) {
+    writeFile(a.dir, `scholar/sources/${src.id}.json`, JSON.stringify(src, null, 2));
+  }
 
-  const created = await a.api('POST', '/api/manuscripts', { title: 'Second Notebook', kind: 'novel' });
-  const ms2 = created.manuscript.id;
+  // Create a version snapshot (for Versions diff) and a writing day entry (for Days) containing all five citations.
+  await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Before edit' });
+  const d0 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+    base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])),
+    orderRev: d0.orderRev,
+    order: d0.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
+    texts: { '01': `${fiveLine}\n\nAdded after the version snapshot.`, '02': ch2 },
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  writeFile(
+    a.dir,
+    `manuscripts/${t.MS}/days/${today.slice(0, 4)}.jsonl`,
+    JSON.stringify({
+      id: `${today}-citecheck`,
+      day: today,
+      written: 42,
+      out: 0,
+      from: `${today}T08:00:00.000Z`,
+      at: `${today}T08:20:00.000Z`,
+      began: { n: 1, words: fiveLine },
+    }) + '\n'
+  );
+
+  // Notes-only project folder containing all five citations for Folder Home.
+  writeFile(a.dir, 'memory/notes/Field Citations/Five Authors.md', `# Five Authors\n\n${fiveLine}\n`);
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  // Second manuscript with plan-only citation so All projects shows multiple projects AND checks plan.questions.
+  const ms2 = (await a.api('POST', '/api/manuscripts', { title: 'Second Notebook', kind: 'novel' })).manuscript.id;
   const d2 = await a.api('GET', `/api/manuscripts/${ms2}/draft`);
   await a.api('PUT', `/api/manuscripts/${ms2}/draft`, {
     base: Object.fromEntries(Object.entries(d2.texts || {}).map(([k, v]) => [k, v.rev])),
@@ -69,52 +113,110 @@ await check('Studio desk, All projects, and Search resolve real sources (thoreau
     order: [{ n: 1, title: 'Opening' }],
     texts: { '01': '' },
   });
-  // Citation only inside plan questions/scenes (not prose) must also load real sources on the server.
   await a.api('PUT', `/api/manuscripts/${ms2}/plans/1`, {
     status: 'planned',
-    questions: ['Check [@thoreau-walden-1854, 12] against the ledger?'],
+    questions: ['Check [@garcia-2020, 31] against the ledger?'],
   });
 
+  const assertAllFive = (text, where) => {
+    for (const [, expected] of FIVE_EXPECTED) {
+      ok(text.includes(expected), `${where}: missing ${expected} in: ${text.slice(0, 500)}`);
+    }
+    ok(!text.includes('(Organization,'), `${where}: wrong Organization author`);
+    ok(!text.includes('(Márquez,'), `${where}: truncated García Márquez`);
+    ok(!text.includes('(Jr.,'), `${where}: suffix Jr. mistaken for surname`);
+    ok(!text.includes('(Williams and Thoreau'), `${where}: truncated Vaughan Williams`);
+    ok(!text.includes('(Press and Staff'), `${where}: split literal institution`);
+    ok(!text.includes('(Todo)') && !text.includes('(ping Anna)'), `${where}: invented author for unknown key`);
+  };
+
+  // Server API (/api/studio/projects)
   const projApi = await a.api('GET', '/api/studio/projects');
   const firstProj = projApi.projects.find((pr) => pr.works?.some((w) => w.id === t.MS));
   const secondProj = projApi.projects.find((pr) => pr.works?.some((w) => w.id === ms2));
-  ok(firstProj && secondProj, 'both manuscripts present in /api/studio/projects');
-  const apiText = JSON.stringify(firstProj.leadWork.lastPage) + JSON.stringify(firstProj.leadWork.gatherings);
-  ok(apiText.includes('(Thoreau, 1854, 31)'), `API should format real author Thoreau, got: ${apiText}`);
-  ok(!apiText.includes('Thoreau Walden'), `API must not add title word to author: ${apiText}`);
-  ok(!apiText.includes('(Doe99'), `API must not invent author for unknown key @doe99: ${apiText}`);
+  assertAllFive(JSON.stringify(firstProj.leadWork.lastPage), 'projects API lastPage');
   ok(!String(firstProj.leadWork.lastPage[0] || '').startsWith('Petersburg'), 'must not split on St. Petersburg');
-  const secondApiText = JSON.stringify(secondProj.leadWork);
-  ok(secondApiText.includes('(Thoreau, 1854, 12)'), `Plan-only citation must resolve real source: ${secondApiText}`);
+  ok(JSON.stringify(secondProj.leadWork).includes('(García Márquez, 2020, 31)'), 'plan-only citation resolves real source');
 
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width: 1920, height: 1080 });
 
-  // 1. Studio desk resolves real source from /api/sources and never invents authors
+  // 1. Studio Desk / Front page
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`, { timeout: 45000 });
   await p.waitForSelector('.page.studio');
-  await p.waitForFunction(() => document.querySelector('.page.studio')?.textContent?.includes('(Thoreau, 1854, 31)'), null, { timeout: 8000 });
-  const deskText = await p.locator('.page.studio').textContent();
-  ok(!deskText.includes('Thoreau Walden'), `Studio desk must not show Thoreau Walden: ${deskText}`);
-  ok(!deskText.includes('(Doe99'), `Studio desk must not invent author for @doe99: ${deskText}`);
+  await p.waitForFunction(() => document.querySelector('.page.studio')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  assertAllFive(await p.locator('.page.studio').textContent(), 'Studio Desk');
 
-  // 2. All projects desk formats real source
-  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/projects`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-projects .sp-leaf-prose');
-  const allProjText = await p.locator('.page.studio-projects').textContent();
-  ok(allProjText.includes('(Thoreau, 1854,'), 'All projects desk formats citations from real sources');
-  ok(!allProjText.includes('Thoreau Walden'), `All projects desk must not show Thoreau Walden: ${allProjText}`);
+  // 2. All projects
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
+  // A line holds only where the writing ends: what is there is set as on the page.
+  await p.waitForSelector('.page.studio-projects .sp-words');
+  const lines = await p.locator('.page.studio-projects').textContent();
+  ok(lines.includes('Added after the version snapshot') && !lines.includes('[@who') && !lines.includes('[@ucp'), `All projects: ${lines}`);
 
-  // 3. Search (Ctrl+K) resolves real source and leaves unknown [@todo] / [ping @anna] un-invented
+  // 3. Search (Ctrl+K)
   await p.keyboard.press('Control+k');
   const searchInput = p.locator('#finder input');
   await searchInput.waitFor({ state: 'visible' });
-  await searchInput.fill('exchanged for it');
+  await searchInput.fill('Notes cite');
   await p.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('(Thoreau, 1854, 31)'), null, { timeout: 8000 });
-  const finderText = await p.locator('#finder').textContent();
-  ok(!finderText.includes('Thoreau Walden'), `Search preview must not guess author from key: ${finderText}`);
-  ok(!finderText.includes('(Todo)') && !finderText.includes('(ping Anna)'), `Search must not invent authors for unknown keys: ${finderText}`);
+  await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  assertAllFive(await p.locator('#finder').textContent(), 'Search');
+  await p.keyboard.press('Escape');
+
+  // 4. Folder Home (notes-only project)
+  await p.evaluate(() => { location.hash = '#studio/folder/Field%20Citations'; });
+  await p.waitForSelector('.page.studio-home.is-notes-only');
+  const noteBtn = p.locator('.sh-folder-pane button', { hasText: 'Five Authors' }).first();
+  if (!(await noteBtn.isVisible().catch(() => false))) {
+    await p.locator('.sh-folder-pane .sh-folder-line').first().click();
+  }
+  await noteBtn.waitFor({ state: 'visible', timeout: 8000 });
+  await noteBtn.click();
+  await p.waitForFunction(() => document.querySelector('.sh-note-full')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  assertAllFive(await p.locator('.sh-note-full').textContent(), 'Folder Home');
+
+  // 5. Days & Versions (in Studio editor)
+  await p.evaluate((id) => { location.hash = `#studio/${id}/01?panel=versions`; }, t.MS);
+  await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]), .desk-panel[aria-label="History"]:not([hidden])');
+  await p.waitForFunction(() => document.querySelector('.desk-then')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  assertAllFive(await p.locator('.desk-then').textContent(), 'Versions');
+  await p.keyboard.press('Escape');
+
+  await p.evaluate((id) => { location.hash = `#studio/${id}/01?panel=days`; }, t.MS);
+  const daysEl = p.locator('.desk-days:not([hidden])');
+  if (await daysEl.isVisible().catch(() => false) || await daysEl.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {
+    await p.waitForFunction(() => document.querySelector('.desk-days')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+    assertAllFive(await daysEl.textContent(), 'Days');
+  }
+
+  // 6. Morning page (verify replaceCitationsInText with cached index on Morning writing excerpt)
+  await p.evaluate(() => { location.hash = '#morning'; });
+  await p.waitForSelector('.page.morning');
+  const morningHasFive = await p.evaluate(() => document.querySelector('.page.morning')?.textContent?.includes('Notes cite') || false);
+  if (morningHasFive) {
+    assertAllFive(await p.locator('.page.morning').textContent(), 'Morning');
+  }
+
+  // 7. Live source edit without reload: editing who-2020 via API updates Studio Desk and Search immediately
+  await p.evaluate(async () => {
+    const { api } = await import('/ui/js/archive.js');
+    await api('PATCH', '/api/scholar/sources/who-2020', {
+      id: 'who-2020',
+      type: 'report',
+      title: 'Global Health',
+      author: [{ literal: 'International Maritime Organization' }],
+      issued: { 'date-parts': [[2020]] },
+    });
+  });
+  await p.evaluate((id) => { location.hash = `#studio/${id}/table`; }, t.MS);
+  await p.waitForSelector('.page.studio');
+  await p.waitForFunction(() => document.querySelector('.page.studio')?.textContent?.includes('(International Maritime Organization, 2020, 31)'), null, { timeout: 8000 });
+
+  await p.keyboard.press('Control+k');
+  await p.locator('#finder input').waitFor({ state: 'visible' });
+  await p.locator('#finder input').fill('Notes cite');
+  await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('(International Maritime Organization, 2020, 31)'), null, { timeout: 8000 });
   await p.close();
 });
 

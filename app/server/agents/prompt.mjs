@@ -143,11 +143,13 @@ export function buildConversationPrompt({
       ? formatManuscriptMaterialLines(knowsCtx, { anchor })
       : knowsCtx?.isNote
         ? formatNoteMaterialLines(knowsCtx, { anchor })
-        : knowsCtx?.isMorning && Array.isArray(knowsCtx.morningItems) && knowsCtx.morningItems.length > 0
-          ? [
-              'On your morning page today:',
-              ...knowsCtx.morningItems.flatMap((it) => ['', `[${it.title} | ${it.ref}]`, it.text]),
-            ]
+        : knowsCtx?.isDay
+          ? formatDayMaterialLines(knowsCtx, { anchor })
+          : knowsCtx?.isMorning && Array.isArray(knowsCtx.morningItems) && knowsCtx.morningItems.length > 0
+            ? [
+                'On your morning page today:',
+                ...knowsCtx.morningItems.flatMap((it) => ['', `[${it.title} | ${it.ref}]`, it.text]),
+              ]
           : (() => {
         const lines = [];
         if (anchor && typeof anchor === 'object') {
@@ -379,9 +381,11 @@ export function buildQuickPrompt({
     ].join('\n'),
   ];
 
-  if (knowsCtx?.isBook || knowsCtx?.isManuscript || knowsCtx?.isNote) {
+  if (knowsCtx?.isBook || knowsCtx?.isManuscript || knowsCtx?.isNote || knowsCtx?.isDay) {
     const mat = knowsCtx.isBook ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: Boolean(knowsCtx.wholePage), forExplain: false })
-      : knowsCtx.isManuscript ? formatManuscriptMaterialLines(knowsCtx, { anchor }) : formatNoteMaterialLines(knowsCtx, { anchor });
+      : knowsCtx.isManuscript ? formatManuscriptMaterialLines(knowsCtx, { anchor })
+      : knowsCtx.isNote ? formatNoteMaterialLines(knowsCtx, { anchor })
+      : formatDayMaterialLines(knowsCtx, { anchor });
     if (mat.length) {
       sections.push(`<archive-material>\n${escapeMaterial(mat.join('\n'))}\n</archive-material>`);
     }
@@ -633,6 +637,43 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Note text:');
     for (const b of knowsCtx.blocks) mat.push(`[${b.ref}] ${b.text}`);
+  }
+  return mat;
+}
+
+/**
+ * Shared formatter for Daybook / Day context gathered by `knows.mjs` (one day or two chosen days).
+ */
+function formatDayMaterialLines(knowsCtx, { anchor = null } = {}) {
+  if (!knowsCtx || !knowsCtx.isDay) return [];
+  const days = Array.isArray(knowsCtx.days) ? knowsCtx.days : [];
+  if (days.length === 0) return [];
+  const dates = days.map((d) => d.date);
+  const mat = [dates.length === 1 ? `Day: ${dates[0]}` : `Days: ${dates.join(', ')}`];
+  const cleanQuote = anchor?.quote ? String(anchor.quote).trim() : '';
+  if (cleanQuote) {
+    mat.push(`Chosen words ("this" / "it" refers to these words): "${cleanQuote}"`);
+  }
+  for (const d of days) {
+    if (days.length > 1) mat.push('', `=== ${d.date} ===`);
+    if (d.entries?.length > 0) {
+      for (const e of d.entries) {
+        const label = e.title && e.title !== d.date ? `${e.ref} · ${e.title}` : e.ref;
+        mat.push('', `[${label}]`, e.text);
+      }
+    }
+    if (d.notes?.length > 0) {
+      mat.push('', `Daily notes on ${d.date}:`);
+      for (const n of d.notes) mat.push(`[${n.ref} · ${n.title}]`, n.text);
+    }
+    if (d.marks?.length > 0) {
+      mat.push('', `Marks and notes in books on ${d.date}:`);
+      for (const m of d.marks) mat.push(`- [${m.ref} · ${m.title}] ${m.text}`);
+    }
+    if (d.answers?.length > 0) {
+      mat.push('', `Earlier answers on ${d.date}:`);
+      for (const q of d.answers) mat.push(`[${q.ref}] ${q.text}`);
+    }
   }
   return mat;
 }

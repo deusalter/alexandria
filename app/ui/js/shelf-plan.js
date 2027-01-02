@@ -8,21 +8,80 @@ const FACE = .66;                                   // a cover's width for its h
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
-/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
-    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const CJK_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
+const GRAPH_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** Splits text into CSS-breakable pieces without losing hyphens or space-free script wrap points. */
+export function breakableParts(title) {
+  const out = [];
+  const raw = String(title || '').split(/(\s+)/);
+  let gap = false;
+  for (const piece of raw) {
+    if (!piece) continue;
+    if (/^\s+$/.test(piece)) { gap = true; continue; }
+    for (const part of piece.split(/(?<=[-\u2013\u2014])/)) {
+      if (!part) continue;
+      if (NO_SPACE_SCRIPT.test(part) && WORD_SEG) {
+        for (const { segment } of WORD_SEG.segment(part)) {
+          if (!segment) continue;
+          out.push({ text: segment, gap });
+          gap = false;
+        }
+      } else {
+        out.push({ text: part, gap });
+        gap = false;
+      }
+    }
+  }
+  return out;
+}
+
+function ellipsizeSegment(tok, limit, px, measure) {
+  const units = GRAPH_SEG ? [...GRAPH_SEG.segment(tok)].map((s) => s.segment) : [...tok];
+  let lo = 1, hi = units.length - 1, best = 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (measure(units.slice(0, mid).join('') + '…', px) <= limit) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return units.slice(0, Math.max(1, best)).join('').replace(/[-–—.,;:]+$/, '') + '…';
+}
+
+/** Shorten only an indivisible segment that still exceeds maxLen (even at the smallest spine/cover
+    font size) with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line.
+    Space-free scripts (Japanese, Chinese, Thai, etc.) wrap via Intl.Segmenter, and hyphenated words
+    break cleanly after the hyphen. */
 export function safeTitleWords(title, maxLen, px, measure) {
   if (!title || !measure || !(maxLen > 0)) return title;
   const limit = maxLen * .94;
-  return String(title).split(/(\s+)/).map((tok) => {
+  return String(title).split(/(\s+|(?<=[-\u2013\u2014]))/).map((tok) => {
     if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
-    let lo = 1, hi = tok.length - 1, best = 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
-      else hi = mid - 1;
+    if (NO_SPACE_SCRIPT.test(tok)) {
+      if (!WORD_SEG) return tok;
+      return [...WORD_SEG.segment(tok)].map(({ segment }) => {
+        if (!segment || measure(segment, px) <= limit) return segment;
+        if (CJK_SCRIPT.test(segment)) {
+          const gs = GRAPH_SEG ? [...GRAPH_SEG.segment(segment)].map((s) => s.segment) : [...segment];
+          if (gs.length > 1 && gs.every((g) => measure(g, px) <= limit)) return segment;
+        }
+        return ellipsizeSegment(segment, limit, px, measure);
+      }).join('');
     }
-    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+    return ellipsizeSegment(tok, limit, px, measure);
   }).join('');
+}
+
+/** Replace ASCII hyphens with non-breaking hyphens only inside short words that fit on one line,
+    so short titles stay together while long hyphenated words still break after "-". */
+export function keepShortHyphens(title, room, px, measure) {
+  if (!title || !String(title).includes('-')) return title;
+  if (!measure || !(room > 0)) return String(title).replace(/-/g, '\u2011');
+  const limit = room * .94;
+  return String(title).split(/(\s+)/).map((tok) => (
+    tok.includes('-') && measure(tok, px) <= limit ? tok.replace(/-/g, '\u2011') : tok
+  )).join('');
 }
 
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
@@ -36,15 +95,17 @@ export function spineTitle(title) {
 function linesOfWords(words, px, length, measure) {
   const gap = measure(' ', px);
   let n = 1, x = 0;
-  for (const word of words) {
+  for (const item of words) {
+    const word = typeof item === 'string' ? item : item.text;
+    const sep = typeof item === 'string' ? (x ? gap : 0) : (x && item.gap ? gap : 0);
     const m = measure(word, px);
     if (m > length) { const parts = Math.ceil(m / (length * .92)); n += parts - (x ? 0 : 1); x = m - (parts - 1) * length * .92; continue; }
-    if (x && x + gap + m > length) { n++; x = m; } else x += (x ? gap : 0) + m;
+    if (x && x + sep + m > length) { n++; x = m; } else x += sep + m;
   }
   return n;
 }
 export function linesOf(title, px, length, measure) {
-  return linesOfWords(title.split(/\s+/), px, length, measure);
+  return linesOfWords(breakableParts(title), px, length, measure);
 }
 
 /** How many lines a name takes in so much room. parts: what of it stays together, each part its letters, each letter as
@@ -66,11 +127,11 @@ export function linesIn(parts, room) {
     measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u), preferRow = false }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u), preferRow = false, preferRowH = 0 }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
   const wordsByBook = new Map();
-  const wordsOf = (b) => { let ws = wordsByBook.get(b); if (!ws) { ws = b.title.split(/\s+/); wordsByBook.set(b, ws); } return ws; };
+  const wordsOf = (b) => { let ws = wordsByBook.get(b); if (!ws) { ws = breakableParts(b.title); wordsByBook.set(b, ws); } return ws; };
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u, stopRows = Infinity, stopWidth = Infinity) {
     const top = Math.min(limit, rowH - growth - base), k = top / 250;
@@ -102,7 +163,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
-          let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
+          let maxW = 0; for (const word of words) { const m = measure(word.text, px); if (m > maxW) maxW = m; }
           const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
           if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
@@ -174,6 +235,20 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   }
 
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
+  // A single row with generous spare height sits in the upper-middle of the page rather than pinned to the floor.
+  // When a book's details flap opens beside the row, preferRowH holds the shelf line steady so nothing jumps vertically.
+  const liftRow = (p, share = .24) => {
+    if (!p || p.scrolls || p.rows.length !== 1 || !p.rows[0]?.books?.length) return p;
+    const tallest = Math.max(0, ...p.rows[0].books.map((b) => b.h + (b.rise || 0)));
+    const need = p.growth + tallest + p.base;
+    if (preferRowH > 0) {
+      p.rowH = drawn(Math.min(H, Math.max(need, preferRowH)));
+      return p;
+    }
+    const slack = H - need;
+    if (slack > 36 * u) p.rowH = drawn(need + slack * share);
+    return p;
+  };
   // With a handful of books the passage and the covers share a single shelf.
   if (preview != null && books.length <= 6 && !low && H >= 350 * u && W >= 820 * u) {
     const paired = preview && W >= 880 * u, room = W * (paired ? .49 : 1), growth = Math.min(air, 108) * u;
@@ -186,19 +261,31 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       r.names = r.names.filter(n => [...n.name].length > 1);
       for (const name of r.names) name.x += shift;
       r.end += shift; p.width = W; p.paired = paired;
-      return p;
+      return liftRow(p, paired ? .42 : .24);
     };
     for (let h = high; h >= Math.min(high, 278 * u); h -= 18 * u) { const p = attempt(h); if (p) return p; }
     if (books.length > 3) { const p = attempt(Math.min(high, room * .75), 'row'); if (p) return p; }
   }
   if (journal && books.length === 1 && !low) {
-    const p = lay('faces', H, Math.min(air, 70) * u, 40 * u), r = p.rows[0], b = r.books[0];
+    const growth = Math.min(air, 70) * u, high = Math.min((air < 100 ? 620 : 560) * u, H - growth - 40 * u);
+    const p = lay('faces', H, growth, 40 * u, undefined, 1, high), r = p.rows[0], b = r.books[0];
     if (b && b.w <= W && b.w >= (books[0].least || 0)) {
       b.x = (W - b.w) / 2; r.end = r.runs[0].end = p.width = W;
-      return p;
+      return liftRow(p);
     }
   }
-  if (books.length <= 6 && !low) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p; } // a word in pieces: that book shows its spine
+  const baseCap = (air < 100 ? 560 : 420) * u;
+  if (books.length <= 6 && !low) {
+    const growth = Math.min(air, 120) * u;
+    const cap = Math.min((air < 100 ? 620 : 540) * u, H - growth - 40 * u);
+    // Never shrink below baseCap just to force all covers onto one row (that makes small shelves smaller than base
+    // and causes a height jump when details open); only grow taller than baseCap when all covers fit cleanly.
+    const floor = Math.min(cap, baseCap);
+    for (let lim = cap; lim >= floor - 1; lim -= 24 * u) {
+      const p = lay('faces', H, growth, 40 * u, undefined, 1, Math.max(floor, lim));
+      if (p.rows.length === 1 && p.width <= W && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return liftRow(p);
+    }
+  } // a word in pieces: that book shows its spine
   /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
   const facing = (at, still) => {
     const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (room && !b.least ? 1e4 : 0) + (b.marks || 0) * 10 + (b.times || 0), some = new Set(); let p = at();
@@ -210,27 +297,76 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     }
     return p;
   };
-  const row = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, undefined, Infinity, stopWidth);
-  let p = row(undefined, W);
-  if (p.width <= W && !low) return facing(row, still);
+  const countFaces = (res) => {
+    let all = 0, reading = 0;
+    for (const r of res.rows) for (const b of r.books) {
+      if (!b.face) continue;
+      all++;
+      if (by.get(b.id)?.reading) reading++;
+    }
+    return { all, reading };
+  };
+  const rowCap = (air < 100 ? 580 : 520) * u;
+  if (!low) {
+    const baseRow = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, baseCap, Infinity, stopWidth);
+    if (baseRow(undefined, W).width <= W) {
+      const baseRes = facing(baseRow, still);
+      const baseCount = countFaces(baseRes);
+      let bestRes = baseRes;
+      // A row may only grow taller while every book being read (and at least as many covers as baseCap) still faces you.
+      if (rowCap > baseCap) {
+        for (let lim = rowCap; lim > baseCap + 12 * u; lim -= 20 * u) {
+          const tallRow = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, lim, Infinity, stopWidth);
+          if (tallRow(undefined, W).width > W) continue;
+          const tallRes = facing(tallRow, still);
+          const tallCount = countFaces(tallRes);
+          if (tallCount.reading >= baseCount.reading && tallCount.all >= baseCount.all) {
+            bestRes = tallRes;
+            break;
+          }
+        }
+      }
+      return liftRow(bestRes);
+    }
+  }
   if (preferRow && !low) {
-    const baseTop = Math.min((air < 100 ? 560 : 420) * u, H - air * u - 40 * u);
+    const baseTop = Math.min(baseCap, H - air * u - 40 * u);
     for (const f of [0.92, 0.85, 0.78, 0.72]) {
       const slim = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, f, baseTop * f, Infinity, stopWidth);
       const q = slim(undefined, W);
-      if (q.width <= W) return facing(slim, still);
+      if (q.width <= W) return liftRow(facing(slim, still));
     }
   }
   if (journal && caseH >= 250 * u && (room || books.length > 150)) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
     const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
+    // Keep the streaming shelf with facing covers whenever it fills the window (e.g. 40 books By shelf).
+    // When a smaller shelf sits in fewer rows than the window holds (leaving half the screen empty, e.g. 12 books beside open details),
+    // let those rows grow taller while keeping their facing covers.
+    if (books.length <= 150 && p.rows.length < shown) {
+      const cap = (air < 100 ? 560 : 480) * u;
+      const baseTop = h - Math.max(38 * u, h * .13) - 37 * u;
+      for (let k = p.rows.length; k < shown; k++) {
+        const hk = drawn(caseH / k), gk = Math.max(38 * u, hk * .13), bk = 37 * u;
+        const maxTop = Math.min(cap, hk - gk - bk);
+        for (let top = maxTop; top > baseTop + 12 * u; top -= 12 * u) {
+          const q = lay('case', hk, hk - bk - top, bk, undefined, 1, top);
+          if (q.rows.length <= k) {
+            if (q.rows.length === 1) return { ...liftRow(q), over: 0, scrolls: false, shown: 1 };
+            return { ...q, over: 0, scrolls: false, shown: k };
+          }
+        }
+      }
+    }
     return { ...p, over: 0, scrolls: p.rows.length > shown, shown };
   }
   const over = 20 * u; // the plants of the first row need air above them
   // Two to four rows fill the window: in as few as will do, with the books as tall as they can be. What is left over goes to the plants.
-  let best = null;
+  let best = null, p;
   for (const n of [2, 3, 4]) {
-    const h = (caseH - over) / n, base = 30 * u, low = (n === 2 ? 150 : 112) * u, high = h - base - (n === 2 ? 58 : 30) * u;
+    const h = (caseH - over) / n, base = 30 * u, low = (n === 2 ? 150 : 112) * u;
+    const padTop = air < 100 ? (n === 2 ? 36 : 24) : (n === 2 ? 58 : 30);
+    const high = h - base - padTop * u;
     if (high < low) break;
     const at = (top, big, stopRows = Infinity) => lay('case', h, h - base - top, base, undefined, big, undefined, stopRows);
     if (at(low, 1, n + 1).rows.length > n + 1) continue; // one row too many may still go: a little taller, a title takes fewer lines
@@ -243,7 +379,18 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     }
     if (best && air >= 100) break;
   }
-  if (best) return { ...best.p, over };
+  if (best) {
+    // If a flat stack compressed a small shelf onto a single case row, let that row grow tall instead of sitting in a thin top strip.
+    if (best.p.rows.length === 1 && caseH > best.p.rowH + 80 * u) {
+      const growH = caseH - over, padTop = (air < 100 ? 44 : 72) * u, base = 30 * u;
+      const cap = Math.min((air < 100 ? 580 : 500) * u, growH - padTop - base);
+      for (let top = cap; top > best.p.rowH - best.p.growth - best.p.base + 12 * u; top -= 18 * u) {
+        const taller = lay('case', growH, growH - base - top, base, undefined, 1, top, 1);
+        if (taller.rows.length === 1) return { ...liftRow(taller), over };
+      }
+    }
+    return { ...best.p, over };
+  }
   const base = 30 * u, shut = (n, some) => { const h = drawn(caseH / n); return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
   let whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); p = shut(whole); // as many rows as go whole into the window, or as few as hold the books
   while (low && whole > 1 && p.rows.length < whole) { const q = shut(whole - 1); if (q.rows.length > whole - 1) break; p = q; whole--; }
@@ -259,8 +406,11 @@ export function standAt(p, i, s, first) {
   return !first && s <= top + 1 && s >= low - 2 ? null : first || s > top ? top : low;
 }
 
-/** The width of the longest word of a title. */
-export const longest = (title, width) => Math.max(...title.split(/\s+/).map(width));
+/** The width of the longest unbreakable unit of a title. */
+export const longest = (title, width) => {
+  const parts = breakableParts(title);
+  return parts.length ? Math.max(...parts.map((p) => width(p.text))) : 0;
+};
 
 /** Whether a book is seen in a shelf that stands there. */
 export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.some((b) => b.id === id)); return !p.scrolls || i < 0 || standAt(p, i, s) == null; };

@@ -465,7 +465,7 @@ canvas.addEventListener('dblclick', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (!ready) return;
-  if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') closeSearch(); else if (e.key === 'Enter') goResult(); else if (e.key === 'ArrowDown') { resultSel = Math.min(results.length - 1, resultSel + 1); drawResults(); e.preventDefault(); } else if (e.key === 'ArrowUp') { resultSel = Math.max(0, resultSel - 1); drawResults(); e.preventDefault(); } return; }
+  if (e.target.tagName === 'INPUT') { if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'Escape') closeSearch(); else if (e.key === 'Enter') goResult(); else if (e.key === 'ArrowDown') { resultSel = Math.min(results.length - 1, resultSel + 1); drawResults(); e.preventDefault(); } else if (e.key === 'ArrowUp') { resultSel = Math.max(0, resultSel - 1); drawResults(); e.preventDefault(); } return; }
   const k = e.key;
   if (state.ambient && !(k === 'a' || k === 'A')) { stopAmbient(); if (k !== 'Escape') return; }
   state.lastInput = performance.now();

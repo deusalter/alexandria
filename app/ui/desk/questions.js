@@ -179,7 +179,15 @@ export async function makeQuestions(o) {
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': /^new-question/.test(cls) ? 'new-question' : [cls.trim(), open.q, open.c].join(':') }); let busy = false;
     const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; const its = project && lost; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v, its); } busy = false; going.delete(t); };
-    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
+    t.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); }
+      else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        if (t.value) { t.value = ''; lost.delete(t.dataset.key); return; }
+        t.blur();
+        if (t.isConnected) list.querySelector('.on')?.focus();
+      }
+    }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
   let down = null; root.addEventListener('pointerdown', () => { down = new Promise((r) => { const all = ['pointerup', 'pointercancel', 'dragend'], up = (e) => { if (e.type === 'pointercancel' && carried) return; /* so the browser says that a passage has been taken up: it is still in your hand */ for (const t of all) removeEventListener(t, up, true); down = null; setTimeout(r); }; for (const t of all) addEventListener(t, up, true); /* what you carry off is let go without a word of the first */ }); }, true);

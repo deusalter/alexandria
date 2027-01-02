@@ -164,13 +164,13 @@ try {
       await p.evaluate((on) => AX.state.page.flow.setType({ turned: on }), turned);
       await p.waitForSelector(turned ? '.book.turned .blk' : '.book.scrolled .blk');
       await p.keyboard.press('y');
-      await p.waitForSelector('.type-sheet:not([hidden]) .faces-head .ov-close');
+      await p.waitForSelector('.type-sheet:not([hidden]) .type-top .ov-close');
       const layout = await p.evaluate(() => {
         const sheet = document.querySelector('.type-sheet');
         const head = sheet.querySelector('.faces-head');
-        const title = head.querySelector('strong');
-        const close = head.querySelector('.ov-close');
-        const inTop = Boolean(sheet.querySelector('.type-top .ov-close'));
+        const title = sheet.querySelector('.type-title');
+        const close = sheet.querySelector('.type-top .ov-close');
+        const inLetters = Boolean(head.querySelector('.ov-close'));
         const dials = sheet.querySelector('.type-dials').getBoundingClientRect();
         const faces = sheet.querySelector('.faces').getBoundingClientRect();
         const choices = sheet.querySelector('.type-choices').getBoundingClientRect();
@@ -179,7 +179,7 @@ try {
         const tMid = tr.top + tr.height / 2;
         const cMid = cr.top + cr.height / 2;
         return {
-          inTop,
+          inLetters,
           heading: title.textContent.trim(),
           alignedY: Math.abs(cMid - tMid) <= Math.max(tr.height, cr.height) / 2,
           rightOfHeading: cr.left >= tr.right - 1,
@@ -188,12 +188,12 @@ try {
           tMid: Math.round(tMid), cMid: Math.round(cMid),
         };
       });
-      equal(layout.inTop, false, `${theme}/${light}: close button is not in .type-top`);
+      equal(layout.inLetters, false, `${theme}/${light}: close button is not among the letters`);
       equal(layout.heading, 'Reading', `${theme}/${light}: heading is Reading`);
       ok(layout.alignedY, `${theme}/${light}: close button is vertically aligned with Reading (${JSON.stringify(layout)})`);
       ok(layout.rightOfHeading, `${theme}/${light}: close button sits right of Reading`);
       ok(layout.dialsAboveFaces && layout.facesAboveChoices, `${theme}/${light}: Type sheet section order preserved`);
-      await p.locator('.type-sheet .faces-head .ov-close').click();
+      await p.locator('.type-sheet .type-top .ov-close').click();
       await p.waitForSelector('.type-sheet', { state: 'hidden' });
       await p.close();
     }

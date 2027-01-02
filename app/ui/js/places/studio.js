@@ -266,6 +266,9 @@ function scheduleWarm(it, msId, shell) {
 }
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
+  // Days and Versions were two pages once: their addresses lead to History.
+  const was = /^([^/]+)\/(?:days|versions)$/.exec(String(route.arg || ''));
+  if (was) { shell.replace('#studio/' + was[1] + '/history'); route = state.route; }
   const wantProjects = isProjectsRoute(route);
   const wantFolder = isFolderRoute(route);
   const wantTable = isTableRoute(route);
@@ -395,7 +398,7 @@ export function mount(main, route, shell) {
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text, .page.studio-front, .page.studio-letters, .page.studio-table') || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-row, .sp-continue-btn, .blank-text, .page.studio-front, .page.studio-letters, .page.studio-table') || it.host.querySelector('input, a, button'),
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },

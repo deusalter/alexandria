@@ -1,7 +1,7 @@
 /* The book details flap beside the Library shelf: one build for all eleven themes, dressed by each
    theme's paper, inks, typefaces, and progress strand. No boxes, no form rows, no empty labels. */
 import { A, coverOf } from './archive.js';
-import { bookSummary, loadReadingSessions, renderDescription } from './book-summary.js';
+import { bookSummary, fitBalancedTitle, loadReadingSessions, renderDescription, setTitleContent } from './book-summary.js';
 import { h, md, picture } from './dom.js';
 import { plainLine } from './plain-markdown.js';
 import { firstLine, passage } from './library-passage.js';
@@ -52,52 +52,9 @@ const lightCloth = c => {
   return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 142;
 };
 
-// A word with a hyphen may go on in the next line after it: what must stay whole is each part.
-const WHOLE = /[^\s\-\u2010\u2012-\u2015/]+[\-\u2010\u2012-\u2015/]*|[\-\u2010\u2012-\u2015/]+/gu;
-function hasSplitWord(h2) {
-  const cs = getComputedStyle(h2);
-  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.2;
-  const rg = document.createRange();
-  const tw = document.createTreeWalker(h2, NodeFilter.SHOW_TEXT);
-  for (let tn; (tn = tw.nextNode());) {
-    for (const m of tn.data.matchAll(WHOLE)) {
-      rg.setStart(tn, m.index);
-      rg.setEnd(tn, m.index + m[0].length);
-      const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
-      if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) return true;
-    }
-  }
-  return false;
-}
-
 function fitFlapTitle(root) {
   const h2 = root?.querySelector('.lib-flap-title');
-  if (!h2 || !h2.isConnected) return;
-  h2.style.fontSize = '';
-  const avail = h2.clientWidth;
-  if (avail < 40 || !hasSplitWord(h2)) return;
-  const text = (h2.textContent || '').trim();
-  if (!text) return;
-  const cs = getComputedStyle(h2);
-  const fs = parseFloat(cs.fontSize) || 24;
-  const rootCs = getComputedStyle(document.documentElement);
-  const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
-  if (fs <= minFs) return;
-  const words = text.match(WHOLE) || [];
-  const pen = fitFlapTitle.pen || (fitFlapTitle.pen = document.createElement('canvas').getContext('2d'));
-  pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
-  if ('letterSpacing' in pen) pen.letterSpacing = cs.letterSpacing || '0px';
-  let widest = 0;
-  for (const word of words) {
-    const ww = pen.measureText(word).width;
-    if (ww > widest) widest = ww;
-  }
-  let nextFs = widest > avail ? Math.max(minFs, Math.floor(fs * ((avail - 4) / widest) * 10) / 10) : Math.max(minFs, +(fs * 0.92).toFixed(1));
-  h2.style.fontSize = nextFs + 'px';
-  for (let i = 0; i < 4 && nextFs > minFs && hasSplitWord(h2); i++) {
-    nextFs = Math.max(minFs, +(nextFs * 0.93).toFixed(1));
-    h2.style.fontSize = nextFs + 'px';
-  }
+  if (h2) fitBalancedTitle(h2);
 }
 
 function titleSizeClass(title) {
@@ -523,10 +480,10 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
       if (title !== mounted.title) {
         mounted.title = title;
         mounted.heading.className = 'lib-title lib-flap-title' + (sizeCls ? ' ' + sizeCls : '');
-        if (mine) mounted.heading.textContent = title;
+        if (mine) setTitleContent(mounted.heading, title);
         else {
           const link = mounted.heading.querySelector('.lib-flap-name');
-          if (link) { link.textContent = title; link.setAttribute('href', aboutHref(w.id)); }
+          if (link) { setTitleContent(link, title); link.setAttribute('href', aboutHref(w.id)); }
         }
       }
 
@@ -719,13 +676,13 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     const factsNodes = dotParts(factItems);
     const factsEl = factsNodes ? h('p', { class: 'lib-of lib-flap-facts' }, ...factsNodes) : null;
     const byEl = byText ? h('p', { class: 'lib-by lib-flap-by', ...byRun }, byText) : null;
+    const titleLink = mine ? null : h('a', { class: 'lib-flap-name', href: aboutHref(w.id) });
     const heading = h('h2', {
       class: 'lib-title lib-flap-title' + (sizeCls ? ' ' + sizeCls : ''),
       ...capitals(title),
       ...titleRun,
-    }, mine
-      ? title
-      : h('a', { class: 'lib-flap-name', href: aboutHref(w.id) }, title));
+    }, titleLink);
+    setTitleContent(titleLink || heading, title);
 
     const openBtn = h('button', {
       type: 'button',

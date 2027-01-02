@@ -5,7 +5,7 @@ import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { every, keyLabel, run, whileTyping } from '../commands.js';
+import { every, isMac, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
 import { faceList } from '../face-list.js';
@@ -13,7 +13,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt } from '../no-agent.js';
-import { fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
+import { SIGN_IN_CMD, fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { navMode, setNavMode } from '../rail.js';
@@ -633,7 +633,10 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
+  // Two columns of one index: on the left how the page looks, on the right how the app stands round it.
+  const index = (...kids) => h('div', { class: 'set-together set-index' }, kids);
+  const [reading, writing_, names] = choices;
+  host.append(slot, row, graphBlock, lines(index(line('Light', light), line('Read', mode), line('Type size', sizeSlot), reading, writing_), index(names, line('Navigation', nav), line('Bar beside chosen words', bar), line('Opens at', opens))));
   draw();
   const stop = on('theme', draw);
   const stopState = on('state:changed', () => {
@@ -686,7 +689,8 @@ function agents(host) {
       if (a.installed === true) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed && !probeFailed ? 'Installed' : ''])[0];
         const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
-        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
+        const signInNote = a.signedIn === false && (SIGN_IN_CMD[id] ? `Not signed in — run "${SIGN_IN_CMD[id]}" in a terminal to sign in` : 'Not signed in');
+        const notes = [todayText, isNew && 'New', signInNote, a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
         said.classList.toggle('has-usage', Boolean(todayText));
         said.textContent = todayText ? (ver ? `${notes} · ${ver}` : notes) : notes ? (ver ? `${ver}. ${notes}` : notes) : ver;
         const label = onNow ? 'Using' : isNew ? 'Add' : 'Use';
@@ -923,7 +927,12 @@ function acceleratorFromEvent(e) {
   const k = e.key;
   if (!k || k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return null;
   const mods = [];
-  if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl');
+  if (isMac) {
+    if (e.ctrlKey) mods.push('Control');
+    if (e.metaKey) mods.push('Command');
+  } else if (e.metaKey || e.ctrlKey) {
+    mods.push('CommandOrControl');
+  }
   if (e.altKey) mods.push('Alt');
   if (e.shiftKey) mods.push('Shift');
   if (!mods.length || (mods.length === 1 && mods[0] === 'Shift')) return null;
@@ -1041,7 +1050,7 @@ function shortcuts() {
     chapters.append(g.pick);
     g.heading = h('h3', null, g.name);
     g.rows = g.rows.map(([key, what]) => {
-      const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
+      const label = keyLabel(key), one = /^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
       const aliases = [

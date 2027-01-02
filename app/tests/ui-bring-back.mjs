@@ -25,11 +25,58 @@ try {
     equal(fs.readdirSync(kept).length, 2, 'nothing was written for an empty library');
   });
   await check('the backup made on choosing an empty folder is not made again a moment later', async () => {
+    const settled = () => p.waitForFunction(() => { const b = document.querySelector('.back'); return Boolean(b && !b.classList.contains('busy') && !b.querySelector('.back-do .primary')?.disabled); });
+    const backUpAndWait = async () => {
+      const done = p.waitForResponse((r) => r.url().includes('/api/backup') && r.request().method() === 'POST');
+      await p.click('text=Back up now');
+      await done;
+      await settled();
+    };
     fs.mkdirSync(path.join(dir, 'memory', 'notes'), { recursive: true }); fs.writeFileSync(path.join(dir, 'memory', 'notes', 'two.md'), 'something to keep'); fs.mkdirSync(other);
     fs.rmSync(path.join(dir, 'backup-settings.json'), { force: true }); await p.reload(); await p.waitForSelector('.back:not([hidden])');
-    await p.click('.back button:text-is("Choose a folder")'); await p.fill('.back-path', other); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li');
-    await p.click('text=Back up now'); await p.waitForFunction(() => document.querySelector('.back-say').textContent === 'Already backed up.');
+    await p.click('.back button:text-is("Choose a folder")'); await p.fill('.back-path', other); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li'); await settled();
+    await p.click('text=Back up now'); await p.waitForFunction(() => document.querySelector('.back-say').textContent === 'Already backed up.'); await settled();
     equal(fs.readdirSync(other).filter((n) => n.endsWith('.zip')).length, 1, 'one');
+    // Losing the backup file within a minute must never say "Already backed up.".
+    for (const f of fs.readdirSync(other)) fs.rmSync(path.join(other, f), { force: true });
+    await backUpAndWait();
+    ok(!String(await p.textContent('.back-say')).includes('Already backed up.'), 'removed backup never says Already backed up.');
+    equal(fs.readdirSync(other).filter((n) => n.endsWith('.zip')).length, 1, 'wrote a fresh backup after file was removed');
+    // Deleting the folder itself right after choosing a first empty folder must also never say "Already backed up.".
+    const third = path.join(root, 'third'); fs.mkdirSync(third);
+    fs.rmSync(path.join(dir, 'backup-settings.json'), { force: true }); await p.reload(); await p.waitForSelector('.back:not([hidden])');
+    await p.click('.back button:text-is("Choose a folder")'); await p.fill('.back-path', third); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li'); await settled();
+    fs.rmSync(third, { recursive: true, force: true });
+    await backUpAndWait();
+    ok(!String(await p.textContent('.back-say')).includes('Already backed up.'), 'lost folder never says Already backed up.');
+    // Changing to a folder that already has another computer's backup does not auto-write, and Back up now must write immediately.
+    const fourth = path.join(root, 'fourth'); fs.mkdirSync(fourth);
+    const existing = fs.readdirSync(kept).find((n) => n.endsWith('.zip'));
+    fs.copyFileSync(path.join(kept, existing), path.join(fourth, existing));
+    await p.click('.back button:text-is("Change")'); await p.fill('.back-path', fourth); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 1); await settled();
+    await backUpAndWait();
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 2);
+    ok(!String(await p.textContent('.back-say')).includes('Already backed up.'), 'changing folder never says Already backed up.');
+  });
+  await check('a backup time with " · 2" keeps every row aligned in the same columns', async () => {
+    const dup = path.join(root, 'dup-sec'); fs.mkdirSync(dup);
+    const [first, second] = fs.readdirSync(kept).filter((n) => n.endsWith('.zip')).sort();
+    fs.copyFileSync(path.join(kept, first), path.join(dup, first));
+    fs.copyFileSync(path.join(kept, first), path.join(dup, first.replace(/\.zip$/, '-2.zip')));
+    fs.copyFileSync(path.join(kept, second), path.join(dup, second));
+    await p.click('.back button:text-is("Change")'); await p.fill('.back-path', dup); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 3);
+    const times = await p.locator('.back-time').allTextContents();
+    ok(times.some((x) => x.includes(' · 2')) && times.some((x) => !x.includes(' · ')), `expected both plain and " · 2" times: ${JSON.stringify(times)}`);
+    const cols = await p.locator('.back-row').evaluateAll((rows) => rows.map((r) => ({
+      fromLeft: Math.round(r.querySelector('.back-from').getBoundingClientRect().left * 10) / 10,
+      sizeRight: Math.round(r.querySelector('.back-size').getBoundingClientRect().right * 10) / 10,
+    })));
+    for (let i = 1; i < cols.length; i++) {
+      ok(Math.abs(cols[i].fromLeft - cols[0].fromLeft) <= 0.5, `row ${i} .back-from shifted (${cols[0].fromLeft} vs ${cols[i].fromLeft})`);
+      ok(Math.abs(cols[i].sizeRight - cols[0].sizeRight) <= 0.5, `row ${i} .back-size shifted (${cols[0].sizeRight} vs ${cols[i].sizeRight})`);
+    }
   });
   equal(errors, [], 'no errors');
 } finally { await browser.close(); await server.stop?.(); await server.close?.(); fs.rmSync(root, { recursive: true, force: true }); }

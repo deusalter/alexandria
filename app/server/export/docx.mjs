@@ -1208,7 +1208,7 @@ function buildEssayTitleBlock(ms, options, smartTypography) {
   return body;
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+export function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = false) {
   if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {

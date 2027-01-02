@@ -274,8 +274,7 @@ const inside = () => {
     ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
     ...(ms ? [
       ['People', ms.title || 'Studio', () => openStudioTool(ms, 'people'), 'characters places cast glossary'],
-      ['Days', ms.title || 'Studio', () => openStudioTool(ms, 'days'), 'writing pace streak word count'],
-      ['Versions', ms.title || 'Studio', () => openStudioTool(ms, 'versions'), 'snapshots drafts history'],
+      ['History', ms.title || 'Studio', () => openStudioTool(ms, 'history'), 'days versions snapshots drafts writing pace streak word count'],
     ] : []),
     ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
     ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
@@ -1628,7 +1627,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   emit('search:visibility', show);
   if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; listbox = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
-  if (!getCachedSourcesIndex()) loadSourcesIndex(api).then((idx) => { if (idx && searching()) { things = null; look(false); } });
+  if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && searching()) { things = null; look(false); } });
   host.hidden = false;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits-options', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -1685,7 +1684,7 @@ host.addEventListener('click', e => {
 });
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
-  const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
+  const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = (!e.ctrlKey && !e.metaKey && !e.altKey) ? { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key] : 0;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'o') { openNoteFinder(); }
   else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { searchFor(true); }
   else if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
@@ -1722,8 +1721,14 @@ function refreshResults() {
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => {
-  if (!changes || changes.some(c => c.kind === 'sources')) { invalidateSourcesIndex(); things = null; }
+  if (!changes || changes.some(c => c.kind === 'sources' || c.kind === 'research')) {
+    invalidateSourcesIndex();
+    things = null;
+    if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); });
+  }
   if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study();
 });
 on('sources:changed', () => { invalidateSourcesIndex(); things = null; if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); }); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
+on('route', (detail) => { if (searching() && !detail?.redraw) searchFor(false, true); });
+on('place:focus', () => { if (searching()) searchFor(false, true); });

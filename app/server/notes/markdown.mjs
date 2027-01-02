@@ -381,6 +381,7 @@ export function parseFrontMatter(text) {
  */
 export function normalizeHeading(heading) {
   return String(heading || '')
+    .normalize('NFC')
     .trim()
     .replace(/[#*_~`]+/g, '')
     .replace(/\s+/g, ' ')
@@ -1200,8 +1201,8 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
   const addTag = (rawTag) => {
     const clean = String(rawTag || '').trim().replace(/^#/, '');
     if (!clean) return;
-    const lower = clean.toLowerCase();
-    if (!tagMap.has(lower)) tagMap.set(lower, clean);
+    const lower = clean.normalize('NFC').toLowerCase();
+    if (!tagMap.has(lower)) tagMap.set(lower, clean.normalize('NFC'));
   };
 
   // Front matter tags & aliases
@@ -1700,7 +1701,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
   links.sort((a, b) => a.start - b.start);
 
   // 4. Inline tags: `#tag` or `#nested/tag` (outside code, URLs, headings, entities)
-  const tagRe = /(^|[\s([{"'.,;:!?])#([A-Za-z_\p{L}][\p{L}\p{N}_/-]*)/gu;
+  const tagRe = /(^|[\s([{"'.,;:!?])#([A-Za-z_\p{L}][\p{L}\p{M}\p{N}_/-]*)/gu;
   // The expression consumes the space or newline before a tag. Include the
   // closing line break so a tag at the very start of the body counts too.
   tagRe.lastIndex = Math.max(0, frontMatter.bodyOffset - 1);

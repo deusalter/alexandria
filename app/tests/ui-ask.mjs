@@ -898,23 +898,23 @@ try {
     await opened(() => page.keyboard.press('Enter'));
     await closed(esc, 'ask', 'from the bar');
     await nav.hide(page);
-    await page.locator('.margin.left .gloss button').first().focus();
+    await page.locator('.margin.left .gloss.folded, .margin.left .gloss:not(.folded) button').first().focus();
     await opened(() => page.keyboard.press('Enter'));
     await closed(esc, 'gloss', 'from an answer in the margin');
     // Another question asked from there: back to the answer you were on, not to the new one.
     const mine = await page.locator('.margin.left .gloss').count();
-    await page.evaluate(() => { window.was = document.activeElement; });
+    await page.evaluate(() => { window.was = document.activeElement?.closest('.gloss') || document.activeElement; });
     next = { text: 'A second thing.' };
     await opened(() => page.keyboard.press('@'));
     await ask('And what else?');
     await rests();
     await closed(esc, 'gloss', 'after another question');
     must((await page.locator('.margin.left .gloss').count()) === mine + 1, 'the second answer is not in the margin');
-    must(await page.evaluate(() => document.activeElement === window.was), 'the keyboard is on the new answer');
+    must(await page.evaluate(() => (document.activeElement?.closest('.gloss') || document.activeElement) === window.was), 'the keyboard is on the new answer');
   });
 
   await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
-    await page.locator('.margin.left .gloss button').first().click();
+    await page.locator('.margin.left .gloss', { hasText: 'Forget the long chapters' }).first().click();
     await slip.waitFor();
     // It hangs down below the last words of its chapter. The next one leaves it room, however often the margin is laid out.
     for (let i = 0; i < 2; i++) {

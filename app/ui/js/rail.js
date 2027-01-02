@@ -16,14 +16,28 @@ import { daysHref } from './edge.js';
 import { plainLine } from './plain-markdown.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
+import { registerOverlay } from './overlay.js';
 import { announce } from './pieces.js';
-import { readLegend } from './places/graph.js';
+import { orphansActive, readLegend, toggleOrphans } from './places/graph.js';
 import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { coming, currentTheme, slot } from './themes.js';
+
+let activeNotesLeaf = null;
+function closeActiveNotesLeaf({ focusTrigger = false } = {}) {
+  if (!activeNotesLeaf) return;
+  const { el, trigger, cleanup } = activeNotesLeaf;
+  activeNotesLeaf = null;
+  cleanup();
+  el.remove();
+  if (trigger?.isConnected) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (focusTrigger) trigger.focus({ preventScroll: true });
+  }
+}
 
 const KEY_MODE = 'nav';
 const KEY_FOLDED = 'nav.folded';
@@ -103,10 +117,11 @@ let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via
 let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
 let adoptedGraphFoot = null; // { foot, footParent, footNext }
+let graphFootRetryKey = ''; // prevents asking for another rail draw twice for the same graph state
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
-let studioExtraCache = new Map(); // msId -> { people, folders, at }
+let studioExtraCache = new Map(); // msId -> { folders, sources, questions, at }
 let notesVerifySeq = 0;
 let anyFolderNotes = null;
 let folderNotesSeq = 0;
@@ -826,6 +841,7 @@ export function syncRailState() {
     return;
   }
   html.dataset.nav = 'left';
+  refreshZoom();
   const writing = isStudioWriting();
   const reading = isReaderSurface();
   const over = isOverlayMode();
@@ -913,15 +929,28 @@ export function syncRailState() {
   }
   if (state.route?.surface === 'graph') {
     if (!handOver) {
+      graphFootRetryKey = '';
       if (adoptedGraphFoot) {
         releaseGraphFoot();
         deferredRailDraw = true;
       }
     } else if (!adoptedGraphFoot && here) {
       const slot = here.querySelector('.rh-graph-foot');
-      if (slot) adoptGraphFoot(slot);
+      const foot = adoptableGraphFoot();
+      if (slot && foot) {
+        adoptGraphFoot(slot);
+      } else if (foot && docked) {
+        const key = `${curHash}|${docked}`;
+        if (graphFootRetryKey !== key) {
+          graphFootRetryKey = key;
+          deferredRailDraw = true;
+        }
+      }
     }
+  } else {
+    graphFootRetryKey = '';
   }
+  syncFootOcclusion();
   lastRouteHash = curHash;
   lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
@@ -969,7 +998,7 @@ function barUseRemainingMs({ ignoreLinkFocus = false } = {}) {
   if (railPointerDown || railDragging) return Infinity;
   if (head.querySelector('.nt-col.is-dragging-tree')) return Infinity;
   if (menuOpen()) return Infinity;
-  if (document.querySelector('.tb-notes-leaf:not([hidden])')) return 240;
+  if (document.querySelector('.rh-notes-leaf:not([hidden])')) return 240;
   const active = document.activeElement;
   const corner = document.getElementById('rail-corner');
   if (active && (head.contains(active) || (peeking && corner?.contains(active)))) {
@@ -1121,7 +1150,7 @@ function markClosedByHand() {
   restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
 }
 
-function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTurn = false } = {}) {
+function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTurn = false, keepCorner = false } = {}) {
   if (!isLeft() || !isFolded()) on = false;
   clearTimeout(enterTimer);
   enterTimer = 0;
@@ -1140,6 +1169,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTu
     onWaysNav = false;
     edgeGuard = false;
     peekOrigin = null;
+    openedFrom = null;
     swallowHeadClick = false;
     afterPlacePending = false;
   } else {
@@ -1165,7 +1195,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTu
   if (!peeking && isFolded()) {
     const head = document.getElementById('head');
     const corner = document.getElementById('rail-corner');
-    if (head?.contains(document.activeElement) || corner?.contains(document.activeElement)) {
+    if (head?.contains(document.activeElement) || (!keepCorner && corner?.contains(document.activeElement))) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }
@@ -1424,15 +1454,21 @@ function releaseLibraryAdd() {
   if (active && active.isConnected) active.focus({ preventScroll: true });
 }
 
+function adoptableGraphFoot() {
+  const page = document.querySelector('#main .page.graph:not(.bare)');
+  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
+  return foot && foot.querySelector('.gfoot-find') ? foot : null;
+}
+
 /** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
 function adoptGraphFoot(slot) {
   releaseGraphFoot();
   if (!isLeft() || !slot || isFolded()) return false;
-  const page = document.querySelector('#main .page.graph:not(.bare)');
-  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
-  if (!foot || !foot.querySelector('.gfoot-find')) return false;
+  const foot = adoptableGraphFoot();
+  if (!foot) return false;
   const active = foot.contains(document.activeElement) ? document.activeElement : null;
   adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
+  graphFootRetryKey = '';
   foot.classList.add('in-rail');
   slot.replaceChildren(foot);
   if (active && slot.contains(active)) active.focus({ preventScroll: true });
@@ -1442,6 +1478,7 @@ function adoptGraphFoot(slot) {
 }
 
 function releaseGraphFoot() {
+  graphFootRetryKey = '';
   if (!adoptedGraphFoot) return;
   const { foot, footParent, footNext } = adoptedGraphFoot;
   adoptedGraphFoot = null;
@@ -1452,6 +1489,7 @@ function releaseGraphFoot() {
     else footParent.append(foot);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+  if (isRailFloating()) syncFootOcclusion();
   emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
@@ -1884,7 +1922,7 @@ function activeManuscriptForStudio() {
     const arg = String(r.arg || '');
     if (arg === 'new' || arg.startsWith('folder/')) return null;
     if (arg === 'projects') {
-      const delegated = document.querySelector('#main .page.studio-front[data-ms], #main .page.studio-table[data-ms]')?.dataset?.ms;
+      const delegated = document.querySelector('#main .page.studio-front[data-ms]')?.dataset?.ms;
       return delegated ? (all.find(m => m.id === delegated) || null) : null;
     }
     if (arg) {
@@ -1909,7 +1947,7 @@ function drawStudioRail(host, seq) {
   const r = state.route;
   const arg = String(r.arg || '');
   const folder = activeFolderForStudio();
-  const isProjects = r.surface === 'studio' && arg === 'projects' && !folder && !document.querySelector('#main .page.studio-front[data-ms], #main .page.studio-table[data-ms]');
+  const isProjects = r.surface === 'studio' && arg === 'projects' && !folder && !document.querySelector('#main .page.studio-front[data-ms]');
   const isNew = r.surface === 'studio' && arg === 'new';
 
   if (folder) {
@@ -2032,100 +2070,164 @@ function drawStudioRail(host, seq) {
     }
   };
 
-  // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
+  // Below the chapters stand a few words and no more. Sources and Questions only where the book has some.
   let linkedFolder = '';
+  const openNotesFolderChooser = async () => {
+    if (activeNotesLeaf?.trigger === notesLink) {
+      closeActiveNotesLeaf({ focusTrigger: true });
+      return;
+    }
+    closeActiveNotesLeaf();
+    const leaf = h('div', {
+      class: 'rh-notes-leaf',
+      role: 'dialog',
+      'aria-label': 'Choose a notes folder',
+    }, h('span', { class: 'rh-notes-leaf-h' }, 'Choose a notes folder'));
+    const placeLeaf = () => {
+      if (!leaf.isConnected || !notesLink.isConnected) return;
+      const headR = document.getElementById('head')?.getBoundingClientRect();
+      const btnR = notesLink.getBoundingClientRect();
+      const w = leaf.offsetWidth || 252, ht = leaf.offsetHeight || 168;
+      const left = Math.min(window.innerWidth - w - 12, Math.max(12, Math.round((headR ? headR.right : btnR.right) + 8)));
+      const top = Math.min(window.innerHeight - ht - 12, Math.max(12, Math.round(btnR.top - 8)));
+      leaf.style.left = left + 'px';
+      leaf.style.top = top + 'px';
+    };
+    const onOutside = (ev) => {
+      if (leaf.contains(ev.target) || notesLink.contains(ev.target)) return;
+      closeActiveNotesLeaf();
+    };
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeActiveNotesLeaf({ focusTrigger: true });
+    };
+    const notesLeafReg = registerOverlay({ el: leaf, group: 'picker', coexist: true, dismissOutside: false, handleFocus: false, onClose: () => { if (activeNotesLeaf?.el === leaf) closeActiveNotesLeaf(); } });
+    const cleanup = () => {
+      notesLeafReg.destroy();
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', placeLeaf);
+    };
+    activeNotesLeaf = { el: leaf, trigger: notesLink, cleanup };
+    document.body.append(leaf);
+    notesLeafReg.open();
+    notesLink.setAttribute('aria-expanded', 'true');
+    placeLeaf();
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', placeLeaf);
+
+    const errEl = h('div', { class: 'rh-notes-leaf-err', role: 'alert', hidden: true });
+    const showErr = (msg) => {
+      errEl.textContent = msg;
+      errEl.hidden = !msg;
+      placeLeaf();
+    };
+    const attachFolder = async (folderPath) => {
+      showErr('');
+      try {
+        const res = await api('PUT', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`, { folders: [folderPath] });
+        const attached = res?.folders?.[0] || folderPath;
+        linkedFolder = attached;
+        studioExtraCache.set(ms.id, { folders: res?.folders || [attached], at: Date.now() });
+        notesLink.href = '#human-memory/f/' + enc(attached);
+        notesLink.title = attached;
+        notesLink.removeAttribute('aria-expanded');
+        closeActiveNotesLeaf({ focusTrigger: true });
+        announce(`Notes folder set to ${attached}.`);
+      } catch (err) {
+        showErr(err?.message || 'Could not attach folder.');
+      }
+    };
+
+    const tree = await api('GET', '/api/notes/tree?includeAttachments=false&allFolders=1').catch(() => ({ folders: [], allFolders: [] }));
+    if (activeNotesLeaf?.el !== leaf || !leaf.isConnected) return;
+    const rawFolders = Array.isArray(tree?.allFolders) && tree.allFolders.length
+      ? tree.allFolders
+      : (tree?.folders || []).map((f) => f?.path).filter(Boolean);
+    const folders = [...new Set(rawFolders.map((p) => String(p || '').trim()).filter(Boolean))];
+
+    const listEl = folders.length
+      ? h('ul', { class: 'rh-notes-leaf-list' }, ...folders.map((fp) => h(
+          'li',
+          null,
+          h('button', {
+            type: 'button',
+            class: 'rh-notes-leaf-item',
+            title: fp,
+            onclick: () => attachFolder(fp),
+          }, fp)
+        )))
+      : null;
+
+    const nameInput = h('input', {
+      type: 'text',
+      class: 'rh-notes-leaf-input',
+      placeholder: 'New folder',
+      'aria-label': 'New folder name',
+    });
+    const newForm = h(
+      'form',
+      {
+        class: 'rh-notes-leaf-form',
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          const name = nameInput.value.trim();
+          if (!name) { nameInput.focus(); return; }
+          showErr('');
+          try {
+            const created = await api('POST', '/api/notes/folder', { path: name });
+            await attachFolder(created?.folder || name);
+          } catch (err) {
+            showErr(err?.message || 'Could not create folder.');
+          }
+        },
+      },
+      nameInput,
+      h('button', { type: 'submit', class: 'rh-notes-leaf-btn' }, 'Create')
+    );
+
+    const openAll = h('a', {
+      href: '#human-memory',
+      class: 'rh-notes-leaf-all',
+      onclick: () => closeActiveNotesLeaf(),
+    }, 'Open Notes');
+
+    leaf.replaceChildren(
+      ...[h('span', { class: 'rh-notes-leaf-h' }, 'Choose a notes folder'), listEl, newForm, errEl, openAll].filter(Boolean)
+    );
+    placeLeaf();
+    (leaf.querySelector('.rh-notes-leaf-item') || nameInput).focus({ preventScroll: true });
+  };
   const notesLink = h('a', {
     href: '#human-memory',
     class: 'rh-item rh-studio-notes',
     onclick: (e) => {
       if (linkedFolder) return;
-      const chooserBtn = document.querySelector('#main .page.studio-table .tb-way-notes');
-      if (!chooserBtn) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      chooserBtn.click();
-      const placeLeaf = (leaf) => {
-        if (!leaf || leaf.hidden) return;
-        const headR = document.getElementById('head')?.getBoundingClientRect();
-        const btnR = notesLink.getBoundingClientRect();
-        leaf.style.position = 'fixed';
-        leaf.style.zIndex = '42';
-        leaf.style.right = 'auto';
-        leaf.style.bottom = 'auto';
-        const w = leaf.offsetWidth || 260, h = leaf.offsetHeight || 160;
-        const left = Math.min(window.innerWidth - w - 12, Math.max(12, Math.round((headR ? headR.right : btnR.right) + 8)));
-        const top = Math.min(window.innerHeight - h - 12, Math.max(12, Math.round(btnR.top - 8)));
-        leaf.style.left = left + 'px';
-        leaf.style.top = top + 'px';
-      };
-      const clearLeafPos = (leaf) => {
-        if (!leaf) return;
-        for (const prop of ['position', 'left', 'top', 'right', 'bottom', 'zIndex']) leaf.style[prop] = '';
-      };
-      const syncNotesChooser = () => {
-        const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
-        const open = Boolean(leaf && !leaf.hidden);
-        notesLink.setAttribute('aria-expanded', String(open));
-        if (open) {
-          placeLeaf(leaf);
-        } else {
-          clearLeafPos(leaf);
-          const attached = document.querySelector('#main .page.studio-table .tb-ways a.tb-way[href*="#human-memory/f/"]');
-          if (attached) {
-            const href = attached.getAttribute('href');
-            linkedFolder = decodeURIComponent(href.replace(/^#human-memory\/f\//, ''));
-            studioExtraCache.set(ms.id, { folders: [linkedFolder], at: Date.now() });
-            notesLink.href = href;
-            notesLink.title = linkedFolder;
-            notesLink.removeAttribute('aria-expanded');
-          }
-        }
-      };
-      syncNotesChooser();
-      const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
-      if (leaf) {
-        const mo = new MutationObserver(() => {
-          syncNotesChooser();
-          if (leaf.hidden) mo.disconnect();
-        });
-        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
-      }
+      openNotesFolderChooser();
     },
-  }, h('span', { class: 'rh-name' }, 'Note folder'));
-  const toolsGrid = h('div', { class: 'rh-tools-grid' },
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, h('span', { class: 'rh-name' }, 'People')),
+  }, h('span', { class: 'rh-name' }, 'Notes'));
+  const word = (label, which) => h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel(which) }, h('span', { class: 'rh-name' }, label));
+  const link = (label, href, on) => h('a', { href, class: 'rh-item' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null }, h('span', { class: 'rh-name' }, label));
+  const sourcesLink = link('Sources', '#sources', r.surface === 'sources');
+  const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
+  sourcesLink.hidden = r.surface !== 'sources';
+  questionsLink.hidden = r.surface !== 'questions';
+  const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
+    word('People', 'people'),
     notesLink,
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('days') }, h('span', { class: 'rh-name' }, 'Days')),
-    h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Sources')),
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('versions') }, h('span', { class: 'rh-name' }, 'Versions')),
-    h('a', { href: '#questions/' + ms.id, class: 'rh-item' + (r.surface === 'questions' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Questions')),
-    h('a', { href: '#export/' + ms.id, class: 'rh-item' + (r.surface === 'export' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Export')),
-  );
-  const toolsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Project'),
-    toolsGrid,
+    link('History', `#studio/${ms.id}/history` + (isHome ? '?from=home' : ''), r.surface === 'studio' && arg.endsWith('/history')),
+    link('Export', '#export/' + ms.id, r.surface === 'export'),
+    sourcesLink,
+    questionsLink,
   );
 
-  // Other projects (1-click switching, full words wrapped cleanly without slicing the bottom row)
-  const projList = h('div', { class: 'rh-proj-list' },
-    ...all.filter(m => m.id !== ms.id).slice(0, 2).map(m =>
-      h('a', {
-        href: `#studio/${m.id}/home`,
-        class: 'rh-item rh-sub',
-        title: m.title || 'Untitled',
-      }, m.title || 'Untitled')),
-    h('a', {
-      href: '#studio/projects',
-      class: 'rh-item rh-sub' + (isProjects ? ' on' : ''),
-      'aria-current': isProjects ? 'page' : null,
-    }, 'All projects'),
-  );
-  const projGroup = h('div', { class: 'rh-group rh-projects' },
-    h('h2', { class: 'rh-label' }, 'Projects'),
-    projList,
-  );
-
-  const pinned = h('div', { class: 'rh-pinned' }, toolsGroup, projGroup);
+  const pinned = h('div', { class: 'rh-pinned' }, toolsGrid);
 
   if (studioDrawer) {
     releaseStudioDrawer();
@@ -2149,8 +2251,8 @@ function drawStudioRail(host, seq) {
       }, ms.title || 'Untitled'),
     );
 
-    // Chapters live in their own scrollable pane so even a 60-chapter book keeps Project and Projects in sight.
-    const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id });
+    // Chapters live in their own scrollable pane so even a 60-chapter book keeps the words below in sight.
+    const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id, role: 'group', 'aria-label': 'Chapters' });
     const chaptersFolded = hand.layout.chapters === 'folded';
     const maxWords = Math.max(1, ...chapters.map(c => c.words || (c.rawText ? c.rawText.split(/\s+/).length : 0)));
     const chGroup = h('div', { class: 'rh-group' });
@@ -2171,7 +2273,6 @@ function drawStudioRail(host, seq) {
       chGroup.append(toggleBtn, listWrap);
       populateChapters(listWrap, ms, chapters, activeChN, maxWords);
     } else {
-      chGroup.append(h('h2', { class: 'rh-label' }, 'Chapters'));
       populateChapters(chGroup, ms, chapters, activeChN, maxWords);
     }
     chaptersPane.append(chGroup);
@@ -2180,12 +2281,13 @@ function drawStudioRail(host, seq) {
     requestAnimationFrame(() => revealActiveInPane(chaptersPane, '.rh-ch.on'));
   }
 
-  // Point the aligned "Notes" link at the project's linked folder when present (cached briefly)
+  // What is only known by asking: which folder of notes is the book's, and whether it has sources and questions.
   const cached = studioExtraCache.get(ms.id);
   const paintExtras = (extra) => {
     if (!notesLink.isConnected) return;
-    const folders = extra.folders || [];
-    const first = folders[0];
+    sourcesLink.hidden = !extra.sources && r.surface !== 'sources';
+    questionsLink.hidden = !extra.questions && r.surface !== 'questions';
+    const first = extra.folders?.[0];
     const folderPath = typeof first === 'string' ? first : first?.path || first?.folder || '';
     linkedFolder = folderPath;
     if (folderPath) {
@@ -2197,17 +2299,25 @@ function drawStudioRail(host, seq) {
       notesLink.removeAttribute('title');
     }
   };
-  if (cached && Date.now() - cached.at < 30000) {
-    paintExtras(cached);
-  } else {
-    Promise.resolve(state.place?.arriving).catch(() => {}).then(() => {
+  if (cached) paintExtras(cached);
+  if (!cached || Date.now() - cached.at >= 2000) {
+    Promise.resolve(state.place?.arriving).catch(() => {}).then(async () => {
       if (seq !== contextSeq || !notesLink.isConnected) return;
-      return api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
-        if (seq !== contextSeq) return;
-        const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
-        studioExtraCache.set(ms.id, extra);
-        paintExtras(extra);
-      });
+      const id = encodeURIComponent(ms.id);
+      const [belongs, cited, research] = await Promise.all([
+        api('GET', `/api/manuscripts/${id}/belongs`).catch(() => null),
+        api('POST', `/api/manuscripts/${id}/citations`, {}).catch(() => null),
+        api('GET', '/api/scholar/projects').catch(() => null),
+      ]);
+      if (seq !== contextSeq) return;
+      const extra = {
+        folders: Array.isArray(belongs?.folders) ? belongs.folders : [],
+        sources: Boolean(cited?.works?.length || cited?.missing?.length),
+        questions: Boolean(research?.projects?.some((p) => p.manuscriptId === ms.id && p.noteCount > 0)),
+        at: Date.now(),
+      };
+      studioExtraCache.set(ms.id, extra);
+      paintExtras(extra);
     }).catch(() => {});
   }
 }
@@ -2227,7 +2337,14 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
       'data-ch': String(ch.n),
       'aria-current': on ? 'location' : null,
       title: label,
-      onclick: (e) => { e.preventDefault(); go(href); if (peeking) leaveAfterPlace(); },
+      onclick: (e) => {
+        e.preventDefault();
+        if (!isFolded() && document.getElementById('head')?.contains(document.activeElement)) {
+          document.getElementById('main')?.focus({ preventScroll: true });
+        }
+        go(href);
+        if (peeking) leaveAfterPlace();
+      },
     },
       h('span', { class: 'rh-ch-n' }, String(i + 1)),
       h('span', { class: 'rh-ch-t' }, label),
@@ -2240,23 +2357,31 @@ function drawGraphRail(host) {
   const arg = state.route?.arg;
   const pageEl = document.querySelector('#main .page.graph');
   const bare = pageEl ? pageEl.classList.contains('bare') : !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
-  const existingFootSlot = !bare && !isFolded()
+  const wantsFootSlot = !bare && !isFolded() && arg !== 'pictures';
+  const existingFootSlot = wantsFootSlot
     && adoptedGraphFoot?.footParent?.isConnected
     && host.querySelector(':scope > .rh-graph-foot')?.contains(adoptedGraphFoot.foot)
     ? host.querySelector(':scope > .rh-graph-foot')
     : null;
 
-  const viewsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Views'),
-    ...(!bare ? [
-      h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
-      h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
-    ] : []),
-    h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
-  );
+  const viewsKey = `${bare ? 1 : 0}|${arg || ''}|${orphansActive() ? 1 : 0}`;
+  const prevScroll = host.querySelector(':scope > .rh-scroll');
+  const scrollEl = prevScroll?.dataset?.graphViews === viewsKey
+    ? prevScroll
+    : h('div', { class: 'rh-scroll', 'data-graph-views': viewsKey },
+      h('div', { class: 'rh-group' },
+        h('h2', { class: 'rh-label' }, 'Views'),
+        ...(!bare ? [
+          h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
+          h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
+          h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
+        ] : []),
+        h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
+      ),
+    );
 
-  const footSlot = existingFootSlot || (!bare && !isFolded() ? h('div', { class: 'rh-graph-foot' }) : null);
-  redrawRail(host, [...(footSlot ? [footSlot] : []), h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  const footSlot = existingFootSlot || (wantsFootSlot ? h('div', { class: 'rh-graph-foot' }) : null);
+  redrawRail(host, [...(footSlot ? [footSlot] : []), scrollEl]);
   if (footSlot && !existingFootSlot) {
     if (!adoptGraphFoot(footSlot)) {
       requestAnimationFrame(() => {
@@ -2473,6 +2598,7 @@ export function drawRailContext({ background = false } = {}) {
   }
   deferredRailDraw = false;
   drawingRail = true;
+  if (!background) closeActiveNotesLeaf();
   try {
     syncRailState();
     if (!isLeft()) return;
@@ -2897,6 +3023,9 @@ export function initRail() {
   on('route', () => {
     for (const f of document.querySelectorAll('iframe.graph-frame')) bridgeIframe(f);
   });
+  on('graph:orphans', () => {
+    if (isLeft() && state.route?.surface === 'graph') drawRailContext();
+  });
 
   document.documentElement.addEventListener('mouseleave', (e) => {
     cancelEdgeWait();
@@ -3083,7 +3212,7 @@ export function initRail() {
       }
       return;
     }
-    if (e.target?.closest?.('[role="menu"], .menu, .menu-list, .tb-notes-leaf')) return;
+    if (e.target?.closest?.('[role="menu"], .menu, .menu-list, .rh-notes-leaf')) return;
     // Keep .read-foot buttons steady between pointerdown and click so every foot action stays pressable while peeking.
     if (e.target?.closest?.('.read-foot')) {
       dismissPeekOnUp = true;
@@ -3263,6 +3392,10 @@ export function initRail() {
     let to = null;
     if (!e.shiftKey && at === top.at(-1)) to = bar[0];
     else if (e.shiftKey && at === bar[0]) to = top.at(-1);
+    else if (e.shiftKey && at === top[0]) {
+      setPeek(false, { immediate: true, keepCorner: true });
+      return;
+    }
     else if (!e.shiftKey && at === bar.at(-1)) {
       setPeek(false, { immediate: true });
       to = document.getElementById('main');
@@ -3278,10 +3411,10 @@ export function initRail() {
       if (!e.target?.matches?.('input, textarea, select')) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        const returnTo = openedFrom;
         setPeek(false, { immediate: true });
         markClosedByHand();
-        const back = openedFrom?.isConnected && openedFrom !== document.body && !openedFrom.closest('[inert], [hidden]') ? openedFrom : document.getElementById('main');
-        openedFrom = null;
+        const back = returnTo?.isConnected && returnTo !== document.body && !returnTo.closest('[inert], [hidden]') ? returnTo : document.getElementById('main');
         back?.focus({ preventScroll: true });
       }
     }
@@ -3296,6 +3429,12 @@ export function initRail() {
     }
   };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
+  new MutationObserver(() => {
+    if ((textZoom() || 1) !== cachedZoom) {
+      refreshZoom();
+      syncSoon();
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
@@ -3369,9 +3508,9 @@ export function initRail() {
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   on('state:changed', () => {
-    invalidateLastNote();
+    if (!lastNoteKnown()) invalidateLastNote();
     if (!isLeft()) return;
-    syncPlaceResumes({ forceNotes: true });
+    syncPlaceResumes();
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   let elsewhereNotesTimer = 0;

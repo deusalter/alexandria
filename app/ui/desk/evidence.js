@@ -290,7 +290,7 @@ export function createEvidencePicker({ A, api, store, go }) {
 
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const rows = [...listEl.querySelectorAll('.ev-row')];
         if (!rows.length) return;
         const idx = rows.indexOf(document.activeElement);
@@ -372,7 +372,7 @@ export function createEvidencePicker({ A, api, store, go }) {
   return {
     action: (info) => {
       if (info?.say) lastSay = info.say;
-      return { label: 'Evidence', key: 'Shift+E', run: (runInfo) => open(runInfo) };
+      return { label: 'Evidence', key: 'Shift E', run: (runInfo) => open(runInfo) };
     },
     isOpen: () => Boolean(pop),
     key(e, reader) {

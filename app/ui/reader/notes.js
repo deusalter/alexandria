@@ -7,6 +7,7 @@ import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
 import { noteLeaf } from './note-leaf.js';
 import { headSpace } from '../js/head-space.js';
+import { keyLabel } from '../js/commands.js';
 import { calm, registerOverlay } from '../js/overlay.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
@@ -484,6 +485,7 @@ export function makeNotes(o) {
   const barReg = registerOverlay({
     el: bar,
     group: 'selbar',
+    lies: false,
     coexist: true,
     dismissOutside: true,
     restoreFocus: false,
@@ -499,7 +501,7 @@ export function makeNotes(o) {
       if (!bar.hidden) bar.hidden = true;
     },
   });
-  const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${keyLabel(String(key).replace(/\+/g, ' '))})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   const explainBtn = (sel) => (!ctx.quote && o.explain ? [word('Explain', 'E', () => explain(sel?.()))] : []);
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])

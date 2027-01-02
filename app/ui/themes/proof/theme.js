@@ -390,7 +390,24 @@ kit.registerTheme({
             const img = kit.picture(coverUrl, { onload: () => paintImg(img) });
             if (img.complete && img.naturalWidth > 0) paintImg(img);
           }
-          if (coverOnly) return c;
+          const titleText = w.short || w.title || 'Untitled';
+          const rawAuthor = !mine && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+          const bandW = coverOnly ? cssW : cssW - 8;
+          const makeCoverBand = () => {
+            if (w.offered && kit.unknown(w)) return null;
+            if (bandW < 64) return null;
+            const titlePx = Math.round(Math.max(11, Math.min(18, bandW * (hasPic ? .078 : .092))));
+            const authorPx = Math.round(Math.max(10.5, Math.min(13, bandW * .062)));
+            return h('div', {
+              class: 'p-cover-band' + (hasPic ? ' is-pic' : ' is-bare') + (coverOnly ? ' is-flap' : '') + (mine ? ' is-ms' : ''),
+              'aria-hidden': 'true',
+            },
+              h('div', { class: 'p-cov-title', ...runs(titleText, w.lang), style: { fontSize: titlePx + 'px' } }, titleText),
+              rawAuthor ? h('div', { class: 'p-cov-author', ...runs(rawAuthor, w.lang), style: { fontSize: authorPx + 'px' } }, rawAuthor) : null,
+            );
+          };
+          const coverBand = makeCoverBand();
+          if (coverOnly) return coverBand ? [c, coverBand] : c;
           const status = String(w.status || '').trim();
           const done = (w.progress || 0) >= 1 || /^(read|finished)$/i.test(status);
           const reading = !w.offered && !done && ((w.progress || 0) > 0 || /reading/i.test(status));
@@ -409,6 +426,7 @@ kit.registerTheme({
             h('i', { class: 'p-pages', 'aria-hidden': 'true' }),
             h('div', { class: 'p-face' },
               c,
+              coverBand,
               h('i', { class: 'p-hinge', 'aria-hidden': 'true' }),
             ),
             h('i', { class: 'p-crops', 'aria-hidden': 'true' }),

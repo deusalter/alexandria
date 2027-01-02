@@ -53,12 +53,21 @@ export function blankSheet(host, { ctx, open, table }) {
   const all = () => (text.value.startsWith(shown) ? [...before, text.value.slice(shown.length)] : [text.value, ...before.filter((x) => typeof x !== 'string' && !x.getData('text/plain'))]);
   // The Studio does not take over in the middle of a sign you are composing, or of the title.
   const until = (el, what) => new Promise((done) => { hurry = () => { at_once = true; done(); }; el.addEventListener(what, () => setTimeout(done), { once: true }); });
-  async function rested() { while (!dead && (composing || (!at_once && document.activeElement === title))) await (composing ? until(text, 'compositionend') : until(title, 'blur')); hurry = null; }
+  const leftTitle = () => new Promise((done) => {
+    const onBlur = () => {
+      if (document.activeElement === title) return; // window lost focus (Alt+Tab): stay in the title
+      title.removeEventListener('blur', onBlur);
+      setTimeout(done);
+    };
+    hurry = () => { at_once = true; title.removeEventListener('blur', onBlur); done(); };
+    title.addEventListener('blur', onBlur);
+  });
+  async function rested() { while (!dead && (composing || (!at_once && document.activeElement === title))) await (composing ? until(text, 'compositionend') : leftTitle()); hurry = null; }
   const late = () => { const t = title.value.trim(); return t && t !== sent ? t : ''; };
   async function start() {
     said.textContent = ''; return going ||= (async () => {
       try {
-        if (!made) { sent = title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
+        if (!made) { sent = document.activeElement === title ? '' : title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
         root.classList.add('blank-over'); setHanding(true); under = open(made.id); await under.ready; if (dead) return;
         await rested(); if (!dead) handed();
       } catch (e) { setHanding(false); under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
@@ -77,12 +86,28 @@ export function blankSheet(host, { ctx, open, table }) {
     const from = e.clipboardData, d = new DataTransfer(), was = text.value; if (!from || text.selectionStart < was.length || !was.startsWith(shown)) return; for (const t of from.types) if (t !== 'Files') d.setData(t, from.getData(t)); for (const f of from.files) d.items.add(f); if (!d.items.length) return;
     e.preventDefault(); before.push(was.slice(shown.length), d); shown = text.value = was + from.getData('text/plain').replace(/[\r\n]+/g, '\n'); high(); keep(); start();
   });
+  const onPageHide = () => {
+    if (dead) return;
+    keep();
+    const t = late();
+    if (made && t) {
+      ctx.api('PATCH', '/api/manuscripts/' + encodeURIComponent(made.id), { title: t }, { keepalive: true }).catch(() => {});
+    }
+  };
+  addEventListener('pagehide', onPageHide);
   // Enter in the title goes on to the text, and the piece is begun; up from the first line leads to its title.
-  title.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); e.stopPropagation(); text.focus(); if (e.key === 'Enter' && title.value.trim()) start(); } });
-  text.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' && !text.value.slice(0, text.selectionStart).includes('\n') && !e.shiftKey) { e.preventDefault(); title.focus(); } });
+  title.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); if (title.value.trim() || text.value.trim()) { start(); hurry?.(); } return; }
+    if ((e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) || (e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); e.stopPropagation(); text.focus(); if (e.key === 'Enter' && title.value.trim()) start(); }
+  });
+  text.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); if (title.value.trim() || text.value.trim()) { start(); hurry?.(); } return; }
+    if (e.key === 'ArrowUp' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !text.value.slice(0, text.selectionStart).includes('\n')) { e.preventDefault(); title.focus(); }
+  });
   page.addEventListener('mousedown', (e) => { if (e.target.closest('input, textarea')) return; e.preventDefault(); text.focus(); });
   let was = ''; const ro = new ResizeObserver(() => { const now = root.clientWidth + ' ' + root.clientHeight; if (now !== was && root.clientWidth) { was = now; dress(); } }); ro.observe(root);
-  const faces = () => { if (!dead) dress(); }, off = () => { ro.disconnect(); document.fonts?.removeEventListener('loadingdone', faces); }; document.fonts?.addEventListener('loadingdone', faces);
+  const faces = () => { if (!dead) dress(); }, off = () => { ro.disconnect(); removeEventListener('pagehide', onPageHide); document.fonts?.removeEventListener('loadingdone', faces); }; document.fonts?.addEventListener('loadingdone', faces);
 
   return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again: () => requestAnimationFrame(() => { if (!dead) dress(); }), retune: dress, focus: () => text.focus(),
     save: () => { hurry?.(); return going ? going.then(() => under?.save?.()) : null; },

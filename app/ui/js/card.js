@@ -7,7 +7,7 @@ import { layoutMargins } from './page.js';
 import { state } from './state.js';
 
 // ---------- @handles ----------
-const HANDLE = /^@([a-zA-Z]+)\s*/;
+const HANDLE = /^\s*@([a-zA-Z]+)\s*/;
 /** The agent a line is addressed to ("@cl what is this" is Claude), among those allowed, or null. */
 export function addressee(line, allowed = AGENTS) {
   const m = HANDLE.exec(line), name = m && m[1].toLowerCase(), pool = Array.isArray(allowed) ? allowed : AGENTS;
@@ -60,7 +60,7 @@ export function takeCardAway({ P, item, dock }) {
     a place to be: Space would press it again. */
 export function cameFrom() {
   const at = document.activeElement;
-  return at && at !== document.body && at.id !== 'main' && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
+  return at && at !== document.body && at.id !== 'main' && !at.closest?.('#finder') && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
 }
 /** Puts the keyboard back there, or on the page you read or write on. Only if closing left it nowhere. */
 export function giveBack(from) {
