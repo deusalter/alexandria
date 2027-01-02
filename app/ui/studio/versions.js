@@ -93,7 +93,7 @@ export function makeVersions(o) {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
   // From the line you chose, Enter goes to its chapters, and from a chapter into its text; Escape comes back the same way.
   const keys = (e) => {
-    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else { const back = wanted?.back; close(); back?.(); } return; }
+    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else if (at.matches?.('.vs-ch')) line().focus({ preventScroll: true }); else { const back = wanted?.back; close(); back?.(); } return; }
     if (!at.matches?.('.vs-ch')) return; if (k === 'Enter' && at.getAttribute('aria-pressed') === 'true') { done(); then.focus({ preventScroll: true }); } else if (k === 'ArrowDown' || k === 'ArrowUp') { done(); const to = k === 'ArrowDown' ? at.nextElementSibling : at.previousElementSibling; if (to?.matches('.vs-ch')) { to.focus(); to.click(); } }
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
