@@ -11,7 +11,7 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
    an agent composed, null at night. taken(): the boxes in the window where other names
    stand already, letter by letter; stand(): told the same of your folders; river: is told where the notes are. */
 export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {}, river = {} }) => (notes) => {
-  const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
+  const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, folders, x, y, seen });
   // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
   const fewNotes = count > 0 && count <= 20;
   const inner = sky.C ? Math.max(fewNotes && count >= 5 ? 0.36 : 0.26, sky.rho[sky.pole] * (fewNotes && count >= 5 ? 1.62 : fewNotes ? 1.38 : 1.15)) : 0.34, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
@@ -64,6 +64,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
   const P = { x: 0, y: 0, th: 0 }, size = count <= 4 ? 5.2 : count <= 14 ? 3.8 : Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
+  document.fonts?.load('20px "La Belle Aurore"').then(() => { last = ''; }).catch(() => {});
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
     get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
@@ -96,33 +97,63 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
       const measureRun = (name, px) => {
         const at = name.indexOf(' · '), preEnd = at > 0 ? at + 3 : 0;
         const prePx = Math.max(12, Math.round(px * 0.78)), mainFont = this.font(px), preFont = this.font(prePx);
-        const letters = [...name], widths = [], isPre = [];
+        const letters = [...name], widths = [], extents = [], isPre = [];
         let seenChars = 0;
         for (let i = 0; i < letters.length; i++) {
           const pre = preEnd > 0 && seenChars < preEnd;
           isPre.push(pre);
+          const lpx = pre ? prePx : px;
           pen.font = pre ? preFont : mainFont;
-          widths.push(pen.measureText(letters[i]).width);
+          const m = pen.measureText(letters[i]);
+          const w = m.width;
+          widths.push(w);
+          const leftOver = Math.max(0, m.actualBoundingBoxLeft || 0);
+          const rightExtent = Math.max(w, m.actualBoundingBoxRight || 0, lpx * 0.35);
+          const asc = Math.max(m.actualBoundingBoxAscent || 0, lpx * 0.62);
+          const desc = Math.max(m.actualBoundingBoxDescent || 0, lpx * 0.28);
+          extents.push([leftOver, rightExtent, asc, desc]);
           seenChars += letters[i].length;
         }
-        return { letters, widths, isPre, px, prePx, mainFont, preFont };
+        return { letters, widths, extents, isPre, px, prePx, mainFont, preFont };
       };
-      const writtenLine = (arc, run, on, off, maxSpanMul = 1.08) => {
-        const { letters, widths, isPre, px, prePx } = run;
+      const rotatedBox = (gx, gy, rot, w, ext, lpx, halo) => {
+        // fillText(c, -w / 2, lpx * 0.3): compute the true rotated ink + halo AABB.
+        const [leftOver, rightExtent, asc, desc] = ext;
+        const x0 = -w / 2 - leftOver - halo;
+        const x1 = -w / 2 + rightExtent + halo;
+        const y0 = lpx * 0.3 - asc - halo;
+        const y1 = lpx * 0.3 + desc + halo;
+        const c = Math.cos(rot), s = Math.sin(rot);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const [lx, ly] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+          const px = gx + lx * c - ly * s, py = gy + lx * s + ly * c;
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+        return [minX, minY, maxX, maxY];
+      };
+      const writtenLine = (arc, run, on, off, maxSpanMul = 0.96, stayInArc = true) => {
+        const { letters, widths, extents, isPre, px, prePx } = run;
         const all = widths.reduce((s, w) => s + w, 0), pace = (at) => { curve(at, off, a0); curve(at + 0.02, off, a1); return Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02; };
         const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
         const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * maxSpanMul) return null;
         let t = mid - way * all / speed / 2; const glyphs = [], boxes = [];
         for (let k = 0; k < letters.length; k++) {
-          const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
-          const lpx = isPre[k] ? prePx : px, hw = Math.max(lpx * 0.44, widths[k] * 0.62) + 4, hh = lpx * 0.56 + 3;
-          glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k], isPre[k], lpx]);
-          boxes.push([a0.x - hw, a0.y - hh, a0.x + hw, a0.y + hh]); t += step;
+          const step = way * widths[k] / speed, atT = t + step / 2;
+          if (stayInArc && (atT < arc.from || atT > arc.from + arc.span)) return null;
+          curve(atT, off, a0); curve(atT + way * 0.01, off, a1);
+          const lpx = isPre[k] ? prePx : px, rot = Math.atan2(a1.y - a0.y, a1.x - a0.x);
+          const halo = (isPre[k] ? 2.5 : 3) + 1.5;
+          glyphs.push([letters[k], a0.x, a0.y, rot, widths[k], isPre[k], lpx]);
+          boxes.push(rotatedBox(a0.x, a0.y, rot, widths[k], extents[k], lpx, halo));
+          t += step;
         }
         return { glyphs, boxes, run };
       };
-      const writtenStacked = (arc, preText, mainText, px, on, off) => {
+      const writtenStacked = (arc, preText, mainText, px, on, off, stayInArc = true) => {
         const prePx = Math.max(11, Math.round(px * 0.78));
         const r1 = measureRun(preText, prePx);
         r1.isPre.fill(true);
@@ -133,8 +164,8 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         curve(arc.mid, topOff, a0); curve(arc.mid, botOff, a1);
         const firstOff = a0.y <= a1.y ? topOff : botOff;
         const secondOff = a0.y <= a1.y ? botOff : topOff;
-        const w1 = writtenLine(arc, r1, on, firstOff, 1.12);
-        const w2 = writtenLine(arc, r2, on, secondOff, 1.12);
+        const w1 = writtenLine(arc, r1, on, firstOff, stayInArc ? 0.96 : 1.25, stayInArc);
+        const w2 = writtenLine(arc, r2, on, secondOff, stayInArc ? 0.96 : 1.25, stayInArc);
         if (!w1 || !w2) return null;
         return { glyphs: [...w1.glyphs, ...w2.glyphs], boxes: [...w1.boxes, ...w2.boxes], run: { preFont: this.font(prePx), mainFont: this.font(px) } };
       };
@@ -155,17 +186,26 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         }
       }
       const spotList = fewNotes ? PLACES_RIM : PLACES;
-      arcs.forEach((arc, f) => {
-        if (arc.unnamed) return;
+      // Place larger folders first so a small neighbour never crowds out a larger one;
+      // a folder the person is pointing at goes first so its waiting name appears cleanly.
+      const pointed = notes.pointed ? notes.pointed() : -1;
+      const order = arcs.map((_, f) => f).sort((a, b) => (b === pointed) - (a === pointed) || arcs[b].notes.length - arcs[a].notes.length || a - b);
+      for (const f of order) {
+        const arc = arcs[f];
+        if (arc.unnamed) continue;
+        const isPointed = f === pointed;
         const atSep = arc.name.indexOf(' · ');
         const prePart = atSep > 0 ? `${arc.name.slice(0, atSep).trim()} ·` : '';
         const mainPart = atSep > 0 ? arc.name.slice(atSep + 3).trim() : arc.name;
         let best = null, least = Infinity;
+        const spanMul = isPointed ? 1.45 : 0.96;
         for (const kSize of [1, 0.88, 0.76, 0.66]) {
           const tryPx = Math.max(13, Math.round(basePx * kSize));
           const run = measureRun(arc.name, tryPx);
           for (const at of [arc.at || spotList[0], ...spotList]) {
-            const cands = prePart ? [writtenLine(arc, run, ...at), writtenStacked(arc, prePart, mainPart, tryPx, ...at)] : [writtenLine(arc, run, ...at)];
+            const cands = prePart
+              ? [writtenLine(arc, run, ...at, spanMul, !isPointed), writtenStacked(arc, prePart, mainPart, tryPx, ...at, !isPointed)]
+              : [writtenLine(arc, run, ...at, spanMul, !isPointed)];
             for (const w of cands) {
               if (!w) continue;
               const cost = on(w.boxes, books) + on(w.boxes, full) * 4 + (starBoxes.length ? on(w.boxes, starBoxes) * 2 : 0);
@@ -176,16 +216,16 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
           }
           if (best && least === 0) break;
         }
-        if (!best || least > 0) return;
-        // Leave room for both halos between neighbouring folders.
-        full.push(...best.boxes.map(([l, t, r, b]) => [l - 5, t - 5, r + 5, b + 5])); mine.push({ name: arc.name, boxes: best.boxes });
+        if (!best || least > 0) continue;
+        // Leave clear dark sky between neighbouring folder names and their halos.
+        full.push(...best.boxes.map(([l, t, r, b]) => [l - 6, t - 6, r + 6, b + 6])); mine.push({ name: arc.name, boxes: best.boxes });
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, isPre, lpx] of best.glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f) * (isPre ? 0.86 : 1);
           pen.font = isPre ? best.run.preFont : best.run.mainFont;
           if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, lpx * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = isPre ? 4 : 5; pen.strokeText(c, -w / 2, lpx * 0.3); }
           pen.restore();
         }
-      });
+      }
       pen.globalAlpha = 1; named = full; stand(mine);
     },
     world: true,
