@@ -15,7 +15,7 @@
    A page says in ctx: close, cells may be a little smaller, to be seen all at once; above, the room in units it needs over each for words of its own.
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
-import { on } from './bus.js';
+import { onWhileThere } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
@@ -441,7 +441,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
-    offRail = on('rail:layout', () => { railAt = performance.now(); if (!dead && el.isConnected) redrawSoon(); });
+    offRail = onWhileThere(el, 'rail:layout', () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {
       if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
       clearTimeout(wait); cancelAnimationFrame(frame);

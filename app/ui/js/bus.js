@@ -25,6 +25,17 @@ export function on(name, fn) {
   return () => listeners.get(name).delete(fn);
 }
 
+const standing = new Map(); // how each that listens only while it stands in the page stops → what it is
+/** The same for something in the page, for as long as it stands there. Not every page says when it goes, and what goes on
+    listening is never thrown away: so whatever has gone meanwhile is let go when the next one comes, or at the next event. */
+export function onWhileThere(el, name, fn) {
+  for (const [stop, of] of standing) if (!of.isConnected) stop();
+  const off = on(name, (detail) => (el.isConnected ? fn(detail) : stop()));
+  const stop = () => { off(); standing.delete(stop); };
+  standing.set(stop, el);
+  return stop;
+}
+
 /** Tells everyone listening, in the order they started. One that fails does not stop the others. */
 export function emit(name, detail = {}) {
   for (const fn of [...(listeners.get(name) || [])]) {

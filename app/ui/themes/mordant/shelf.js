@@ -652,7 +652,7 @@ export function shelf(el, ctx) {
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
-    offRail = onRailLayout(() => { railAt = performance.now(); if (!dead && el.isConnected) redrawSoon(); });
+    offRail = onRailLayout(el, () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {
       if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
       clearTimeout(wait); cancelAnimationFrame(frame);
