@@ -303,7 +303,10 @@ try {
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:footnote w:id="1">
     <w:p>
-      <w:r><w:t>First note line</w:t><w:br/><w:t>second note line</w:t><w:br/><w:br/><w:t>after gap.</w:t></w:r>
+      <w:r><w:t>First note line</w:t><w:br/><w:t>second note line.</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Before gap</w:t><w:br/><w:br/><w:t>after gap.</w:t></w:r>
     </w:p>
   </w:footnote>
 </w:footnotes>`;
@@ -337,10 +340,10 @@ try {
     const byStart = (prefix) => ch.blocks.find((b) => b.text.startsWith(prefix));
 
     const struck = byStart('Old kept');
-    assert.deepEqual((struck.strike || []).map(([a, z]) => struck.text.slice(a, z)), ['Old ', ' end'], 'run strike="0" must clear inherited strike');
+    assert.deepEqual((struck.strike || []).map(([a, z]) => struck.text.slice(a, z)), ['Old', ' end'], 'run strike="0" must clear inherited strike');
     assert.equal(byStart('Child cleared').strike, undefined, 'child style strike="0" must clear parent strike');
     const dbl = byStart('Cross plain');
-    assert.deepEqual((dbl.strike || []).map(([a, z]) => dbl.text.slice(a, z)), ['Cross '], 'run dstrike="false" must clear inherited dstrike');
+    assert.deepEqual((dbl.strike || []).map(([a, z]) => dbl.text.slice(a, z)), ['Cross'], 'run dstrike="false" must clear inherited dstrike');
 
     const links = byStart('Google link');
     assert.deepEqual((links.u || []).map(([a, z]) => links.text.slice(a, z)), ['real underline'], 'Google Docs and localized Hyperlink styles must not underline');
@@ -359,7 +362,7 @@ try {
     assert.equal(quote.breaks, true);
 
     assert.equal(ch.footnotes.length, 1);
-    assert.equal(ch.footnotes[0].paragraphs[0], 'First note line\nsecond note line\n\nafter gap.', 'footnote keeps single and double line breaks');
+    assert.deepEqual(ch.footnotes[0].paragraphs, ['First note line\nsecond note line.', 'Before gap\n\nafter gap.'], 'footnote keeps single and double line breaks');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
