@@ -31,7 +31,8 @@ function seedBook(id, meta) {
   fs.writeFileSync(path.join(bdir, 'chapters', '01.md'), '# Chapter 1\n\nI went to the woods.\n');
 }
 
-// 1 book being read (Walden) + 8 waiting + 9 older unread -> enough to wrap on both grids and bookcases.
+// 1 book being read (Walden) + 6 newest unread (Waiting) + 20 nineteenth-century unread (Before 1900)
+// -> 27 books total, enough to span multiple rows on both grids (Proof) and bookcases (Mordant, Legenda).
 seedBook('w-walden', {
   title: 'Walden',
   author: 'Henry David Thoreau',
@@ -40,7 +41,7 @@ seedBook('w-walden', {
   progress: 0.32,
   lastOpened: '2026-06-20T10:00:00Z',
 });
-for (let i = 1; i <= 8; i++) {
+for (let i = 1; i <= 6; i++) {
   seedBook(`w-wait-${i}`, {
     title: `Waiting Treatise Number ${i}`,
     author: `Author ${i}`,
@@ -50,14 +51,14 @@ for (let i = 1; i <= 8; i++) {
     acquired: `2026-06-${String(20 - i).padStart(2, '0')}`,
   });
 }
-for (let i = 1; i <= 9; i++) {
+for (let i = 1; i <= 20; i++) {
   seedBook(`w-old-${i}`, {
     title: `Nineteenth Century Monograph ${i}`,
     author: `Scholar ${i}`,
-    year: 1810 + i * 8,
+    year: 1805 + i * 4,
     status: 'unread',
     progress: 0,
-    acquired: `2026-03-${String(20 - i).padStart(2, '0')}`,
+    acquired: `2026-03-${String(25 - i).padStart(2, '0')}`,
   });
 }
 
@@ -83,13 +84,10 @@ try {
     return p.evaluate(() => {
       const shelf = document.querySelector('.page.library .shelf');
       const plan = shelf._rows?.()?.p;
-      const A = window.ALEXANDRIA;
       const groupOf = (id) => {
-        const w = A.get(id);
-        if (!w) return '';
         if (id === 'w-walden') return 'Reading';
         if (id.startsWith('w-wait-')) return 'Waiting';
-        return 'Other';
+        return 'Era';
       };
       const rows = (plan?.rows || []).map((r, ri) => ({
         ri,
@@ -99,17 +97,19 @@ try {
         books: (r.books || []).map((b) => ({ id: b.id, group: groupOf(b.id), x: Math.round(b.x) })),
       }));
       // Check invariant: whenever a row has no heading over its leftmost book, that book must belong
-      // to the same group as the heading directly above column 0.
+      // to the same shelf group as the heading directly above column 0.
       const violations = [];
-      let col0Head = null;
+      let col0Group = null;
+      let col0Name = null;
       for (const r of rows) {
         if (!r.books.length) continue;
         const first = r.books[0];
         const ownHead = r.names.find((n) => Math.abs(n.x - first.x) <= 4);
         if (ownHead) {
-          col0Head = ownHead.name;
-        } else if (col0Head && first.group !== col0Head && !(col0Head === 'Before 1900' && first.group === 'Other')) {
-          violations.push(`row ${r.ri}: ${first.id} (${first.group}) stands at x=${first.x} under "${col0Head}" with no heading of its own`);
+          col0Group = first.group;
+          col0Name = ownHead.name;
+        } else if (col0Group && first.group !== col0Group) {
+          violations.push(`row ${r.ri}: ${first.id} (${first.group}) stands at x=${first.x} under "${col0Name}" (${col0Group}) with no heading of its own`);
         }
       }
       return { rows, violations };
