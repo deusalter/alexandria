@@ -70,12 +70,14 @@ function oldSpellings(word) {
 function others(word) {
   const dStem = word.endsWith("'d") ? word.slice(0, -2) : '';
   const stStem = word.endsWith("'st") ? word.slice(0, -3) : '';
+  const possStem = word.endsWith("'s") ? word.slice(0, -2) : (word.endsWith("s'") ? word.slice(0, -1) : '');
   return [
     ...swap(word, "'s", '', ''),
     ...swap(word, "s'", 's', ''),
+    ...(possStem.length >= 3 ? [...inflections(possStem, false), ...swap(possStem, 'men', 'man', 'n', 3), ...swap(possStem, 'ack', 'ac', '', 4), ...swap(possStem, 'ick', 'ic', '', 3), ...swap(possStem, 'icks', 'ics', '', 3)] : []),
     ...swap(word, "'", '', ''),
-    ...stems(word, 'er', 'a', 2),
-    ...stems(word, 'est', 'av', 2),
+    ...stems(word, 'er', 'ar', 2),
+    ...stems(word, 'est', 'avr', 2),
     ...stems(word, 'st', 'v', 2),
     ...stems(word, 'eth', 'v', 2),
     ...swap(word, 'ieth', 'y', 'v'),
@@ -92,9 +94,12 @@ function others(word) {
     ] : []),
     ...swap(word, "in'", 'ing', '', 2),
     ...(word.endsWith("in'") && word.length >= 5 ? inflections(`${word.slice(0, -3)}ing`, false) : []),
+    ...stems(word, 'ings', 'v', 3),
     ...stems(word, 'er', 'nv', 3),
     ...swap(word, 'ly', '', 'a', 3),
     ...swap(word, 'ily', 'y', 'a', 2),
+    ...swap(word, 'eable', 'able', '', 3),
+    ...swap(word, 'eably', 'ably', '', 3),
     ...swap(word, 'our', 'or', '', 2),
     ...swap(word, 'or', 'our', '', 2),
     ...swap(word, 'ise', 'ize', '', 2),
@@ -103,13 +108,18 @@ function others(word) {
     ...swap(word, 'ising', 'ize', 'v', 2),
     ...swap(word, 'xion', 'ction', '', 3),
     ...swap(word, 'ick', 'ic', '', 3), // "musick", "publick"
+    ...swap(word, 'icks', 'ics', '', 3), // "metaphysicks" -> "metaphysics"
     ...swap(word, 'icks', 'ic', '', 3),
     ...swap(word, 'ack', 'ac', '', 4), // "almanack", "zodiack"
     ...swap(word, 'men', 'man', 'n', 3), // "workmen"
     ...swap(word, 'pt', 'p', 'v', 2), // "stript", "dropt"
+    ...swap(word, 'a', 'um', 'n', 3), // classical plurals: "frena" -> "frenum"
     ...oldSpellings(word),
     ...(PRONOUNS.has(word) ? [{ base: PRONOUNS.get(word), kinds: '' }] : []),
     ...(/^o'er./.test(word) ? [{ base: `over${word.slice(4)}`, kinds: '' }, ...guesses(`over${word.slice(4)}`, false)] : []), // "o'ercometh"
+    ...(/^ne'er/.test(word) ? [{ base: `never${word.slice(5)}`, kinds: '' }, ...guesses(`never${word.slice(5)}`, false)] : []), // "ne'ertheless"
+    ...(/e'er$/.test(word) ? [{ base: `${word.slice(0, -4)}ever`, kinds: '' }] : []), // "whoe'er", "whene'er", "e'er"
+    ...(/e'en$/.test(word) ? [{ base: `${word.slice(0, -4)}even`, kinds: '' }] : []), // "e'en"
     ...(/^\p{L}{2,}'\p{L}{2,}$/u.test(word) ? ['a', 'e', 'i', 'o'].flatMap((v) => [{ base: word.replace("'", v), kinds: '', unlessForm: stStem }, ...inflections(word.replace("'", v), false)]) : []), // "tow'rds", "med'cines", but "go'st" is only "go"
     ...(/^a-[dltv]ying$/.test(word) ? [{ base: `${word[2]}ie`, kinds: 'v' }] : /^a-\p{L}{2,}ing$/u.test(word) ? [{ base: word.slice(2), kinds: '' }, ...inflections(word.slice(2), false)] : []), // "a-fishing"
     // "ev'ry", "heav'n": a letter left out for the metre.
@@ -118,7 +128,7 @@ function others(word) {
 }
 
 // Two words written as one. Each half is answered; "'d" and "'dst" are had or would, so only the pronoun is.
-const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall'], ["warn't", 'be'], ["wa'n't", 'be'], ["ha'n't", 'have']]);
+const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall'], ["warn't", 'be'], ["wa'n't", 'be'], ["ha'n't", 'have'], ["hav'n't", 'have'], ["han't", 'have']]);
 const HELPERS = new Set('do does did is are was were have has had could would should must need dare might may'.split(' '));
 const PERSONS = 'i|you|he|she|it|we|they|thou|ye|who|that|there|what';
 const SECOND = new Map([['ll', 'will'], ['re', 'are'], ['ve', 'have'], ['m', 'am']]);
@@ -155,6 +165,7 @@ const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', ha
   mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make',
   "saw'st": 'see', sawest: 'see', "cam'st": 'come', camest: 'come', "gav'st": 'give', gavest: 'give',
   "spak'st": 'speak', spakest: 'speak', "took'st": 'take', tookest: 'take', "knew'st": 'know', knewest: 'know',
+  seeth: 'see', shewn: 'show', shewed: 'show', shewing: 'show', shews: 'show',
   thoo: 'thou', yer: 'your', "not'ing": 'nothing', summat: 'somewhat', nowt: 'nothing', owt: 'aught',
   "mother-o'-pearl": 'mother-of-pearl' }));
 

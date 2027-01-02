@@ -115,5 +115,68 @@ for (const run of [
     await p.keyboard.press('Escape');
     await p.close();
   }),
+  () => check('on a Mac Settings Keys uses ⌘ (never Ctrl) and finds "cmd", and Search aligns cleanly with traffic lights and unbroken titles', async () => {
+    const a = await t.archive({ title: 'INTRODUCTION', kind: 'novel', chapters: [{ n: 1, title: 'INTRODUCTION', text: TEXT }] });
+    const c = await t.context({ viewport: { width: 1280, height: 800 } });
+    await c.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
+    const p = t.watch(await c.newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#settings/keys`, { timeout: 45000 });
+    await p.waitForSelector('.set-shortcuts dd');
+
+    // 1. Settings -> Keys shows zero Ctrl labels and finds ⌘ shortcuts when searching "cmd".
+    const keysCheck = await p.evaluate(() => {
+      const labels = [...document.querySelectorAll('.set-shortcuts dd')].map((d) => d.textContent.trim());
+      const hasCtrl = labels.filter((s) => /\bCtrl\b/.test(s));
+      const hasCmd = labels.some((s) => s.includes('⌘'));
+      return { hasCtrl, hasCmd };
+    });
+    equal(keysCheck.hasCtrl, [], 'Settings -> Keys on Mac has zero Ctrl labels');
+    ok(keysCheck.hasCmd, 'Settings -> Keys on Mac shows ⌘ labels');
+    await p.fill('input[aria-label="Find a shortcut"]', 'cmd');
+    const cmdFound = await p.evaluate(() =>
+      [...document.querySelectorAll('.set-shortcuts dl > div:not([hidden]) dt')].map((d) => d.textContent.trim()),
+    );
+    ok(cmdFound.includes('Search') && cmdFound.includes('Settings'), 'searching "cmd" finds ⌘ shortcuts: ' + cmdFound.join(', '));
+
+    // 2. macOS Search sheet aligns .fi-field with results on desktop floating sheets, clears 52px traffic-light band when folded, and indents in full-bleed small windows.
+    await p.evaluate(() => document.documentElement.classList.add('desktop-mac'));
+    await p.keyboard.press('Meta+k');
+    await p.waitForSelector('#finder:not([hidden]) input');
+    await p.fill('#finder input', 'INTRODUCTION');
+    await p.waitForSelector('#finder .fi-see .fi-title');
+
+    const dockedGeo = await p.evaluate(() => {
+      const field = document.querySelector('#finder .fi-field').getBoundingClientRect();
+      const body = document.querySelector('#finder .fi-body').getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(document.querySelector('#finder .fi-body')).paddingLeft) || 0;
+      const t = document.querySelector('#finder .fi-see .fi-title');
+      const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
+      return {
+        fieldLeft: Math.round(field.left),
+        bodyContentLeft: Math.round(body.left + pad),
+        titleLines: Math.round(t.getBoundingClientRect().height / lh),
+      };
+    });
+    ok(Math.abs(dockedGeo.fieldLeft - dockedGeo.bodyContentLeft) <= 2, `floating Search field aligns with results on Mac: ${JSON.stringify(dockedGeo)}`);
+    equal(dockedGeo.titleLines, 1, `single-word INTRODUCTION fits on one line in Proof night Search preview: ${JSON.stringify(dockedGeo)}`);
+
+    const foldedGeo = await p.evaluate(() => {
+      document.documentElement.dataset.railFolded = 'true';
+      const sheet = document.querySelector('#finder .fi-sheet').getBoundingClientRect();
+      const field = document.querySelector('#finder .fi-field').getBoundingClientRect();
+      const body = document.querySelector('#finder .fi-body').getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(document.querySelector('#finder .fi-body')).paddingLeft) || 0;
+      delete document.documentElement.dataset.railFolded;
+      return { sheetTop: Math.round(sheet.top), fieldLeft: Math.round(field.left), bodyContentLeft: Math.round(body.left + pad) };
+    });
+    ok(foldedGeo.sheetTop >= 52, `folded-bar Mac Search sheet clears 52px traffic-light band: ${JSON.stringify(foldedGeo)}`);
+    ok(Math.abs(foldedGeo.fieldLeft - foldedGeo.bodyContentLeft) <= 2, `folded-bar Mac Search field aligns with results: ${JSON.stringify(foldedGeo)}`);
+
+    await p.setViewportSize({ width: 680, height: 700 });
+    const narrowFieldLeft = await p.evaluate(() => Math.round(document.querySelector('#finder .fi-field').getBoundingClientRect().left));
+    ok(narrowFieldLeft >= 100, `full-bleed narrow Mac Search clears traffic lights (>=100px), got ${narrowFieldLeft}`);
+
+    await p.close();
+  }),
 ]) await run();
 await t.finish();

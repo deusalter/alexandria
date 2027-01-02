@@ -184,6 +184,7 @@ try {
   for (const [w, h, theme, light] of [
     [1024, 700, 'mordant', 'day'],
     [1199, 800, 'proof', 'night'],
+    [1280, 800, 'proof', 'night'],
     [1440, 900, 'mordant', 'day'],
   ]) {
     await runner.check(`${w}x${h} (${theme} ${light}) folded Mac frame clears traffic lights by >= 12px on every place`, async () => {
@@ -236,7 +237,7 @@ try {
 
         // 5. Move in from Obsidian (picker + scanned vault shelf)
         await page.evaluate(() => { window.location.hash = '#human-memory/movein'; });
-        await page.waitForFunction(() => Boolean(document.querySelector('#main h1')?.textContent?.includes('Move in from Obsidian')), null, { timeout: 10000 });
+        await page.waitForSelector('#main .mv h1', { timeout: 10000 });
         await ensureFolded(page);
         await checkHere('obsidian-picker');
         await page.evaluate((vp) => {
@@ -300,16 +301,27 @@ try {
         await page.keyboard.press('Escape');
 
         // 11. Reader (scrolled + folded panel + peeking + facing pages + facing pages panel)
+        const clickPages = async () => {
+          const btn = page.locator('.read-foot button', { hasText: 'Pages' });
+          await btn.hover();
+          await page.waitForFunction(() => {
+            const f = document.querySelector('.read-foot');
+            return f && parseFloat(getComputedStyle(f).opacity) > 0.2;
+          }, null, { timeout: 5000 }).catch(() => {});
+          await btn.click();
+        };
         await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, textId);
         await page.waitForSelector('.book .blk', { timeout: 15000 });
         if (await page.locator('.book.turned').count()) {
-          await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+          await clickPages();
           await page.waitForSelector('.book.scrolled .blk', { timeout: 8000 });
         }
         await ensureFolded(page);
         await checkHere('reader-scrolled');
         await page.locator('.read-foot button', { hasText: 'Search' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
+        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
+        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-edge unfold cue must hide while left panel is open`);
         await checkHere('reader-scrolled-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
@@ -324,7 +336,7 @@ try {
         await page.mouse.click(w - 100, Math.round(h / 2));
         await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 }).catch((e) => { throw new Error(`reader peek did not close: ${e.message}`); });
 
-        await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+        await clickPages();
         await page.waitForSelector('.book.turned', { timeout: 8000 });
         await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'), null, { timeout: 5000 });
         await checkHere('reader-facing-s1');
@@ -337,7 +349,7 @@ try {
         await checkHere('reader-facing-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
-        await page.locator('.read-foot button', { hasText: 'Pages' }).click();
+        await clickPages();
         await page.waitForSelector('.book.scrolled .blk', { timeout: 8000 });
 
         assert.deepEqual(allHits, [], `Found content within 12px of macOS traffic lights:\n${JSON.stringify(allHits, null, 2)}`);
