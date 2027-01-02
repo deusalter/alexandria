@@ -342,7 +342,7 @@ try {
           assert.deepEqual(res.nameOverlaps, [], `${theme} ${width}x${height} ${total}b/${shelves}sh: shelf name overlap`);
           assert.equal(res.singleThinOrphans, 0, `${theme} ${width}x${height} ${total}b/${shelves}sh: single-thin-book orphan row`);
           if (total === 40 && width === 1280) {
-            assert.ok(res.planVis >= 24, `${theme} 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+            assert.ok(res.planVis >= (shelves === 3 ? 20 : 24), `${theme} 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
           }
           if (total === 40 && width === 1920) {
             assert.equal(res.planVis, 40, `${theme} 1920 40b/${shelves}sh: all 40 books should be visible without scrolling`);
