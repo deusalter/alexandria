@@ -515,8 +515,8 @@ await notesSuite(({ check, open, kept }) => [
         const P = AX.state.page.flow.active;
         const col = P.col.getBoundingClientRect();
         const list = [...P.col.querySelectorAll('p.blk')].map((el) => {
-          const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.left >= col.left - 2 && r.right <= col.right + 2 && r.top >= col.top + 4 && r.bottom <= col.bottom - 4);
-          return rs.length && (el._text || '').length >= 40 ? { id: el.dataset.block, top: rs[0].top } : null;
+          const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.right > col.left + 2 && r.left < col.right - 2 && r.bottom > col.top + 2 && r.top < col.bottom - 2);
+          return rs.length && (el._text || '').length >= 40 ? { id: el.dataset.block, top: Math.max(col.top, rs[0].top) } : null;
         }).filter(Boolean).sort((a, b) => a.top - b.top);
         if (!list.length) return [];
         const pick = [list[0], list[Math.floor(list.length / 2)], list[list.length - 1]];
