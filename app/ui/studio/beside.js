@@ -3,7 +3,6 @@
 // or one of your notes, to read and to write in (js/mind/note-beside.js), or one of your questions, with the passages
 // under it (desk/asked.js).
 import { h } from '../reader/set.js';
-import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
@@ -46,10 +45,13 @@ export function makeBeside(o) {
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
   const own = { type: 'type.beside', 'last.reader': 'last.beside', visiting: 'visiting.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v), change: (k, to) => o.store.change(own[k] || k, to) };
+  let readerModule = null;
   async function read(id, to, focusChoose = true) {
     leave(); const work = o.ctx.A.get(id); if (!work) { choose(typeof focusChoose === 'function' ? focusChoose() : focusChoose); return false; } name.textContent = work.title; const mine = last = ++asked;
+    const mod = (readerModule ??= import('../reader/index.js'));
     for (let i = 0; i < 2 && !o.ctx.A.isWorkTextsLoaded(work.id); i++) try { await o.ctx.A.loadWorkTexts(work.id); }   // twice: the archive may have been read again meanwhile
      catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return false; }
+    const { mount: openReader } = await mod;
     if (mine !== asked || !open) return false;   // another book, or none, in the meantime
     const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.text || kept?.textId || work.id, query: new URLSearchParams(), state: to ? { block: to.block, at: to.start } : kept?.block ? { block: kept.block, at: kept.at } : null, visit: !!to }, { ...o.ctx, store, ask: null, opened: (P) => P.col.setAttribute('aria-label', [work.title, P.title].filter(Boolean).join(', ')), replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => { aside(); o.quote({ ...q, work }); } });
     return true;

@@ -44,7 +44,7 @@ html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
 html[data-theme=proof] .k { font-size: 1em; }
 
-/* the slug line â€” calm registration mark for the active place (no abrasive solid block) */
+/* the slug line — calm registration mark for the active place (no abrasive solid block) */
 /* drop the PROOF badge cleanly before tools condense to icons */
 
 /* place titles and headers */
@@ -97,7 +97,7 @@ html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid 
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
-html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " Â· inferred"; }
+html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " · inferred"; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }
 html[data-theme=proof] .mk-name[data-agent=codex] { color: var(--p-codex); }
 html[data-theme=proof] .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
