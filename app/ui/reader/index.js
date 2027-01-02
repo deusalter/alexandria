@@ -990,10 +990,23 @@ export function mount(host, route, ctx) {
         onClose: ({ reason, outside, from } = {}) => {
           if (outside) lookDismissedAt = performance.now();
           closeRestoreBars();
-          if (!from || reason === 'outside-control') return;
-          if (part?.block && flow.active?.blocks.has(part.block)) flow.active.land(part.block);
-          else if (foot.contains(from)) refocus(from);
-          else home();
+          const restore = () => {
+            if (dead) return;
+            if (part?.block && flow.active?.blocks.has(part.block)) flow.active.land(part.block);
+            else if (from && foot.contains(from)) refocus(from);
+            else if (from) home();
+          };
+          if (reason === 'outside-control') {
+            // Let a live control take focus or navigate; if the press landed on a disabled button
+            // (e.g. dead Back/Forward) or empty chrome (e.g. floating bar ground) and focus fell to body,
+            // return focus to the passage just as with Escape and ×.
+            setTimeout(() => {
+              if (!dead && (!document.activeElement || document.activeElement === document.body)) restore();
+            }, 0);
+            return;
+          }
+          if (!from) return;
+          restore();
         },
       });
     });

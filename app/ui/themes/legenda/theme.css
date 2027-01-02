@@ -963,6 +963,7 @@ html[data-theme=legenda] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-
 html[data-nav="left"][data-theme=legenda] #head {
   background-color: var(--ground);
   border-right: 1px solid color-mix(in srgb, var(--rule) 90%, transparent);
+  padding-right: calc(9 * var(--u));
 }
 html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
 html[data-nav="left"][data-theme=legenda][data-light=night] #places :is(.place, .rail-morning).here { color: #F0EAE0; }
