@@ -24,6 +24,7 @@ import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { initKnownFolders, inspectRulesSig, setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
 import {
   clearIdenticalHold,
+  isWaitingIdenticalCopy,
   setIdenticalCopyQuietMs,
 } from '../server/sync/identical-hold.mjs';
 import { settleRules } from '../server/sync/rules.mjs';
@@ -1118,6 +1119,42 @@ try {
       await srv.close();
       srv = null;
       closeNoteIndex(dirLive);
+    }
+  });
+
+  await check('waiting map cached on a folder listing is isolated per archive', async () => {
+    const dirA = path.join(root, 'listing-cache-a');
+    const dirB = path.join(root, 'listing-cache-b');
+    await ensureArchiveLayout(dirA);
+    await ensureArchiveLayout(dirB);
+    setIdenticalCopyQuietMs(60_000);
+    try {
+      const content = '# Shared\n\nSame words in both archives.\n';
+      const relPrimary = 'memory/notes/Open/Shared.md';
+      const relCopy = 'memory/notes/Open/Shared.sync-conflict-20261229-120000-MAC01.md';
+      await atomicWriteFile(path.join(dirA, ...relPrimary.split('/')), content, 'utf8');
+      await atomicWriteFile(path.join(dirA, ...relCopy.split('/')), content, 'utf8');
+      await atomicWriteFile(path.join(dirB, ...relCopy.split('/')), content, 'utf8');
+
+      // Record relCopy as waiting in dirA's ledger, then remove dirA's primary so only the persisted waiting map matches.
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+      await fs.unlink(path.join(dirA, ...relPrimary.split('/')));
+
+      const sharedListing = ['Shared.sync-conflict-20261229-120000-MAC01.md', 'Other.md'];
+      assert.equal(
+        await isWaitingIdenticalCopy(dirA, relCopy, { siblingNames: sharedListing }),
+        true,
+        'archive A sees its persisted waiting copy'
+      );
+      assert.equal(
+        await isWaitingIdenticalCopy(dirB, relCopy, { siblingNames: sharedListing }),
+        false,
+        'archive B must not inherit archive A waiting map via shared listing array'
+      );
+    } finally {
+      setIdenticalCopyQuietMs(null);
+      clearIdenticalHold(dirA);
+      clearIdenticalHold(dirB);
     }
   });
 } finally {
