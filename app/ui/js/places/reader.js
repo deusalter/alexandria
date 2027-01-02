@@ -252,7 +252,8 @@ const returns = (r, to) => {
 };
 export function mount(main, route, shell) {
   const isTrial = Boolean(route.trial);
-  const sameView = (r, to) => !returns(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
+  const wantsStateBlock = (r, to) => Boolean(to.state && 'block' in to.state && (r.at?.block !== to.state.block || (to.state.at != null && r.at?.at !== to.state.at)));
+  const sameView = (r, to) => !returns(r, to) && !wantsStateBlock(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
   if (now && Boolean(now.trial) !== isTrial) close();
   if (now) {
     clearTimeout(now.leaving);
@@ -272,8 +273,8 @@ export function mount(main, route, shell) {
       close();
     } else {
       const fast = now.reader.resume();
+      if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
       if (now.reader.show(route)) {
-        if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
         if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
         now.arg = route.arg;
         if (!isTrial && now.reader?.work) tellBookOpen(now.reader.work);

@@ -3,7 +3,8 @@
 import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
-import { h, md } from '../dom.js';
+import { h } from '../dom.js';
+import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
 import { calm, registerOverlay } from '../overlay.js';
 import { go } from '../router.js';
@@ -30,12 +31,7 @@ export const settled = o =>
     .answers.filter(t => t.status === 'done');
 /** Two answers to the last question are there to be compared, and no other is coming or has failed. */
 export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
-export const paragraphs = text =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map(p => p.trim())
-    .filter(Boolean)
-    .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
+export const paragraphs = renderAnswer;
 
 /* act: { two (whether a first question can go to several at once), through() and errand() (offer a wider reading after an answer), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
@@ -386,11 +382,12 @@ export function dialogue(act) {
       `knows: ${k.summary}`,
     );
     if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
+    const hasLiveOut = k.workId && leftOut.has(k.workId);
     const list = h(
       'ul',
       { class: 'dl-knows-list' },
       items.map(it => {
-        const isOut = Boolean(it.ref && outSet.has(it.ref));
+        const isOut = hasLiveOut ? Boolean(it.ref && outSet.has(it.ref)) : Boolean(it.leftOut);
         const label = it.label || it.ref;
         const meta = it.place && !label.includes(it.place) ? it.place : '';
         const nameEl = it.href
@@ -421,12 +418,12 @@ export function dialogue(act) {
   }
 
   function answer(t, retryOthers = []) {
-    const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
+    const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
-    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
-    const otherButtons = !t.shut && retryOthers.length
+    const otherButtons = !t.shut && !t.leftOut && retryOthers.length
       ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
       : [];
     return h(
@@ -452,9 +449,11 @@ export function dialogue(act) {
             { class: 'dl-again' },
             ...(t.shut
               ? [button('Agents may read it', () => act.open(t))]
-              : t.errorCode === 'model_unavailable' && act.againAsDefault
-                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
-                : [button('Try again', () => act.again(t)), ...otherButtons]),
+              : t.leftOut && act.putBack
+                ? [button('Put back', () => act.putBack(t))]
+                : t.errorCode === 'model_unavailable' && act.againAsDefault
+                  ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
+                  : [button('Try again', () => act.again(t)), ...otherButtons]),
           )
         : null,
     );
@@ -491,7 +490,9 @@ export function dialogue(act) {
     const retryOthers = !answered.length && failedLast.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     title.hidden = !now.title;
     title.textContent = now.title || '';
-    said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
+    preserveAnswerScroll(said, () => {
+      said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
+    });
     syncState();
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
     // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
@@ -571,7 +572,7 @@ export function dialogue(act) {
     /** More of an answer has arrived. */
     more(t) {
       const body = bodies.get(t);
-      if (body) body.replaceChildren(...paragraphs(t.text));
+      if (body) renderAnswerInto(body, t.text);
       if (act.grown) act.grown();
     },
     /** Update the set of left-out refs for a book and redraw. */
