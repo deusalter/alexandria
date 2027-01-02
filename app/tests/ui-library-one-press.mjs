@@ -374,6 +374,7 @@ try {
             if (!sep) continue;
             const sepHidden = getComputedStyle(sep).display === 'none';
             if (bits[i].offsetTop > bits[i - 1].offsetTop + 2 && !sepHidden) badDots.push('leading dot: ' + bits[i].textContent);
+            if (Math.abs(bits[i].offsetTop - bits[i - 1].offsetTop) <= 2 && sepHidden) badDots.push('missing dot: ' + bits[i].textContent);
           }
           if (/·\s*$/.test(row.innerText.trim())) badDots.push('trailing dot: ' + row.innerText);
         }
@@ -395,6 +396,39 @@ try {
       assert.deepEqual(check.splitBits, [], `${theme} ${width}x${height}: status bit wrapped mid-phrase`);
       assert.deepEqual(check.badDots, [], `${theme} ${width}x${height}: stray dot on wrapped line: ${JSON.stringify(check.badDots)}`);
     }
+
+    // Sweeping the flap width through every wrap boundary must never leave two adjacent items on one line without a dot.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/w-${WALDEN}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-status');
+    const sweepBad = await page.evaluate(async () => {
+      const flap = document.querySelector('.lib-flap');
+      const status = flap.querySelector('.lib-flap-status');
+      const labels = ['16% read', 'Last read yesterday', '20 marks', '1 note'];
+      status.replaceChildren(...labels.map((t, i) => {
+        const bit = document.createElement('span');
+        bit.className = 'lib-flap-bit';
+        if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.setAttribute('aria-hidden', 'true'); sep.textContent = '·'; bit.append(sep); }
+        const s = document.createElement('span'); s.textContent = t; bit.append(s);
+        return bit;
+      }));
+      const bad = [];
+      for (let w = 200; w <= 460; w += 4) {
+        flap.style.flex = `0 0 ${w}px`;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const bits = [...status.querySelectorAll('.lib-flap-bit')];
+        for (let i = 1; i < bits.length; i++) {
+          const sep = bits[i].querySelector('.sep');
+          const hidden = getComputedStyle(sep).display === 'none';
+          const sameLine = Math.abs(bits[i].offsetTop - bits[i - 1].offsetTop) <= 2;
+          if (sameLine && hidden) bad.push(`w=${w}: missing dot before ${bits[i].textContent}`);
+          if (!sameLine && !hidden) bad.push(`w=${w}: leading dot before ${bits[i].textContent}`);
+        }
+      }
+      flap.style.flex = '';
+      return bad;
+    });
+    assert.deepEqual(sweepBad, [], `status line lost or misplaced a dot at boundary width: ${JSON.stringify(sweepBad.slice(0, 5))}`);
   });
 
   await runner.check('no "null" or "undefined" in flap across all 11 themes for manuscript and bare book, close button clears one-line title, and Mordant cover title clears long author', async () => {
@@ -500,9 +534,30 @@ try {
         const pickedRow = rows.find(r => r.els.length >= 3) || rows[0];
         const idx = p === 'first' ? 0 : p === 'last' ? pickedRow.els.length - 1 : Math.floor(pickedRow.els.length / 2);
         const chosen = pickedRow.els[idx];
-        return { id: chosen.id, x: chosen.r.left + chosen.r.width / 2, y: chosen.r.top + chosen.r.height / 2 };
+        return { id: chosen.id, r: { left: chosen.r.left, top: chosen.r.top, width: chosen.r.width, height: chosen.r.height }, x: chosen.r.left + chosen.r.width / 2, y: chosen.r.top + chosen.r.height / 2 };
       }, pos);
       assert.ok(target?.id, `${orderKey}/${pos}: found target book`);
+
+      // When delayMs >= 500 on a right-edge book, the flap slides over it; pick a point inside the book's rect
+      // that will not land on a flap link/button (which keep their own press after 500 ms, verified in the next check).
+      if (delayMs >= 500 && pos === 'last') {
+        await page.locator(`#book-${target.id}`).click();
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+        const safe = await page.evaluate((r) => {
+          for (const yf of [0.5, 0.25, 0.75, 0.1, 0.9, 0.04, 0.96]) {
+            for (const xf of [0.5, 0.2, 0.8, 0.08, 0.92]) {
+              const x = r.left + r.width * xf, y = r.top + r.height * yf;
+              const el = document.elementFromPoint(x, y);
+              if (el && !el.closest('.lib-flap button, .lib-flap a, .lib-flap input, .lib-flap [role="button"]')) return { x, y };
+            }
+          }
+          return null;
+        }, target.r);
+        if (safe) { target.x = safe.x; target.y = safe.y; }
+        await page.locator('.lib-flap-close').click();
+        await page.waitForFunction(() => Boolean(document.querySelector('.lib-flap')?.hidden));
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      }
 
       // Press 1: shows details flap for target without leaving Library.
       await page.mouse.click(target.x, target.y);
@@ -511,8 +566,17 @@ try {
 
       // Wait with a still hand (no mouse movement), then press 2 at the exact same spot.
       await page.waitForTimeout(delayMs);
+      const under = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}` : 'none';
+      }, target);
       await page.mouse.click(target.x, target.y);
-      await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+      try {
+        await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+      } catch (err) {
+        const hash = await page.evaluate(() => location.hash);
+        throw new Error(`${orderKey}/${pos} (${delayMs}ms) under=${under} hash=${hash}: ${err.message}`);
+      }
       const openedWork = await page.evaluate(() => {
         const arg = location.hash.replace(/^#reader\//, '').split('?')[0];
         const obj = ALEXANDRIA.get(arg);
@@ -552,6 +616,70 @@ try {
       return br.top >= sr.top - 2 && br.bottom <= sr.bottom + 2;
     }, farId, { timeout: 6000 });
     await p2.close();
+  });
+
+  await runner.check('flap links and buttons keep their press once double-press window passes, while < 400 ms still opens the book', async () => {
+    const p3 = await ctx.newPage();
+    await p3.setViewportSize({ width: 1920, height: 1080 });
+    p3.on('pageerror', e => errors.push('flap-still: ' + e.message));
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const hundred = corpus + `;(() => { const A = ALEXANDRIA, one = A.works.find(w => w.id === 'w-${WALDEN}') || A.works[0], get = A.get;
+      const more = Array.from({ length: 95 }, (_, i) => ({ ...one, id: 'h-' + i, title: 'Harbour Soundings Volume ' + i, short: '', author: 'Author ' + (i % 18), authorSort: 'Author ' + (i % 18), year: 1850 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+    await p3.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: hundred }));
+
+    // Discover where the flap's title link (.lib-flap-name) lands at 1920x1080 in Proof, then find a right-hand book at that spot.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=0#library`, { waitUntil: 'load' });
+    await p3.waitForSelector('.page.library .shelf [role=option]');
+    await p3.locator('.page.library .shelf [role=option]').last().click();
+    await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
+    const titleBox = await p3.locator('.lib-flap .lib-flap-name').boundingBox();
+    assert.ok(titleBox && titleBox.width > 10, 'flap title link must be visible');
+
+    // Reload fresh so flap is closed, and find the point inside a right-hand book that aligns with the flap's title link.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=1#library`, { waitUntil: 'load' });
+    await p3.waitForSelector('.page.library .shelf [role=option]');
+    await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const spot = await p3.evaluate((tb) => {
+      const xs = [tb.x + tb.width * 0.25, tb.x + tb.width * 0.5, tb.x + tb.width * 0.75];
+      const ys = [tb.y + tb.height * 0.4, tb.y + tb.height * 0.6];
+      for (const x of xs) {
+        for (const y of ys) {
+          const opt = document.elementFromPoint(x, y)?.closest?.('.shelf [role=option]');
+          if (opt && !opt.id.startsWith('book-ms-')) return { id: opt.id.slice(5), x, y };
+        }
+      }
+      return null;
+    }, titleBox);
+    assert.ok(spot?.id, `expected a right-hand book behind the flap title area (${JSON.stringify(titleBox)})`);
+
+    // 1. Wait 3 seconds with still pointer over the flap's title link -> About page opens.
+    await p3.mouse.click(spot.x, spot.y);
+    await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
+    const underAfterOpen = await p3.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest?.('.lib-flap-name')), spot);
+    assert.equal(underAfterOpen, true, 'flap title link must stand under the still pointer after press 1');
+    await p3.waitForTimeout(3000);
+    await p3.mouse.click(spot.x, spot.y);
+    try {
+      await p3.waitForFunction((id) => location.hash === `#library/${id}/details`, spot.id, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`3s press expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
+    await p3.waitForSelector('.page.book-sheet');
+
+    // 2. Press within 400 ms at the exact same spot -> the book opens in Reader.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=2#library`, { waitUntil: 'load' });
+    await p3.waitForSelector('.page.library .shelf [role=option]');
+    await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await p3.mouse.click(spot.x, spot.y);
+    await p3.waitForTimeout(150);
+    await p3.mouse.click(spot.x, spot.y);
+    try {
+      await p3.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`150ms press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
+    await p3.close();
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
