@@ -303,6 +303,19 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
   .set-graphs[data-cols="2"] .sg-emb { width: calc(28 * var(--u)); height: calc(16 * var(--u)); }
   .set-graphs[data-cols="2"] .sg-name { font-size: var(--t-2); }
 }
+@media (max-height: 700px) {
+  .page.settings { padding-top: var(--s-2); }
+  .looks { height: calc(196 * var(--u)); }
+  .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
+  .sgp-art { min-height: calc(104 * var(--u)); }
+  .sgp-foot { padding: calc(3 * var(--u)) var(--s-3) calc(4 * var(--u)); }
+  .set-graph { height: calc(30 * var(--u)); }
+  .sg-emb { width: calc(44 * var(--u)); height: calc(24 * var(--u)); }
+  .set-graph-block + .set-lines { margin-top: var(--s-2); }
+  .set-look .set-lines { gap: 2px; }
+  .set-together .set-line, .set-look .set-line:has(.set-face) { min-height: calc(34 * var(--u)); }
+  .set-look.set-part { padding-bottom: var(--s-1); }
+}
 @media (max-width: 56.1875em) {
   .looks { grid-template-columns: minmax(0, 1fr); height: auto; gap: var(--s-3); }
   .look-lectern { min-height: calc(210 * var(--u)); }
