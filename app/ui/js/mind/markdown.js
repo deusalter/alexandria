@@ -368,7 +368,7 @@ export const INLINE = new RegExp(
     /(?<![\p{L}\p{N}_])_(?=\S)(?<i2>[^_]*?[^\s_])_(?![\p{L}\p{N}_])/,
     /(?<url>https?:\/\/(?:[^\s<>()\]]|\([^\s<>()\]]*\))*(?:[^\s<>()\].,;:!?'"”’]|\([^\s<>()\]]*\)))/,
     /(?<=^|[\s([{"'“‘.,;:!?])#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
-    /(?<id>\s\^[A-Za-z0-9-]+)(?=$|\n)/,
+    /(?<id>\s\^[A-Za-z0-9_-]+)(?=$|\n)/,
     /(?<br>\n)/,
   ]
     .map(r => r.source)
@@ -1056,7 +1056,7 @@ function drawn(b, src, ctx) {
       return quoteEl;
     }
     default: {
-      if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
+      if (/^\s*\^[A-Za-z0-9_-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
       const hadComment = text.includes('%%') || text.includes('<!--');
       if (hadComment && !stripClosedComments(text).trim()) return h('p', { class: 'md-aside md-obs-comment', hidden: true });
       const parts = inline(text, ctx, true);

@@ -22,6 +22,7 @@ import {
   replayOffsetOnChapter,
   replaySpanOnChapter,
   reverseNoteOnChapter,
+  reverseSpanByEdits,
 } from './mend-places.mjs';
 import {
   editJsonlLines,
@@ -117,7 +118,6 @@ const BARE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*\d{1,4}\s*[-—–[\]().]*|(?:pag
 const KNOWN_BOOK_FILES = new Set(['meta.json', 'story.json', 'knows-left-out.json', BACKUP_FILE, PLAN_FILE, LEGACY_JOURNAL_FILE]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 /** Deterministic gzip bytes across platforms and clocks (zeroed mtime and neutral OS byte). */
 async function deterministicGzip(buf) {
@@ -603,7 +603,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
       newChaptersById.set(ch.id, ch);
       newBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
     }
-    await yieldTurn();
   }
 
   for (const intoId of plan.exclusionsToAdd || []) {
@@ -621,7 +620,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     if (onBeforeStep) await onBeforeStep(`chapter:${f.filename}`);
     await withLockRetry(() => copyToTrash(base, absPath));
     await withLockRetry(() => atomicWriteFile(absPath, f.newRaw, 'utf8'));
-    await yieldTurn();
   }
 
   // 2. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
@@ -947,12 +945,16 @@ function undoNotes(current, backup, { chaptersAfterByFile = null } = {}) {
     const fnAfterMap = backup.footnotesAfter?.[oldCh.id]
       ? new Map(Object.entries(backup.footnotesAfter[oldCh.id]))
       : (afterCh ? new Map((afterCh.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')])) : oldFootnotes);
+    const fnOpsMap = backup.fnOpsByChapter?.[oldCh.id]
+      ? new Map(Object.entries(backup.fnOpsByChapter[oldCh.id]))
+      : null;
     chapterCtx.set(oldCh.id, {
       oldBlocksById,
       newBlocksById,
       steps: replay?.steps || null,
       oldFootnotes,
       newFootnotes: fnAfterMap,
+      fnOps: fnOpsMap,
     });
   }
 
@@ -998,15 +1000,16 @@ function undoNotes(current, backup, { chaptersAfterByFile = null } = {}) {
       if (typeof n.quote !== 'string' || !n.quote.trim()) return line;
       if (Number.isInteger(n.start) && Number.isInteger(n.end)) {
         if (oldText.slice(n.start, n.end) === n.quote && newText?.slice(n.start, n.end) !== n.quote) return line;
-        if (typeof newText === 'string') {
-          const mapped = mapSpanByDiff(newText, oldText, n.start, n.end);
-          if (mapped) {
-            n.start = mapped.start;
-            n.end = mapped.end;
-            n.quote = mapped.quote;
-            delete n.was;
-            return JSON.stringify(n);
-          }
+        const fnEdits = ctx.fnOps?.get(id) || null;
+        const mapped = fnEdits
+          ? reverseSpanByEdits(oldText, fnEdits, n.start, n.end)
+          : (typeof newText === 'string' ? mapSpanByDiff(newText, oldText, n.start, n.end) : null);
+        if (mapped) {
+          n.start = mapped.start;
+          n.end = mapped.end;
+          n.quote = mapped.quote;
+          delete n.was;
+          return JSON.stringify(n);
         }
       }
       return keepAsParagraphNote(n);
@@ -1189,7 +1192,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       let data;
       try { data = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 }; }
       origFiles.push({ filename: name, raw, data });
-      await yieldTurn();
     }
 
     // Quick-look filter: books with no candidate faults do zero dictionary/reference work.
@@ -1211,25 +1213,16 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
     const refs = await scanArchiveBlockReferences(base, workId, textIds, meta);
 
-    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation, yielding between chapters.
+    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation and reference guards.
     const metaCopy = structuredClone(meta);
-    const builtTexts = [];
-    for (const f of origFiles) {
-      builtTexts.push({ filename: f.filename, data: structuredClone(f.data) });
-      await yieldTurn();
-    }
+    const builtTexts = origFiles.map((f) => ({ filename: f.filename, data: structuredClone(f.data) }));
     const report = { removed: new Set(), ops: [] };
 
     const canRemoveBlock = (b) => !refs.refuseRemove.has(b.id);
     const canMergeBlocks = (_prev, next) => !refs.refuseJoinTarget.has(next.id);
 
-    const vocab = await buildBookVocabularyAsync(builtTexts.map((t) => t.data), yieldTurn);
-    const scanRes = await mendScanFaultsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true, vocab, yieldTurn,
-    });
-    const wordRes = await mendBrokenWordsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, vocab, yieldTurn,
-    });
+    const scanRes = mendScanFaultsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true });
+    const wordRes = mendBrokenWordsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report });
     const rawCount = scanRes.count + wordRes.count;
 
     if (rawCount === 0) {
@@ -1310,6 +1303,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const changedChapters = [];
     const safeOpsByChapter = {};
     const safeFootnotesAfter = {};
+    const safeFnOpsByChapter = {};
     let safeMendCount = 0;
     let safeBrokenWords = 0;
     const safeMergedMap = new Map(); // fromId -> final intoId
@@ -1327,6 +1321,8 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         safeOpsByChapter[chId] = chOps;
         if (JSON.stringify(origFiles[i].data.footnotes || []) !== JSON.stringify(builtTexts[i].data.footnotes || [])) {
           safeFootnotesAfter[chId] = Object.fromEntries((builtTexts[i].data.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')]));
+          const fnOps = report.fnOpsByChapter?.get(chId);
+          if (fnOps && Object.keys(fnOps).length) safeFnOpsByChapter[chId] = fnOps;
         }
         for (const op of chOps) {
           safeMendCount += op.type === 'edit' ? op.edits.length : 1;
@@ -1336,7 +1332,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         safeBrokenWords += extraBw;
         if (chOps.length === 0 && extraBw > 0) safeMendCount += extraBw;
       }
-      await yieldTurn();
     }
     for (const [k, v] of safeMergedMap) {
       let cur = v;
@@ -1434,6 +1429,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       chapterHashes,
       opsByChapter: safeOpsByChapter,
       ...(Object.keys(safeFootnotesAfter).length ? { footnotesAfter: safeFootnotesAfter } : {}),
+      ...(Object.keys(safeFnOpsByChapter).length ? { fnOpsByChapter: safeFnOpsByChapter } : {}),
       notesRawBefore: refs.notesRaw,
       notesAfter: notesAfterRaw,
       ...(wordsEdit.changed ? { wordsLines: wordsEdit.changedLines } : {}),

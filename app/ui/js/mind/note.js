@@ -31,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -1618,9 +1619,17 @@ function file(P, n) {
         await first;
         const now = await read().catch(() => '');
         if (!now || now === was) return;
-        const next = tableOf((was = now), name);
+        const expanded = shown?.dataset?.all === '1';
+        const focused = Boolean(shown?.contains(document.activeElement));
+        const wasMore = Boolean(document.activeElement?.matches?.('.md-more'));
+        const scrollLeft = shown?.scrollLeft || 0;
+        const scrollTop = leaf.scrollTop;
+        const next = tableOf((was = now), name, { all: expanded });
         shown.replaceWith(next);
         shown = next;
+        if (scrollLeft) next.scrollLeft = scrollLeft;
+        leaf.scrollTop = scrollTop;
+        if (focused) ((wasMore && next.querySelector('.md-more')) || next).focus({ preventScroll: true });
       };
     }
     else leaf.append(player(raw(P.path), name, P.stop));

@@ -51,6 +51,7 @@ for (const id of ['pixelfield', 'murmuration'])
     url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
     told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
   });
+GRAPHS.atlas.told = () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, 'atlas');
 
 /** The picture the graph has on: the one an agent put there, or yours; or null. */
 const on = () => hand.layout.laid.worn || worn();
@@ -145,6 +146,10 @@ function ensureHost() {
       veil.querySelector('.gv-pic')?.remove();
       shown = null;
     }
+    if (G.shown && G.gid === 'atlas' && G.ready) {
+      G.post({ type: 'graph.control', op: 'late', on: isNight() }, 'atlas');
+      room('atlas');
+    }
   });
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
@@ -165,8 +170,8 @@ function tellLight(gid) {
 }
 function load(gid) {
   ensureHost();
-  // The light changed since it was last told.
-  if (G.frames[gid]?.ready && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid);
+  // The light or theme may have changed since this frame was last told.
+  if (G.frames[gid]?.ready && (gid === 'atlas' || G.frames[gid].url !== GRAPHS[gid].url())) tellLight(gid);
   if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -295,10 +300,41 @@ function openNode(hash, id, message = {}) {
   putDown();
   go(hash);
 }
+const cornerKeep = stage => {
+  if (!stage) return [];
+  const boxes = [];
+  const add = el => {
+    if (!el || el.hidden) return;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const l = Math.floor(r.left - stage.left - 8);
+    const t = Math.floor(r.top - stage.top - 6);
+    const right = Math.ceil(r.right - stage.left + 8);
+    const b = Math.ceil(r.bottom - stage.top + 6);
+    if (right > 0 && b > 0 && l < stage.width && t < stage.height) boxes.push([l, t, right, b]);
+  };
+  const root = document.documentElement;
+  if (root.dataset.nav === 'left' && root.dataset.railFolded === 'true' && root.dataset.railPeek !== 'true') {
+    add(document.getElementById('rail-corner'));
+  }
+  add(document.getElementById('stamp'));
+  add(document.querySelector('.gfoot'));
+  return boxes;
+};
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
-  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0, night: isNight() }, gid);
+  G.post({
+    type: 'graph.control',
+    op: 'room',
+    right: card ? card.room() : 0,
+    bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
+    line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
+    night: isNight(),
+    keep: cornerKeep(stage),
+  }, gid);
 };
 const graphRest = () => {
   const which = document.querySelector('.gfoot-which');

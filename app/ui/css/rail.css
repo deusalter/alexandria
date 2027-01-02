@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -423,6 +423,10 @@ html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-m
 }
 html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
   padding-top: max(calc(60 * var(--u)), clamp(var(--s-5), 5vh, 7.5vh));
+}
+/* The live Graph runs all the way up to the top edge under the corner signs; names keep clear of them. */
+html.desktop-mac[data-nav="left"][data-surface="graph"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) #main:has(> .page.graph) {
+  top: 0;
 }
 
 /* Row 1: Fixed corner signs (#rail-corner) stand at the far left; the wordmark sits beside them when there is room,
