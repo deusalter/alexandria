@@ -495,7 +495,7 @@ export function mount(main, r, app) {
     const isGrid = shelf.classList.contains('cells');
     const firstBook = isGrid ? rowsInfo?.p?.rows?.[0]?.books?.[0] : null;
     const cols = isGrid ? (rowsInfo?.p?.rows?.[0]?.books?.length || 0) : 0;
-    const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : 0;
+    const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : (shelf._rowH?.() || 0);
     const cellW = firstBook?.w || 0;
     const cellH = firstBook?.h || 0;
     preFlap = { id, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
