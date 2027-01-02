@@ -392,6 +392,7 @@ await notesSuite(({ check, open, kept }) => [
       await ps.keyboard.type('One-line note.');
       await ps.keyboard.press('Escape');
       await ps.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+      await until(() => kept(chShort).some((a) => a.note === 'One-line note.'), `scrolled ${w}x${h} short note saved`);
 
       const shortClick = await ps.evaluate((bid) => {
         const sc = document.querySelector('.page-run');
@@ -445,6 +446,7 @@ await notesSuite(({ check, open, kept }) => [
       }, longNote);
       await pl.keyboard.press('Escape');
       await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+      await until(() => kept(chLong).some((a) => a.note && a.note.includes('Line 45:')), `scrolled ${w}x${h} tall note saved`);
 
       for (const [posName, targetY] of [
         ['top', 110],

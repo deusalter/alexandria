@@ -366,13 +366,19 @@ try {
       const el = document.querySelector('.word-leaf:not([hidden])');
       const lr = el.getBoundingClientRect();
       const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const col = document.querySelector('.book.turned.spread:not(.off) .column').getBoundingClientRect();
       const mid = host.left + host.width / 2;
       const wordOnRight = (wr.left + wr.right) / 2 > mid;
-      const coversWordPage = wordOnRight ? lr.right > mid + 2 : lr.left < mid - 2;
-      return { side: el.dataset.side, width: Math.round(lr.width), coversWordPage };
+      const ownProse = [...document.querySelectorAll('.book.turned.spread:not(.off) .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom && (((r.left + r.right) / 2 > mid) === wordOnRight));
+      const coversOwnProse = ownProse.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      const coversWord = lr.left < wr.right - 1 && lr.right > wr.left + 1 && lr.top < wr.bottom - 1 && lr.bottom > wr.top + 1;
+      return { side: el.dataset.side, width: Math.round(lr.width), coversOwnProse, coversWord };
     }, highWord);
-    ok(['facing', 'clear'].includes(facingInfo.side), '1280x800 facing-page word opens on the facing page, off the prose being read: ' + JSON.stringify(facingInfo));
-    equal(facingInfo.coversWordPage, false, '1280x800 facing-page word card never covers the word page: ' + JSON.stringify(facingInfo));
+    ok(['facing', 'clear'].includes(facingInfo.side), '1280x800 facing-page word opens on the facing page or free space, off the prose being read: ' + JSON.stringify(facingInfo));
+    equal(facingInfo.coversWord, false, '1280x800 facing-page word card never covers the word: ' + JSON.stringify(facingInfo));
+    equal(facingInfo.coversOwnProse, false, '1280x800 facing-page word card covers zero prose on the word page: ' + JSON.stringify(facingInfo));
     await pf.close();
 
     // 5d. On a narrow single-column scrolled page (no wide margin and no facing page), an upper-page word opens directly beneath it.
@@ -455,6 +461,14 @@ try {
       await open();
       const markPt = await rectOf('[data-block="t-walk-small-1:5"] mark.hl');
       ok(markPt, `${name}: highlight has box`);
+      await p.evaluate(() => {
+        window.__d6a = [];
+        const rec = (ev) => window.__d6a.push({ t: ev.type, tag: ev.target?.tagName, cls: ev.target?.className, x: Math.round(ev.clientX), y: Math.round(ev.clientY), def: ev.defaultPrevented });
+        window.__d6aOff?.();
+        addEventListener('pointerdown', rec, true);
+        addEventListener('click', rec, true);
+        window.__d6aOff = () => { removeEventListener('pointerdown', rec, true); removeEventListener('click', rec, true); };
+      });
       await p.mouse.click(markPt.x, markPt.y);
       try {
         await p.waitForFunction(() => {
@@ -462,15 +476,21 @@ try {
           return b && !b.hidden && b.textContent.includes('Remove');
         });
       } catch {
-        const diag = await p.evaluate((s) => ({
+        const diag = await p.evaluate(([s, pt]) => ({
           step: '6a',
+          pt,
+          atPt: document.elementFromPoint(pt.x, pt.y)?.tagName + '.' + document.elementFromPoint(pt.x, pt.y)?.className,
+          markRects: [...(document.querySelector('[data-block="t-walk-small-1:5"] mark.hl')?.getClientRects() || [])].map((r) => [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]),
+          events: window.__d6a || [],
           selbar: { hidden: document.querySelector('.selbar')?.hidden, text: document.querySelector('.selbar')?.textContent },
           openCount: document.querySelectorAll(s).length,
           leaves: [...document.querySelectorAll('.at-leaf')].map((x) => ({ cls: x.className, side: x.dataset.side, hidden: x.hidden })),
           active: document.activeElement?.tagName + '.' + document.activeElement?.className,
           sel: getSelection().toString(),
-        }), sel);
+        }), [sel, markPt]);
         throw new Error(`${name} 6a timeout: ${JSON.stringify(diag)}`);
+      } finally {
+        await p.evaluate(() => window.__d6aOff?.());
       }
       equal(await p.locator(sel).count(), 0, `${name}: closed by first press on highlight`);
       await p.keyboard.press('Escape');
