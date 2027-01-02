@@ -548,10 +548,12 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   if (journal && caseH >= 250 * u && (room || books.length > 150)) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
     const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
+    const lockShown = preferRowH > 0 && Math.abs(h - preferRowH) <= 24 * u;
+    const lockMore = preferRowH > 0 && shown < 3 && Math.abs(drawn(caseH / (shown + 1)) - preferRowH) <= 24 * u;
     // Keep the streaming shelf with facing covers whenever it fills the window (e.g. 40 books By shelf).
     // When a smaller shelf sits in fewer rows than the window holds (leaving half the screen empty, e.g. 12 books beside open details),
     // let those rows grow taller while keeping their facing covers.
-    if (books.length <= 150 && p.rows.length < shown) {
+    if (!lockShown && !lockMore && books.length <= 150 && p.rows.length < shown) {
       const cap = (air < 100 ? 560 : 480) * u;
       const baseTop = h - Math.max(38 * u, h * .13) - 37 * u;
       for (let k = p.rows.length; k < shown; k++) {
@@ -569,7 +571,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     // When a shelf overflows `shown` rows (e.g. 40+ books at 1280x800 where shown=2) and one more row still
     // keeps top >= 145u (preserving every Reading cover face-out) AND keeps every facing cover that shows its
     // whole title in two rows whole in three rows too, prefer the denser 3-row bookcase.
-    if (p.rows.length > shown && shown < 3 && caseH / (shown + 1) >= 220 * u) {
+    // While details are open (lockShown / lockMore), keep the pre-flap row count so books never jump vertically.
+    if (!lockShown && (lockMore || p.rows.length > shown) && shown < 3 && caseH / (shown + 1) >= 220 * u) {
       const more = shown + 1, hm = drawn(caseH / more), gm = Math.max(38 * u, hm * .13), bm = 37 * u;
       if (hm - gm - bm >= 145 * u) {
         const coverWhole = (bk) => {
@@ -593,7 +596,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         }));
         const visP = p.rows.slice(0, shown).reduce((s, r) => s + r.books.length, 0);
         const visM = pm.rows.slice(0, more).reduce((s, r) => s + r.books.length, 0);
-        if (keepsWhole && (pm.rows.length <= more || visM >= visP * 1.25)) {
+        if (lockMore || (keepsWhole && (pm.rows.length <= more || visM >= visP * 1.25))) {
           // If the books fit in fewer than `more` rows (e.g. 2 rows instead of 3), fill caseH across those rows
           // instead of leaving an empty bottom band on a non-scrolling shelf.
           if (pm.rows.length < more) {
