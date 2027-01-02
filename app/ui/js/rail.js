@@ -239,11 +239,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -1338,10 +1334,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -2369,14 +2362,33 @@ export function initRail() {
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   }, true);
-  const endRailDrag = () => {
-    if (!railDragging) return;
+  const endRailDrag = ({ immediate = false } = {}) => {
+    const had = railDragging;
     railDragging = false;
-    railBusyUntil = Date.now() + 400;
-    armUnlockCheck(420);
+    if (!had && !deferredRailDraw) return;
+    if (had) {
+      railBusyUntil = immediate ? 0 : Date.now() + 400;
+    }
+    requestAnimationFrame(() => {
+      if (deferredRailDraw && !isRailInteractionBusy()) {
+        deferredRailDraw = false;
+        drawRailContext({ background: true });
+      }
+      if (had) {
+        if (immediate) checkLeaveAfterUnlock();
+        else armUnlockCheck(420);
+      }
+    });
   };
-  document.addEventListener('dragend', endRailDrag, true);
-  document.addEventListener('drop', endRailDrag, true);
+  document.addEventListener('dragend', () => endRailDrag(), true);
+  document.addEventListener('drop', () => endRailDrag(), true);
+  const onIdleMoveEndDrag = (e) => { if (railDragging && e.buttons === 0) endRailDrag({ immediate: true }); };
+  document.addEventListener('pointermove', onIdleMoveEndDrag, true);
+  document.addEventListener('mousemove', onIdleMoveEndDrag, true);
+  document.addEventListener('pointerup', () => { if (railDragging) endRailDrag({ immediate: true }); }, true);
+  document.addEventListener('keydown', (e) => { if (railDragging && e.key === 'Escape') endRailDrag({ immediate: true }); }, true);
+  window.addEventListener('blur', () => { if (railDragging) endRailDrag({ immediate: true }); });
+  on('notes:dragend', () => endRailDrag({ immediate: true }));
   head.addEventListener('click', (e) => {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -2652,11 +2664,17 @@ export function initRail() {
     syncPlaceResumes({ forceNotes: true });
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
+  let elsewhereNotesTimer = 0;
   on('elsewhere', ({ changes, own }) => {
     if (own) return;
     if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
       invalidateLastNote();
-      if (isLeft()) syncPlaceResumes({ forceNotes: true });
+      if (!isLeft()) return;
+      clearTimeout(elsewhereNotesTimer);
+      elsewhereNotesTimer = setTimeout(() => {
+        elsewhereNotesTimer = 0;
+        syncPlaceResumes({ forceNotes: true });
+      }, 450);
     }
   });
   on('highlights:wait', () => {

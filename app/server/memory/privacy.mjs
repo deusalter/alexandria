@@ -1135,7 +1135,12 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const beside = meta.annotation || archiveMap?.annotationToWork?.get(chain[0]);
   const atBlock = id => {
     const under = archiveMap?.footnoteToBlock?.get(id);
-    return findExcluded(id) || (under && findExcluded(under));
+    const direct = findExcluded(id) || (under && findExcluded(under));
+    if (direct) return direct;
+    if (id && id !== chain[0] && !id.startsWith('a-') && (id.startsWith('note:') || id.startsWith('note-folder:') || id.startsWith('ms-') || id.startsWith('h-') || !findAllowed(chain[0]))) {
+      return matchExclusion(exclusionsData, id, {}, archiveMap);
+    }
+    return null;
   };
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.

@@ -479,7 +479,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
-  await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
+  await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
   const cdp = await p.context().newCDPSession(p);
   await cdp.send('Performance.enable');
