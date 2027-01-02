@@ -3304,9 +3304,9 @@ export function initRail() {
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   on('state:changed', () => {
-    invalidateLastNote();
+    if (!lastNoteKnown()) invalidateLastNote();
     if (!isLeft()) return;
-    syncPlaceResumes({ forceNotes: true });
+    syncPlaceResumes();
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   let elsewhereNotesTimer = 0;
