@@ -1,4 +1,5 @@
 import { displayBook, displayChapter } from './book-title.mjs';
+import { detectBookHeadings, needsHeadingDetection } from './book-headings.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -23,17 +24,49 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 12; // all paragraphs of notes and questions
+export const SCHEMA_VERSION = 13; // discovered chapter headings cache for page-range/single-entry books
+
+/** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
+function answeredAtOf(s) {
+  let best = '';
+  let bestMs = -Infinity;
+  const take = (v) => {
+    if (typeof v !== 'string') return;
+    const t = v.trim();
+    if (!t) return;
+    const ms = t.includes('T') ? Date.parse(t) : Date.parse(t + 'T00:00:00.000Z');
+    if (Number.isFinite(ms)) {
+      if (ms > bestMs || (ms === bestMs && t > best)) { bestMs = ms; best = t; }
+    } else if (!best || t > best) {
+      best = t;
+    }
+  };
+  if (Array.isArray(s.turns)) {
+    for (const t of s.turns) {
+      if (!t || t.by === 'you' || t.status === 'failed' || t.status === 'streaming') continue;
+      const hasBody = (typeof t.text === 'string' && t.text.trim()) || (Array.isArray(t.claims) && t.claims.length > 0);
+      if (!hasBody) continue;
+      take(t.at || t.date);
+    }
+  }
+  if (!best && Array.isArray(s.followups)) {
+    for (const f of s.followups) {
+      if (!f || f.who === 'you' || !(typeof f.text === 'string' && f.text.trim())) continue;
+      take(f.at || f.date);
+    }
+  }
+  if (!best) take(s.answeredAt || s.updatedAt || s.createdAt);
+  return best;
+}
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -445,7 +478,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'guide', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
@@ -1043,6 +1076,13 @@ CREATE TABLE IF NOT EXISTS target_refs (
   target_type TEXT NOT NULL,
   PRIMARY KEY (dir_name, file_name, target_id)
 );
+
+CREATE TABLE IF NOT EXISTS book_headings (
+  dir_name TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  headings_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_book_headings_work ON book_headings(work_id);
 CREATE INDEX IF NOT EXISTS idx_target_refs_target ON target_refs(target_id);
 CREATE INDEX IF NOT EXISTS idx_target_refs_dir ON target_refs(dir_name);
 
@@ -1247,13 +1287,19 @@ function refreshBookLabels(db) {
       return false;
     }
     if (db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '10') {
+      db.exec(`CREATE TABLE IF NOT EXISTS book_headings (
+        dir_name TEXT PRIMARY KEY,
+        work_id TEXT NOT NULL,
+        headings_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_book_headings_work ON book_headings(work_id);`);
       const refresh = db.prepare("UPDATE files SET size = -1 WHERE entity_id = ? AND kind IN ('book_meta', 'book_text')");
       for (const { id, raw_meta_json } of db.prepare('SELECT id, raw_meta_json FROM works').iterate()) {
         const meta = JSON.parse(raw_meta_json);
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '12' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '13' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1261,7 +1307,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '12';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '13';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1296,6 +1342,7 @@ export class ArchiveIndex extends EventEmitter {
     this._bringing = false; // files that a request brings are being taken in
     this._gone = new Map(); // files the scan at work does not find any more -> as they were
     this._foundBy = new Set(); // who wrote the files it found changed
+    this._noteLinkCache = null;
     this._stmts = null;
   }
 
@@ -1333,6 +1380,7 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _recoverFromCorruption() {
+    this._noteLinkCache = null;
     if (this.db) {
       try { this.db.close(); } catch {}
       this.db = null;
@@ -1372,7 +1420,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 12 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 13 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -1394,6 +1442,9 @@ export class ArchiveIndex extends EventEmitter {
           String(SCHEMA_VERSION)
         );
         db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('revision', '0')").run();
+        if (db.prepare(`SELECT 1 FROM summons WHERE data_json NOT LIKE '%"answeredAt":%' LIMIT 1`).get()) {
+          db.exec("UPDATE files SET size = -1 WHERE kind = 'summons'");
+        }
         return { db };
       } catch (err) {
         try { db.close(); } catch {}
@@ -1541,7 +1592,12 @@ export class ArchiveIndex extends EventEmitter {
       deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
       sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
       listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
+      listTextMetaForDir: db.prepare('SELECT id, file_name, title, short, label, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC'),
       updateTextSeq: db.prepare('UPDATE texts SET seq = ? WHERE dir_name = ? AND file_name = ?'),
+      upsertBookHeadings: db.prepare('INSERT OR REPLACE INTO book_headings (dir_name, work_id, headings_json) VALUES (?, ?, ?)'),
+      deleteBookHeadingsByDir: db.prepare('DELETE FROM book_headings WHERE dir_name = ?'),
+      getBookHeadingsByWork: db.prepare('SELECT headings_json FROM book_headings WHERE work_id = ? ORDER BY dir_name ASC LIMIT 1'),
+      allBookHeadings: db.prepare('SELECT dir_name, work_id, headings_json FROM book_headings'),
 
       deleteTargetRefsByDir: db.prepare('DELETE FROM target_refs WHERE dir_name = ?'),
       deleteTargetRefsByDirFile: db.prepare('DELETE FROM target_refs WHERE dir_name = ? AND file_name = ?'),
@@ -1625,6 +1681,7 @@ export class ArchiveIndex extends EventEmitter {
       noteLinkById: db.prepare('SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE id = ?'),
       allNonExternalNoteLinks: db.prepare("SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE status != 'external'"),
       updateNoteLinkResolution: db.prepare('UPDATE note_links SET target_id = ?, status = ? WHERE id = ?'),
+      dataVersion: db.prepare('PRAGMA data_version'),
     };
 
     // Files are written down through these alone, so that a scan knows which it found changed.
@@ -3628,6 +3685,7 @@ export class ArchiveIndex extends EventEmitter {
     }
     this._stmts.deleteTextsByDir.run(dirName);
     this._stmts.deleteTargetRefsByDir.run(dirName);
+    this._stmts.deleteBookHeadingsByDir.run(dirName);
 
     if (existingWork) {
       this._stmts.deleteSearchByKey.run(`work-dir:${dirName}`);
@@ -4028,6 +4086,27 @@ export class ArchiveIndex extends EventEmitter {
       const sumRow = this._stmts.sumWorkWordsByDir.get(dirName);
       const totalWords = sumRow ? Number(sumRow.total) || 0 : 0;
       const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
+
+      // Recompute discovered chapter headings cache for books whose stored contents are only page ranges or one entry.
+      const dirTextRows = this._stmts.listTextMetaForDir.all(dirName);
+      if (needsHeadingDetection(cleanWorkObj, dirTextRows)) {
+        const parsedByFile = new Map(parsedTexts.filter((x) => x.ch && !Array.isArray(x.ch)).map((x) => [x.fileName, x.ch]));
+        const headingChapters = dirTextRows.map((tr) => {
+          const cached = parsedByFile.get(tr.file_name);
+          const blocks = Array.isArray(cached?.blocks)
+            ? cached.blocks
+            : this._readChapterBlocksSync(tr.id, dirName, tr.file_name).blocks;
+          return { id: tr.id, title: tr.title, short: tr.short, label: tr.label, blocks };
+        });
+        const foundHeadings = detectBookHeadings({ work: cleanWorkObj, chapters: headingChapters });
+        if (foundHeadings.length > 0) {
+          this._stmts.upsertBookHeadings.run(sqlStr(dirName), sqlStr(cleanWorkObj.id), JSON.stringify(foundHeadings));
+        } else {
+          this._stmts.deleteBookHeadingsByDir.run(dirName);
+        }
+      } else {
+        this._stmts.deleteBookHeadingsByDir.run(dirName);
+      }
 
       this._stmts.upsertWork.run(
         sqlStr(dirName),
@@ -5064,11 +5143,14 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
 
+      const date = (typeof s.date === 'string' && s.date) || todayIso();
+      const answeredAt = answeredAtOf(s) || date;
       const norm = {
         id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
         ...(s.kind === 'explain' ? { kind: 'explain', ...(s.explain && typeof s.explain === 'object' ? { explain: s.explain } : {}) } : {}),
         ...(maxHorizon ? { horizon: maxHorizon } : {}),
-        date: (typeof s.date === 'string' && s.date) || todayIso(),
+        date,
+        answeredAt,
         surface: (typeof s.surface === 'string' && s.surface) || 'reader',
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
@@ -5179,38 +5261,126 @@ export class ArchiveIndex extends EventEmitter {
    * `{ id, rel_path, file_name, ext, title, aliases_json }` as it was or as it is now. Then only their own links are looked
    * at, and those that end in one of their names.
    */
-  _resolveAllNoteLinks(changed = null) {
-    const allNotes = this._stmts.allLinkedNoteTargets.all();
-    const byRelLower = new Map();
-    const byStemLower = new Map();
-    const byAliasLower = new Map();
-
+  _addNoteToLinkCache(cache, n) {
     const addToBucket = (map, key, id) => {
       if (!key) return;
       let arr = map.get(key);
       if (!arr) { arr = []; map.set(key, arr); }
       if (!arr.includes(id)) arr.push(id);
     };
+    const relKeys = [];
+    const stemKeys = [];
+    const aliasKeys = [];
 
-    for (const n of allNotes) {
-      const relLower = n.rel_path.toLowerCase();
-      byRelLower.set(relLower, n.id);
-      if (n.ext && relLower.endsWith(n.ext)) {
-        byRelLower.set(relLower.slice(0, -n.ext.length), n.id);
-      }
-      const stem = (n.ext && n.file_name.toLowerCase().endsWith(n.ext))
-        ? n.file_name.slice(0, -n.ext.length).toLowerCase()
-        : n.file_name.toLowerCase();
-      addToBucket(byStemLower, stem, n.id);
-      addToBucket(byStemLower, n.file_name.toLowerCase(), n.id);
-      if (n.title) addToBucket(byAliasLower, n.title.toLowerCase(), n.id);
-      try {
-        const aliases = JSON.parse(n.aliases_json || '[]');
-        for (const a of aliases) {
-          if (a) addToBucket(byAliasLower, String(a).toLowerCase(), n.id);
-        }
-      } catch {}
+    const relLower = n.rel_path.toLowerCase();
+    addToBucket(cache.byRelLower, relLower, n.id);
+    relKeys.push(relLower);
+    if (n.ext && relLower.endsWith(n.ext)) {
+      const noExt = relLower.slice(0, -n.ext.length);
+      addToBucket(cache.byRelLower, noExt, n.id);
+      relKeys.push(noExt);
     }
+    const stem = (n.ext && n.file_name.toLowerCase().endsWith(n.ext))
+      ? n.file_name.slice(0, -n.ext.length).toLowerCase()
+      : n.file_name.toLowerCase();
+    if (stem) { addToBucket(cache.byStemLower, stem, n.id); stemKeys.push(stem); }
+    const fileLower = n.file_name.toLowerCase();
+    if (fileLower) { addToBucket(cache.byStemLower, fileLower, n.id); if (fileLower !== stem) stemKeys.push(fileLower); }
+    if (n.title) {
+      const t = n.title.toLowerCase();
+      addToBucket(cache.byAliasLower, t, n.id);
+      aliasKeys.push(t);
+    }
+    try {
+      const aliases = JSON.parse(n.aliases_json || '[]');
+      for (const a of aliases) {
+        if (a) {
+          const al = String(a).toLowerCase();
+          addToBucket(cache.byAliasLower, al, n.id);
+          aliasKeys.push(al);
+        }
+      }
+    } catch {}
+    cache.noteKeysById.set(n.id, { relKeys, stemKeys, aliasKeys });
+  }
+
+  _removeNoteFromLinkCache(cache, id) {
+    const entry = cache.noteKeysById.get(id);
+    if (!entry) return;
+    const removeFromBucket = (map, key) => {
+      const arr = map.get(key);
+      if (!arr) return;
+      const idx = arr.indexOf(id);
+      if (idx >= 0) arr.splice(idx, 1);
+      if (arr.length === 0) map.delete(key);
+    };
+    for (const k of entry.relKeys) removeFromBucket(cache.byRelLower, k);
+    for (const k of entry.stemKeys) removeFromBucket(cache.byStemLower, k);
+    for (const k of entry.aliasKeys) removeFromBucket(cache.byAliasLower, k);
+    cache.noteKeysById.delete(id);
+  }
+
+  _addLinkToCache(cache, id, srcId, targetRaw) {
+    const raw = String(targetRaw || '');
+    const n1 = lastName(raw);
+    const n2 = lastName(safePath(raw));
+    const names = n1 === n2 ? [n1] : [n1, n2];
+    for (const name of names) {
+      let set = cache.linksByLastName.get(name);
+      if (!set) { set = new Set(); cache.linksByLastName.set(name, set); }
+      set.add(id);
+    }
+    cache.linkNamesById.set(id, names);
+    let bySrc = cache.linkIdsBySrc.get(srcId);
+    if (!bySrc) { bySrc = new Set(); cache.linkIdsBySrc.set(srcId, bySrc); }
+    bySrc.add(id);
+  }
+
+  _removeSrcLinksFromCache(cache, srcId) {
+    const bySrc = cache.linkIdsBySrc.get(srcId);
+    if (!bySrc) return;
+    for (const id of bySrc) {
+      const names = cache.linkNamesById.get(id);
+      if (names) {
+        for (const name of names) {
+          const set = cache.linksByLastName.get(name);
+          if (set) {
+            set.delete(id);
+            if (set.size === 0) cache.linksByLastName.delete(name);
+          }
+        }
+        cache.linkNamesById.delete(id);
+      }
+    }
+    cache.linkIdsBySrc.delete(srcId);
+  }
+
+  _ensureNoteLinkCache() {
+    const dv = this._stmts.dataVersion.get().data_version;
+    if (this._noteLinkCache && this._noteLinkCache.dataVersion === dv) return this._noteLinkCache;
+    const cache = {
+      dataVersion: dv,
+      byRelLower: new Map(),
+      byStemLower: new Map(),
+      byAliasLower: new Map(),
+      noteKeysById: new Map(),
+      linksByLastName: new Map(),
+      linkNamesById: new Map(),
+      linkIdsBySrc: new Map(),
+    };
+    for (const n of this._stmts.allLinkedNoteTargets.all()) {
+      this._addNoteToLinkCache(cache, n);
+    }
+    for (const lnk of this._stmts.allNonExternalNoteLinks.all()) {
+      this._addLinkToCache(cache, lnk.id, lnk.src_id, lnk.target_raw);
+    }
+    this._noteLinkCache = cache;
+    return cache;
+  }
+
+  _resolveAllNoteLinks(changed = null) {
+    const cache = this._ensureNoteLinkCache();
+    const { byRelLower, byStemLower, byAliasLower } = cache;
 
     const resolveTarget = (srcId, targetRaw, kind) => {
       const raw = String(targetRaw || '').trim();
@@ -5222,11 +5392,13 @@ export class ArchiveIndex extends EventEmitter {
 
       if (kind === 'markdown' || normRaw.startsWith('./') || normRaw.startsWith('../')) {
         const joined = path.posix.normalize(srcDir ? `${srcDir}/${normRaw}` : normRaw).toLowerCase();
-        if (byRelLower.has(joined)) return { targetId: byRelLower.get(joined), status: 'resolved' };
+        const relHits = byRelLower.get(joined);
+        if (relHits && relHits.length > 0) return { targetId: relHits[relHits.length - 1], status: 'resolved' };
       }
 
       const lower = normRaw.toLowerCase();
-      if (byRelLower.has(lower)) return { targetId: byRelLower.get(lower), status: 'resolved' };
+      const lowerHits = byRelLower.get(lower);
+      if (lowerHits && lowerHits.length > 0) return { targetId: lowerHits[lowerHits.length - 1], status: 'resolved' };
 
       const stemHits = byStemLower.get(lower);
       if (stemHits && stemHits.length === 1) return { targetId: stemHits[0], status: 'resolved' };
@@ -5248,11 +5420,20 @@ export class ArchiveIndex extends EventEmitter {
         const file = n.file_name.toLowerCase();
         for (const name of [file, n.ext && file.endsWith(n.ext) ? file.slice(0, -n.ext.length) : file, n.title, ...aliases]) names.add(lastName(name));
       }
-      const { ids, targets } = this._stmts.noteLinkTargets.get();
-      const idList = JSON.parse(ids), wanted = new Set();
-      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target)) || names.has(lastName(safePath(String(target || ''))))) wanted.add(idList[i]); });
-      for (const { id } of changed) for (const l of this._stmts.noteLinkIdsBySrc.all(id)) wanted.add(l.id);
-      links = [...wanted].map((id) => this._stmts.noteLinkById.get(id));
+      const wanted = new Set();
+      for (const name of names) {
+        const ids = cache.linksByLastName.get(name);
+        if (ids) for (const id of ids) wanted.add(id);
+      }
+      for (const { id } of changed) {
+        const ids = cache.linkIdsBySrc.get(id);
+        if (ids) for (const lid of ids) wanted.add(lid);
+      }
+      links = [];
+      for (const id of wanted) {
+        const row = this._stmts.noteLinkById.get(id);
+        if (row) links.push(row);
+      }
     } else links = this._stmts.allNonExternalNoteLinks.all();
     for (const lnk of links) {
       let res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
@@ -5351,21 +5532,31 @@ export class ArchiveIndex extends EventEmitter {
       return before?.mtime_ms !== now?.mtime_ms || before?.size !== now?.size;
     };
     if (toRemove.length > 0) {
-      this._runTx(() => {
-        for (const item of toRemove) {
-          if (changedSince(item)) continue;
-          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
-          const id = old ? old.id : `note:${item.rel}`;
-          if (old) renamed.push(old);
-          this._stmts.deleteNoteLinksBySrc.run(id);
-          this._stmts.deleteSearchByKey.run(`note-doc:${item.rel}`);
-          this._stmts.deleteLinkedNoteByRel.run(item.rel);
-          this._stmts.deleteFile.run(item.fileRel);
-          changes.push({ kind: 'note-doc', action: 'removed', id, relPath: item.rel });
-          removed++;
-          noteSetChanged = true;
-        }
-      });
+      const liveCache = this._noteLinkCache && this._noteLinkCache.dataVersion === this._stmts.dataVersion.get().data_version ? this._noteLinkCache : null;
+      try {
+        this._runTx(() => {
+          for (const item of toRemove) {
+            if (changedSince(item)) continue;
+            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const id = old ? old.id : `note:${item.rel}`;
+            if (old) renamed.push(old);
+            this._stmts.deleteNoteLinksBySrc.run(id);
+            this._stmts.deleteSearchByKey.run(`note-doc:${item.rel}`);
+            this._stmts.deleteLinkedNoteByRel.run(item.rel);
+            this._stmts.deleteFile.run(item.fileRel);
+            if (liveCache) {
+              this._removeSrcLinksFromCache(liveCache, id);
+              this._removeNoteFromLinkCache(liveCache, id);
+            }
+            changes.push({ kind: 'note-doc', action: 'removed', id, relPath: item.rel });
+            removed++;
+            noteSetChanged = true;
+          }
+        });
+      } catch (err) {
+        this._noteLinkCache = null;
+        throw err;
+      }
     }
 
     const NOTE_BATCH = 12;
@@ -5379,79 +5570,94 @@ export class ArchiveIndex extends EventEmitter {
       });
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
 
-      this._runTx(() => {
-        for (const { item, parsed } of parsedBatch) {
-          if (changedSince(item)) continue;
-          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
-          const existed = Boolean(old);
-          if (!existed) noteSetChanged = true;
-          else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
-          if (old) renamed.push(old);
-          renamed.push({ id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) });
-          const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
+      const liveCache = this._noteLinkCache && this._noteLinkCache.dataVersion === this._stmts.dataVersion.get().data_version ? this._noteLinkCache : null;
+      try {
+        this._runTx(() => {
+          for (const { item, parsed } of parsedBatch) {
+            if (changedSince(item)) continue;
+            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const existed = Boolean(old);
+            if (!existed) noteSetChanged = true;
+            else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
+            if (old) renamed.push(old);
+            const nextMeta = { id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) };
+            renamed.push(nextMeta);
+            const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
 
-          this._stmts.upsertLinkedNote.run(
-            sqlStr(parsed.id),
-            sqlStr(parsed.relPath),
-            sqlStr(parsed.folder),
-            sqlStr(parsed.fileName),
-            sqlStr(parsed.ext),
-            sqlStr(parsed.title),
-            sqlStr(parsed.created),
-            sqlStr(parsed.updated),
-            sqlReal(item.st.mtimeMs),
-            sqlInt(item.st.size),
-            sqlInt(parsed.words),
-            JSON.stringify(parsed.tags),
-            JSON.stringify(parsed.aliases),
-            JSON.stringify(parsed.headings),
-            JSON.stringify(parsed.blocks),
-            JSON.stringify(parsed.tasks),
-            JSON.stringify(parsed.features),
-            JSON.stringify(parsed.meta)
-          );
-
-          this._stmts.deleteNoteLinksBySrc.run(parsed.id);
-          for (const lnk of parsed.rawLinks) {
-            const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
-            if (!lnk.external && !before) resolveLinks = true;
-            this._stmts.insertNoteLink.run(
+            this._stmts.upsertLinkedNote.run(
               sqlStr(parsed.id),
-              sqlStr(lnk.targetRaw),
-              before?.target_id ?? null,
-              sqlNullableStr(lnk.heading),
-              sqlNullableStr(lnk.blockId),
-              sqlNullableStr(lnk.alias),
-              sqlStr(lnk.kind),
-              sqlInt(lnk.line, 1),
-              lnk.external ? 'external' : before?.status ?? 'unresolved'
+              sqlStr(parsed.relPath),
+              sqlStr(parsed.folder),
+              sqlStr(parsed.fileName),
+              sqlStr(parsed.ext),
+              sqlStr(parsed.title),
+              sqlStr(parsed.created),
+              sqlStr(parsed.updated),
+              sqlReal(item.st.mtimeMs),
+              sqlInt(item.st.size),
+              sqlInt(parsed.words),
+              JSON.stringify(parsed.tags),
+              JSON.stringify(parsed.aliases),
+              JSON.stringify(parsed.headings),
+              JSON.stringify(parsed.blocks),
+              JSON.stringify(parsed.tasks),
+              JSON.stringify(parsed.features),
+              JSON.stringify(parsed.meta)
             );
+            if (liveCache) {
+              if (old) this._removeNoteFromLinkCache(liveCache, old.id);
+              this._addNoteToLinkCache(liveCache, nextMeta);
+              this._removeSrcLinksFromCache(liveCache, parsed.id);
+            }
+
+            this._stmts.deleteNoteLinksBySrc.run(parsed.id);
+            for (const lnk of parsed.rawLinks) {
+              const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
+              if (!lnk.external && !before) resolveLinks = true;
+              const ins = this._stmts.insertNoteLink.run(
+                sqlStr(parsed.id),
+                sqlStr(lnk.targetRaw),
+                before?.target_id ?? null,
+                sqlNullableStr(lnk.heading),
+                sqlNullableStr(lnk.blockId),
+                sqlNullableStr(lnk.alias),
+                sqlStr(lnk.kind),
+                sqlInt(lnk.line, 1),
+                lnk.external ? 'external' : before?.status ?? 'unresolved'
+              );
+              if (liveCache && !lnk.external) {
+                this._addLinkToCache(liveCache, Number(ins.lastInsertRowid), parsed.id, lnk.targetRaw);
+              }
+            }
+
+            this._stmts.upsertSearch.run(
+              `note-doc:${parsed.relPath}`,
+              'note-doc',
+              sqlStr(parsed.id),
+              null,
+              null,
+              null,
+              '',
+              sqlStr(parsed.title),
+              sqlStr(parsed.folder),
+              sqlStr(parsed.updated),
+              sqlStr(parsed.plainText)
+            );
+
+            this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
+            changes.push({
+              kind: 'note-doc',
+              action: existed ? 'updated' : 'added',
+              id: parsed.id,
+              relPath: parsed.relPath,
+            });
+            updated++;
           }
-
-          this._stmts.upsertSearch.run(
-            `note-doc:${parsed.relPath}`,
-            'note-doc',
-            sqlStr(parsed.id),
-            null,
-            null,
-            null,
-            '',
-            sqlStr(parsed.title),
-            sqlStr(parsed.folder),
-            sqlStr(parsed.updated),
-            sqlStr(parsed.plainText)
-          );
-
-          this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
-          changes.push({
-            kind: 'note-doc',
-            action: existed ? 'updated' : 'added',
-            id: parsed.id,
-            relPath: parsed.relPath,
-          });
-          updated++;
-        }
-      });
+        });
+      } catch (err) {
+        this._noteLinkCache = null;
+        throw err;
+      }
       progress?.(total - toUpdate.length + i + batch.length, total);
       await yieldEventLoop();
     }
@@ -5723,6 +5929,14 @@ export class ArchiveIndex extends EventEmitter {
       let list = worksById.get(w.id);
       if (!list) { list = []; worksById.set(w.id, list); }
       list.push(w);
+    }
+
+    // Attach cached discovered headings (for books with synthetic page-range or single-entry contents).
+    for (const hRow of this._stmts.allBookHeadings.all()) {
+      const w = workByDir.get(hRow.dir_name);
+      if (!w) continue;
+      const parsed = parseCachedJson(hRow.headings_json);
+      if (Array.isArray(parsed) && parsed.length > 0) w.foundHeadings = parsed;
     }
 
     // 2. Texts (full chapter list OR fast per-work count + essential chapter records when includeTexts=false)
@@ -6087,6 +6301,19 @@ export class ArchiveIndex extends EventEmitter {
     return base;
   }
 
+  getBookHeadings(workId) {
+    this._ensureOpen();
+    if (!workId) return [];
+    const row = this._stmts.getBookHeadingsByWork.get(workId);
+    if (!row?.headings_json) return [];
+    try {
+      const parsed = parseCachedJson(row.headings_json);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Accent- and case-insensitive chapter title lookup for Go to (`GET /api/texts?q=&limit=40`).
    * Matches when every query word appears across work title, work short name, chapter title, or chapter short name.
@@ -6106,12 +6333,42 @@ export class ArchiveIndex extends EventEmitter {
       for (const w of this.db.prepare('SELECT dir_name, title, short FROM works').all()) {
         worksByDir.set(w.dir_name, `${w.title || ''} ${w.short || ''}`);
       }
+      const headingsByDir = new Map();
+      for (const hr of this._stmts.allBookHeadings.all()) {
+        try {
+          const parsed = parseCachedJson(hr.headings_json);
+          if (Array.isArray(parsed) && parsed.length > 0) headingsByDir.set(hr.dir_name, { workId: hr.work_id, headings: parsed });
+        } catch {}
+      }
       const rows = this.db
         .prepare('SELECT dir_name, seq, id, work_id, title, short FROM texts ORDER BY dir_name ASC, seq ASC')
         .all();
       const seen = new Set();
+      const addedHeadingDirs = new Set();
       const entries = [];
       for (const r of rows) {
+        if (headingsByDir.has(r.dir_name)) {
+          if (!addedHeadingDirs.has(r.dir_name)) {
+            addedHeadingDirs.add(r.dir_name);
+            const { workId, headings } = headingsByDir.get(r.dir_name);
+            const wStr = worksByDir.get(r.dir_name) || '';
+            for (const hd of headings) {
+              entries.push({
+                id: hd.textId,
+                blockId: hd.blockId,
+                workId,
+                title: hd.title,
+                short: hd.title,
+                frac: hd.frac,
+                ...(hd.page != null ? { page: hd.page } : {}),
+                ...(hd.pageLabel ? { pageLabel: hd.pageLabel } : {}),
+                haystack: norm(`${wStr} ${hd.title || ''}`),
+                own: norm(hd.title || ''),
+              });
+            }
+          }
+          continue;
+        }
         if (seen.has(r.id)) continue;
         seen.add(r.id);
         const wStr = worksByDir.get(r.dir_name) || '';
@@ -6141,7 +6398,18 @@ export class ArchiveIndex extends EventEmitter {
       }
       if (ok) {
         const list = words.some((w) => e.own.includes(w)) ? out : others;
-        if (list.length < cap) list.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
+        if (list.length < cap) {
+          list.push({
+            id: e.id,
+            workId: e.workId,
+            title: e.title,
+            short: e.short,
+            ...(e.blockId ? { blockId: e.blockId } : {}),
+            ...(e.frac != null ? { frac: e.frac } : {}),
+            ...(e.page != null ? { page: e.page } : {}),
+            ...(e.pageLabel ? { pageLabel: e.pageLabel } : {}),
+          });
+        }
       }
     }
     return out.concat(others).slice(0, cap);
@@ -6356,6 +6624,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {
       clearTimeout(this._warmBgTimer);

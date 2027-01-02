@@ -85,7 +85,7 @@ try {
   // 5. Reload Library and confirm imported books persist
   await runner.check('imported books persist after full reload', async () => {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.lib-title', { timeout: 6000 });
+    await page.waitForSelector('.shelf [role=option]', { timeout: 6000 });
     const count = await page.evaluate(() => window.ALEXANDRIA.works.length);
     if (count !== 2) throw new Error(`Expected 2 works after reload, got ${count}`);
   });
