@@ -1146,7 +1146,7 @@ export function column(P) {
       class: 'nc-dest',
       type: 'search',
       placeholder: 'Find folder',
-      'aria-label': 'Find folder to move ' + moveLabel() + ' to',
+      'aria-label': 'Find folder to move to',
       value: movingQuery,
       oninput: () => {
         destActive = 0;
@@ -1228,7 +1228,7 @@ export function column(P) {
           h('span', { class: 'nc-moving' }, moveLabel()),
           h('div', { class: 'nc-move-acts' }, putHereBtn, b('Cancel', cancelMoving)),
         ),
-        h('div', { class: 'nc-dest-wrap' }, destInput),
+        h('div', { class: 'nc-dest-wrap', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) }, destInput),
       )
     : h(
         'div',
