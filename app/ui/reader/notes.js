@@ -51,7 +51,13 @@ export function makeNotes(o) {
     const it = { el, find, marks, anchor: find() || own() || page.blocks.get(m.block)?.el || null, last: () => sign() || lastMark(), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
-    let timer = 0, pointerFocus = false;
+    let timer = 0, pointerFocus = false, afterPointer = null;
+    const cancelPointer = () => {
+      if (!afterPointer) return;
+      window.removeEventListener('pointerup', afterPointer);
+      window.removeEventListener('pointercancel', cancelPointer);
+      afterPointer = null;
+    };
     const now = () => words.innerText.replace(/\n$/, ''), keep = (done, opts) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done, opts); };
     words.addEventListener('beforeinput', (e) => { if ((e.inputType === 'historyUndo' || e.inputType === 'historyRedo') && (!it.open || document.activeElement !== words)) e.preventDefault(); });
     words.addEventListener('input', () => {
@@ -60,16 +66,28 @@ export function makeNotes(o) {
       const baseRev = m.baseRev || m.rev;
       if (now().trim() || m.conflict) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now(), ...(baseRev ? { rev: baseRev } : {}), ...(m.conflict ? { conflict: true } : {}) }, m._keepKey);
       else { safe.drop(m.id, m._keepKey, spotOf(page, m)); m._keepKey = null; }
-      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) flow().settle(page);   // it has a line more, or fewer: the others make room
+      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) { flow().settle(page); bring(el, { caret: true }); }   // it has a line more, or fewer: the others make room
     });
     words.addEventListener('pointerdown', () => { pointerFocus = true; it._fromMouse = true; });
     words.addEventListener('focus', () => {
+      const byPointer = pointerFocus;
       if (pointerFocus) { pointerFocus = false; it._fromMouse = true; }
       else if (!it._opening) it._fromMouse = false;
       it._opening = false;
       it.open = true; lit(true); flow().settle(page);
+      cancelPointer();
+      if (byPointer) {
+        afterPointer = () => {
+          cancelPointer();
+          requestAnimationFrame(() => { if (!dead && document.activeElement === words) bring(el, { caret: true, onlyIfOut: true }); });
+        };
+        window.addEventListener('pointerup', afterPointer, { once: true });
+        window.addEventListener('pointercancel', cancelPointer, { once: true });
+      } else {
+        bring(el, { caret: true });
+      }
     });
-    words.addEventListener('blur', async (e) => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
+    words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
     words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; it.open = false; words.blur(); page.land(m.block, { quiet }); } });
     m._words = words; return it;
@@ -395,6 +413,7 @@ export function makeNotes(o) {
     if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
     m._words.focus({ preventScroll: true });
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
+    else bring(it.el, { caret: true });
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
@@ -559,7 +578,7 @@ export function makeNotes(o) {
   }
 
   function over() {
-    if (dead || dragging || !o.scroller?.isConnected) return;
+    if (dead || dragging || !host.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (!s.rangeCount || s.isCollapsed) { light(null); if (!held && !bar.hidden) hide(); return; }
     if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {

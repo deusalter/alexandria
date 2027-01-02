@@ -511,4 +511,83 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   await p.close();
 });
 
+await check('long-named 25-chapter novel: wrapped dashboard Part tabs stay clear, cards carry full-title tooltips, and embedded left bar stays roomy with compact Part headings and Mordant vine clearance', async () => {
+  const parts = [
+    { n: 1, title: 'Part I · The Low-Water Reckoning' },
+    { n: 2, title: 'Part II · The Flooded Causeway and the Stolen Wheel' },
+    { n: 3, title: 'Part III · The Council Chamber and the Admiralty Chart' },
+    { n: 4, title: 'Part IV · The Equinox Tide' },
+  ];
+  const chapters = Array.from({ length: 25 }, (_, i) => ({
+    n: i + 1,
+    part: i < 6 ? 1 : i < 13 ? 2 : i < 19 ? 3 : 4,
+    title: `Chapter ${i + 1}: The Harbourmaster's Reckoning Beside the Flooded Causeway at Dusk`,
+    text: `Opening lines of chapter ${i + 1} with enough words to count cleanly.`,
+  }));
+  const a = await t.archive({ title: "The Clockmaker's Tidal Ledger of Varnhaven", parts, chapters });
+  const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio-table .tb-part-tab');
+  await p.evaluate(() => document.fonts.ready);
+
+  // 1. Wrapped Part tabs on Dashboard: active tab on row 1 never overlaps row 2, and cards have full title tooltips
+  await p.locator('.tb-part-tab').nth(1).click();
+  await p.waitForSelector('.tb-sheet[data-n="13"] .tb-sheet-open');
+  const dashRes = await p.evaluate(() => {
+    const tabs = [...document.querySelectorAll('.tb-part-tab')].map((el) => ({
+      on: el.classList.contains('is-on'),
+      mb: getComputedStyle(el).marginBottom,
+      r: el.getBoundingClientRect(),
+    }));
+    const onTab = tabs.find((x) => x.on);
+    const belowTab = tabs.find((x) => x.r.top > onTab.r.top + 8);
+    const cardBtn = document.querySelector('.tb-sheet[data-n="13"] .tb-sheet-open');
+    return {
+      mb: onTab?.mb,
+      clearOfRow2: !belowTab || onTab.r.bottom <= belowTab.r.top + 1,
+      cardTitle: cardBtn?.getAttribute('title') || '',
+    };
+  });
+  equal(dashRes.mb, '0px', 'Part tab has no negative margin pushing its underline into row 2');
+  equal(dashRes.clearOfRow2, true, 'Active wrapped Part tab stays clear of row 2');
+  ok(dashRes.cardTitle.includes("Chapter 13: The Harbourmaster's Reckoning Beside the Flooded Causeway at Dusk"), 'Chapter card exposes full title tooltip');
+
+  // 2. Embedded left bar at 1280x800 in Mordant: compact Part heading, 4+ visible chapters, Mordant vine clearance, and single-line words-of row in Edit
+  await p.click('.tb-sheet[data-n="13"] .tb-sheet-open');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.click('#rail-edge');
+  await p.waitForSelector('#rail-here.is-studio .pp-row.here');
+  const railGeo = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const list = document.querySelector('#rail-here.is-studio .pp-list').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#rail-here.is-studio .pp-row')];
+    const visChapters = rows.filter((el) => el.classList.contains('chapter')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > list.top + 8 && r.top < list.bottom - 8;
+    }).length;
+    const part3 = rows.find((el) => el.classList.contains('part') && el.textContent.includes('Part III'));
+    const hereW = document.querySelector('#rail-here.is-studio .pp-row.here .pp-w').getBoundingClientRect();
+    return {
+      part3H: part3 ? Math.round(part3.getBoundingClientRect().height) : 999,
+      visChapters,
+      vineClearance: Math.round(head.right - hereW.right),
+    };
+  });
+  ok(railGeo.part3H <= 68, `Embedded Part heading should be compact (got ${railGeo.part3H}px)`);
+  ok(railGeo.visChapters >= 4, `At least 4 chapters should fit in view at 1280x800 (got ${railGeo.visChapters})`);
+  ok(railGeo.vineClearance >= 30, `Mordant chapter word count must clear the right-edge vine (got ${railGeo.vineClearance}px)`);
+
+  await p.locator('#rail-here.is-studio .pp-row.here').hover();
+  await p.locator('#rail-here.is-studio .pp-row.here .pp-more').click();
+  await p.waitForSelector('#rail-here.is-studio .pp-edit:not([hidden]) .pp-long');
+  const editRow = await p.evaluate(() => {
+    const el = document.querySelector('#rail-here.is-studio .pp-edit .pp-long');
+    const r = el.getBoundingClientRect();
+    return { h: Math.round(r.height), text: el.textContent.replace(/\s+/g, ' ').trim() };
+  });
+  ok(editRow.h <= 32, `Embedded Edit word-count line must stay on one line (got ${editRow.h}px)`);
+  ok(editRow.text.includes('words of'), `Embedded Edit preserves spacing in "${editRow.text}"`);
+  await p.close();
+});
+
 await t.finish();

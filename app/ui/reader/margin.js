@@ -7,10 +7,51 @@ const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
+/** Syncs soft top/bottom scroll-fade markers on a brimmed (scrolling) margin. */
+function syncBrimFade(m) {
+  if (!m) return;
+  const brim = m.classList.contains('brim');
+  const can = brim && m.scrollHeight > m.clientHeight + 2;
+  m.toggleAttribute('data-scroll-top', can && m.scrollTop > 2);
+  m.toggleAttribute('data-scroll-bottom', can && m.scrollHeight - m.clientHeight - m.scrollTop > 2);
+}
+
 /** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
-export function bring(el) {
-  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
-  m.scrollTop += (over || Math.min(under, r.top - b.top)) / z;   // the whole of it, or as much as there is room for from its first line
+export function bring(el, { caret = false, onlyIfOut = false } = {}) {
+  const m = el.parentElement; if (!m?.classList.contains('brim')) return;
+  const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */;
+  const r = el.getBoundingClientRect(), b = m.getBoundingClientRect();
+  const pad = Math.round(14 * z);
+  if (onlyIfOut) {
+    const sel = getSelection();
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
+    const hasCaret = Boolean(cr && (cr.height > 0 || cr.bottom > 0));
+    if (!hasCaret) return;
+    if (cr.top >= b.top && cr.bottom <= b.bottom) return;
+    const over = Math.min(0, cr.top - (b.top + pad));
+    const under = Math.max(0, cr.bottom - (b.bottom - pad));
+    if (over || under) m.scrollTop += (over || under) / z;
+    syncBrimFade(m);
+    return;
+  }
+  if (caret && r.height > b.height - 2 * pad) {
+    const sel = getSelection();
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
+    const hasCaret = Boolean(cr && (cr.height || cr.bottom));
+    const nearEnd = !hasCaret || (r.bottom - cr.bottom) < 64 * z;
+    const targetTop = hasCaret ? cr.top : r.bottom - 24 * z;
+    const targetBot = nearEnd ? r.bottom : cr.bottom;
+    const over = Math.min(0, targetTop - (b.top + pad));
+    const under = Math.max(0, targetBot - (b.bottom - pad));
+    if (over || under) m.scrollTop += (over || under) / z;
+  } else {
+    const over = Math.min(0, r.top - (b.top + (caret ? pad : 0)));
+    const under = Math.max(0, r.bottom - (b.bottom - (caret ? pad : 0)));
+    m.scrollTop += (over || (caret ? under : Math.min(under, r.top - b.top))) / z;   // while typing keep the end and Remove in sight; otherwise as much as fits from its first line
+  }
+  syncBrimFade(m);
 }
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
@@ -192,14 +233,15 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
       for (const it of floating) it.el.style.top = Math.round(it._top - off) / z + 'px';
     }
     for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
-    if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => P[side].classList.contains('brim') && P._drawn?.(), { passive: true }); }
+    if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => { syncBrimFade(P[side]); if (P[side].classList.contains('brim')) P._drawn?.(); }, { passive: true }); }
+    syncBrimFade(P[side]);
     P[side].classList.toggle('empty', !allShown.length);
     if (P[side]._hoverActive?.isConnected && P[side]._hoverActive.parentElement === P[side] && P[side]._hoverActive.matches(':hover')) {
       syncHoverActs(P[side], P[side]._hoverActive, { redraw: false });
     }
   }
   if (!view) {
-    const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
+    const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 64;
     P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
   } else P.body.style.minHeight = '';
   P._drawn = () => drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));

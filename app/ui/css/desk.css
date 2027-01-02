@@ -63,6 +63,11 @@ html[data-light=day] .writing-page .ed-plate { position: relative; isolation: is
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
 html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 html .desk-host.contents-open > .page.writing-page { left: var(--panel, 0px); }
+@media (min-width: 820px) and (max-width: 1360px) {
+  html .desk-host:has(> .desk-panel:not([hidden]):not(.embedded)) > .page.writing-page {
+    left: min(var(--panel, 0px), max(0px, 100% - 420px));
+  }
+}
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
 /* At least as high as the page, also before a line has been measured: a theme that lays a sheet under the text takes its height from here. */
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 100%; pointer-events: none; zoom: 1; }
@@ -82,9 +87,9 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .writing-page .ed-mark.lit, .writing-page .ed-ref.lit { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .writing-page .ed-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); } .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 46%, transparent); } [data-light=night] .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 34%, transparent); box-shadow: 0 2px 0 var(--accent); }
 /* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
-.desk-host.tight .read-foot { padding-inline: var(--foot-start, var(--s-4)) var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts, .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)); }
+.desk-host.tight .read-foot { padding-inline: var(--foot-start, var(--s-4)) var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts { margin-inline: calc(-6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)) 0; }
 .desk-host.tight .read-foot:not(.saying) { column-gap: var(--s-3); } .desk-host.tight .read-foot.saying { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); } .desk-host.tight .read-foot.saying .far { display: none; } .desk-host.tight .read-foot.saying .middle { justify-items: end; } .desk-host.tight .read-status { white-space: normal; line-height: 1.2; text-align: end; }
-.desk-host .read-place { display: flex; align-items: center; } .desk-host .read-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .desk-host .read-n { flex: none; }   /* a long name gives way, a number is never cut */
+.desk-host .read-place { display: flex; align-items: center; } .desk-host .read-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .desk-host .read-place > .way-back { flex: none; max-width: none; overflow: visible; } .desk-host .read-n { flex: none; }   /* a long name gives way, a number and Back to where you were are never cut */
 .desk-host .read-place .ch-step { flex: none; display: inline-flex; align-items: center; justify-content: center; width: calc(22 * var(--u, 1px)); min-width: calc(22 * var(--u, 1px)); min-height: calc(28 * var(--u, 1px)); padding: 0; border: 0; background: none; color: var(--ground-soft); font-family: var(--f-text); font-size: calc(15 * var(--u, 1px)); line-height: 1; opacity: .72; cursor: pointer; }
 .desk-host .read-place .ch-step:hover:not(:disabled), .desk-host .read-place .ch-step:focus-visible { color: var(--ground-ink); opacity: 1; background: var(--wash-1); }
 .desk-host .read-place .ch-step:disabled { opacity: .24; cursor: default; pointer-events: none; }
@@ -341,7 +346,10 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .pp-toc .pp-tab[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); box-shadow: none; }
 .pp-tab-n { font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
 .pp-toc .pp-toc-top { padding-bottom: 0; }
-.pp-toc .pp-list { border-top: 0; }
+.pp-toc .pp-list { border-top: 0; padding-bottom: var(--s-6); -webkit-mask-image: none; mask-image: none; }
+.pp-toc .pp-list.fade-top { --m: linear-gradient(transparent, #000 var(--s-3)); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list.fade-end { --m: linear-gradient(#000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list.fade-top.fade-end { --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
 
 /* Notes pane inside left drawer */
 .pp-notes-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -397,7 +405,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 
 /* Chapter Plan slip tucked under the sheet above each chapter title */
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
-.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
+.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; }
 /* The folded slip occupies part of the three lines already above the first title. */
 .cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
 .writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {
