@@ -728,7 +728,7 @@ export function mountDetails(page, app, w) {
   };
 
   // ---- DOM Skeleton ----
-  const byEl = h('p', { class: 'bs-by' });
+  const byEl = h('p', { class: 'bs-by', dir: 'auto' });
   const titleEl = h('h1', { class: 'bs-title', dir: 'auto' });
   const factsEl = h('p', { class: 'bs-facts' });
   const openBtn = h('button', { type: 'button', class: 'primary', onclick: () => app.go(openTarget(w.id)) });
