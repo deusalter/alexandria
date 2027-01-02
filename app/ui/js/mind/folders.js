@@ -793,10 +793,12 @@ export function column(P) {
     if (dropTarget) { dropTarget.classList.remove('is-drop'); dropTarget = null; }
   };
   const endDrag = () => {
+    const was = Boolean(dragItems || P.col.classList.contains('is-dragging-tree'));
     clearDrop();
     dragItems = null;
     P.col.classList.remove('is-dragging-tree');
     for (const el of [...P.col.querySelectorAll('.is-dragging'), ...P.page.querySelectorAll('.is-dragging')]) el.classList.remove('is-dragging');
+    if (was) emit('notes:dragend');
   };
   P.beginDrag = (e, path, isFolder) => {
     if (moving) return e.preventDefault();
@@ -817,6 +819,21 @@ export function column(P) {
     P.beginDrag(e, a.dataset.id, a.classList.contains('nc-dir'));
   });
   list.addEventListener('dragend', endDrag);
+  // When hovering a folder opens it mid-drag, the dragged row is removed from the DOM and dragend no longer bubbles.
+  // End the drag from the document/window on dragend, drop, idle move (no button), pointerup, Escape, or window blur.
+  const onDocDragEnd = () => { if (dragItems) endDrag(); };
+  const onDocDrop = () => { if (dragItems) endDrag(); };
+  const onDocIdleMove = e => { if (dragItems && e.buttons === 0) endDrag(); };
+  const onDocPointerUp = () => { if (dragItems) endDrag(); };
+  const onDocDragKey = e => { if (dragItems && e.key === 'Escape') endDrag(); };
+  const onWinBlur = () => { if (dragItems) endDrag(); };
+  document.addEventListener('dragend', onDocDragEnd, true);
+  document.addEventListener('drop', onDocDrop);
+  document.addEventListener('pointermove', onDocIdleMove, true);
+  document.addEventListener('mousemove', onDocIdleMove, true);
+  document.addEventListener('pointerup', onDocPointerUp, true);
+  document.addEventListener('keydown', onDocDragKey, true);
+  window.addEventListener('blur', onWinBlur);
   const dropZoneOf = target => {
     const crumb = target.closest('.nc-crumb');
     if (crumb && crumb.dataset.dest != null) return { el: crumb, dest: crumb.dataset.dest, enterable: false };
@@ -867,7 +884,18 @@ export function column(P) {
     clearSelection();
     void moveMany(items, zone.dest, { stay: true });
   });
-  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling), endDrag()));
+  P.stop.push(() => {
+    clearTimeout(timer);
+    clearTimeout(telling);
+    document.removeEventListener('dragend', onDocDragEnd, true);
+    document.removeEventListener('drop', onDocDrop);
+    document.removeEventListener('pointermove', onDocIdleMove, true);
+    document.removeEventListener('mousemove', onDocIdleMove, true);
+    document.removeEventListener('pointerup', onDocPointerUp, true);
+    document.removeEventListener('keydown', onDocDragKey, true);
+    window.removeEventListener('blur', onWinBlur);
+    endDrag();
+  });
   P.seek = words => {
     told = '';
     searchAll = true;
