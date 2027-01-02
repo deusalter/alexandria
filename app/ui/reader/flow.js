@@ -1,6 +1,7 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
 import { makeFacing } from './facing.js';
+import { measureChapterAsync as sharedMeasureChapterAsync, measureChapterSync as sharedMeasureChapterSync, readyForMeasure as sharedReadyForMeasure, removeMeasureBox, startMeasureChapter as sharedStartMeasureChapter } from './measure-chapter.js';
 import { h, bookOn, setBlock, setOpening, theirs, setNote, cutVerse, markOpening, markPlay, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
@@ -41,12 +42,11 @@ export function makeFlow(scroller, o) {
   let neighborFrame = 0, neighborTimer = 0, neighborIdle = 0;
   let lastUserAt = 0;
   let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
-  let idleMeasureBox = null;
   let scrollComposeFrame = 0;
   let bandMeasureTimer = 0, bandMeasureIdle = 0, bandMeasureGen = 0, scrollRefillTimer = 0, lastBesideAt = 0;
   let landing = null, adjustingScroll = false, scrollAnimActive = false, scrollAnimTimer = 0;
   let pendingFaces = false, facesTimer = 0;
-  const removeIdleMeasureBox = () => { if (idleMeasureBox) { idleMeasureBox.remove(); idleMeasureBox = null; } };
+  const removeIdleMeasureBox = () => removeMeasureBox();
   const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12, TURN_QUIET = 380;
   const BAND_HEAD = 16, BAND_SIZE = 32;
   const SCROLL_COMPOSE_BEFORE = 28, SCROLL_COMPOSE_AFTER = 24, SCROLL_OPEN_BUDGET = 4, SCROLL_SLICE_MAX = 6;
@@ -60,6 +60,14 @@ export function makeFlow(scroller, o) {
       while (!dead && g === geo && !gen.next().done) await yieldSlice();
       P.setting = g.letters + g.measure; for (const el of els) el._late = false;
     }, busy: () => Boolean(o.isBusy?.()) || !!leafBed?.busy || hasSelection(active) || performance.now() - lastUserAt < 900, loadChunk: (P, ci, how) => loadChunk(P, ci, how), whole: (P) => ensureFullBlocks(P), relead: (P) => relead(P),
+    measureChapter: async (id) => {
+      const c = await o.load(id);
+      if (dead || suspended || !geo) return null;
+      const mg = setPageGeo();
+      if (!mg) return null;
+      const res = await sharedMeasureChapterAsync(c, mg, measureOptsFor(c));
+      return res?.exact && res.count >= 1 ? res.count : null;
+    },
     measurePage: async (id) => { const c = await o.load(id), [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return () => makePage(c, hy.soften, { measure: true }); }, free: (P) => { stopSteps(P); lines?.free([...P.blocks.values()].map((x) => x.el)); },
     become: (Q, s) => become(Q, s) });
   const stopSteps = (P) => {
@@ -3820,484 +3828,67 @@ export function makeFlow(scroller, o) {
     };
   }
 
-  function ensureIdleMeasureBox(mg) {
-    const sig = `${mg.W}|${mg.H}|${mg.read}|${mg.line}|${mg.measure}|${mg.fold}|${mg.pageH}|${mg.spread ? 1 : 0}|${mg.narrow ? 1 : 0}|${mg.fullBook ? 1 : 0}|${type.edge}|${type.numbers ? 1 : 0}|${scroller.style.getPropertyValue('--reader-face')}|${document.documentElement.dataset.theme || ''}`;
-    if (idleMeasureBox?.isConnected && idleMeasureBox._sig === sig) return idleMeasureBox;
-    removeIdleMeasureBox();
+  function measureOptsFor(chapter, { wantBreaks = false } = {}) {
     const hostEl = scroller.parentElement;
     const refCs = getComputedStyle(active?.page || hostEl || document.documentElement);
-    const box = document.createElement('div');
-    box.className = 'reading-host turning idle-measure' + (mg.fullBook ? ' full-book' : '');
-    box.setAttribute('aria-hidden', 'true');
-    box.inert = true;
-    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
-    box.style.width = Math.max(mg.W || 0, mg.open + 64) + 'px';
-    box.style.height = Math.max(mg.H || 0, mg.pageH + 120) + 'px';
-    const uVal = refCs.getPropertyValue('--u');
-    if (uVal) box.style.setProperty('--u', uVal);
-    const rfVal = scroller.style.getPropertyValue('--reader-face') || hostEl?.style?.getPropertyValue('--reader-face') || refCs.getPropertyValue('--reader-face');
-    if (rfVal) box.style.setProperty('--reader-face', rfVal);
-    const pageEl = document.createElement('section');
-    pageEl.className = 'page reading reader book even turned'
-      + (mg.spread ? ' spread' : '')
-      + (mg.narrow ? ' narrow' : '')
-      + (mg.fullBook ? ' full-book' : '')
-      + (type.edge === 'ragged' ? ' ragged' : '')
-      + (type.numbers ? ' numbered' : '');
-    const s = pageEl.style;
-    s.setProperty('--close', mg.close + 'em');
-    s.setProperty('--read', mg.read + 'px');
-    s.setProperty('--line', mg.line + 'px');
-    s.setProperty('--measure', mg.measure + 'px');
-    s.setProperty('--margin-w', mg.margin + 'px');
-    s.setProperty('--gutter', mg.gutter + 'px');
-    s.setProperty('--open-w', mg.open + 'px');
-    s.setProperty('--fold', mg.fold + 'px');
-    s.setProperty('--page-h', mg.pageH + 'px');
-    s.setProperty('--book-top', mg.top + 'px');
-    s.setProperty('--book-x', Math.round(Math.max(0, (mg.W - mg.bookW) / 2)) + 'px');
-    s.setProperty('--overlay-m', mg.overlayMargin + 'px');
-    const bodyEl = document.createElement('div');
-    bodyEl.className = 'reading-body';
-    bodyEl.style.paddingTop = mg.top + 'px';
-    const col = document.createElement('article');
-    col.className = 'column';
-    col.style.height = mg.pageH + 'px';
-    bodyEl.append(col);
-    pageEl.append(bodyEl);
-    box.append(pageEl);
-    box._page = pageEl;
-    box._col = col;
-    box._sig = sig;
-    document.body.append(box);
-    idleMeasureBox = box;
-    return box;
+    const u = refCs.getPropertyValue('--u').trim();
+    const readerFace = scroller.style.getPropertyValue('--reader-face') || hostEl?.style?.getPropertyValue('--reader-face') || refCs.getPropertyValue('--reader-face');
+    return {
+      wantBreaks,
+      edge: type.edge,
+      numbers: Boolean(type.numbers),
+      readerFace,
+      u,
+      book: o.book,
+      isFirst: chapter.id === order[0],
+      isLast: chapter.id === order.at(-1),
+      info: info.get(chapter.id) || null,
+      colophon: o.colophon,
+      asset: o.asset,
+      keys: o.keys,
+      fontGen,
+      lines,
+      chunkThreshold: CHUNK_THRESHOLD,
+      chunkFirst: CHUNK_FIRST,
+      chunkStep: CHUNK_STEP,
+      loadChunkCache: (P, mg) => {
+        const key = chunkLayoutKey(P, mg);
+        let cached = chunkCountCache.get(key);
+        if (!cached && Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS)) {
+          const row = globalThis.ALEXANDRIA_CHUNK_CUTS.find((r) => r && r.key === key && Array.isArray(r.chunks) && r.chunks.length);
+          if (row) {
+            cached = { chunks: unpackChunks(row.chunks), headingPages: Array.isArray(row.headingPages) ? row.headingPages : [] };
+            chunkCountCache.set(key, cached);
+            while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+          }
+        }
+        return cached || null;
+      },
+      saveChunkCache: (P, mg) => saveChunkCache(P, mg),
+      isDead: () => dead || !geo,
+    };
   }
 
   async function readyForMeasure(langs = []) {
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      await document.fonts.ready.catch(() => {});
-    }
-    await compositor().catch(() => {});
-    const unique = [...new Set(langs.filter(Boolean).map(keyOf).filter(Boolean))];
-    if (unique.length) await Promise.all(unique.map((l) => hyphenatorFor(l).catch(() => null)));
+    await Promise.all([sharedReadyForMeasure(langs), compositor().catch(() => {})]);
   }
 
-  function buildMeasureHead(chapter, own) {
-    const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({
-      label: chapter.label ?? inf.label,
-      title,
-      lang: chapter.lang,
-      way: differing([title], own)[0],
-      drawn: !theirs(chapter.blocks),
-      book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title),
-    });
-    if (chapter.range || inf.range) {
-      head.replaceChildren();
-      head.style.display = 'none';
-    }
-    return { head, title };
-  }
-
-  function startMeasureChapter(chapter, { wantBreaks = false } = {}) {
+  function startMeasureChapter(chapter, opts = {}) {
     if (dead || !chapter?.blocks || !geo) return null;
     const mg = setPageGeo();
     if (!mg) return null;
-    const blocks = chapter.blocks;
-    if (blocks.length >= CHUNK_THRESHOLD) return null;
-    const box = ensureIdleMeasureBox(mg);
-    const pageEl = box._page, col = box._col;
-    const own = ownOf(chapter);
-    const { head, title } = buildMeasureHead(chapter, own);
-    const cut = cutVerse(blocks);
-    const marks = marksByBlock(chapter.marks);
-    const titleNorm = normHead(title);
-    const first = blocks.find((b) => !b.picture);
-    const skipFirstHead = blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
-    const softenBase = type.edge === 'ragged' ? plain : hyphenatorHere(own.lang).soften;
-    const M = { page: pageEl, col, own, soften: softenBase, blocks: new Map(), kept: [], setting: null, end: null, _evenHead: '' };
-    const ways = differing(blocks.map(wordsOf), own);
-    const els = [];
-    const elsByIdx = new Array(blocks.length).fill(null);
-    let leafNo = null;
-    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-    const setM = (target, list) => { if (lines) lines.set(target.col, prose(list), mg.letters + ',' + fontGen); };
-    const composeM = (target) => {
-      const all = [...target.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
-      const split = new Set((target.kept || []).map((k) => k.el));
-      if (lines) lines.free(split);
-      divide(target);
-      const setting = type.edge === 'ragged' || rtl(target) ? '' : mg.letters + mg.measure;
-      if (!setting) { target.setting = ''; if (lines) lines.free(all); return; }
-      target.setting = setting;
-      setM(target, all);
-    };
-
-    let phase = 'build', bi = 0, gen = null, count = 1, outBreaks = null, breakIdx = 0, nextPage = 1, one = mg.measure + mg.fold, cRect = null, isRtl = false;
-    const setSingleCol = () => {
-      col.style.columnWidth = 'auto';
-      col.style.width = mg.measure + 'px';
-      col.style.height = 'auto';
-    };
-    const restoreCol = () => {
-      col.style.columnWidth = '';
-      col.style.width = '';
-      col.style.height = mg.pageH + 'px';
-    };
-    const needsFullLines = (c) => {
-      if (wantBreaks) return true;
-      if (col.querySelector(':scope > .plate.sized')) return true;
-      let lastRect = null;
-      for (let k = col.children.length - 1; k >= 0; k--) {
-        const chEl = col.children[k];
-        if (chEl.classList.contains('blank')) continue;
-        const rs = chEl.getClientRects();
-        if (rs.length) { lastRect = rs[rs.length - 1]; break; }
-      }
-      if (!lastRect) return true;
-      const colTop = col.getBoundingClientRect().top;
-      const usedLines = (lastRect.bottom - colTop) / Math.max(1, mg.line);
-      const totalLines = mg.pageH / Math.max(1, mg.line);
-      const freeLines = totalLines - usedLines;
-      const band = Math.min(4, Math.max(2, Math.ceil(c * 0.12)));
-      return (c > 1 && usedLines <= band) || freeLines <= band;
-    };
-    const abort = () => {
-      if (gen) { try { gen.return(); } catch {} gen = null; }
-      restoreCol();
-      phase = 'done';
-    };
-
-    return {
-      done: false,
-      abort,
-      step(sliceStart = performance.now(), budget = 10) {
-        if (dead || !geo || phase === 'done') { abort(); return { done: true, count: null, exact: false }; }
-        const over = () => performance.now() - sliceStart >= budget;
-        if (phase === 'build') {
-          if (bi === 0) {
-            setSingleCol();
-            pageEl.lang = own.lang || 'en';
-            pageEl.dir = own.dir || 'ltr';
-            pageEl.classList.toggle('title-leaf', Boolean(chapter.titlePage));
-            pageEl.classList.remove('close', 'verse');
-            pageEl.style.removeProperty('--sink');
-            pageEl.style.removeProperty('--verse');
-          }
-          while (bi < blocks.length) {
-            const i = bi++, b = blocks[i], bn = b.n ?? i + 1;
-            if (b === first && skipFirstHead) continue;
-            const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-            const el = setBlock(b, { soften: softenOf(M, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut, n: bn, leaves, measure: true });
-            M.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] });
-            els.push(el);
-            elsByIdx[i] = el;
-            if (bi < blocks.length && (bi & 7) === 0 && over()) return { done: false };
-          }
-          markPlay([...M.blocks.values()].map((x) => [x.b, x.el]));
-          if (!chapter.range && !chapter.titlePage) markOpening(els);
-          col.replaceChildren(head, ...els);
-          syncColophon({ id: chapter.id, chapter, col });
-          for (const f of chapter.footnotes || []) {
-            if (!col.querySelector(`.fnref[data-note="${CSS.escape(String(f.id))}"]`)) {
-              col.append(h('div', { class: 'under' }, setNote(f, { soften: softenBase, lang: chapter.lang, page: own })));
-            }
-          }
-          // Measure verse indent and heading baseline snap in single-column mode, then switch once to multi-column
-          // so Chromium lays out column breaks cleanly from scratch in a single pass.
-          placeVerse(M, mg);
-          evenHead(M, mg, true);
-          restoreCol();
-          const setting = type.edge === 'ragged' || rtl(M) ? '' : mg.letters + mg.measure;
-          const pEls = setting && lines?.steps
-            ? prose([...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')))
-            : [];
-          if (!pEls.length) {
-            M.setting = setting || '';
-            phase = 'finish';
-          } else {
-            // Fast pass without Knuth-Plass: if the last page ends well clear of both column boundaries,
-            // Knuth-Plass line balancing cannot change the chapter's total page count.
-            M.setting = '';
-            large(M);
-            filled(M, mg, () => {});
-            pictures(M, false, mg);
-            pictures(M, true, mg);
-            isRtl = rtl(M);
-            count = measureTotalCols(col, isRtl, mg);
-            if (!needsFullLines(count)) {
-              phase = 'done';
-              return { done: true, count, exact: true, breaks: null };
-            }
-            M.setting = setting;
-            pageEl.classList.remove('close');
-            pageEl.style.removeProperty('--sink');
-            setSingleCol();
-            gen = lines.steps(col, pEls, mg.letters + ',' + fontGen);
-            phase = 'lines';
-          }
-          if (over()) return { done: false };
-        }
-        if (phase === 'lines') {
-          while (gen) {
-            const n = gen.next();
-            if (n.done) {
-              gen = null;
-              restoreCol();
-              phase = 'finish';
-              break;
-            }
-            if (over()) return { done: false };
-          }
-          if (over()) return { done: false };
-        }
-        if (phase === 'finish') {
-          large(M);
-          filled(M, mg, composeM);
-          pictures(M, false, mg);
-          keepWhole(M, mg, composeM, setM);
-          if (wantBreaks) level(M, mg);
-          pictures(M, true, mg);
-          isRtl = rtl(M);
-          count = measureTotalCols(col, isRtl, mg);
-          if (!wantBreaks || count <= 1) {
-            phase = 'done';
-            return { done: true, count, exact: true, breaks: null };
-          }
-          one = mg.measure + mg.fold;
-          cRect = col.getBoundingClientRect();
-          outBreaks = new Array(count - 1).fill(null);
-          breakIdx = 0;
-          nextPage = 1;
-          phase = 'breaks';
-          if (over()) return { done: false };
-        }
-        if (phase === 'breaks') {
-          const colOf = (r) => clamp(Math.floor(((isRtl ? cRect.right - r.right : r.left - cRect.left) + 2) / one), 0, count - 1);
-          while (breakIdx < elsByIdx.length && nextPage < count) {
-            const i = breakIdx++, el = elsByIdx[i];
-            if (!el) continue;
-            const rects = el.getClientRects();
-            if (!rects.length) continue;
-            const c0 = colOf(rects[0]);
-            const c1 = colOf(rects[rects.length - 1]);
-            while (nextPage < count && c0 >= nextPage) { outBreaks[nextPage - 1] = [i, 0]; nextPage++; }
-            const textLen = el._text ? el._text.length : 0;
-            while (nextPage < count && c1 >= nextPage) {
-              if (textLen <= 1) { outBreaks[nextPage - 1] = [i, 0]; nextPage++; continue; }
-              let lo = 0, hi = textLen - 1, ans = textLen - 1;
-              while (lo <= hi) {
-                const mid = (lo + hi) >> 1;
-                const r = rangeOf(el, mid, mid + 1)?.getClientRects()[0];
-                if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
-                else lo = mid + 1;
-              }
-              outBreaks[nextPage - 1] = [i, ans];
-              nextPage++;
-            }
-            if (breakIdx < elsByIdx.length && nextPage < count && over()) return { done: false };
-          }
-          while (nextPage < count) { outBreaks[nextPage - 1] = [blocks.length, 0]; nextPage++; }
-          phase = 'done';
-          return { done: true, count, exact: true, breaks: outBreaks };
-        }
-        return { done: true, count, exact: true, breaks: outBreaks };
-      },
-    };
+    return sharedStartMeasureChapter(chapter, mg, measureOptsFor(chapter, opts));
   }
 
   function measureChapter(chapter, opts = {}) {
-    const job = startMeasureChapter(chapter, opts);
-    if (!job) return null;
-    if (job.done) return job;
-    let res = { done: false };
-    while (!res.done) res = job.step(performance.now(), Infinity);
-    return res;
-  }
-
-  function startMeasureLong(chapter) {
-    if (dead || !chapter?.blocks?.length || !geo) return null;
+    if (dead || !chapter?.blocks || !geo) return null;
     const mg = setPageGeo();
     if (!mg) return null;
-    const blocks = chapter.blocks, N = blocks.length;
-    const own = ownOf(chapter);
-    const P = { id: chapter.id, chapter, own, _blockIndex: new Map(), _headingPages: new Map(), _chunks: [], _chunksComplete: false };
-    for (let i = 0; i < N; i++) P._blockIndex.set(blocks[i].id, i);
-    const key = chunkLayoutKey(P, mg);
-    let cached = chunkCountCache.get(key);
-    if (!cached && Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS)) {
-      const row = globalThis.ALEXANDRIA_CHUNK_CUTS.find((r) => r && r.key === key && Array.isArray(r.chunks) && r.chunks.length);
-      if (row) {
-        cached = { chunks: unpackChunks(row.chunks), headingPages: Array.isArray(row.headingPages) ? row.headingPages : [] };
-        chunkCountCache.set(key, cached);
-        while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
-      }
-    }
-    if (cached?.chunks?.length) {
-      const last = cached.chunks.at(-1);
-      return { done: true, count: Math.max(1, last.globalColStart + last.showEnd), exact: true };
-    }
-    const { head, title } = buildMeasureHead(chapter, own);
-    const cut = cutVerse(blocks);
-    const marks = marksByBlock(chapter.marks);
-    const titleNorm = normHead(title);
-    const firstNonPic = blocks.find((b) => !b.picture);
-    const skipFirstHead = blocks.length > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
-    const softenBase = type.edge === 'ragged' ? plain : hyphenatorHere(own.lang).soften;
-    P._chunks = [{ start: 0, end: Math.min(N, CHUNK_FIRST), spacerH: 0, textIndent: null, carryLong: false, globalColStart: 0, showStart: 0, showEnd: 0, ownedPages: 0, exact: false, nextSpec: null }];
-    let cur = null;
-    const restoreCol = (col) => {
-      if (!col) return;
-      col.style.columnWidth = '';
-      col.style.width = '';
-      col.style.height = mg.pageH + 'px';
-    };
-    const abort = () => {
-      if (cur?.gen) { try { cur.gen.return(); } catch {} cur.gen = null; }
-      restoreCol(cur?.col);
-      cur = null;
-    };
-    return {
-      done: false,
-      abort,
-      step(sliceStart = performance.now(), budget = 10) {
-        if (dead || !geo) { abort(); return { done: true, count: null, exact: false }; }
-        const over = () => performance.now() - sliceStart >= budget;
-        if (!cur) {
-          let ci = P._chunks.findIndex((c) => !c.exact);
-          if (ci < 0) {
-            const last = P._chunks.at(-1);
-            if (!last || last.end >= N || !last.nextSpec) {
-              P._chunksComplete = true;
-              saveChunkCache(P, mg);
-              return { done: true, count: Math.max(1, last ? last.globalColStart + last.showEnd : 1), exact: true };
-            }
-            P._chunks.push({ ...last.nextSpec });
-            ci = P._chunks.length - 1;
-          }
-          const chunk = P._chunks[ci];
-          const box = ensureIdleMeasureBox(mg);
-          const pageEl = box._page, col = box._col;
-          restoreCol(col);
-          pageEl.lang = own.lang || 'en';
-          pageEl.dir = own.dir || 'ltr';
-          pageEl.classList.toggle('title-leaf', Boolean(chapter.titlePage));
-          pageEl.classList.remove('close', 'verse');
-          pageEl.style.removeProperty('--sink');
-          pageEl.style.removeProperty('--verse');
-          const sliceBlocks = blocks.slice(chunk.start, chunk.end);
-          const ways = differing(sliceBlocks.map(wordsOf), own);
-          const sliceMap = new Map();
-          const M = { page: pageEl, col, own, soften: softenBase, blocks: sliceMap, kept: [], setting: null, end: null, _chunked: true, _domStart: chunk.start, _chunkGlobalColStart: chunk.globalColStart, _evenHead: '' };
-          cur = { ci, chunk, pageEl, col, sliceBlocks, ways, els: [], sliceMap, M, j: 0, leafNo: null, phase: 'build', gen: null, headClone: null };
-        }
-        const { ci, chunk, col, sliceBlocks, ways, els, sliceMap, M } = cur;
-        const setM = (target, list) => { if (lines) lines.set(target.col, prose(list), mg.letters + ',' + fontGen); };
-        const composeM = (target) => {
-          const all = [...target.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
-          const split = new Set((target.kept || []).map((k) => k.el));
-          if (lines) lines.free(split);
-          divide(target);
-          const setting = type.edge === 'ragged' || rtl(target) ? '' : mg.letters + mg.measure;
-          if (!setting) { target.setting = ''; if (lines) lines.free(all); return; }
-          target.setting = setting;
-          setM(target, all);
-        };
-        if (cur.phase === 'build') {
-          const newLeaf = (at, x) => { if (!x.page || x.page === cur.leafNo) return []; cur.leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-          while (cur.j < sliceBlocks.length) {
-            const j = cur.j++, i = chunk.start + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
-            if (chunk.start === 0 && b === firstNonPic && skipFirstHead) continue;
-            const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-            const el = setBlock(b, { soften: softenOf(M, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut, n: bn, leaves, measure: true });
-            sliceMap.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
-            els.push(el);
-            if (cur.j < sliceBlocks.length && (cur.j & 7) === 0 && over()) return { done: false };
-          }
-          const frag = document.createDocumentFragment();
-          if (chunk.start === 0) {
-            cur.headClone = head.cloneNode(true);
-            cur.headClone.style.marginBottom = '';
-            frag.append(cur.headClone);
-          }
-          markPlay(sliceBlocks.map((b, j) => [b, els[j]]).filter((x) => x[1]));
-          if (chunk.start === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
-          if (chunk.start > 0 && els.length) {
-            const spacer = document.createElement('div');
-            spacer.className = 'chunk-spacer';
-            spacer.setAttribute('data-x', '');
-            spacer.setAttribute('aria-hidden', 'true');
-            spacer.style.height = (chunk.spacerH || 0) + 'px';
-            els[0].style.marginTop = '0px';
-            if (chunk.textIndent != null) els[0].style.textIndent = chunk.textIndent;
-            if (chunk.carryLong) { els[0].classList.add('long', 'goes'); els[0].dataset.carryLong = '1'; }
-            frag.append(spacer, ...els);
-          } else {
-            frag.append(...els);
-          }
-          col.replaceChildren(frag);
-          if (cur.headClone) evenHead(M, mg, true);
-          const setting = type.edge === 'ragged' || rtl(M) ? '' : mg.letters + mg.measure;
-          if (setting && lines?.steps) {
-            const all = [...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
-            const pEls = prose(all);
-            M.setting = setting;
-            if (pEls.length) {
-              col.style.columnWidth = 'auto';
-              col.style.width = mg.measure + 'px';
-              col.style.height = 'auto';
-              cur.gen = lines.steps(col, pEls, mg.letters + ',' + fontGen);
-              cur.phase = 'lines';
-            } else {
-              cur.phase = 'finish';
-            }
-          } else {
-            M.setting = '';
-            cur.phase = 'finish';
-          }
-          if (over()) return { done: false };
-        }
-        if (cur.phase === 'lines') {
-          while (cur.gen) {
-            const n = cur.gen.next();
-            if (n.done) {
-              cur.gen = null;
-              restoreCol(col);
-              cur.phase = 'finish';
-              break;
-            }
-            if (over()) return { done: false };
-          }
-          if (over()) return { done: false };
-        }
-        if (cur.phase === 'finish') {
-          large(M);
-          filled(M, mg, composeM);
-          pictures(M, false, mg);
-          keepWhole(M, mg, composeM, setM);
-          if (chunk.start === 0) level(M, mg);
-          pictures(M, true, mg);
-          const totalCols = measureTotalCols(col, rtl(M), mg);
-          const res = finalizeChunkCut(P, col, chunk, totalCols, mg);
-          cur = null;
-          if (res.needMoreBlocks && chunk.end < N) {
-            chunk.end = Math.min(N, chunk.end + 50);
-            return { done: false };
-          }
-          if (res.done) {
-            P._chunksComplete = true;
-            saveChunkCache(P, mg);
-            return { done: true, count: Math.max(1, chunk.globalColStart + chunk.showEnd), exact: true };
-          }
-          if (res.nextSpec) {
-            if (ci + 1 < P._chunks.length) P._chunks[ci + 1] = { ...res.nextSpec };
-            else P._chunks.push({ ...res.nextSpec });
-          }
-        }
-        return { done: false };
-      },
-    };
+    return sharedMeasureChapterSync(chapter, mg, measureOptsFor(chapter, opts));
+  }
+
+  function startMeasureLong(chapter, opts = {}) {
+    return startMeasureChapter(chapter, opts);
   }
 
   function suspend() {

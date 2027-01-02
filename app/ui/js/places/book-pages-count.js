@@ -130,7 +130,7 @@ export function pageBoxOf(w) {
   const minInner = Math.round(Math.max(36 * scale, Math.min(72 * scale, leafW * 0.075)));
   const minOuter = Math.round(Math.max(58 * scale, Math.min(130 * scale, leafW * 0.135)));
   const availCol = leafW - minInner - minOuter;
-  let measure, spread = false, fold;
+  let measure, spread = false, fold, padOut = 0;
   if (availCol >= avg * 50) {
     spread = true;
     if (!manualSize) {
@@ -148,19 +148,37 @@ export function pageBoxOf(w) {
     const slack = Math.max(0, leafW - measure);
     const inner = Math.round(Math.max(minInner, Math.min(84 * scale, slack * 0.24)));
     fold = inner * 2;
+    padOut = Math.round(leafW - measure - inner);
   } else {
     const minSide = Math.round(Math.max(28 * scale, Math.min(120 * scale, bW * 0.09)));
     measure = Math.max(120, Math.round(Math.min(avg * chars, bW - 2 * minSide)));
+    padOut = Math.round(Math.max(minSide, (bW - measure) / 2));
     fold = Math.round(48 * scale);
   }
+  const open = spread ? measure * 2 + fold : measure;
+  const outerEdge = Math.round(26 * scale);
+  const textGap = Math.round(16 * scale);
+  const roomSide = padOut - outerEdge - textGap;
+  const narrow = roomSide < Math.round(120 * scale);
+  const overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(260 * scale));
+  const margin = overlayMargin;
+  const gutter = Math.round(14 * scale);
   const laptop = Math.max(0, Math.min(1, (1040 - height) / 110));
   const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
   const baseTop = Math.round(Math.max(minTop, Math.min(92 * scale, height * (0.082 - 0.033 * laptop))));
   const baseBot = Math.round(Math.max(90 * scale, Math.min(132 * scale, height * (0.118 - 0.029 * laptop))));
   const pageH = Math.max(line * 8, Math.floor((height - baseTop - baseBot) / line) * line);
+  const extra = Math.max(0, height - baseTop - baseBot - pageH);
+  const top = Math.round(baseTop + extra * 0.36);
   const linesPerPage = Math.max(6, Math.floor(pageH / Math.max(1, line)));
   const cpl = Math.max(20, measure / Math.max(1, avg));
-  return { read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge, settingKey: JSON.stringify(s) };
+  return {
+    W: width, H: height, scale, chars, bookW: bW, open, narrow, margin, gutter, top, overlayMargin, fullBook: true,
+    read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge,
+    face: m.face || '',
+    letters: [m.face || '', read, avg, close].join(),
+    settingKey: JSON.stringify(s),
+  };
 }
 
 export function charsPerPage(w) {
@@ -566,11 +584,10 @@ export function createBookPageModel(w) {
   }
 
   function isHeadingPageExact(hd) {
-    if (complete) return true;
     if (!hd) return false;
     const ch = (hd.textId || hd.id) ? byId.get(hd.textId || hd.id) : null;
     if (!ch || !isChapterStartExact(ch.index)) return false;
-    if (hd.opening) return true;
+    if (hd.opening || ch.pages <= 1) return true;
     if (hd.blockId) {
       if (cachedChunkHeadingPage(ch.id, hd.blockId, ch.pages) >= 1) return true;
       if (breakPageFor(ch.id, hd.blockId, 0) >= 1) return true;
@@ -623,7 +640,8 @@ export function createBookPageModel(w) {
         if (blockIdx > bi || (blockIdx === bi && off >= bo)) localCol = i + 1;
         else break;
       }
-      const localIdx = Math.min(ch.pages - 1, localCol);
+      const chPages = Math.max(1, chBreaks.length + 1);
+      const localIdx = Math.min(chPages - 1, localCol);
       const page = ch.startPage + localIdx;
       // Place f inside this page's slice ordered by (blockIdx, off) so multiple notes on the same page stay in reading order.
       const prevBreak = localCol > 0 ? chBreaks[localCol - 1] : [0, 0];
@@ -637,7 +655,7 @@ export function createBookPageModel(w) {
         const tailBlocks = Math.max(1, (bp?.indexById?.size || (blockIdx + 2)) - prevBreak[0]);
         intra = Math.max(0.05, Math.min(0.95, ((blockIdx - prevBreak[0]) + Math.min(0.9, off / 1000)) / tailBlocks));
       }
-      const within = (localIdx + intra) / Math.max(1, ch.pages);
+      const within = (localIdx + intra) / chPages;
       const f = ch.f0 + (ch.f1 - ch.f0) * within;
       return { f, page, chapter: ch, exact: isChapterStartExact(ch.index) };
     }
@@ -658,7 +676,7 @@ export function createBookPageModel(w) {
     }
     const f = ch.f0 + (ch.f1 - ch.f0) * within;
     const page = ch.startPage + Math.min(ch.pages - 1, Math.floor(within * ch.pages));
-    return { f, page, chapter: ch, exact: complete };
+    return { f, page, chapter: ch, exact: ch.pages <= 1 && isChapterStartExact(ch.index) };
   }
 
   function breakPageFor(textId, blockId, offset = 0) {
@@ -731,7 +749,7 @@ export function createBookPageModel(w) {
       const local = ch.pages > 1 ? Math.min(ch.pages - 1, Math.round(within * (ch.pages - 1))) : 0;
       const page = Math.min(total, ch.startPage + local);
       const frac = total > 1 ? (page - 1) / (total - 1) : clamp01(ch.f0 + (ch.f1 - ch.f0) * within);
-      return { page, frac, exact: complete };
+      return { page, frac, exact: ch.pages <= 1 && isChapterStartExact(ch.index) };
     }
     const f = clamp01(fallbackProgress);
     return { page: pageForFraction(f), frac: f, exact: complete };
