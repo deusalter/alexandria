@@ -253,12 +253,6 @@ try {
     assert.equal(afterReconcile.colours?.Reading, 2, 'colour chosen during stale phase must survive reconciliation');
 
     // Move another land ('Ideas') afterwards via pointer drag and verify BOTH edits persist in state.json.
-    // The new note has just come in and pushes the lands about: take hold of the name once it stands.
-    await f.waitForFunction(() => {
-      const a = window.graph.atlas, k = a.lands.findIndex((l) => l.id === 'Ideas'), b = a.names.boxes.find((x) => x[0] === k), at = b && [b[1], b[2]].map(Math.round).join();
-      if (at !== window.__ideasAt) { window.__ideasAt = at; window.__ideasSince = performance.now(); }
-      return at && performance.now() - window.__ideasSince > 400;
-    }, null, { timeout: 20000 });
     const ideasPos = await f.evaluate(() => {
       const a = window.graph.atlas;
       const k = a.lands.findIndex((l) => l.id === 'Ideas');

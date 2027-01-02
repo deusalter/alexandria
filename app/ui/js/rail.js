@@ -60,6 +60,7 @@ let peekHold = false;
 // Back or Forward was pressed with the pointer, and it is still in the bar: a page that folds the bar away (the Reader, a
 // chapter) leaves it out until the pointer goes, so the next press is on the same button and not on nothing.
 let onWays = false;
+let onWaysNav = false;
 let edgeGuard = false;
 let peekOrigin = null;
 let swallowHeadClick = false;
@@ -100,6 +101,35 @@ let contextSeq = 0;
 let readerTab = 'contents';
 let studioExtraCache = new Map(); // msId -> { people, folders, at }
 let notesVerifySeq = 0;
+let anyFolderNotes = null;
+let folderNotesSeq = 0;
+
+function syncMorningVisibility(bar) {
+  const mEl = bar?.querySelector('.rail-morning');
+  if (!mEl) return;
+  const knownContent = (A.works?.length || 0) > 0
+    || (A.manuscripts?.length || 0) > 0
+    || (A.memories?.length || 0) > 0
+    || (A.meta?.counts?.memories || 0) > 0
+    || Boolean(lastOpenedNote())
+    || Boolean(store.get('last.note', null))
+    || state.route?.surface === 'morning';
+  const show = knownContent || anyFolderNotes === true;
+  if (mEl.hidden === show) {
+    mEl.hidden = !show;
+    if (isRailOpen()) queueRailFace();
+  }
+  if (!knownContent && anyFolderNotes === null) {
+    const seq = ++folderNotesSeq;
+    api('GET', '/api/notes/list?limit=1')
+      .then((res) => {
+        if (seq !== folderNotesSeq) return;
+        anyFolderNotes = Boolean(res?.notes?.length);
+        if (anyFolderNotes && isLeft()) syncMorningVisibility(document.getElementById('places'));
+      })
+      .catch(() => {});
+  }
+}
 
 function verifyNotesResume(force = false) {
   // A note that is gone is an answer too. Drawing asks again, so without this the page would never come to rest.
@@ -170,6 +200,7 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
   const bar = document.getElementById('places');
   if (!bar || !isLeft()) return;
   ensurePlaceResumes(bar);
+  syncMorningVisibility(bar);
   const r = state.route || {};
 
   // Reader: same source as places/reader.js (hidden while already reading that book)
@@ -240,11 +271,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -257,8 +284,9 @@ function canDockKeep() {
   if (!isLeft()) return false;
   const body = document.body;
   if (body.classList.contains('in-pharos') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return false;
-  if (isReaderSurface() || isStudioWriting()) return innerWidth >= 900 * currentZoom();
-  return innerWidth > SMALL_W * currentZoom();
+  const z = Math.max(1, currentZoom());
+  if (isReaderSurface() || isStudioWriting()) return innerWidth >= 900 * z;
+  return innerWidth > SMALL_W * z;
 }
 
 /** Whether the current surface/window should overlay rather than push #main.
@@ -287,8 +315,9 @@ export function isAutoFolded() {
   if (body.classList.contains('in-pharos')) return true;
   if (body.classList.contains('only-page')) return true;
   if (body.classList.contains('graph-wide')) return true;
+  const z = Math.max(1, currentZoom());
   if (isReaderSurface()) {
-    if (innerWidth < 900 * currentZoom()) return true;
+    if (innerWidth < 900 * z) return true;
     if (readerRailOpen) return false;
     if (html.classList.contains('book-pages')) return true;
     if (html.classList.contains('reader-full')) return true;
@@ -297,13 +326,12 @@ export function isAutoFolded() {
     return false;
   }
   if (isStudioWriting()) {
-    if (innerWidth < 900 * currentZoom()) return true;
+    if (innerWidth < 900 * z) return true;
     if (studioRailOpen) return false;
     if (body.classList.contains('chrome-quiet')) return true;
     return false;
   }
   if (body.classList.contains('chrome-quiet')) return true;
-  const z = Math.max(1, currentZoom());
   if (innerWidth <= SMALL_W * z) return true;
   return false;
 }
@@ -806,7 +834,12 @@ export function syncRailState() {
       peeking = true;
     }
   }
-  if (folded && !peeking && wasOpen && onWays) peeking = true;
+  if (folded && !peeking && wasOpen && onWaysNav) {
+    peeking = true;
+    onWaysNav = false;
+  } else if (curHash !== lastRouteHash) {
+    onWaysNav = false;
+  }
   const instantJump = Boolean(((!lastRouteHash && folded) || (nearRoute && wasFolded && !folded)) && head);
   if (instantJump) html.classList.add('rail-instant');
   html.dataset.rail = over ? 'over' : 'dock';
@@ -990,6 +1023,8 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
   railWakeRaf = 0;
   peekHold = Boolean(on && (hold || peekHold));
   if (!on) {
+    onWays = false;
+    onWaysNav = false;
     edgeGuard = false;
     peekOrigin = null;
     swallowHeadClick = false;
@@ -1093,6 +1128,8 @@ export const justDismissedPeek = (e) => Boolean(e && e === railDismissedEvent);
 /** Toggles the left navigation column open or folded, remembering the choice per place. */
 export function toggleFold(force) {
   if (!isLeft()) return;
+  onWays = false;
+  onWaysNav = false;
   clearTimeout(leaveTimer);
   leaveTimer = 0;
   afterPlacePending = false;
@@ -1433,10 +1470,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -2355,7 +2389,7 @@ export function initRail() {
     if (pointerTrail.length > 12) pointerTrail.shift();
 
     const corner = document.getElementById('rail-corner');
-    if (onWays && !head.contains(e.target) && !corner?.contains(e.target)) onWays = false;
+    if (onWays && !head.contains(e.target) && !corner?.contains(e.target)) { onWays = false; onWaysNav = false; }
     if (!isLeft() || !isFolded()) { restAfterTurn = null; restAfterPlace = null; return; }
     if (peeking && edgeGuard) {
       const edgeOut = Math.max(14, Math.round(14 * currentZoom()));
@@ -2563,6 +2597,7 @@ export function initRail() {
     railPointerDown = Boolean(head.contains(e.target) || corner?.contains(e.target));
     if (railPointerDown) menuOpenedByPointer = true;
     onWays = Boolean(e.button === 0 && e.pointerType !== 'touch' && e.target?.closest?.('#back, #forward'));
+    onWaysNav = onWays;
     cancelEdgeWait();
     railDismissedClick = false;
     swallowHeadClick = false;
@@ -2728,14 +2763,17 @@ export function initRail() {
     }
   });
 
-  // The bar waits under the pointer after Back or Forward only until you go on by keyboard (including chords like Ctrl+End, Alt+Left, AltGr). What you write in the page is never under it.
+  // The bar waits under the pointer after Back or Forward only until you go on by keyboard (including chords like Ctrl+End, Ctrl+Z, Alt+Left, and AltGr). What you write in the page is never under it.
   document.addEventListener('keydown', (e) => {
     if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
+    const isAltGr = e.ctrlKey && e.altKey;
+    const isRailKey = !isAltGr && (e.key === '\\' || e.code === 'Backslash') && (e.ctrlKey || e.metaKey || e.altKey);
+    if (e.key === 'Escape' || isRailKey) { onWays = false; onWaysNav = false; return; }
+    const onWaysBtn = Boolean(e.target?.closest?.('#back, #forward'));
+    if (onWaysBtn && /^(Enter| |Tab)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
     onWays = false;
-    const isRailKey = e.key === '\\' && (e.ctrlKey || e.metaKey || e.altKey);
-    const isChord = Boolean(e.ctrlKey || e.metaKey || e.altKey);
-    const corner = document.getElementById('rail-corner');
-    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !isRailKey && (isChord || (!head.contains(e.target) && !corner?.contains(e.target)))) setPeek(false);
+    onWaysNav = false;
+    if (peeking && isLeft() && isFolded() && !head.contains(e.target)) setPeek(false);
   }, true);
 
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
@@ -2812,6 +2850,7 @@ export function initRail() {
     drawRailContext({ background: true });
   });
   on('notes:changed', () => {
+    anyFolderNotes = null;
     invalidateLastNote();
     if (isLeft()) syncPlaceResumes({ forceNotes: true });
   });
@@ -2828,6 +2867,7 @@ export function initRail() {
   on('elsewhere', ({ changes, own }) => {
     if (own) return;
     if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
+      anyFolderNotes = null;
       invalidateLastNote();
       if (!isLeft()) return;
       clearTimeout(elsewhereNotesTimer);
@@ -2848,6 +2888,7 @@ export function initRail() {
     syncRailState();
   });
   on('archive:changed', () => {
+    anyFolderNotes = null;
     studioExtraCache.clear();
     invalidateLastNote();
     if (!isLeft()) return;
