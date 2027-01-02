@@ -126,7 +126,7 @@ export function graphCard(stage, tell, opts = {}) {
      where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
   const show = (parts, next, words, whole = words, first = null) => {
     const ae = document.activeElement;
-    const here = walking || !ae || ae === document.body || ae.id === 'main' || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
+    const here = walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
     walking = false;
     if (over) over.remove();
     over = null;
@@ -139,7 +139,7 @@ export function graphCard(stage, tell, opts = {}) {
     if (!first) return void el?.focus({ preventScroll: true });
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
   };
-  const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main' || a === stage; };
   const open = n => {
     // An archived connection still opens its two passages here in the graph.
     if (n.kind === 'discovery' && n.ties?.length) return h('button', { type: 'button', class: 'mbt main', onclick: () => visitLink(n.ties[0].id, { key: true }) }, 'Open');

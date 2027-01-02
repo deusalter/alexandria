@@ -336,6 +336,7 @@ try {
     const bareText = await page.locator('.page.book-sheet').innerText();
     ok(!bareText.includes('~1 page') && !bareText.includes('Page 1'), `bare book invented pages: ${bareText}`);
     ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
+    ok((await page.locator('.bs-head .primary').innerText()).trim() === 'Open', 'bare book with 0 chapters should say Open');
 
     // Nested TOC (e.g. Inferno -> Canto I, Canto II), an omitted chapter with a heading in its text,
     // and an unnamed text: nested names appear, omitted headed text gets its heading, unnamed text
@@ -477,6 +478,113 @@ try {
     const almostFacts = await page.locator('.bs-facts').innerText();
     ok(almostFacts.includes('99% read') && !almostFacts.includes('100% read'), `unfinished book must never say 100% read: ${almostFacts}`);
     ok(almostFacts.includes('about 1 minute left'), `almost-done book keeps remaining time: ${almostFacts}`);
+  });
+
+  await runner.check('openLabel says Read on first paint with lean chapterCount even when anchorTexts is empty', async () => {
+    const labels = await page.evaluate(async () => {
+      const { openLabel } = await import('/ui/js/router.js');
+      return {
+        lean: openLabel({ id: 'w-lean-test', title: 'Lean Book', chapterCount: 12, anchorTexts: [], status: 'unread', progress: 0 }),
+        bare: openLabel({ id: 'w-bare-test', title: 'Bare Book', chapterCount: 0, anchorTexts: [], status: 'unread', progress: 0 }),
+      };
+    });
+    ok(labels.lean === 'Read', `expected Read for lean work with chapterCount > 0, got ${labels.lean}`);
+    ok(labels.bare === 'Open', `expected Open for work with 0 chapters, got ${labels.bare}`);
+  });
+
+  await runner.check('from the Reader, one press on the book name opens the book page, and Back or Escape returns to the exact line you were reading', async () => {
+    // Create a tall chapter so scrolling reaches a middle paragraph distinctly below the top
+    const tallBody = Array.from({ length: 36 }, (_, i) => `Paragraph ${i + 1}: The lantern swung above the oak table while the tide turned along the stone quay and the harbour bell struck twice in the cold air.`);
+    const { work: readerBook } = await importEpubApi(srv.baseUrl, createSampleEpub({
+      title: 'Harbour Watch',
+      author: 'M. Halstead',
+      year: '1912',
+      chapters: [
+        { title: 'Chapter 1. The Quay', body: tallBody },
+        { title: 'Chapter 2. The Bell', body: tallBody },
+      ],
+    }), 'harbour-watch.epub');
+    const rMeta = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', readerBook.id, 'meta.json'), 'utf8'));
+    const rChs = rMeta.toc.filter((t, i, arr) => i === arr.findIndex(x => x.textId === t.textId));
+    const ch1 = rChs[0].textId;
+    const ch2 = rChs[1].textId;
+
+    // 1. Mid-chapter in chapter 2: click the book name in the Reader foot -> book page -> Back -> exact paragraph
+    await open(`reader/${ch2}`, 'proof', 'night');
+    await page.waitForSelector('.page.reader .blk');
+    await page.waitForFunction(id => AX.state.page?.id === id, ch2);
+    await page.waitForSelector('.read-foot .read-book');
+    await page.locator('.page-run').evaluate(el => { el.scrollTop += 950; });
+    await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));
+    await page.waitForTimeout(320);
+    const spot = await page.evaluate(() => AX.state.page.flow.place());
+    ok(spot && spot.textId === ch2 && spot.block && !spot.block.endsWith(':1'), `did not scroll into middle of chapter: ${JSON.stringify(spot)}`);
+
+    await page.locator('.read-foot .read-book').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `expected book page, got ${page.url()}`);
+    ok((await page.locator('.bs-title').innerText()).includes('Harbour Watch'), 'wrong book page opened');
+
+    await page.locator('#back').click();
+    await page.waitForFunction(({ textId, block }) => {
+      const p = AX.state.page?.flow?.place?.();
+      return Boolean(p && p.textId === textId && p.block === block);
+    }, { textId: spot.textId, block: spot.block }, { timeout: 10000 });
+
+    // 2. Opening page book title link -> book page -> Escape -> back to Reader chapter 1
+    await open(`reader/${ch1}`, 'mordant', 'day');
+    await page.waitForSelector('.book .book-title-link');
+    await page.locator('.book .book-title-link').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `title click did not open book page: ${page.url()}`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => page.url().includes(`#reader/${ch1}`), `Escape did not return to Reader: ${page.url()}`);
+  });
+
+  await runner.check('chapter list and marks list never slice a row horizontally at the bottom edge', async () => {
+    const { work: longBook } = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({ title: 'The Long Voyage', author: 'H. Marlowe', year: '1884', chapters: makeChapters(40, 'Voyage') }),
+      'long-voyage.epub',
+    );
+    await patchMeta(longBook.id, { status: 'reading', progress: 0.08, pages: 480 });
+    const checkNoSlice = async (selector, label) => {
+      const sliced = await page.evaluate((sel) => {
+        const sc = document.querySelector(sel === '.bs-chap' ? '.bs-chaps' : '.bs-list');
+        if (!sc) return ['missing scroller'];
+        const sr = sc.getBoundingClientRect();
+        const bad = [];
+        for (const r of sc.querySelectorAll(sel)) {
+          const rr = r.getBoundingClientRect();
+          if (rr.bottom <= sr.top + 1 || rr.top >= sr.bottom - 1) continue;
+          if (rr.top < sr.top - 1 || rr.bottom > sr.bottom + 1) {
+            bad.push(`${r.textContent.trim().slice(0, 30)} (top=${(rr.top - sr.top).toFixed(1)}, bot=${(rr.bottom - sr.top).toFixed(1)}, viewH=${sr.height.toFixed(1)})`);
+          }
+        }
+        return bad;
+      }, selector);
+      ok(!sliced.length, `${label} sliced row(s): ${sliced.join('; ')}`);
+    };
+    for (const [vp, theme, light] of [
+      [{ width: 1920, height: 1080 }, 'proof', 'night'],
+      [{ width: 1280, height: 800 }, 'mordant', 'day'],
+      [{ width: 1280, height: 800 }, 'legenda', 'night'],
+    ]) {
+      await page.setViewportSize(vp);
+      await open(`library/${longBook.id}/details`, theme, light);
+      await page.waitForSelector('.bs-chaps .bs-chap');
+      await page.waitForTimeout(150);
+      await checkNoSlice('.bs-chap', `${theme}/${light} ${vp.width}x${vp.height} chapters`);
+    }
+    // Partial scroll activates soft edge fade; scrolling to end reaches chapter 40
+    await page.locator('.bs-chaps').evaluate((el) => { el.scrollTop = 18; });
+    await page.waitForTimeout(80);
+    const fade = await page.locator('.bs-chaps').evaluate((el) => getComputedStyle(el).getPropertyValue('--bs-top-fade').trim());
+    ok(parseFloat(fade) > 0, `expected soft top fade while mid-row scrolled, got "${fade}"`);
+    await page.locator('.bs-chaps').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForTimeout(80);
+    ok(await page.locator('.bs-chaps .bs-chap').last().isVisible(), 'last chapter not reachable');
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

@@ -85,9 +85,9 @@ export function applyEdits(text, rawEdits) {
   return { text: out, mapOffset };
 }
 
-/** Shift all UTF-16 inline ranges (`em`, `strong`, `sc`, `strike`, `ruby`, `refs`) on a block. */
+/** Shift all UTF-16 inline ranges (`em`, `strong`, `sc`, `u`, `mark`, `strike`, `_code`, `ruby`, `refs`) on a block. */
 export function remapBlockRanges(block, mapOffset, newLength) {
-  for (const key of ['em', 'strong', 'sc', 'strike']) {
+  for (const key of ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code']) {
     if (!Array.isArray(block[key]) || !block[key].length) continue;
     const mapped = block[key].map(([s, e]) => [mapOffset(s, 'start'), mapOffset(e, 'end')]);
     const clean = normalizeRanges(mapped, newLength);
@@ -115,7 +115,7 @@ export function remapBlockRanges(block, mapOffset, newLength) {
 }
 
 function remapParallelRanges(container, idx, mapOffset, newLength) {
-  for (const key of ['em', 'strong', 'sc', 'strike']) {
+  for (const key of ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code']) {
     if (!Array.isArray(container[key]) || !Array.isArray(container[key][idx])) continue;
     const mapped = container[key][idx].map(([s, e]) => [mapOffset(s, 'start'), mapOffset(e, 'end')]);
     container[key][idx] = normalizeRanges(mapped, newLength);
@@ -137,7 +137,7 @@ export function buildBookVocabulary(chapters) {
     // Strip broken fragments around ¬, soft hyphen, hyphen+space, or trailing block hyphen before counting intact words.
     let cleaned = raw;
     if (cleaned.includes('\u00AC') || cleaned.includes('\u00AD')) {
-      cleaned = cleaned.replace(/(?<!\p{L})\p{L}+[\u00AC\u00AD][ \t]*\p{L}*/gu, ' ');
+      cleaned = cleaned.replace(/(?<!\p{L})\p{L}+[\u00AC\u00AD](?:[ \t]*\r?\n[ \t]*|[ \t]*)\p{L}*/gu, ' ');
     }
     if (cleaned.includes('-') || cleaned.includes('\u2010') || cleaned.includes('\u2011')) {
       cleaned = cleaned.replace(/(?<!\p{L})\p{L}+[-\u2010\u2011][ \t]+\p{L}+/gu, ' ');
@@ -319,14 +319,19 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
 
   if (marker === 'not' || marker === 'shy') {
     if (left.length < 1 || right.length < 1) return 'leave';
-    if (marker === 'not' && !rightLower && !(leftAllCaps && rightAllCaps) && !inBookJoined && !inDictJoined) {
-      return 'leave';
+    // `¬` is also the logic negation sign: only join when a letter stands directly before it
+    // and a lowercase letter follows (never `A ¬B`, `A¬B`, `¬ p`, or `p ∧ ¬ q`).
+    if (marker === 'not') {
+      if (!rightLower) return 'leave';
+      if (inBookHyphen && !(inBookJoined && bookWordCount > bookHyphenCount)) return 'hyphen';
+      if (inDictHyphen && !inBookJoined) return 'hyphen';
+      return 'join';
     }
     if (inBookHyphen && !(inBookJoined && bookWordCount > bookHyphenCount)) return 'hyphen';
     if (inBookJoined || inDictJoined) return 'join';
     if (inDictHyphen) return 'hyphen';
-    // Soft hyphen U+00AD is invisible by definition; `¬` is only joined when confirmed by book or word list.
-    if (marker === 'shy' && (rightLower || (leftAllCaps && rightAllCaps))) return 'join';
+    // Soft hyphen U+00AD between letters is certain even when no dictionary knows the word.
+    if (rightLower || (leftAllCaps && rightAllCaps)) return 'join';
     return 'leave';
   }
 
@@ -379,8 +384,9 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
     }
   }
 
-  // Confirmed solid word (in the book itself or in the English dictionary).
-  if (inBookJoined || inDictJoined) {
+  // Confirmed solid word: mid-line "wait- ing" requires the whole word elsewhere in the book itself;
+  // known line-end hyphens may also use the English dictionary.
+  if (inBookJoined || (isLine && inDictJoined)) {
     return 'join';
   }
   return 'leave';
@@ -411,22 +417,36 @@ function makeSpanChecker(sortedSpans) {
   };
 }
 
+function findInlineMathSpans(text) {
+  if (!text || (!text.includes('$') && !text.includes('\\(') && !text.includes('\\['))) return null;
+  const spans = [];
+  const re = /\$\$[\s\S]+?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g;
+  let m;
+  while ((m = re.exec(text)) !== null) spans.push([m.index, m.index + m[0].length]);
+  return spans.length ? spans : null;
+}
+
 /**
  * Mend broken words and stray scan spaces inside a single prose string, returning
  * `{ text, edits, count, mapOffset }`.
  */
-export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, bookHyphenated, dict, lineHyphenAt = null }) {
+export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, bookHyphenated, dict, lineHyphenAt = null, protectedRanges = null }) {
   if (!text || typeof text !== 'string') return { text: text || '', edits: [], count: 0, mapOffset: (p) => p };
 
   const edits = [];
   let covered = []; // sorted, non-overlapping [start, end] of already-queued edits
+  const mathSpans = findInlineMathSpans(text);
+  const blockedSpans = protectedRanges?.length
+    ? (mathSpans ? mergeSortedSpans(protectedRanges.slice().sort((a, b) => a[0] - b[0]), mathSpans) : protectedRanges.slice().sort((a, b) => a[0] - b[0]))
+    : mathSpans;
 
   const runPass = (collect) => {
     const overlaps = makeSpanChecker(covered);
+    const protectedCheck = blockedSpans ? makeSpanChecker(blockedSpans) : null;
     const added = [];
     let lastEnd = -1;
     const pushEdit = (start, end, replace) => {
-      if (start < lastEnd || overlaps(start, end)) return;
+      if (start < lastEnd || overlaps(start, end) || (protectedCheck && protectedCheck(start, end))) return;
       lastEnd = end;
       added.push([start, end]);
       edits.push({ start, end, replace });
@@ -435,10 +455,10 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
     if (added.length) covered = mergeSortedSpans(covered, added);
   };
 
-  // 1. Not-sign `¬` and surviving soft hyphen U+00AD between letters (with or without space).
+  // 1. Not-sign `¬` and surviving soft hyphen U+00AD between letters (with optional space or line end).
   if (text.includes('\u00AC') || text.includes('\u00AD')) {
     runPass((pushEdit) => {
-      const softRe = /(?<!\p{L})(\p{L}+)([\u00AC\u00AD])[ \t]*(\p{L}+)/gu;
+      const softRe = /(?<!\p{L})(\p{L}+)([\u00AC\u00AD])(?:[ \t]*\r?\n[ \t]*|[ \t]*)(\p{L}+)/gu;
       let m;
       while ((m = softRe.exec(text)) !== null) {
         const left = m[1];
@@ -637,6 +657,10 @@ function stripTempFlags(builtTexts) {
     for (const b of data.blocks || []) {
       if ('_endsSoftHyphen' in b) delete b._endsSoftHyphen;
       if ('_lineHyphenAt' in b) delete b._lineHyphenAt;
+      if ('_code' in b) delete b._code;
+    }
+    for (const fn of data.footnotes || []) {
+      if (fn && '_code' in fn) delete fn._code;
     }
   }
 }
@@ -672,6 +696,7 @@ function updateTocChars(nodes, charsById) {
  * and `workMeta.toc` char counts in place). Never touches poetry, plays, verse, tables, or code.
  */
 export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
+  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
   if (!Array.isArray(builtTexts) || !builtTexts.length) return { changed: false, count: 0 };
   if (shouldSkipBook(workMeta) || !hasAnyCandidate(builtTexts)) {
     stripTempFlags(builtTexts);
@@ -717,10 +742,12 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           bookHyphenated: vocab.hyphenated,
           dict,
           lineHyphenAt,
+          protectedRanges: Array.isArray(b._code) && b._code.length ? b._code : null,
         });
         if (res.count > 0) {
           b.text = res.text;
           remapBlockRanges(b, res.mapOffset, b.text.length);
+          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits });
           totalMends += res.count;
           chapChanged = true;
         }
@@ -759,6 +786,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           bookWords: vocab.words,
           bookHyphenated: vocab.hyphenated,
           dict,
+          protectedRanges: Array.isArray(fn._code?.[pi]) && fn._code[pi].length ? fn._code[pi] : null,
         });
         if (res.count > 0) {
           fn.paragraphs[pi] = res.text;
@@ -781,6 +809,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
 
       if (cur.kind !== 'p' && cur.kind !== 'quote') continue;
 
+      let chainLength = cur.text?.length || 0;
       const chain = [{ block: cur, action: null, sepLen: 0 }];
       let tailText = cur.text || '';
       let tailTruncated = tailText.length > 128;
@@ -875,7 +904,19 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           inOpenQuote,
         });
         if (action === 'leave') break;
+        if (skippedPageNum && canRemoveBlock && !canRemoveBlock(skippedPageNum)) break;
+        if (canMergeBlocks && !canMergeBlocks(cur, next)) break;
 
+        if (report) {
+          const clampPrev = chainLength - sepLen;
+          const baseLen = clampPrev + (action === 'join' ? 0 : 1);
+          chainLength = baseLen + next.text.length;
+          if (skippedPageNum) {
+            report.removed.add(skippedPageNum.id);
+            report.ops.push({ type: 'remove', chId: ch.id, blockId: skippedPageNum.id });
+          }
+          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: cur.id, offset: baseLen, clampPrev, joinedWord: action === 'join' });
+        }
         chain.push({ block: next, action, sepLen });
         oldIdToNewBlock.set(next.id, cur);
         if (skippedPageNum) oldIdToNewBlock.set(skippedPageNum.id, cur);
@@ -912,7 +953,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
       const idRemap = new Map();
       for (let bi = 0; bi < mergedBlocks.length; bi++) {
         const b = mergedBlocks[bi];
-        const newId = `${ch.id}:${bi + 1}`;
+        const newId = preserveBlockIds ? b.id : `${ch.id}:${bi + 1}`;
         idRemap.set(b.id, newId);
         b.n = bi + 1;
         b.id = newId;

@@ -221,9 +221,9 @@ function drawTethers(P, body, col, view, z) {
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
   const number = (it, no, cls) => {
-    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
+    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, blockId = it.block || block?.dataset?.block || null, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
     const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls + (back ? ' back' : '')); t.setAttribute('x', back ? box.right - body.left + 10 : box.left - body.left - 10);   // where the paragraph begins
-    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
+    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => blockId && x._b === blockId && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = blockId; svg.append(t);
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.

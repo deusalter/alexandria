@@ -88,6 +88,7 @@ async function plain(name, notes, { items = [], allow = [] }) {
 }
 const LINE = (word) => `The ${word} stood by the harbour wall for a very long time that year.\n`;
 const beside = process.platform !== 'darwin'; // two files whose names differ in this only can lie side by side
+if (!beside) console.log('SKIP side-by-side NFC/NFD checks: macOS treats both spellings as one file');
 const SHUT = ['note:Café.md', 'note:Señal.md', 'note-folder:Été'];
 
 try {
@@ -206,7 +207,7 @@ try {
       const then = (items) => ({ at: '2026-05-01T10:00:00Z', files: [{ path: 'privacy/exclusions.json', buf: Buffer.from(JSON.stringify({ items: items.map(rule) })) }, ...back] });
       assert.deepEqual(await notesToKeepPrivate(dir, then(['note:Café.md', 'note:Señal.md'].map(file)), back), [], 'nothing was made private since');
       assert.deepEqual(await notesToKeepPrivate(dir, then([file('note:Café.md')]), back), [back[0].path], 'one was');
-      for (const [spelled, left] of [[file, 2], [written, 1]]) { // the rule goes that a restore made, under the name it gave it
+      for (const [spelled, left] of [[file, beside ? 2 : 1], [written, 1]]) { // the rule goes that a restore made, under the name it gave it
         await forgetRestoreRules(dir, [`memory/notes/${spelled('Café.md')}`]);
         assert.equal((await refs()).items.length, left);
       }

@@ -199,7 +199,7 @@ try {
     await togglePrintPages(true);
     await page.waitForSelector(words + ' .leaf-no');
     equal(Math.abs((await firstWordY()) - yBefore) <= 1, true, 'toggling Print pages on does not jump scrolled text');
-    equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
+    equal(await page.locator('.leaf-no').allTextContents(), ['p.\u00a01', 'p.\u00a02'], 'pages named');
     ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.replaceAll('\u00ad', '').includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
     const seen = () => page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="1"]').getBoundingClientRect(), c = document.querySelector('.book .column').getBoundingClientRect(); return p.width > 0 && p.left >= c.left - 1 && p.right <= c.right + 1; });
     await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned .leaf-no'); ok(await seen(), 'cut off on a turned page');
@@ -257,7 +257,7 @@ try {
     equal(await page.locator('.book .table th').allInnerTexts(), ['Name', 'Boats', 'Remarks'], 'its head');
     equal(await page.locator('.book .table tbody tr').first().locator('td').allInnerTexts(), ['Aber', '12', 'Open\nHas a bridge'], 'a row');
     await togglePrintPages(true);
-    equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
+    equal(await page.locator('.leaf-no').allTextContents(), ['p.\u00a01', 'p.\u00a02'], 'pages named');
   });
 
   await runner.check('a drawing stands over its caption as it was printed, says its words, and opens the page it is from', async () => {

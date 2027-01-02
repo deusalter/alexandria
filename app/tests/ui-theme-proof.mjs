@@ -30,7 +30,7 @@ try {
     await p.context().close();
   });
   await runner.check('a title has the room its plate leaves', async () => {
-    const p = await open('#library/classics'); await shelf(p); await p.evaluate(() => document.fonts.ready);
+    const p = await open('#library/classics', 'day', [1540, 800]); await shelf(p); await p.evaluate(() => document.fonts.ready);
     const lines = await p.evaluate(() => [...document.querySelectorAll('.p-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })); assert.deepEqual(lines, [1]);
     await p.context().close();
   });
@@ -38,7 +38,15 @@ try {
   await runner.check('the marks and the colour bar keep clear of the bar that scrolls', async () => {
     for (const size of [[700, 800], [1280, 800], [1920, 1080]]) {
       const p = await open('#reader', 'day', size); await p.waitForSelector('.p-bar i');
-      const at = await p.evaluate(() => [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right])); assert.ok(at.length > 2);
+      const { at, footOverlap } = await p.evaluate(() => {
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        const regs = [...document.querySelectorAll('.p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+        const footOverlap = foot ? regs.filter((r) => r.bottom > foot.top && r.top < foot.bottom).length : 0;
+        const at = [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right]);
+        return { at, footOverlap };
+      });
+      assert.ok(at.length > 2);
+      assert.equal(footOverlap, 0, `${size}: bottom registration mark overlaps Reader foot`);
       for (const r of at) assert.ok(Math.min(...r) >= 16, `${size}: ${r}`); await p.context().close();
     }
   });
@@ -64,6 +72,81 @@ try {
     assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
     if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
     await p.context().close();
+  });
+  await runner.check('Departure Mono stays >= 13px with bars within 2px across 100/125/150/200%, primary actions use Proof cobalt, and other themes are untouched', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+      await p.waitForSelector('.primary');
+      await p.evaluate(() => document.fonts.ready);
+      const lib = await p.evaluate(() => {
+        const act = getComputedStyle(document.querySelector('.primary'));
+        return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
+      });
+      assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
+      assert.equal(lib.actFg, 'rgb(236, 234, 226)', `night primary press ink: ${lib.actFg}`);
+      assert.equal(lib.actAdj, 'none');
+      if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
+      await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+      const dayAct = await p.evaluate(() => {
+        const act = getComputedStyle(document.querySelector('.primary'));
+        return { bg: act.backgroundColor, fg: act.color };
+      });
+      assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
+      assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
+      await p.evaluate(() => { location.hash = '#reader'; });
+      await p.waitForSelector('.book .text-head .chap');
+      await p.evaluate(() => document.fonts.ready);
+      const bars = await p.evaluate(() => {
+        const widths = () => ['#places', '#tools', '.read-foot .acts:not(.far)', '.read-foot .acts.far'].map((s) => document.querySelector(s)?.getBoundingClientRect().width || 0);
+        const now = widths();
+        const dmEls = [...document.querySelectorAll('body *')].filter((e) => {
+          const r = e.getBoundingClientRect(); if (!r.width || !r.height) return false;
+          const txt = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join('');
+          return txt && getComputedStyle(e).fontFamily.includes('Departure Mono');
+        });
+        const minPx = Math.min(...dmEls.map((e) => parseFloat(getComputedStyle(e).fontSize)));
+        const navAdj = getComputedStyle(document.querySelector('#head .place')).fontSizeAdjust;
+        const chapAdj = getComputedStyle(document.querySelector('.book .text-head .chap')).fontSizeAdjust;
+        // Compare against un-snapped baseline (font-size-adjust: .47 with standard scale tokens)
+        const base = document.createElement('style');
+        base.textContent = '#head { font-size: var(--t-3) !important; font-size-adjust: .47 !important; } #head .place, #head .tool { font-size: inherit !important; font-size-adjust: inherit !important; } .read-foot button { font-size: var(--t-2) !important; font-size-adjust: .47 !important; }';
+        document.head.append(base);
+        const before = widths();
+        base.remove();
+        return { minPx, navAdj, chapAdj, diffs: now.map((w, i) => +(w - before[i]).toFixed(2)) };
+      });
+      assert.ok(bars.minPx >= 13, `dpr=${dpr}: pixel letter under 13px: ${bars.minPx}`);
+      assert.equal(bars.navAdj, 'none', `dpr=${dpr}: nav font-size-adjust`);
+      assert.equal(bars.chapAdj, 'none', `dpr=${dpr}: chap font-size-adjust`);
+      assert.ok(bars.diffs.every((d) => d <= 2), `dpr=${dpr}: bar wider by >2px: ${JSON.stringify(bars.diffs)}`);
+      // Check switching away to every other theme leaves zero Proof overrides behind
+      if (dpr === 1) {
+        await p.evaluate(() => { location.hash = '#library'; });
+        await p.waitForSelector('.primary');
+        const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
+        for (const t of others) {
+          await p.evaluate(async (name) => {
+            (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
+          }, t);
+          await p.waitForFunction((name) => document.documentElement.dataset.theme === name, t);
+          const check = await p.evaluate((name) => {
+            const root = document.documentElement.style;
+            const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
+            const nav = getComputedStyle(document.querySelector('#head .place'));
+            const act = getComputedStyle(document.querySelector('.primary'));
+            return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
+          }, t);
+          assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);
+          assert.equal(check.navAdj, '0.47', `${t} lost font-size-adjust: ${check.navAdj}`);
+          assert.notEqual(check.actBg, 'rgb(46, 64, 214)', `${t} took Proof night cobalt`);
+          assert.notEqual(check.actBg, 'rgb(43, 59, 217)', `${t} took Proof day cobalt`);
+        }
+      }
+      await c.close();
+    }
   });
   await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
     const p = await open('#errands', 'night', [1920, 1080]);
@@ -268,7 +351,6 @@ try {
       body: JSON.stringify({ type: { turned: false } }),
     });
   });
-
   await runner.check('Search in a book and Studio Find drop no veil in Proof (night and day), keep matches lit with the chosen one stronger, and remember the last search', async () => {
     for (const mode of ['night', 'day']) {
       await fetch(srv.baseUrl + '/api/state', {
@@ -401,6 +483,106 @@ try {
     assert.ok(night.ratio >= 10, `Proof night selbar contrast must stay >= 10:1, got ${night.ratio.toFixed(2)}`);
     const day = await readBar('day');
     assert.ok(day.bg[0] < 60 && day.ratio >= 10, `Proof day selbar stays dark ink on proof stock: ${JSON.stringify(day)}`);
+  });
+  await runner.check('primary actions such as Search Open use Proof cobalt by night and day without affecting other themes', async () => {
+    const p = await open('#library', 'night', [1920, 1080]);
+    await p.locator('#to-search').click();
+    await p.waitForSelector('#finder:not([hidden]) input');
+    await p.locator('#finder input').first().fill('Breakwater');
+    await p.waitForSelector('#finder .fi-go .primary');
+    const night = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(night.bg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${night.bg}`);
+    assert.equal(night.fg, 'rgb(236, 234, 226)', `night primary press ink: ${night.fg}`);
+    await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+    const day = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    assert.equal(day.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${day.bg}`);
+    assert.equal(day.fg, 'rgb(244, 243, 238)', `day primary press ink: ${day.fg}`);
+    await p.evaluate(async () => { await (await import('/ui/js/themes.js')).setTheme('mordant', { quiet: true }); });
+    await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor !== 'rgb(43, 59, 217)');
+    const mordant = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor);
+    assert.notEqual(mordant, 'rgb(43, 59, 217)', 'Mordant must not inherit Proof cobalt');
+    await p.context().close();
+  });
+
+  await runner.check('cached shelf plates match fresh pulls pixel-for-pixel across sort, light, size, and cover change, and stay bounded', async () => {
+    const p = await open('#library', 'night', [1280, 800]);
+    await shelf(p);
+    await p.waitForTimeout(150);
+    const snap = () => p.evaluate((wid) => {
+      const c = document.querySelector(`#book-${CSS.escape(wid)} .p-plate`);
+      return c ? { w: c.width, h: c.height, url: c.toDataURL() } : null;
+    }, id);
+    const freshNight = await snap();
+    assert.ok(freshNight && freshNight.w > 20, 'missing plate on initial night shelf');
+    const sizeAfterFirst = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(sizeAfterFirst > 0 && sizeAfterFirst <= 240, `unexpected cache size: ${sizeAfterFirst}`);
+
+    // Re-draw via Library sort change -> cache hit must be pixel-for-pixel identical
+    await p.evaluate(async () => { (await import('/ui/js/router.js')).redraw(); });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const cachedNight = await snap();
+    assert.equal(cachedNight.url, freshNight.url, 'cached night plate differs from fresh pull');
+
+    // Clear cache and re-draw -> fresh pull must also be pixel-for-pixel identical
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshAgain = await snap();
+    assert.equal(freshAgain.url, freshNight.url, 're-pulled plate differs from cached plate');
+
+    // Switch night -> day: pixels must update and match a fresh day pull
+    await p.evaluate(async () => {
+      const { setLight } = await import('/ui/js/themes.js');
+      setLight('day');
+    });
+    await p.waitForTimeout(150);
+    const cachedDay = await snap();
+    assert.notEqual(cachedDay.url, freshNight.url, 'day plate stayed stuck on night pixels');
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshDay = await snap();
+    assert.equal(cachedDay.url, freshDay.url, 'cached day plate differs from fresh day pull');
+
+    // Resize viewport: plate dimensions & pixels must update
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.waitForTimeout(250);
+    const bigDay = await snap();
+    assert.ok(bigDay.w !== cachedDay.w || bigDay.h !== cachedDay.h, `plate did not resize at 1920x1080: ${JSON.stringify([cachedDay.w, cachedDay.h, bigDay.w, bigDay.h])}`);
+
+    // Upload a brand-new cover image and call newCover -> plate must update (not serve stale cache)
+    const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8AARwzEcIIBAH/8AwH5V/2eAAAAAElFTkSuQmCC', 'base64');
+    const up = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(id)}/cover`, {
+      method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'image/png' }, body: png1,
+    });
+    assert.ok(up.ok, 'cover upload failed');
+    const { work: updatedWork } = await up.json();
+    await p.evaluate(async ({ wid, cover }) => {
+      const { A, newCover } = await import('/ui/js/archive.js');
+      const w = A.get(wid);
+      if (w) { w.cover = cover; w.binding = 'picture'; w.coverLost = false; newCover(w); }
+      (await import('/ui/js/router.js')).redraw();
+    }, { wid: id, cover: updatedWork.cover });
+    await shelf(p);
+    await p.waitForTimeout(250);
+    const withCover = await snap();
+    assert.notEqual(withCover.url, bigDay.url, 'cover change served stale plate from cache');
+    const finalSize = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(finalSize > 0 && finalSize <= 240, `plate cache exceeded bound: ${finalSize}`);
+    await p.context().close();
   });
 
   await runner.check('Proof small shelf: one very long word breaks or shrinks by itself without shrinking neighbouring titles below author size', async () => {
