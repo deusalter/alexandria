@@ -1,0 +1,619 @@
+// Automated layout audit for Alexandria: checks every page across Proof, Mordant, and Legenda
+// at 1024x768, 1280x800, and 1920x1080 (day and night), failing on cut or overlapping words.
+//   clipped-text  visible text cut off without a working ellipsis or intentional fade mask
+//   text-overlap  visible text runs overlapping other text runs, or Reader margin items colliding
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as filled from '../../scripts/look-full.mjs';
+import { readings } from '../looks/reading-year.mjs';
+import {
+  REPO_ROOT,
+  authenticateContext,
+  createRunner,
+  createSampleEpub,
+  importEpubApi,
+  launchBrowser,
+  startRealServer,
+} from '../ui-harness.mjs';
+
+const APP_DIR = path.join(REPO_ROOT, 'app');
+
+export const MULTILINGUAL = {
+  short: 'Ice',
+  longEn: 'An Account of the Soundings Undertaken Across the Northern Estuary During the Winter Solstice',
+  german: 'Donaudampfschifffahrtsgesellschaftskapitänswitwe',
+  arabic: 'رحلة طويلة عبر المصب الشتوي وما وراءه إلى البحر البعيد',
+  chinese: '冬日河口漫长航程与远方海岸线上的灯塔守望者',
+  devanagari: 'शीतकालीन मुहाने के पार दूर समुद्र तट की लंबी यात्रा',
+};
+
+// Three sizes across narrow laptop, standard laptop, and desktop.
+export const VIEWPORTS = [
+  { id: '1024', width: 1024, height: 768 },
+  { id: '1280', width: 1280, height: 800 },
+  { id: '1920', width: 1920, height: 1080 },
+];
+
+// Short list of allowed exceptions, each with a concise reason.
+export const ALLOWED = [
+  {
+    kind: 'text-overlap',
+    place: '*',
+    match: /p\.blk\.first\.drop/,
+    reason: 'Chromium Range.getClientRects()[0] on initial-letter drop caps offsets above line 1 while the visual initial aligns.',
+  },
+  {
+    kind: 'clipped-text',
+    place: 'onboarding-pharos',
+    match: /\.pharos/,
+    reason: 'Full-bleed Pharos arrival scene intentionally crops decorative horizon layers at the window edge.',
+  },
+  {
+    kind: 'text-overlap',
+    place: 'reader-margins',
+    match: /div\.chap\.label\.book-by/,
+    reason: 'Legenda Bodoni Moda display font metric box overhangs visually clear space above .book-title.',
+  },
+  {
+    kind: 'text-overlap',
+    place: 'your-reading',
+    match: /\.cd-note-streak-only/,
+    reason: 'Tracked in #1561 (Candles streak label beside today entry).',
+  },
+  {
+    kind: 'clipped-text',
+    place: 'studio-home',
+    match: /\.tb-sheet-title/,
+    reason: 'Tracked in #1547 (Studio table card title wrapping).',
+  },
+  {
+    kind: 'clipped-text',
+    place: 'book-details',
+    match: /\.bs-opening-p/,
+    reason: 'Mended in #1610; remove once #1610 joins.',
+  },
+  {
+    kind: 'clipped-text',
+    place: 'notes-note',
+    match: /h1\.ns-title|textarea\.ns-title/,
+    reason: 'Legenda note title vertical padding mended in #1611; remove once #1611 joins.',
+  },
+];
+
+export function isAllowed(fault, place) {
+  for (const ex of ALLOWED) {
+    if (ex.kind !== '*' && ex.kind !== fault.kind) continue;
+    if (ex.place !== '*' && ex.place !== place) continue;
+    const hay = `${fault.selector || ''} ${fault.text || ''} ${fault.detail || ''}`;
+    if (ex.match.test(hay)) return true;
+  }
+  return false;
+}
+
+/** Build a temporary archive with seeded classics, full fixtures, reading sessions, and long/multilingual titles. */
+export async function buildAuditArchive() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-crop-'));
+  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: APP_DIR, encoding: 'utf8' });
+  if (seed.status !== 0) throw new Error(`seed failed: ${seed.stderr || seed.stdout}`);
+  await filled.files(dir, APP_DIR);
+  readings(dir, 7);
+
+  const msDir = path.join(dir, 'manuscripts', 'ms-the-pond-in-winter');
+  const msMetaPath = path.join(msDir, 'manuscript.json');
+  const msMeta = JSON.parse(fs.readFileSync(msMetaPath, 'utf8'));
+  const extraChapters = [
+    { title: MULTILINGUAL.longEn, text: 'The sounding lead came up coated in grey clay from the outer channel.\n\nInes entered the depth in pencil beside the high-water mark.' },
+    { title: MULTILINGUAL.german, text: 'Ein langer Satz über das Wintereis im Hafenbecken und die Markierungen am Kai.' },
+    { title: MULTILINGUAL.arabic, text: 'وقفت السفينة عند المصب الشتوي بينما كان الضباب يغطي الأفق البعيد.' },
+    { title: MULTILINGUAL.chinese, text: '冬日的河口笼罩在薄雾之中，灯塔的微光穿过冰冷的海面。' },
+    { title: MULTILINGUAL.devanagari, text: 'शीतकालीन मुहाने पर कोहरा घना था और नाविक ने धीमे से पतवार चलाई।' },
+  ];
+  const baseN = msMeta.chapters.length;
+  for (let i = 0; i < extraChapters.length; i++) {
+    const n = baseN + i + 1;
+    const nn = String(n).padStart(2, '0');
+    const file = `${nn}-extra-${i + 1}.md`;
+    fs.writeFileSync(path.join(msDir, file), extraChapters[i].text + '\n');
+    msMeta.chapters.push({ id: `${msMeta.id}/${nn}`, n, title: extraChapters[i].title, part: 2, file });
+  }
+  msMeta.chapters[0].title = MULTILINGUAL.longEn;
+  fs.writeFileSync(msMetaPath, JSON.stringify(msMeta, null, 2) + '\n');
+
+  const notesDir = path.join(dir, 'memory', 'notes', 'Reading');
+  fs.mkdirSync(notesDir, { recursive: true });
+  for (const [name, body] of [
+    [`${MULTILINGUAL.longEn.slice(0, 72)}.md`, `# ${MULTILINGUAL.longEn}\n\nNotes on [[Classical Dialogues]] and tidal benchmarks.\n`],
+    [`${MULTILINGUAL.german}.md`, `# ${MULTILINGUAL.german}\n\nCompound word stress test.\n`],
+    ['Arabic Note.md', `# ${MULTILINGUAL.arabic}\n\n${MULTILINGUAL.arabic}\n`],
+    ['Chinese Note.md', `# ${MULTILINGUAL.chinese}\n\n${MULTILINGUAL.chinese}\n`],
+    ['Devanagari Note.md', `# ${MULTILINGUAL.devanagari}\n\n${MULTILINGUAL.devanagari}\n`],
+  ]) {
+    fs.writeFileSync(path.join(notesDir, name), body, 'utf8');
+  }
+
+  const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+  const missing = await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers });
+  if (missing.length) throw new Error(`fixture send errors: ${missing.join('; ')}`);
+
+  const epubLong = createSampleEpub({
+    title: MULTILINGUAL.longEn,
+    author: `Clara Fenwick & ${MULTILINGUAL.german}`,
+    year: '1894',
+    chapters: [
+      { title: MULTILINGUAL.longEn, body: ['Every coast begins with a mark cut into stone above the highest tide.', MULTILINGUAL.german + ' stood in the harbour ledger.'] },
+      { title: MULTILINGUAL.arabic, body: [MULTILINGUAL.arabic, MULTILINGUAL.chinese, MULTILINGUAL.devanagari] },
+    ],
+  });
+  const imported = await importEpubApi(srv.baseUrl, epubLong, 'long-soundings.epub');
+
+  // PDF-sourced chapter with printed page number, highlight, margin note, footnote, and agent answer on one line
+  const pdfBookDir = path.join(dir, 'books', 'w-coastal-survey');
+  fs.mkdirSync(path.join(pdfBookDir, 'text'), { recursive: true });
+  fs.writeFileSync(path.join(pdfBookDir, 'meta.json'), JSON.stringify({
+    id: 'w-coastal-survey', title: 'Coastal Survey Notes', author: 'Elena Vance', year: 1894,
+    language: 'en', spineColor: '#5c4b3c', heightMm: 210, spineMm: 18, state: 'reading',
+    sourceFormat: 'pdf', pageCount: 220,
+  }, null, 2));
+  const surveyPara = 'Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line across the winter shelf and the soundings hold steady in grey water. ';
+  fs.writeFileSync(path.join(pdfBookDir, 'text', '001.json'), JSON.stringify({
+    id: 't-coastal-survey-1', workId: 'w-coastal-survey', n: 1, title: 'On Benchmarks',
+    blocks: Array.from({ length: 12 }, (_, i) => ({
+      id: `t-coastal-survey-1:${i}`, kind: 'p', text: surveyPara.repeat(3).trim(),
+      page: i === 1 ? 151 : 150 + i, pageLabel: String(i === 1 ? 151 : 150 + i),
+      ...(i === 1 ? { refs: [{ id: 'fn1', mark: '1', at: 42 }] } : {}),
+    })),
+    footnotes: [
+      { id: 'fn1', mark: '1', block: 't-coastal-survey-1:1', text: 'Recorded at spring tide in the winter register of 1893.' },
+    ],
+  }, null, 2));
+  fs.mkdirSync(path.join(dir, 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'notes', 'w-coastal-survey.jsonl'), [
+    JSON.stringify({ id: 'a-cs-mark', workId: 'w-coastal-survey', textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', start: 45, end: 72, quote: 'above the highest tide, whe', kind: 'highlight', note: '', date: '2026-12-28T00:00:00Z' }),
+    JSON.stringify({ id: 'a-cs-note', workId: 'w-coastal-survey', textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', start: 0, end: 36, quote: 'Every coast begins with a mark cut i', kind: 'note', note: 'Interesting Structure', date: '2026-12-28T00:00:00Z' }),
+  ].join('\n') + '\n');
+  fs.mkdirSync(path.join(dir, 'summons'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'summons', 's-cs-1.json'), JSON.stringify({
+    id: 's-cs-1', agent: 'claude', date: '2026-12-28T00:00:00Z', prompt: 'Why measure twice?',
+    anchor: { textId: 't-coastal-survey-1', block: 't-coastal-survey-1:1', quote: 'mark cut into stone' },
+    response: ['Because tidal drift shifts the lead line between soundings.'],
+    turns: [
+      { id: 't1', by: 'you', text: 'Why measure twice?', date: '2026-12-28T00:00:00Z', status: 'done' },
+      { id: 't2', by: 'claude', text: 'Because tidal drift shifts the lead line between soundings.', date: '2026-12-28T00:00:00Z', status: 'done' },
+    ],
+  }));
+  const srv2 = await srv.restart();
+
+  return {
+    dir,
+    srv: srv2,
+    longWorkId: imported.work.id,
+    longTextId: imported.texts[0],
+    surveyTextId: 't-coastal-survey-1',
+    waldenTextId: 't-walden-and-on-the-duty-of-civil-disobedience-3',
+    msId: 'ms-the-pond-in-winter',
+  };
+}
+
+async function settle(page, waitMs = 80) {
+  await page.evaluate(async (ms) => {
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => setTimeout(r, ms));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }, waitMs);
+}
+
+/** In-page DOM auditor for cut words (clipped-text) and overlapping words (text-overlap + Reader margins). */
+export async function auditPage(page) {
+  return page.evaluate(() => {
+    const faults = [];
+    const seen = new Set();
+    const describe = (el) => {
+      if (!el || el.nodeType !== 1) return '?';
+      const id = el.id ? '#' + el.id : '';
+      const cls = typeof el.className === 'string'
+        ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => '.' + c).join('')
+        : '';
+      return `${el.tagName.toLowerCase()}${id}${cls}`;
+    };
+    const add = (kind, el, detail, text = '') => {
+      const sel = describe(el);
+      const key = `${kind}|${sel}|${detail.slice(0, 40)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      faults.push({ kind, selector: sel, detail, text: String(text || '').trim().slice(0, 60) });
+    };
+
+    const isSkipped = (el) => {
+      if (!el || el.nodeType !== 1) return true;
+      if (el.closest('[aria-hidden="true"], [inert], .sr-only, .sr, #skip, #say, #graph-host, #ornament, svg, template, script, style, noscript')) return true;
+      if (!el.checkVisibility || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
+      const cs = getComputedStyle(el);
+      if (cs.clipPath === 'inset(50%)') return true;
+      const r = el.getBoundingClientRect();
+      return r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow);
+    };
+
+    const activeModal = (() => {
+      const openDialog = document.querySelector('dialog[open]');
+      if (openDialog && openDialog.checkVisibility()) return openDialog;
+      const finder = document.querySelector('#finder:not([hidden])');
+      if (finder && finder.checkVisibility()) return finder;
+      return null;
+    })();
+    const activePopup = [...document.querySelectorAll('.menu:not([hidden]), .sh-works-menu:not([hidden]), [popover]:popover-open, #toast:not([hidden]), .dl-dock, section.dlg, #hand:not([hidden]), .desk-panel:not([hidden]), .desk-beside:not([hidden]), .type-line:not([hidden])')]
+      .filter((el) => el.checkVisibility());
+    const inScope = (el) => !activeModal || activeModal.contains(el);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const clipBoxOf = (el, includeSelf = false) => {
+      let left = 0, top = 0, right = vw, bottom = vh;
+      for (let cur = includeSelf ? el : el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const cs = getComputedStyle(cur);
+        if (/hidden|clip|auto|scroll/.test(cs.overflowX)) {
+          const r = cur.getBoundingClientRect();
+          left = Math.max(left, r.left);
+          right = Math.min(right, r.right);
+        }
+        if (/hidden|clip|auto|scroll/.test(cs.overflowY)) {
+          const r = cur.getBoundingClientRect();
+          top = Math.max(top, r.top);
+          bottom = Math.min(bottom, r.bottom);
+        }
+      }
+      return { left, top, right, bottom };
+    };
+
+    const hasValidEllipsisOrFade = (el) => {
+      for (let cur = el, d = 0; cur && cur.nodeType === 1 && d < 4; cur = cur.parentElement, d++) {
+        const cs = getComputedStyle(cur);
+        if ((cs.maskImage && cs.maskImage !== 'none') || (cs.webkitMaskImage && cs.webkitMaskImage !== 'none')) return true;
+        if (cs.textOverflow === 'ellipsis' && /hidden|clip/.test(cs.overflowX) && !/flex|grid/.test(cs.display)) return true;
+      }
+      return false;
+    };
+    const isLineClamped = (cs) => cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && Number(cs.webkitLineClamp) > 0;
+
+    // 1. Element-level clipped text check
+    for (const el of document.querySelectorAll('body *')) {
+      if (isSkipped(el) || !inScope(el)) continue;
+      if (el.matches('input, textarea, select, [contenteditable="true"], .cm-content, .cm-editor, .cm-scroller')) continue;
+      const hasDirectText = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim().length > 0);
+      if (!hasDirectText) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= vh) continue;
+      const cs = getComputedStyle(el);
+      if (cs.writingMode !== 'horizontal-tb') continue;
+      const clipsX = /hidden|clip/.test(cs.overflowX);
+      const clipsY = /hidden|clip/.test(cs.overflowY);
+      const brokenFlexEllipsis = cs.textOverflow === 'ellipsis' && /flex|grid/.test(cs.display);
+      if (clipsX && el.scrollWidth > el.clientWidth + 2) {
+        if (brokenFlexEllipsis) {
+          add('clipped-text', el, `text-overflow:ellipsis on ${cs.display} does not ellipsize (${el.scrollWidth} > ${el.clientWidth})`, el.textContent);
+        } else if (!hasValidEllipsisOrFade(el)) {
+          add('clipped-text', el, `horizontal clip without ellipsis (${el.scrollWidth} > ${el.clientWidth})`, el.textContent);
+        }
+      }
+      if (clipsY && el.scrollHeight > el.clientHeight + 4 && !isLineClamped(cs) && !hasValidEllipsisOrFade(el)) {
+        add('clipped-text', el, `vertical clip (${el.scrollHeight} > ${el.clientHeight})`, el.textContent);
+      }
+    }
+
+    // 2. Text-node range clipping and overlap check
+    const textRuns = [];
+    const range = document.createRange();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const txt = node.data;
+      if (!txt || !txt.trim()) continue;
+      const el = node.parentElement;
+      if (!el || isSkipped(el) || !inScope(el)) continue;
+      if (el.closest('input, textarea, select, .cm-content, code, pre')) continue;
+      if (getComputedStyle(el).writingMode !== 'horizontal-tb') continue;
+      const clip = clipBoxOf(el);
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1 || rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
+
+      if ((rect.left < clip.left - 2 || rect.right > clip.right + 2) && !hasValidEllipsisOrFade(el) && !el.closest('.book.turned .column') && !el.closest('.shelf')) {
+        let scrollsX = false;
+        for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          const pcs = getComputedStyle(cur);
+          if (/auto|scroll/.test(pcs.overflowX) && cur.scrollWidth > cur.clientWidth + 1) { scrollsX = true; break; }
+        }
+        if (!scrollsX) {
+          add('clipped-text', el, `text extends outside bounds (${Math.round(rect.left)}..${Math.round(rect.right)} vs ${Math.round(clip.left)}..${Math.round(clip.right)})`, txt);
+        }
+      }
+
+      const selfClip = clipBoxOf(el, true);
+      const layer = activePopup.findIndex((p) => p.contains(el));
+      for (const cr of range.getClientRects()) {
+        if (cr.width < 2 || cr.height < 2) continue;
+        const l = Math.max(cr.left, selfClip.left);
+        const t = Math.max(cr.top, selfClip.top);
+        const ri = Math.min(cr.right, selfClip.right);
+        const b = Math.min(cr.bottom, selfClip.bottom);
+        if (ri - l < 2 || b - t < 2) continue;
+        textRuns.push({ el, l, t, r: ri, b, h: b - t, layer, txt: txt.trim().slice(0, 30) });
+      }
+    }
+
+    textRuns.sort((a, b) => a.t - b.t || a.l - b.l);
+    for (let i = 0; i < textRuns.length; i++) {
+      const a = textRuns[i];
+      for (let j = i + 1; j < textRuns.length; j++) {
+        const b = textRuns[j];
+        if (b.t >= a.b - 2) break;
+        if (a.layer !== b.layer) continue;
+        if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const interW = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+        const interH = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+        if (interW > 3 && interH > Math.min(a.h, b.h) * 0.38) {
+          add('text-overlap', a.el, `"${a.txt}" overlaps ${describe(b.el)} "${b.txt}" (${Math.round(interW)}x${Math.round(interH)}px)`, a.txt);
+          break;
+        }
+      }
+    }
+
+    // 3. Reader margin collision check (notes, footnotes, answers, printed page numbers, paragraph numbers, tethers)
+    const book = document.querySelector('.book');
+    if (book && inScope(book)) {
+      const body = book.querySelector('.reading-body');
+      const col = book.querySelector('.column');
+      if (body && col) {
+        const br = body.getBoundingClientRect();
+        const cr = col.getBoundingClientRect();
+        const turned = book.classList.contains('turned');
+        const mBoxes = [];
+        const takeM = (kind, el) => {
+          if (!el || !el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1) return;
+          if (turned && (r.bottom < cr.top - 40 || r.top > cr.bottom + 40)) return;
+          mBoxes.push({ kind, el, text: (el.textContent || '').trim().slice(0, 28), l: r.left, r: r.right, t: r.top, b: r.bottom });
+        };
+        for (const el of book.querySelectorAll('.margin.left > *:not([hidden]), .margin.right > *:not([hidden])')) {
+          takeM(el.closest('.margin.left') ? 'left-margin' : 'right-margin', el);
+        }
+        const leafBoxes = [];
+        if (!turned) {
+          for (const el of book.querySelectorAll('.leaf-no')) {
+            if (getComputedStyle(el).position !== 'absolute') continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) continue;
+            leafBoxes.push({ el, text: el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom });
+            takeM('leaf-no', el);
+          }
+        }
+        if (book.classList.contains('numbered')) {
+          const pns = turned && book.querySelector('.beyond') ? book.querySelectorAll('.beyond .pn') : book.querySelectorAll('.pn');
+          for (const el of pns) takeM('pn', el);
+        }
+        for (const el of book.querySelectorAll('.tethers text')) takeM('tether-no', el);
+        for (let i = 0; i < mBoxes.length; i++) {
+          for (let j = i + 1; j < mBoxes.length; j++) {
+            const a = mBoxes[i], b = mBoxes[j];
+            const iw = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+            const ih = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+            if (iw > 1 && ih > 1) {
+              add('text-overlap', a.el, `margin ${a.kind} "${a.text}" overlaps ${b.kind} "${b.text}" (${Math.round(iw)}x${Math.round(ih)}px)`, a.text);
+            }
+          }
+        }
+        if (leafBoxes.length) {
+          for (const pathEl of book.querySelectorAll('.tethers path.tether')) {
+            const len = pathEl.getTotalLength();
+            for (let s = 0; s <= 12; s++) {
+              const pt = pathEl.getPointAtLength((len * s) / 12);
+              const x = br.left + pt.x, y = br.top + pt.y;
+              for (const lb of leafBoxes) {
+                if (x > lb.l + 1 && x < lb.r - 1 && y > lb.t + 1 && y < lb.b - 1) {
+                  add('text-overlap', lb.el, `tether crosses ${lb.text} at (${Math.round(x)},${Math.round(y)})`, lb.text);
+                  s = 13;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return faults;
+  });
+}
+
+/** Run the layout audit for one theme across all pages, day and night, at 1024, 1280, and 1920. */
+export async function runThemeAudit(theme) {
+  const runner = createRunner();
+  const fixture = await buildAuditArchive();
+  const { dir, srv, longWorkId, longTextId, surveyTextId, waldenTextId, msId } = fixture;
+  const browser = await launchBrowser();
+  const pageErrors = [];
+
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(20000);
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    const lights = ['proof', 'legenda'].includes(theme) ? ['night', 'day'] : ['day', 'night'];
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${lights[0]}#library`, { timeout: 45000 });
+    await page.waitForSelector('.page.library');
+    await settle(page);
+
+    const setLight = async (light) => {
+      await page.evaluate(async ([th, li]) => {
+        const { setTheme, setLight: applyLight } = await import('/ui/js/themes.js');
+        if (document.documentElement.dataset.theme !== th) setTheme(th, { transient: true });
+        applyLight(li, { transient: true });
+      }, [theme, light]);
+      await page.waitForFunction(([th, li]) => document.documentElement.dataset.theme === th && document.documentElement.dataset.light === li, [theme, light]);
+    };
+
+    const go = async (hash, readySel) => {
+      await page.evaluate(async (to) => { (await import('/ui/js/router.js')).go(to); }, hash);
+      if (readySel) await page.waitForSelector(readySel, { timeout: 12000 });
+      await settle(page, 80);
+    };
+
+    const sweepPlace = async (placeName) => {
+      const localFaults = [];
+      for (const light of lights) {
+        await setLight(light);
+        for (const vp of VIEWPORTS) {
+          await page.setViewportSize({ width: vp.width, height: vp.height });
+          await settle(page, 30);
+          for (const f of await auditPage(page)) {
+            if (isAllowed(f, placeName)) continue;
+            localFaults.push({ theme, light, viewport: vp.id, place: placeName, ...f });
+          }
+        }
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      return localFaults;
+    };
+
+    const fmt = (faults) => faults.slice(0, 20).map((f) =>
+      `[${f.theme}/${f.light}/${f.viewport}] ${f.place} | ${f.kind} | ${f.selector} | ${f.detail}`
+    ).join('\n');
+
+    const runGroup = (name, fn) => runner.check(`${theme}: ${name}`, async () => {
+      const found = await fn();
+      if (found.length) throw new Error(`${found.length} layout fault(s):\n${fmt(found)}`);
+    });
+
+    await runGroup('Library and Book details', async () => {
+      const found = [];
+      found.push(...await sweepPlace('library'));
+      await go(`#library/${longWorkId}/details`, '.page.book-sheet, .page.library');
+      found.push(...await sweepPlace('book-details'));
+      return found;
+    });
+
+    await runGroup('Reader (scrolled, turned, multilingual, dense margins)', async () => {
+      const found = [];
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ key: 'type', value: { size: 20, leading: 1.56, chars: 66, turned: false } }),
+      });
+      await go(`#reader/${waldenTextId}`, '.page.reader .blk');
+      found.push(...await sweepPlace('reader-scrolled'));
+
+      const pagesBtn = page.locator('.read-foot button', { hasText: 'Pages' });
+      if (await pagesBtn.count()) {
+        await pagesBtn.first().click();
+        await settle(page, 140);
+        found.push(...await sweepPlace('reader-turned'));
+        await pagesBtn.first().click();
+        await settle(page, 80);
+      }
+
+      await go(`#reader/${longTextId}`, '.page.reader .blk');
+      found.push(...await sweepPlace('reader-multilingual'));
+
+      await go(`#reader/${surveyTextId}`, '.book .leaf-no');
+      await page.locator('.book .note .nt').first().focus().catch(() => {});
+      found.push(...await sweepPlace('reader-margins'));
+      return found;
+    });
+
+    await runGroup('Studio Home, editor, and drawers', async () => {
+      const found = [];
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ key: `place.${msId}`, value: { n: 1 } }),
+      });
+      await go(`#studio/${msId}/home`, '.page.studio.studio-home .sh-chapter, .page.studio .tb-sheet');
+      found.push(...await sweepPlace('studio-home'));
+
+      await go(`#studio/${msId}/01`, '.writing-page .cm-content');
+      found.push(...await sweepPlace('studio-editor'));
+
+      for (const [placeKey, btnText, sel] of [
+        ['studio-contents', 'Contents', '.desk-panel:not([hidden])'],
+        ['studio-notes', 'Notes', '.beside-book'],
+      ]) {
+        const btn = page.locator('.read-foot button', { hasText: new RegExp(`^${btnText}$`) });
+        if (await btn.count()) {
+          await btn.first().click();
+          await page.waitForSelector(sel, { timeout: 5000 }).catch(() => {});
+          await settle(page, 100);
+          found.push(...await sweepPlace(placeKey));
+          await page.keyboard.press('Escape');
+          const shutBtn = page.locator('.beside-shut:visible');
+          if (await shutBtn.count()) await shutBtn.first().click().catch(() => {});
+          await settle(page, 60);
+        }
+      }
+      return found;
+    });
+
+    await runGroup('Notes, Graph, Export, Your reading, Settings, Search, Ask, Onboarding', async () => {
+      const found = [];
+      await go('#human-memory', '.page.days, .nts');
+      found.push(...await sweepPlace('notes-daybook'));
+
+      await go('#human-memory/f/Reading', '.nts');
+      found.push(...await sweepPlace('notes-folder'));
+
+      await go('#human-memory/n/Reading%2FClassical%20Dialogues.md', '.nt-leaf');
+      found.push(...await sweepPlace('notes-note'));
+
+      await go('#graph', '.page.graph');
+      await settle(page, 180);
+      found.push(...await sweepPlace('graph'));
+
+      await go(`#export/${msId}`, '.page');
+      found.push(...await sweepPlace('export'));
+
+      await go('#your-reading', '.yr-page');
+      found.push(...await sweepPlace('your-reading'));
+
+      for (const part of ['look', 'agents', 'archive', 'about', 'keys']) {
+        await go(`#settings/${part}`, '.set-part');
+        found.push(...await sweepPlace(`settings-${part}`));
+      }
+
+      await go('#library', '.page.library');
+      await page.click('#to-search');
+      await page.waitForSelector('#finder:not([hidden]) input');
+      await page.fill('#finder input', 'Soundings');
+      await settle(page, 150);
+      found.push(...await sweepPlace('search'));
+      await page.keyboard.press('Escape');
+
+      await page.click('#ask');
+      await settle(page, 150);
+      found.push(...await sweepPlace('ask'));
+      await page.keyboard.press('Escape');
+
+      await go('#library/classics', '.page.library');
+      await settle(page, 150);
+      found.push(...await sweepPlace('onboarding-library'));
+
+      await go('#pharos?from=settings', '.page');
+      await settle(page, 150);
+      found.push(...await sweepPlace('onboarding-pharos'));
+      return found;
+    });
+
+    await runner.check(`${theme}: no uncaught page errors`, () => {
+      if (pageErrors.length) throw new Error([...new Set(pageErrors)].slice(0, 5).join(' | '));
+    });
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    await srv.stop(false);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+  return runner.finish() || pageErrors.length ? 1 : 0;
+}

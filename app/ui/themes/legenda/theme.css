@@ -184,7 +184,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .ov-close, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .ov-close, .wd-close, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
@@ -871,7 +871,7 @@ html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: 
 html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(27 * var(--u)); text-align: right; }
 .lg-bone { position: absolute; left: 0; pointer-events: none; }
 .lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
-@media (forced-colors: active) { .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
+@media (forced-colors: active) { .pp-list.lg-fish { --p-you: CanvasText; } .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */
@@ -882,6 +882,6 @@ html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 
 html[data-theme=legenda] .book :is(.text-title, .book-title), html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
 html[data-theme=legenda] .book p.drop { --initial: 5; }
 html[data-theme=legenda] .book p.drop.own-letter::first-letter { color: transparent; }
-html[data-theme=legenda] .mind .ns-title { line-height: 1.24; padding-block: calc(2 * var(--u, 1px)); }
+html[data-theme=legenda] .mind .ns-title { line-height: 1.28; padding-block: calc(4 * var(--u, 1px)); }
 html[data-theme=legenda] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
 html[data-theme=legenda] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }

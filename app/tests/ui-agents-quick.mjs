@@ -386,14 +386,37 @@ try {
       const leafEl = document.querySelector('.dl-leaf');
       const lr = leafEl.getBoundingClientRect();
       const body = leafEl.querySelector('.lf-body');
+      const br = body.getBoundingClientRect();
+      const cs = getComputedStyle(body);
+      const bottomFadeBeforeScroll = body.hasAttribute('data-scroll-bottom');
+      const topFadeBeforeScroll = body.hasAttribute('data-scroll-top');
+      const mask = cs.maskImage || cs.webkitMaskImage || '';
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const rg = document.createRange();
+      let cutLine = false;
+      for (let n; (n = walk.nextNode());) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        rg.selectNodeContents(n);
+        for (const r of rg.getClientRects()) {
+          if (r.width > 0 && r.height > 0 && r.top < br.bottom - 1 && r.bottom > br.bottom + 1) { cutLine = true; break; }
+        }
+        if (cutLine) break;
+      }
       const openOut = leafEl.querySelector('.dl-foot .dl-open');
       const words = [...document.querySelectorAll('.book .asked')].flatMap((m) => [...m.getClientRects()]);
       const over = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
       body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
       const openRect = openOut?.getBoundingClientRect();
       return {
         side: leafEl.dataset.side,
         height: Math.round(lr.height),
+        bottomFadeBeforeScroll,
+        topFadeBeforeScroll,
+        mask,
+        cutLine,
+        topFadeAfterScroll: body.hasAttribute('data-scroll-top'),
+        bottomFadeAfterScroll: body.hasAttribute('data-scroll-bottom'),
         scrolls: body.scrollHeight > body.clientHeight + 20 && body.scrollTop > 0,
         openOutVisible: Boolean(openRect && openRect.bottom <= lr.bottom + 1 && openRect.top >= lr.top - 1),
         over,
@@ -403,6 +426,12 @@ try {
     assert.equal(tallInfo.over, false, 'tall choice leaf must not cover chosen words: ' + JSON.stringify(tallInfo));
     assert.ok(tallInfo.height >= 300, 'tall choice leaf must get generous room: ' + JSON.stringify(tallInfo));
     assert.equal(tallInfo.scrolls, true, 'long answer must scroll inside the leaf: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.bottomFadeBeforeScroll, true, 'fallback leaf must show bottom scroll fade from the first moment: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.topFadeBeforeScroll, false, 'no top fade before scrolling: ' + JSON.stringify(tallInfo));
+    assert.ok(tallInfo.mask.includes('linear-gradient'), 'scroll edge fade uses mask-image: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.cutLine, false, 'fallback leaf must end on a whole line: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.topFadeAfterScroll, true, 'top fade appears once scrolled to bottom: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.bottomFadeAfterScroll, false, 'bottom fade clears at end of scroll: ' + JSON.stringify(tallInfo));
     assert.equal(tallInfo.openOutVisible, true, 'last row (Open out) must be reachable and uncut inside the leaf: ' + JSON.stringify(tallInfo));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });

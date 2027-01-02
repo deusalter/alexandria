@@ -1,6 +1,7 @@
 /* People: who and what a manuscript names, each a line through the whole of it. Sizes, spaces and times from scale.css; the thread itself is ui/studio/strand.js or the theme's own. */
 .writing-page.names :is(.desk-run, .desk-sides, .desk-then) { visibility: hidden; }
 .people-page { position: absolute; inset: 0; z-index: 4; overflow: hidden; color: var(--ink); font-family: var(--f-you); } .people-page[hidden], .pl-more[hidden] { display: none; }
+.people-page > .ov-close { position: absolute; top: var(--s-3); inset-inline-end: var(--s-4); z-index: 6; }
 .pl-rule, .pl-tie { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; } .pl-rule path { stroke: currentColor; stroke-width: var(--u); } .pl-rule text { fill: var(--ink-soft); font-size: var(--t-1); font-variant-numeric: oldstyle-nums; }
 .pl-tie path { fill: none; stroke: var(--accent); stroke-width: calc(1.4 * var(--u)); }
 .pl-list { position: absolute; inset: 0; outline: none !important; box-shadow: none !important; }

@@ -1,7 +1,9 @@
 /* One floating leaf at the chosen words: under them or above them, on their page, never over them.
    Shared by word lookup, quick questions, and Explain. Styled in css/pieces.css. */
+import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -11,6 +13,7 @@ const MIN_W = 240;
 const NARROW_MARGIN_W = 190;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
+const activeByHost = new WeakMap();
 
 /** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
 function rectOf(target) {
@@ -49,12 +52,17 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
  *   maxHeight     optional max height in px (defaults to min(60vh, available room on chosen side))
  *   focus         true (focus body/leaf) | Element | false
  *   from          element to return focus to on keyboard/button close (default document.activeElement)
+ *   coexist       when true, does not auto-close another open leaf on the same host (default false: one leaf at a time)
  *   ignoreOutside (target) => boolean; pointerdown on matching targets does not close the leaf
  *   onKey         (e) => boolean; runs BEFORE built-in Escape handling; return true or preventDefault to keep open
  *   onClose       ({ reason, outside, leaving, from }) => void
  */
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
+  if (!o.coexist) {
+    const prior = activeByHost.get(host);
+    if (prior && prior.open) prior.close({ reason: 'replaced', leaving: true });
+  }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
 
@@ -93,22 +101,63 @@ export function openLeaf(o = {}) {
     else delete el.dataset.agent;
   };
 
+  function syncScrollFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+
+  /** When expanded content overflows across a whole-entry boundary, snap max-height to end cleanly after the last complete entry. */
+  function snapToWhole(cap, sc) {
+    if (!o.snapSelector || !expanded || bodyEl.scrollHeight <= bodyEl.clientHeight + 2) return cap;
+    const items = [...bodyEl.querySelectorAll(o.snapSelector)];
+    if (items.length < 2) return cap;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const maxBodyH = bodyEl.clientHeight;
+    const chromeH = Math.max(0, el.offsetHeight - maxBodyH);
+    let lastWholeBottom = 0;
+    let cutEntry = null;
+    for (const item of items) {
+      const r = item.getBoundingClientRect();
+      const top = r.top - bodyRect.top + bodyEl.scrollTop;
+      const bottom = r.bottom - bodyRect.top + bodyEl.scrollTop;
+      if (bottom <= maxBodyH + 1) {
+        lastWholeBottom = bottom;
+      } else if (top < maxBodyH - 1) {
+        cutEntry = { item, top };
+        break;
+      } else {
+        break;
+      }
+    }
+    if (!cutEntry || lastWholeBottom < Math.min(120 * sc, maxBodyH * 0.45)) return cap;
+    const padBottom = parseFloat(getComputedStyle(bodyEl).paddingBottom) || 0;
+    const cutPadTop = parseFloat(getComputedStyle(cutEntry.item).paddingTop) || 0;
+    const wantBodyH = Math.min(
+      maxBodyH,
+      Math.max(lastWholeBottom + padBottom, cutEntry.top + Math.max(0, cutPadTop - 2)),
+    );
+    return Math.max(MIN_H, Math.min(cap, Math.floor(chromeH + wantBodyH)));
+  }
+
+  bodyEl.addEventListener('scroll', syncScrollFade, { passive: true });
+
   setHead(o.head);
   setBody(o.body);
   setFoot(o.foot);
 
   function viewportEdges() {
-    const headElTop = document.getElementById('head');
-    const headRect = headElTop?.getBoundingClientRect();
-    const headOpen = headRect && headRect.height > 0 && parseFloat(getComputedStyle(headElTop).opacity) > 0.1;
-    const isLeftBar = document.documentElement.dataset.nav === 'left';
+    const hs = headSpace();
     return {
-      left: headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE,
+      left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
-      top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
+      top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
       bottom: innerHeight - EDGE,
     };
   }
+
+  const headInsets = viewportEdges;
 
   function safeBounds() {
     const vp = viewportEdges();
@@ -136,26 +185,32 @@ export function openLeaf(o = {}) {
 
     const anc = rectOf(o.anchor);
 
-    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport (clear of open navigation).
     // If they kept it above the anchor word (e.g. a small horizontal nudge), keep its bottom edge clear of the word when it grows.
     if (dragged && dragPos) {
+      const hi = headInsets();
       const capH = dragPos.aboveAnchor && anc
-        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
-        : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
+        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - hi.top)))
+        : Math.max(MIN_H, Math.min(vhCap, innerHeight - hi.top - EDGE));
       el.style.maxHeight = capH + 'px';
-      const hNow = Math.min(el.offsetHeight || MIN_H, capH);
-      const x = Math.round(clamp(dragPos.x, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
+      const snappedH = snapToWhole(capH, sc);
+      if (snappedH !== capH) el.style.maxHeight = snappedH + 'px';
+      const hNow = Math.min(el.offsetHeight || MIN_H, snappedH);
+      const x = Math.round(clamp(dragPos.x, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
-      const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      const y = Math.round(clamp(rawY, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
+      syncScrollFade();
       return;
     }
 
     if (!anc) {
       const cap = Math.max(MIN_H, Math.min(vhCap, boxH));
       el.style.maxHeight = cap + 'px';
+      const snapped = snapToWhole(cap, sc);
+      if (snapped !== cap) el.style.maxHeight = snapped + 'px';
       const x = Math.round(clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w)));
       const y = Math.round(clamp(box.top + Math.min(48 * sc, boxH * 0.14), box.top, Math.max(box.top, box.bottom - (el.offsetHeight || MIN_H))));
       el.style.left = x + 'px';
@@ -163,6 +218,7 @@ export function openLeaf(o = {}) {
       el.style.setProperty('--lf-ox', '50%');
       el.style.setProperty('--lf-oy', '0%');
       el.style.setProperty('--lf-from-y', '-8px');
+      syncScrollFade();
       return;
     }
 
@@ -284,25 +340,108 @@ export function openLeaf(o = {}) {
 
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
     // 1. beside the choice in the margin when there is one,
-    // 2. otherwise over the facing page of a two-page spread,
+    // 2. otherwise over the facing page of a two-page spread (or an uncovered band when the choice spans both pages),
     // 3. otherwise over the part of the choice farthest from its beginning (bottom of the page),
     // always giving at least floorH (up to vhCap / boxH) with internal scrolling for longer answers.
     const tryFallback = () => {
+      const fitFallbackHeight = (cap) => {
+        el.style.maxHeight = cap + 'px';
+        let snapped = cap;
+        if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+          const bodyRect = bodyEl.getBoundingClientRect();
+          const maxBodyH = bodyEl.clientHeight;
+          const chromeH = Math.max(0, el.offsetHeight - maxBodyH);
+          let didEntrySnap = false;
+          if (o.snapSelector && expanded) {
+            const items = [...bodyEl.querySelectorAll(o.snapSelector)];
+            if (items.length >= 2) {
+              let lastWholeBottom = 0;
+              let cutEntry = null;
+              for (const item of items) {
+                const r = item.getBoundingClientRect();
+                const top = r.top - bodyRect.top + bodyEl.scrollTop;
+                const bottom = r.bottom - bodyRect.top + bodyEl.scrollTop;
+                if (bottom <= maxBodyH + 1) lastWholeBottom = bottom;
+                else if (top < maxBodyH - 1) { cutEntry = { item, top }; break; }
+                else break;
+              }
+              if (cutEntry && lastWholeBottom >= Math.min(120 * sc, maxBodyH * 0.45)) {
+                const padBottom = parseFloat(getComputedStyle(bodyEl).paddingBottom) || 0;
+                const cutPadTop = parseFloat(getComputedStyle(cutEntry.item).paddingTop) || 0;
+                const wantBodyH = Math.min(maxBodyH, Math.max(lastWholeBottom + padBottom, cutEntry.top + Math.max(0, cutPadTop - 2)));
+                snapped = Math.max(MIN_H, Math.min(cap, Math.floor(chromeH + wantBodyH)));
+                didEntrySnap = true;
+              }
+            }
+          }
+          if (!didEntrySnap && bodyEl.scrollTop <= 2) {
+            // End on a whole text line so no bottom line is sliced in half at the scroll edge.
+            const walk = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+            const range = document.createRange();
+            let cutTop = Infinity;
+            let lastWholeBottom = 0;
+            for (let n; (n = walk.nextNode());) {
+              if (!n.nodeValue || !n.nodeValue.trim()) continue;
+              range.selectNodeContents(n);
+              for (const r of range.getClientRects()) {
+                if (r.width <= 0 || r.height <= 0) continue;
+                const top = r.top - bodyRect.top;
+                const bottom = r.bottom - bodyRect.top;
+                if (bottom <= maxBodyH + 1) {
+                  if (bottom > lastWholeBottom) lastWholeBottom = bottom;
+                } else if (top < maxBodyH - 1) {
+                  if (top < cutTop) cutTop = top;
+                }
+              }
+            }
+            if (Number.isFinite(cutTop) && lastWholeBottom > 0) {
+              const wantBodyH = Math.floor(Math.min(cutTop, Math.max(lastWholeBottom + 2, cutTop - 1)));
+              if (wantBodyH >= Math.min(140 * sc, maxBodyH * 0.5)) {
+                snapped = Math.max(MIN_H, Math.min(cap, Math.floor(chromeH + wantBodyH)));
+              }
+            }
+          }
+        }
+        if (snapped !== cap) el.style.maxHeight = snapped + 'px';
+        return Math.min(el.offsetHeight || naturalH, snapped);
+      };
+
+      const finishFallback = (side, x, y, ox, oy, fromY) => {
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.dataset.side = side;
+        el.style.setProperty('--lf-ox', ox);
+        el.style.setProperty('--lf-oy', oy);
+        el.style.setProperty('--lf-from-y', fromY);
+        chosenSide = side;
+        if (populated) sideLocked = true;
+        syncFallbackFade();
+        return true;
+      };
+
       const turning = document.querySelector('.reading-host.turning');
       const spread = turning?.querySelector('.book.turned.spread');
       const hRect = spread ? turning.getBoundingClientRect() : null;
       const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
       const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
+      const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
+      const otherPage = rawAnc?.otherPage || null;
       const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : false;
       const minMarginW = NARROW_MARGIN_W;
 
-      // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
+      // 1. Margin beside the choice (outer margin on a spread — either side if choice spans both pages — or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
       if (isSpread) {
-        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = anc.left - gap;
-        const r0 = anc.right + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
-        if (ancOnLeft && l1 - l0 >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
-        else if (!ancOnLeft && r1 - r0 >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = (leftChoice ? leftChoice.left : anc.left) - gap;
+        const r0 = (rightChoice ? rightChoice.right : anc.right) + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
+        const lW = l1 - l0, rW = r1 - r0;
+        if (spansBoth) {
+          if (Math.max(lW, rW) >= minMarginW) {
+            if (rW >= lW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+            else { mLeft = l0; mRight = l1; mSide = 'left'; }
+          }
+        } else if (ancOnLeft && lW >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
+        else if (!ancOnLeft && rW >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
       } else {
         const lW = anc.left - gap - vp.left;
         const rW = vp.right - (anc.right + gap);
@@ -315,19 +454,11 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, minMarginW, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        el.style.maxHeight = fullCap + 'px';
-        const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
+        const actualH = fitFallbackHeight(fullCap);
+        const anchorTop = mSide === 'right' && rightChoice ? rightChoice.top : (leftChoice ? leftChoice.top : anc.top);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
-        const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-        el.style.left = x + 'px';
-        el.style.top = y + 'px';
-        el.dataset.side = 'margin';
-        el.style.setProperty('--lf-ox', mSide === 'left' ? '100%' : '0%');
-        el.style.setProperty('--lf-oy', '0%');
-        el.style.setProperty('--lf-from-y', '-6px');
-        chosenSide = 'margin';
-        if (populated) sideLocked = true;
-        return true;
+        const y = Math.round(clamp(anchorTop, box.top, Math.max(box.top, box.bottom - actualH)));
+        return finishFallback('margin', x, y, mSide === 'left' ? '100%' : '0%', '0%', '-6px');
       }
 
       // 2. Facing page of a two-page spread
@@ -338,20 +469,11 @@ export function openLeaf(o = {}) {
         if (fRight - fLeft >= MIN_W) {
           const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
           el.style.width = fw + 'px';
-          el.style.maxHeight = fullCap + 'px';
-          const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
+          const actualH = fitFallbackHeight(fullCap);
           const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
           const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
           const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-          el.style.left = x + 'px';
-          el.style.top = y + 'px';
-          el.dataset.side = 'facing';
-          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
-          el.style.setProperty('--lf-oy', '0%');
-          el.style.setProperty('--lf-from-y', '-6px');
-          chosenSide = 'facing';
-          if (populated) sideLocked = true;
-          return true;
+          return finishFallback('facing', x, y, ancOnLeft ? '0%' : '100%', '0%', '-6px');
         }
       }
 
@@ -361,15 +483,7 @@ export function openLeaf(o = {}) {
       const actualH = Math.min(el.offsetHeight || naturalH, fullCap);
       const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
       const y = Math.round(clamp(box.bottom - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
-      el.style.left = x + 'px';
-      el.style.top = y + 'px';
-      el.dataset.side = 'over-end';
-      el.style.setProperty('--lf-ox', '50%');
-      el.style.setProperty('--lf-oy', '100%');
-      el.style.setProperty('--lf-from-y', '8px');
-      chosenSide = 'over-end';
-      if (populated) sideLocked = true;
-      return true;
+      return finishFallback('over-end', x, y, '50%', '100%', '8px');
     };
 
     const alreadyFallback = chosenSide === 'margin' || chosenSide === 'facing' || chosenSide === 'over-end';
@@ -396,7 +510,9 @@ export function openLeaf(o = {}) {
     el.classList.remove('is-narrow');
     const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
     el.style.maxHeight = avail + 'px';
-    const actualH = Math.min(el.offsetHeight || naturalH, avail);
+    const snapped = snapToWhole(avail, sc);
+    if (snapped !== avail) el.style.maxHeight = snapped + 'px';
+    const actualH = Math.min(el.offsetHeight || naturalH, snapped);
 
     // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds and viewport.
     const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
@@ -411,7 +527,16 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-ox', oxPct.toFixed(1) + '%');
     el.style.setProperty('--lf-oy', side === 'below' ? '0%' : '100%');
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
+    syncScrollFade();
   }
+
+  function syncFallbackFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+  bodyEl.addEventListener('scroll', syncFallbackFade, { passive: true });
 
   // ---- dragging by the head ----
   let drag = null;
@@ -427,8 +552,9 @@ export function openLeaf(o = {}) {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) { drag.moved = true; dragged = true; el.classList.add('is-dragging'); }
     const w = el.offsetWidth, hNow = el.offsetHeight;
-    const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
-    const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+    const hi = headInsets();
+    const x = Math.round(clamp(drag.ox + dx, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
+    const y = Math.round(clamp(drag.oy + dy, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
     const anc = rectOf(o.anchor);
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
@@ -443,7 +569,7 @@ export function openLeaf(o = {}) {
   headEl.addEventListener('pointercancel', endDrag);
 
   // ---- keyboard and press beside it ----
-  el.addEventListener('keydown', (e) => {
+  const handleKey = (e) => {
     if (!isOpen) return;
     if (o.onKey?.(e) || e.defaultPrevented) return;
     if (e.key === 'Escape') {
@@ -451,7 +577,12 @@ export function openLeaf(o = {}) {
       e.stopPropagation();
       close({ reason: 'escape' });
     }
-  });
+  };
+  el.addEventListener('keydown', handleKey);
+  const onDocKey = (e) => {
+    if (!isOpen || e.defaultPrevented || el.contains(e.target)) return;
+    if (e.key === 'Escape') handleKey(e);
+  };
 
   // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
   const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner');
@@ -469,8 +600,11 @@ export function openLeaf(o = {}) {
   };
   const onResize = () => place();
 
+  document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
+  const offRail = on('rail:layout', onResize);
+  const offNav = on('nav:changed', onResize);
 
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
@@ -479,8 +613,10 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    document.removeEventListener('keydown', onDocKey);
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
+    if (activeByHost.get(host) === api) activeByHost.delete(host);
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {
@@ -509,12 +645,7 @@ export function openLeaf(o = {}) {
     el.remove();
   }
 
-  host.append(el);
-  place({ refit: true });
-  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
-  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
-
-  return {
+  const api = {
     el,
     headEl,
     bodyEl,
@@ -532,4 +663,12 @@ export function openLeaf(o = {}) {
     get expanded() { return expanded; },
     get dragged() { return dragged; },
   };
+  if (!o.coexist) activeByHost.set(host, api);
+
+  host.append(el);
+  place({ refit: true });
+  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
+  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
+
+  return api;
 }

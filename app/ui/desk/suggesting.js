@@ -20,7 +20,7 @@ const set = (text) => text.split(/(\*[^*\s][^*]*\*)/).map((t) => (/^\*[^*\s][^*]
 
 // room: { id, api, root, dock, store, view(), sides(), save(), say(text, act, long), to(pos), told(n), closed(from, what), hear, gloss, agentName, agents }
 export function makeSuggesting(room) {
-  const url = '/api/manuscripts/' + encodeURIComponent(room.id) + '/suggestions', put = StateEffect.define(), settle = StateEffect.define(); let dead = false;
+  const url = '/api/manuscripts/' + encodeURIComponent(room.id) + '/suggestions', put = StateEffect.define(), settle = StateEffect.define(), dismiss = StateEffect.define(); let dead = false;
 
   // ---- where each of them stands ----
   const right = (state, x) => x.to - x.from === x.words.length && state.doc.sliceString(x.from, x.to) === x.words;
@@ -39,6 +39,8 @@ export function makeSuggesting(room) {
         if (e.is(put)) { const gone = new Set([...e.value.gone, ...e.value.items.map((x) => x.id)]); list = [...list.filter((x) => !gone.has(x.id)), ...e.value.items.map((x) => place(state, { ...x, runs: runs(x.words, x.instead) }, true)).filter((x) => x.from != null)]; }
         else if (e.is(settle)) list = list.map((x) => { if (!e.value.has(x.id)) return x; const y = { ...x, state: e.value.get(x.id) }; if (y.state !== 'open') return y; y.ok = right(state, y); return y.ok ? y : place(state, y, true); });
       }
+      if (tr.effects.some((e) => e.is(dismiss))) return { list, cur: null };
+      if (!tr.docChanged && !tr.selection && !tr.effects.length) return v;
       const cur = list.length ? inside(state, list, v.cur) : null; if (list === v.list && cur === v.cur) return v;
       return { list: list === v.list ? list : list.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id)), cur };
     },
@@ -170,5 +172,6 @@ export function makeSuggesting(room) {
     })();
   }
   const focusId = (id) => { const view = room.view(); const x = view && open(view.state).find((y) => y.id === id); if (!x) return false; see(x); return true; };
-  return { extensions: [field, decided, shown, press, watch], start, ready: () => readyP || start(), strip, focusId, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+  const hush = () => { const view = room.view(); if (!view || !current(view.state)) return false; view.dispatch({ effects: dismiss.of(null) }); return true; };
+  return { extensions: [field, decided, shown, press, watch], start, ready: () => readyP || start(), strip, focusId, hush, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
 }
