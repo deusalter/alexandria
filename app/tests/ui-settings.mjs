@@ -137,4 +137,87 @@ await check('cached textZoom tracks root font-size changes immediately and Look 
   equal([got.count, got.grounds, got.hasLine], [11, 11, true], 'all 11 theme cards skinned and active line drawn');
 });
 
+await check('Settings pages draw theme hand rules, tuck rare items behind keyboard-reachable More, and never clip at 1280x800', async () => {
+  const p = await t.page('#settings/agents', { ready: '.set-agents .set-rule svg', query: '?theme=mordant&light=day&nohint' });
+  await p.route('**/api/agents**', r => r.fulfill({
+    json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4', today: { count: 2, large: 0, label: '2 questions' }, models: [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.42.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false },
+    ],
+  }));
+  await p.route('**/api/mcp/external**', r => r.fulfill({
+    json: {
+      available: true,
+      readable: { summary: '1 book' },
+      agents: [
+        { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+      ],
+    },
+  }));
+  for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['legenda', 'day']]) {
+    await p.evaluate(async ([th, li]) => {
+      const { wear } = await import('/ui/js/themes.js');
+      wear(th, li);
+    }, [theme, light]);
+    for (const part of ['agents', 'archive', 'backup', 'keys', 'about']) {
+      await go(p, '#settings/' + part);
+      await p.waitForSelector('.set-part .set-rule svg');
+      const m = await p.evaluate(() => {
+        const scroller = document.querySelector('.page.settings > .scroller');
+        const rules = document.querySelectorAll('.set-part .set-rule svg').length;
+        const overflow = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
+        const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        return { rules, overflow, docOverflow };
+      });
+      ok(m.rules >= 1, `${theme}/${light} ${part} draws theme hand rule`);
+      equal([m.overflow, m.docOverflow], [0, 0], `${theme}/${light} ${part} has no horizontal clipping`);
+    }
+  }
+  await go(p, '#settings/agents');
+  await p.waitForSelector('.set-agents .set-more > summary');
+  const summary = p.locator('.set-agents .set-more > summary');
+  ok(!(await p.locator('.set-agents .set-more').evaluate(el => el.open)), 'rare Changes starts tucked behind More');
+  await summary.focus();
+  await p.keyboard.press('Enter');
+  ok(await p.locator('.set-agents .set-more').evaluate(el => el.open), 'More opens by keyboard Enter');
+  ok(await p.locator('.set-agents .set-more button', { hasText: 'Open the list' }).isVisible(), 'Changes button visible inside More');
+});
+
+await check('Settings Look fits cleanly at 1920x1080 without wrapping or cutting off lines in every theme', async () => {
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words', query: '?theme=fairsheet&light=day&nohint' });
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  for (const theme of ['mordant', 'legenda', 'proof', 'fairsheet', 'glossa', 'tacet', 'selvedge', 'habitus', 'engine', 'zwischenraum', 'lucubration']) {
+    await p.evaluate(async (th) => {
+      const { wear } = await import('/ui/js/themes.js');
+      wear(th, 'day');
+    }, theme);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th, theme);
+    const m = await p.evaluate(() => {
+      const scroller = document.querySelector('.page.settings > .scroller');
+      const sr = scroller.getBoundingClientRect();
+      const look = document.querySelector('.set-look').getBoundingClientRect();
+      const groups = [...document.querySelectorAll('.set-look .set-together')];
+      const wrapped = groups.some(g => {
+        const tops = [...g.children].map(el => el.getBoundingClientRect().top);
+        return Math.max(...tops) - Math.min(...tops) >= 8;
+      });
+      const last = [...document.querySelectorAll('.set-look .set-line')].at(-1)?.getBoundingClientRect();
+      return {
+        lookW: Math.round(look.width),
+        scrollerW: Math.round(sr.width),
+        overflowY: Math.round(scroller.scrollHeight - scroller.clientHeight),
+        lastBottom: last ? Math.round(last.bottom) : 0,
+        scrollerBottom: Math.round(sr.bottom),
+        wrapped,
+      };
+    });
+    ok(m.lookW >= m.scrollerW - 64, `${theme}: Look uses full width (${m.lookW} vs ${m.scrollerW})`);
+    ok(!m.wrapped, `${theme}: no wrapped row in Look at 1920x1080`);
+    ok(m.overflowY <= 2 && m.lastBottom <= m.scrollerBottom, `${theme}: Look fits inside 1920x1080 (${JSON.stringify(m)})`);
+  }
+});
+
 await t.finish();
