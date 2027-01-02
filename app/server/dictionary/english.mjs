@@ -523,7 +523,7 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   if (self === 'cleave' && pos === 'verb' && nextWord === 'to') {
     if (promoteMatching(/stick or hold together/i)) return true;
   }
-  if (self === 'bound' && pos === 'adjective' && (nextWord === 'for' || beforeWords.some((w) => /^(?:whither|where|homeward|eastward|westward|northward|southward|outward|inward|seaward|landward|upward|downward)$/.test(w)))) {
+  if (self === 'bound' && pos === 'adjective' && (nextWord === 'for' || nextWord === 'on' || beforeWords.some((w) => /^(?:whither|where|homeward|eastward|westward|northward|southward|outward|inward|seaward|landward|upward|downward)$/.test(w)))) {
     if (promoteMatching(/headed or intending to head/i)) return true;
   }
 
@@ -844,13 +844,27 @@ export function lookup(spelled, opts = null) {
           promoteVerbLemma();
         }
       } else if (hasContext && isIrregularForm && !isEdForm && e0Pos !== 'adjective') {
+        const afterTrim = String(after || '').trimStart();
         const allCan = new Set([...(e0.groups || []).map((g) => g.pos), 'verb']);
         const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true });
-        if (pos === 'verb') {
+        if (foldedSpelled === 'ground' && fold(verbEntry.word) === 'grind'
+            && /^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)) {
+          promoteVerbLemma();
+        } else if (pos === 'verb') {
           const slot = verbSlot(before, after, hasPos);
           if (!slot.baseOnly) {
             if (foldedSpelled === 'lay' && fold(verbEntry.word) === 'lie') {
               if (slot.intransitiveAfter) promoteVerbLemma();
+            } else if (foldedSpelled === 'wound' && fold(verbEntry.word) === 'wind') {
+              const windCue = slot.participleSlot || slot.singularThirdSubj
+                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream)\b/i.test(afterTrim.slice(0, 48));
+              if (windCue) promoteVerbLemma();
+            } else if (foldedSpelled === 'bore' && fold(verbEntry.word) === 'bear'
+                && /^(?:a\s+|the\s+|an\s+)?(?:hole|holes|tunnel|well|shaft|passage|through|into)\b/i.test(afterTrim)) {
+              // Keep own verb "bore" (drill/make a hole).
+            } else if (foldedSpelled === 'saw' && fold(verbEntry.word) === 'see'
+                && /^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber|tree|trees|in\s+half)(?![-\w])/i.test(afterTrim)) {
+              // Keep own verb "saw" (cut with a saw).
             } else if (!e0VerbSenses) {
               promoteVerbLemma();
             } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
@@ -867,7 +881,7 @@ export function lookup(spelled, opts = null) {
   const wnCount = ordered.filter((e) => e.groups?.length).length;
   if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled)) {
     for (const entry of ordered) {
-      if (entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
+      if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
         const { pos, sure } = inferPos(spelled, before, after, can, hasPos);
