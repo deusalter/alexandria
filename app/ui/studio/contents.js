@@ -86,10 +86,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -405,5 +401,5 @@ export function makeContents(o) {
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); notes.destroy(); el.remove(); } };
 }
