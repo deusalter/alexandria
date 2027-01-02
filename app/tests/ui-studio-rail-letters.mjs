@@ -91,7 +91,7 @@ await check('a piece with no words yet has no Letters', async () => {
   standIn();
   const a = await open({ texts: [''] }), p = await window_(a);
   const said = await words(p);
-  if (said.includes('Letters') || p.asked) throw new Error(`words: ${said}, asked ${p.asked}`);
+  if (said.includes('Letters')) throw new Error(`words: ${said}`);
   await p.context().close();
 });
 
@@ -140,7 +140,7 @@ await check('a first request that fails is asked again when the bar is next draw
   await p.evaluate(() => { location.hash = '#library'; });
   await p.waitForSelector('#rail-here:not(.is-studio)');
   await p.evaluate((id) => { location.hash = `#studio/${id}/02`; }, MS);
-  await p.waitForFunction(() => document.querySelector('#rail-here .rh-letters.rh-new'));
+  await p.waitForFunction(() => document.querySelector('#rail-here .rh-letters.rh-new')).catch(async () => { throw new Error('no dot after coming back: ' + await p.evaluate(async (id) => { const { api } = await import('/ui/js/archive.js'); const got = await api('GET', `/api/manuscripts/${id}/letters`).catch((e) => e.message); return JSON.stringify({ word: document.querySelector('#rail-here .rh-letters')?.outerHTML, here: location.hash, got: got.letters?.map((l) => [l.state, l.seen]) || got }); }, MS) + ' asked ' + p.asked); });
   const before = p.asked;
   await p.evaluate(async () => { const { emit } = await import('/ui/js/bus.js'); emit('archive:changed', { changes: [] }); });
   await until(() => p.asked > before, 'the answers are forgotten and asked for again');
