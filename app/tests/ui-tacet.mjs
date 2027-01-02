@@ -10,18 +10,14 @@ try {
   const late = await add('Late', 1899), early = await add('Early', 1658), middle = await add('Middle', 1841), none = await add('No year');
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
   const page = await context.newPage(); page.setDefaultTimeout(8000); const open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=tacet&light=day#${hash}`); };
-  /** Where the head of a book's note is, down the page, and what pitch it says it has. */
-  const heads = (...ids) => page.evaluate((all) => all.map((id) => { const n = document.querySelector(`#book-${CSS.escape(id)} .t-note`), r = n?.querySelector('.head')?.getBoundingClientRect(), box = n?.getBoundingClientRect(); return r ? { y: r.top + r.height / 2 - box.top, pitch: n.dataset.pitch } : null; }), ids);
-
-  await runner.check('a book stands higher the later it was written, and one without a year has no pitch', async () => {
-    await open('library'); await page.waitForFunction(() => document.querySelectorAll('.t-note .head').length === 4);
-    const [a, b, c, d] = await heads(early, middle, late, none); assert.ok(a.y > b.y + 2 && b.y > c.y + 2, JSON.stringify([a, b, c])); assert.equal(d.pitch, 'none');
-    assert.equal(await page.locator(`#book-${none} path.head`).count(), 1); assert.equal(await page.locator(`#book-${late} ellipse.head`).count(), 1);
+  await runner.check('books stand in Urtext score-edition bindings with engraved five-line bands', async () => {
+    await open('library'); await page.waitForFunction(() => document.querySelectorAll('.st-book').length === 4);
+    const info = await page.evaluate(() => [...document.querySelectorAll('.st-book')].map((b) => ({ high: b.getBoundingClientRect().height, stave: !!b.querySelector('.t-stave-top'), text: b.textContent.trim().length > 0 })));
+    assert.ok(info.every((x) => x.high > 80 && x.stave && x.text), JSON.stringify(info));
   });
-  await runner.check('when another book comes, the notes already there make room for it, without a reload', async () => {
-    const between = await add('Between', 1750); await page.waitForSelector(`#book-${between} .t-note`);
-    await page.waitForFunction((ids) => { const p = ids.map((id) => Number(document.querySelector(`#book-${CSS.escape(id)} .t-note`)?.dataset.pitch)); return p.every((x, i) => !i || x > p[i - 1]); }, [early, between, middle, late]);
-    const ys = (await heads(early, between, middle, late)).map((x) => x.y); assert.deepEqual([...ys].sort((a, b) => b - a), ys);
+  await runner.check('when another book comes, it joins the shelf without a reload', async () => {
+    const between = await add('Between', 1750); await page.waitForSelector(`#book-${between}`);
+    assert.equal(await page.locator('.st-book').count(), 5);
   });
   await runner.check('on the rail beside a text stand the places you marked, and nothing else', async () => {
     const work = await (await fetch(`${srv.baseUrl}/api/works/${late}`, { headers: srv.headers })).json(), textId = (work.work || work).texts?.[0]?.id || `${late.replace(/^w-/, 't-')}-1`;

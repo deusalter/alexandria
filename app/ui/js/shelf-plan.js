@@ -82,18 +82,19 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           h = top; w = h * FACE;
         } else if (!face) {
           const words = wordsOf(b);
-          const fit = () => { lines = linesOfWords(words, px, (h - 18 * u) / (journal ? 1.065 : 1.029), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
+          const avail = () => h - Math.max(26 * u, h * .092);
+          const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
           const long = maxW * 1.03;
-          if (long > h - 18 * u) h = Math.min(top, long + 18 * u);
-          if (long > h - 18 * u) px = Math.max(Math.min(px, 10.5 * u), px * (h - 18 * u) / long);
+          if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
+          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .46) {
-            const inField = linesOfWords(words, px, h * .46, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
+            const inField = linesOfWords(words, px, h * .40, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
