@@ -21,7 +21,7 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { GRAPHS, chooseGraph, currentGraph, recentGraphs, showTrialGraph } from './graph.js';
+import { GRAPHS, chooseGraph, currentGraph, dressed, recentGraphs, showTrialGraph } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
 import { drawGraphPlate } from '../mind/graph-plate.js';
@@ -36,6 +36,15 @@ const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
 const together = (...kids) => h('div', { class: 'set-together' }, kids);
 const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
 const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
+const quietMore = (label, ...kids) => h('details', { class: 'set-more' }, h('summary', null, label), h('div', { class: 'set-more-body' }, kids));
+const handRule = (seed, cls = '') => h('i', { class: 'set-rule' + (cls ? ' ' + cls : ''), 'data-seed': seed, 'aria-hidden': 'true' });
+const folioHead = (title, seed) => h('header', { class: 'set-folio' }, h('h2', { class: 'set-folio-title' }, title), handRule(seed));
+const pathSpan = (cls = 'set-path') => {
+  const inner = h('bdi', { dir: 'ltr' });
+  const el = h('span', { class: cls + ' set-path-trim' }, inner);
+  el.setPath = p => { inner.textContent = p || ''; el.title = p || ''; };
+  return el;
+};
 
 // ---------- look ----------
 const skinCache = new Map();
@@ -207,8 +216,9 @@ function look(host) {
   plateSized.observe(plateArt);
   const pickGraph = id => {
     const cur = shownGraph();
-    if (!GRAPHS[id] || id === cur) return;
-    if (!undoing) undoStack.push({ kind: 'graph', prev: cur });
+    if (!GRAPHS[id]) return;
+    if (id === cur && !dressed() && !hand.layout.graph) return;
+    if (!undoing && id !== cur) undoStack.push({ kind: 'graph', prev: cur });
     chooseGraph(id);
     markChoice(graphRow, id);
     drawPlate(id, { animate: true });
@@ -370,7 +380,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
@@ -380,11 +390,12 @@ function look(host) {
 
 // ---------- agents ----------
 function agents(host) {
-  const list = h('div', { class: 'set-lines' }); host.append(list);
+  host.append(folioHead('Agents', 'set-agents'));
+  const list = h('div', { class: 'set-lines', 'data-here': 'none' }); host.append(list);
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
+    const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id, hidden: true }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
     list.append(at); return { id, ctrl, said, at };
   });
   let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
@@ -397,16 +408,18 @@ function agents(host) {
   });
   const addRow = h('div', { class: 'set-line set-agent-add', hidden: true }, h('span', { class: 'set-name' }), h('div', { class: 'set-what' }, moreBtn));
   list.append(addRow);
+  list.append(handRule('set-agents-mid', 'set-rule-mid'));
   wide('While you write', writing).classList.add('set-asks');
   let away = null;
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
   const went = wide('Sent', sent);
-  list.append(line('Changes', word('Open the list', () => run('hand'))));
+  host.append(quietMore('More', lines(line('Changes', word('Open the list', () => run('hand'))))));
 
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -425,7 +438,6 @@ function agents(host) {
           'data-agent': id,
           'aria-pressed': String(onNow),
           onclick: () => {
-            if (!onNow && !usable.length) showAll = true;
             touched.add(id);
             setAgentTaken(id, !onNow, found);
             drawRows();
@@ -481,23 +493,13 @@ function agents(host) {
     }
   }
 
-  away = comingBack(async () => {
-    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
-    try {
-      const now = await fetchAgents({ force: true });
-      if (!list.isConnected) return;
-      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
-      const next = now.filter(x => x.installed).map(x => x.id).join();
-      if (prev !== next) redraw();
-    } catch {}
-  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
     fresh = newlyInstalled(got);
     if (fresh.length) markInstalledSeen(got); // offered here once, never in the way
     drawRows();
-  }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
+  }).catch(e => rows.forEach(r => { r.at.hidden = false; r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 
@@ -533,8 +535,9 @@ function zotero() {
 }
 
 function archive(host, part) {
-  const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
-  const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
+  const isBackup = part === 'backup';
+  const where = pathSpan(), holds = h('span', { class: 'set-holds' }), desktop = window.alexandriaDesktop;
+  const inFolder = desktop?.revealArchive ? [h('span', { class: 'set-acts' }, word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive()))] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
   const time = h('span');
   api('GET', '/api/reading/keep').then(({ keep }) => {
@@ -544,19 +547,30 @@ function archive(host, part) {
     });
     time.replaceChildren(row);
   }).catch(e => { time.textContent = e.message; });
-  const info = lines(line('Archive', where, ...inFolder), line('Holds', holds),
-    together(line('Words you look up', words), line('Reading time', time)),
-    line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')),
-    line('Bring in', word('Books', () => run('add-books')), h('a', { class: 'word', href: '#human-memory/movein' }, 'Obsidian'), zotero()));
+  const archiveLine = line('Archive', where, ...inFolder);
+  archiveLine.classList.add('set-path-line');
+  const info = lines(
+    archiveLine,
+    together(
+      line('Holds', holds),
+      line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')),
+    ),
+    together(
+      line('Words you look up', words),
+      line('Reading time', time),
+    ),
+    line('Bring in', word('Books', () => run('add-books')), h('a', { class: 'word', href: '#human-memory/movein' }, 'Obsidian'), zotero()),
+  );
   const stop = checkList(host);
   const last = h('div');
-  host.prepend(last); host.append(info);
-  const stopBackup = backup(last, { api, summary: part !== 'backup', again: () => location.reload() });
+  host.prepend(folioHead(isBackup ? 'Backup' : 'Archive', isBackup ? 'set-backup' : 'set-archive'), last);
+  host.append(handRule('set-archive-mid', 'set-rule-mid'), info);
+  const stopBackup = backup(last, { api, summary: !isBackup, again: () => location.reload() });
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
-    where.textContent = x.archive;
+    where.setPath(x.archive);
     holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n((x.counts.memory || 0) + (x.counts.notes || 0), 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
-  }).catch(e => { where.textContent = e.message; });
+  }).catch(e => { where.setPath(e.message); });
   count();
   // What you removed can be put back.
   const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; info.append(kept);
@@ -663,6 +677,7 @@ function keys(host) {
         if (!listening) renderState(current);
       })
       .catch(() => {});
+    valueBtn.classList.add('set-key-btn');
     host.append(lines(line('Note from anywhere', valueBtn, note)));
   }
 
@@ -694,7 +709,13 @@ function shortcuts() {
       const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
-      return { row, words: (row.firstChild.textContent + ' ' + label).toLowerCase() };
+      const aliases = [
+        label.includes('⌘') && 'cmd command',
+        label.includes('⌥') && 'opt option',
+        label.includes('⌃') && 'ctrl control',
+        label.includes('⇧') && 'shift',
+      ].filter(Boolean).join(' ');
+      return { row, words: (row.firstChild.textContent + ' ' + label + ' ' + aliases).toLowerCase() };
     });
     g.section = h('section', { 'aria-label': g.name }, g.heading, h('dl', null, g.rows.map(r => r.row)));
     page.append(g.section);
@@ -730,7 +751,7 @@ function shortcuts() {
   }
   find.addEventListener('input', () => show(0));
   show(0);
-  return h('div', { class: 'set-sheet' }, h('div', { class: 'set-find' }, title, find), chapters, page, footer);
+  return h('div', { class: 'set-sheet' }, h('div', { class: 'set-find' }, title, find, handRule('set-keys', 'set-rule-keys')), chapters, page, footer);
 }
 
 // ---------- about ----------
@@ -794,7 +815,26 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('Keys', h('a', { class: 'word', href: '#settings/keys' }, 'Open')), line('The Pharos', h('a', { class: 'word', href: '#pharos?from=settings' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
+  const colophon = lines(
+    together(
+      guide,
+      line('Keys', h('a', { class: 'word', href: '#settings/keys' }, 'Open')),
+      line('The Pharos', h('a', { class: 'word', href: '#pharos?from=settings' }, 'Open')),
+    ),
+    news && news.row,
+  );
+  const built = builtWith();
+  const more = desktop?.revealLogs ? quietMore('More', lines(line('Logs', word('Open', () => desktop.revealLogs())))) : null;
+  host.append(
+    h('header', { class: 'set-about-head' },
+      h('p', { class: 'set-title' }, 'Alexandria'),
+      version ? h('span', { class: 'set-ver', 'aria-label': `Version ${version}` }, version) : null,
+    ),
+    handRule('set-about', 'set-rule-about'),
+    colophon,
+    more,
+    built,
+  );
   return news && news.stop;
 }
 
@@ -826,10 +866,14 @@ export function mount(main, route, ctx) {
       underRaf = 0;
       const target = nav.querySelector('.on');
       if (target?.isConnected) handLine(target, id);
+      for (const rule of host.querySelectorAll('.set-rule')) {
+        if (rule.isConnected) handLine(rule, rule.dataset.seed || id, { size: 1.8 });
+      }
     });
-  }, unlined = on('theme', under); under();
+  }, unlined = on('theme', under);
   const stop = showKeys ? keys(host) : draw(host, route.arg);
-  if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
+  under();
+  if (!showKeys && ['agents', 'archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; activeNavItem()?.focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });

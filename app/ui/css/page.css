@@ -136,13 +136,15 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .fpara { margin: 0; text-wrap: pretty; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent-ink); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
+.book .note.folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.book .note.folded .nt { max-height: none; overflow: hidden; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .book .folded.fnote:not([hidden]) { max-height: none; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 5); }
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded:has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.book .gloss.folded:has(.gf .mk-asked) > :not(.gf, .gx) { display: none; }
+.book .gloss.folded:has(.gf .mk-asked) > .who { display: none; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book .gloss[data-two].folded:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
@@ -166,7 +168,6 @@ html[data-theme] .book .margin :is(.note, .cf)[data-no]::before { position: abso
 .book .who-no { margin-inline-start: .5em; font-style: normal; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
 .book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
 .book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
-.book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
 html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book .tethers .no.back { text-anchor: start; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); } html .book.numbered .tethers .no.back { transform: translateX(calc(28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.you { fill: var(--p-you); } .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
@@ -492,7 +493,7 @@ html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
 .folded-left .margin > .gloss > :not(.who, .gx) { display: none; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.folded-left .margin > .gloss:has(.gf .mk-asked) > :not(.gf, .gx) { display: none; }
+.folded-left .margin > .gloss:has(.gf .mk-asked) > .who { display: none; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .folded-left .margin > .gloss[data-two]:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
@@ -555,6 +556,8 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .word-leaf .lw-also-pos { margin: var(--s-2) 0 0; color: var(--ink-soft); }
 .word-leaf .lw-other[hidden] { display: none; }
 .word.lw-ref { display: inline; height: auto; padding: 0; margin: 0; font: inherit; color: var(--ink); white-space: normal; text-align: left; }
+.word-leaf .lw-w { cursor: pointer; border-radius: 1px; transition: background-color var(--m-1, 120ms); }
+.word-leaf .lw-w:hover { background: var(--wash-1); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: .18em; }
 .word-leaf .lw-body { max-height: none; overflow: visible; font-size: var(--t-2); line-height: 1.5; overflow-wrap: anywhere; }
 .word-leaf .lw-foot { margin-top: var(--s-1); }
 .word-leaf .lf-foot .lw-src { margin-inline-start: auto; white-space: nowrap; }

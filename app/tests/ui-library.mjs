@@ -27,7 +27,7 @@ await onTheShelf(async () => {
       await nav.libraryShow(p, 'Being read');
       await waitForCondition(async () => (await onShelf(p)).includes('w3') && !(await onShelf(p)).includes('w4'), 'Being read must include 42% w3 and exclude 100% w4');
       await nav.libraryShow(p, 'All books');
-      await p.waitForSelector('#book-w3[aria-selected=true]');
+      await p.waitForSelector(`#${flatId}[aria-selected=true]`);
       ok(await p.locator('.lib-hand .lib-about').innerText() === 'About', 'About link stands beside the title');
       await p.keyboard.press('f'); const field = p.getByRole('textbox', { name: 'Find a book' });
       ok(await field.evaluate(el => document.activeElement === el), 'F did not focus the field');

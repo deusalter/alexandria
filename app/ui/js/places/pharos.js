@@ -25,7 +25,7 @@ export function mount(main, route, ctx) {
   const skip = h('button', { type: 'button', class: 'ph-skip', title: 'Skip this step', onclick: () => skipStation() }, 'Next');
   const leaveBtn = h('button', { type: 'button', class: 'ph-leave', title: 'Enter Alexandria now (reopen Welcome anytime in Settings)', onclick: () => leave({ skipped: true }) }, 'Skip welcome');
   const nav = h('div', { class: 'ph-nav' }, skip, leaveBtn);
-  const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos' }, canvas, title, backBtn, nav);
+  const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos', 'data-station': '0' }, canvas, title, backBtn, nav);
   main.append(root);
 
   const noteProgress = (step) => {
@@ -128,7 +128,7 @@ export function mount(main, route, ctx) {
       const inArrival = phase === 'night' && stations.active === 0;
       title.style.opacity = inArrival ? String(info.nameAlpha.toFixed(3)) : '0';
       title.toggleAttribute('aria-hidden', !inArrival || info.nameAlpha < 0.05);
-      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 7.2) {
+      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 6.4) {
         autoEntered = true;
         stations.enter(1);
       }

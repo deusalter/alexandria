@@ -18,6 +18,26 @@ const svgEl = (tag, attrs) => {
   return e;
 };
 
+// Lithographic cabinet buckram bindings: distinct archival cloth tones with >= 6:1 ink contrast day & night
+const HB_DAY = [
+  { bg: '#2B2B28', ink: '#EFEEE8', slip: '#EFEEE8' }, // basalt cloth
+  { bg: '#23384C', ink: '#EEF1F5', slip: '#EFEEE8' }, // Prussian slate
+  { bg: '#3A4A3D', ink: '#EFF2EC', slip: '#EFEEE8' }, // herbarium sage
+  { bg: '#574534', ink: '#F4F0E8', slip: '#EFEEE8' }, // raw umber
+  { bg: '#CFCAB8', ink: '#1D1C19', slip: '#EFEEE8' }, // archival stone
+  { bg: '#474352', ink: '#F2F0F5', slip: '#EFEEE8' }, // cabinet slate
+];
+const HB_NIGHT = [
+  { bg: '#27292D', ink: '#E6E2D5', slip: '#191E24' },
+  { bg: '#1B2D3E', ink: '#E5EAF2', slip: '#191E24' },
+  { bg: '#253529', ink: '#E5ECE6', slip: '#191E24' },
+  { bg: '#3D3025', ink: '#ECE6DA', slip: '#191E24' },
+  { bg: '#383732', ink: '#E8E4D7', slip: '#191E24' },
+  { bg: '#33303E', ink: '#E9E6F0', slip: '#191E24' },
+];
+const HB_MS = { day: { bg: '#731B2E', ink: '#F9F3F4', slip: '#EFEEE8' }, night: { bg: '#5A1626', ink: '#F6EAEB', slip: '#191E24' } };
+const hbCloth = (w, night) => (String(w.id || '').startsWith('ms-') ? HB_MS[night ? 'night' : 'day'] : (night ? HB_NIGHT : HB_DAY)[hash(w.kind || w.id) % HB_DAY.length]);
+
 /* ---------- the drawings of books and manuscripts, each made once ---------- */
 const drawn = new Map();
 export function drawing(w, mine, high) {
@@ -63,7 +83,7 @@ kit.registerTheme({
   outlines: true,
   swatch: { ground: '#DDDCD4', leaf: '#EFEEE8', ink: '#1D1C19', accent: '#BC0E32', chips: ['#DDDCD4', '#1D1C19', '#BC0E32'] },
   graph: 'planet',
-  reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
+  reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, books stand in lithographic buckram bindings with a carmine reading mark and an engraved plate vignette on bare covers.',
 
   slots: {
     bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
@@ -73,18 +93,36 @@ kit.registerTheme({
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    /* ---------- 1. SHELF: THE CABINET ---------- */
+    /* ---------- 1. SHELF: THE CABINET — lithographic monograph bindings ---------- */
     shelf(el, ctx) {
-      const { h } = kit;
-      kit.grid(el, ctx, {
-        spine: { font: 'italic 400 "Old Standard TT"' },
-        least: 124, most: 620, across: 14, down: 8, tall: w => w * .76 + 74,
-        title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
-        draw(w, b, { u, size: sizeOf, name }) {
-          const mine = kit.A.manuscripts.find(m => m.id === w.id);
-          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .76 + 'px' } }); body.innerHTML = drawing(kit.asYours(w), mine, Math.round(b.w * .7));
-          return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
+      const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      kit.stand(el, ctx, {
+        spine: { font: '400 "Old Standard TT"' }, cover: { font: 'italic 400 "Old Standard TT"' }, air: 60,
+        dress(book, w, b, { u, night }) {
+          if (kit.unknown(w)) return;
+          const pal = hbCloth(w, night), mine = kit.A.manuscripts.find(m => m.id === w.id);
+          book.style.setProperty('--hb-bg', pal.bg);
+          book.style.setProperty('--hb-ink', pal.ink);
+          if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
+          const own = b.face && kit.hasPicture(w);
+          if (!own) {
+            if (b.face) {
+              book.prepend(h('i', { class: 'hb-cover-rule', 'aria-hidden': 'true' }));
+              if (b.h > 260 * u) {
+                const plate = h('div', { class: 'hb-plate', 'aria-hidden': 'true' });
+                plate.innerHTML = drawing(kit.asYours(w), mine, Math.round(b.w * .42));
+                const author = book.querySelector('.st-author');
+                if (author) book.insertBefore(plate, author); else book.append(plate);
+              }
+            } else {
+              book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));
+            }
+          }
+          if (far(w) > 0) book.append(h('i', { class: 'hb-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          const opened = Math.max(Date.parse(w.lastOpened) || 0, kit.store.when('place.' + w.id) || 0, kit.store.when('last.' + w.id) || 0);
+          if (!w.offered && (far(w) > 0 || /^(?:reading|read)$/i.test(w.status || '') || (opened > 0 && (Date.now() - opened) / 864e5 <= 21))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
         },
+        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'hb-shelf-rule', style: { top: floor + 'px' } })); },
       });
     },
 
