@@ -681,7 +681,7 @@ export function parseLinkedNoteContent(raw, relPath, {
     // Strip trailing Obsidian block-id (` ^datum-0001`) by scanning from the end — linear and exact slice!
     if (isMarkdown && e > s) {
       const tailSlice = text.slice(Math.max(s, e - 96), e);
-      const bid = /[ \t]+\^[A-Za-z0-9-]+$/.exec(tailSlice);
+      const bid = /[ \t]+\^[A-Za-z0-9_-]+$/.exec(tailSlice);
       if (bid) {
         e -= bid[0].length;
         while (e > s && /\s/.test(text[e - 1])) e--;

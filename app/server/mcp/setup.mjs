@@ -335,7 +335,10 @@ export async function prepareIsolatedMcpInvocation(
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       // The key is no argument: those can be read by every program of this computer.
-      env: { [MCP_KEY]: bridge.key, NO_PROXY: [env.NO_PROXY || env.no_proxy, '127.0.0.1'].filter(Boolean).join(',') },
+      env: (() => {
+        const noProxy = [env.NO_PROXY || env.no_proxy, '127.0.0.1'].filter(Boolean).join(',');
+        return { [MCP_KEY]: bridge.key, NO_PROXY: noProxy, no_proxy: noProxy };
+      })(),
       serverArgs,
       inlineSupported: true,
       tokenPath,

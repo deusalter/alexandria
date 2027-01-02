@@ -8,6 +8,19 @@ import { longDate } from './dates.js';
 import { ask, b, called, HOME, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
+const marginOpening = raw => {
+  const s = String(raw || '');
+  const lines = s.split('\n');
+  if (lines.length > 1 && lines.some(line => /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[ xX/-]\][ \t]+/.test(line))) {
+    const joined = lines
+      .map(line => opening(line.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX/-]\][ \t]+)?/, '')).trim())
+      .filter(Boolean)
+      .join(' · ');
+    return joined.length > 140 ? joined.slice(0, 137).trimEnd() + '…' : joined;
+  }
+  return opening(s).trim();
+};
+
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
     together where there is room for them. A thread runs from the edge of the page, never over your words.
     written: as in sheet.js, for the line you are writing in. */
@@ -79,7 +92,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       const ways = [l.raw];
       seen.set(path, ways);
       const href = toNote(path),
-        said = opening(l.opening || '').trim(),
+        said = marginOpening(l.opening || ''),
         el = h(
           'a',
           { class: 'mg-to', href },
@@ -248,7 +261,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (was !== last) return again(); // you saved meanwhile: the answer may not know a link you have just written
     P.relink?.(note);
     say({ ...last, outgoingLinks: note.outgoingLinks, backlinks: note.backlinks });
-    await mentions();
+    await Promise.all([mentions(), comesIn()]);
   }
   const hrefOf = a => a.getAttribute('href').split('?')[0],
     linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => hrefOf(a) === href) : []);

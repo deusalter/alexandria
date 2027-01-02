@@ -305,12 +305,14 @@ export function bookRemaining(chapters, bookInfo, model) {
   const remainingPages = remainingWords > 0 ? Math.max(0, model.total - currentPage) : 0;
   const rate = bookInfo.pace;
   const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
+  // A sitting counts the pages it saw, and those had another length. Beside "pages left" an hour is told in the pages of this book.
+  const counted = chapters.every(ch => Number.isFinite(ch?.words)) && model.total > 0;
   return {
     totalWords, readWords, remainingWords,
     readFrac, remainingFrac,
     remainingPages, remainingSeconds,
     finished: remainingWords < 120,
-    pace: rate,
+    pace: rate && { ...rate, pph: counted && rate.wpm > 0 ? Math.round(rate.wpm * 60 * model.total / totalWords) : 0 },
   };
 }
 
