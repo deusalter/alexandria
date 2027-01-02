@@ -187,8 +187,8 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-title { position: relative; font-family: "IM Fell Double Pica", serif; font-style: italic; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
 .m-author { position: relative; margin-top: auto; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
 .m-book.face img:not(.st-bound-img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; } html[data-light=night] .m-book.face img:not(.st-bound-img) { mix-blend-mode: normal; filter: brightness(.72); }
-html[data-theme=mordant] .st-bound { --bk-spine: var(--bk-book-spine, #5c4d3e); --bk-board-tex: repeating-linear-gradient(90deg, rgba(255, 250, 238, .04) 0 1px, transparent 1px 3px), repeating-linear-gradient(0deg, rgba(0, 0, 0, .04) 0 1px, transparent 1px 3px); --bk-edge: #ebe3cf; --bk-edge-rule: rgba(45, 34, 22, .22); --bk-foot-shadow: rgba(29, 24, 20, .34); }
-html[data-theme=mordant][data-light=night] .st-bound { --bk-edge: #7d7360; --bk-edge-rule: rgba(16, 12, 8, .38); --bk-night-filter: brightness(.76) contrast(.97); }
+html[data-theme=mordant] .st-bound { --bk-tone: #332a21; --bk-board-tex: repeating-linear-gradient(90deg, rgba(255, 250, 238, .04) 0 1px, transparent 1px 3px), repeating-linear-gradient(0deg, rgba(0, 0, 0, .04) 0 1px, transparent 1px 3px); --bk-edge: #ebe3cf; --bk-edge-rule: rgba(45, 34, 22, .24); --bk-foot-shadow: rgba(29, 24, 20, .34); }
+html[data-theme=mordant][data-light=night] .st-bound { --bk-tone: #181410; --bk-edge: #847a66; --bk-edge-rule: rgba(16, 12, 8, .40); --bk-night-filter: brightness(.76) contrast(.97); }
 .m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
 .m-book.flat[aria-selected=true] { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent), inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }

@@ -427,6 +427,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
       w.coverLost ? '1' : '0',
       w.binding || '',
       w.spineColor || '',
+      w.spineColorEdited ? '1' : '0',
       w.short || '',
       title,
       authorText,

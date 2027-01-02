@@ -645,8 +645,8 @@ html[data-theme=selvedge][data-light=night] .st-book {
 html[data-theme=selvedge] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=selvedge] .st-bound { --bk-spine: var(--sv-bg, var(--bk-book-spine, #39325a)); --bk-board-tex: repeating-linear-gradient(90deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px), repeating-linear-gradient(0deg, rgba(0, 0, 0, .05) 0 1px, transparent 1px 3px); --bk-edge: #ece9df; --bk-edge-rule: rgba(28, 32, 48, .20); }
-html[data-theme=selvedge][data-light=night] .st-bound { --bk-edge: #7a776e; --bk-edge-rule: rgba(14, 15, 22, .38); }
+html[data-theme=selvedge] .st-bound { --bk-tone: #2d293a; --bk-board-tex: repeating-linear-gradient(90deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px), repeating-linear-gradient(0deg, rgba(0, 0, 0, .05) 0 1px, transparent 1px 3px); --bk-edge: #ece9df; --bk-edge-rule: rgba(28, 32, 48, .22); }
+html[data-theme=selvedge][data-light=night] .st-bound { --bk-tone: #171522; --bk-edge: #827f76; --bk-edge-rule: rgba(14, 15, 22, .40); }
 
 /* Quiet self-toned woven headband and tailband */
 html[data-theme=selvedge] .sv-head,

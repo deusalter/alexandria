@@ -193,8 +193,8 @@ html[data-theme=glossa] .st-book.yours.face .gl-stitches {
 html[data-theme=glossa] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=glossa] .st-bound { --bk-spine: var(--gl-bg, var(--bk-book-spine, #3b2d24)); --bk-edge: #ede4cf; --bk-edge-rule: rgba(32, 26, 18, .24); }
-html[data-theme=glossa][data-light=night] .st-bound { --bk-edge: #7f7562; --bk-edge-rule: rgba(16, 13, 10, .40); }
+html[data-theme=glossa] .st-bound { --bk-tone: #322920; --bk-edge: #ede4cf; --bk-edge-rule: rgba(32, 26, 18, .26); }
+html[data-theme=glossa][data-light=night] .st-bound { --bk-tone: #1a1612; --bk-edge: #867b68; --bk-edge-rule: rgba(16, 13, 10, .42); }
 html[data-theme=glossa] .gl-band-top,
 html[data-theme=glossa] .gl-band-bot {
   position: absolute; left: calc(2 * var(--u)); right: calc(2 * var(--u)); height: calc(3.5 * var(--u));

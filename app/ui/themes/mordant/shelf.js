@@ -1,9 +1,9 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
+import { boundCover, coverAspect, coverOf, h, noteShelfScroll, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { boundWidth, breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -382,10 +382,17 @@ export function shelf(el, ctx) {
       const bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
       const cv = h('canvas', { class: 'm-paint', 'aria-hidden': 'true' });
       const it = h('div', { class: 'm-book face' + bare, style: { width: '100%', height: '100%' } });
+      const box = el.closest('.lib-flap-cover');
+      if (box) { box.style.aspectRatio = ''; }
       if (hasPicture(w)) {
-        const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
+        const ratio = coverAspect(w);
+        if (box && ratio > 0) {
+          const bw = boundWidth({ pages: pagesOf(w), aspect: ratio }, H, cu);
+          box.style.aspectRatio = `${bw} / ${H}`;
+        }
+        const dye = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
         it.classList.add('st-has-pic');
-        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, spine: clothCss }));
+        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, onaspect: () => paintCover(), dye }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
         const room = Math.max(36, W - 26 * u);
@@ -460,7 +467,7 @@ export function shelf(el, ctx) {
     pinName.style.top = 4 * look.u + 'px';
     pin.hidden = false;
   };
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
+  el.addEventListener('scroll', () => { noteShelfScroll(); if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   const nameWide = (t) => {
     const k = unit() + '|' + t;
@@ -478,11 +485,13 @@ export function shelf(el, ctx) {
   function layout() {
     const u = unit(), visW = visWidth(), W = lockedWidth(), room = roomNow();
     const books = now.all.map((w) => {
-      let leastVal = hasPicture(w) ? 0 : -1;
+      const pic = hasPicture(w);
+      let leastVal = pic ? 0 : -1;
       return {
         id: w.id, title: spineTitle(titleOf(w)),
         mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0),
         thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0),
+        pic, pages: pic ? pagesOf(w) : 0, aspect: pic ? coverAspect(w) : 0,
         reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired,
         get least() {
           if (leastVal < 0) leastVal = 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover')));
@@ -521,9 +530,9 @@ export function shelf(el, ctx) {
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
     else if (b.face && hasPicture(w)) {
-      const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
+      const dye = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
       it.classList.add('st-has-pic');
-      it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
+      it.append(boundCover(w, b, u, { onerror: () => lost(w), onaspect: () => { if (el.isConnected) draw(false, true); }, dye }));
     }
     else if (b.face) {
       const measureCov = (text, px) => widthOf(text, px, 'cover');
@@ -565,7 +574,7 @@ export function shelf(el, ctx) {
     stage.querySelectorAll('.m-name').forEach((n) => n.remove());
     stage.append(...names(row, floor + 7 * u));
     for (const b of row.books) {
-      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
+      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
       let s = shown.get(b.id);
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = Math.min(SIDE * u, edge - 1), head = Math.min(floor, b.h + p.growth + HEAD * u);

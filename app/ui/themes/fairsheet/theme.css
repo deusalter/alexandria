@@ -274,8 +274,8 @@ html[data-theme=fairsheet] .st-book.yours {
 html[data-theme=fairsheet] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=fairsheet] .st-bound { --bk-spine: var(--fs-bg, var(--bk-book-spine, #2e4552)); --bk-edge: #e7e3d1; --bk-edge-rule: rgba(23, 33, 43, .22); }
-html[data-theme=fairsheet][data-light=night] .st-bound { --bk-edge: #6f756e; --bk-edge-rule: rgba(14, 20, 26, .40); }
+html[data-theme=fairsheet] .st-bound { --bk-tone: #26353e; --bk-edge: #e7e3d1; --bk-edge-rule: rgba(23, 33, 43, .24); }
+html[data-theme=fairsheet][data-light=night] .st-bound { --bk-tone: #121c22; --bk-edge: #777d75; --bk-edge-rule: rgba(14, 20, 26, .42); }
 
 /* Brass/cream head-and-tail cleats strictly in the top/bottom 5u margin */
 html[data-theme=fairsheet] .fs-band-top,

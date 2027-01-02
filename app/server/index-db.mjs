@@ -483,7 +483,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'spineColorEdited', 'coverSpineColor', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
@@ -522,6 +522,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     heightMm,
     spineMm,
     spineColor,
+    ...(meta.spineColorEdited || meta.fieldEdits?.spineColor ? { spineColorEdited: true } : {}),
     rights: (typeof meta.rights === 'string' && meta.rights) || 'personal copy',
     quotable: meta.quotable !== undefined ? Boolean(meta.quotable) : true,
     textSource: meta.textSource ?? null,

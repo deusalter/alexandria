@@ -202,8 +202,8 @@ html[data-theme=tacet][data-light=night] .st-book {
 html[data-theme=tacet] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=tacet] .st-bound { --bk-spine: var(--tc-bg, var(--bk-book-spine, #2f3842)); --bk-edge: #e4e7e6; --bk-edge-rule: rgba(18, 20, 25, .22); }
-html[data-theme=tacet][data-light=night] .st-bound { --bk-edge: #72767b; --bk-edge-rule: rgba(12, 14, 18, .40); }
+html[data-theme=tacet] .st-bound { --bk-tone: #283038; --bk-edge: #e4e7e6; --bk-edge-rule: rgba(18, 20, 25, .24); }
+html[data-theme=tacet][data-light=night] .st-bound { --bk-tone: #13171d; --bk-edge: #797d82; --bk-edge-rule: rgba(12, 14, 18, .42); }
 html[data-theme=tacet] .t-stave-top,
 html[data-theme=tacet] .t-stave-bot {
   position: absolute; left: 0; right: 0; height: calc(5 * var(--u)); pointer-events: none;

@@ -46,7 +46,7 @@ const FIELDS = [
   ['tags', 'Tags', w => (w.tags || []).join(', '), v => ({ tags: list(v) })],
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
-const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
+const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'spineColorEdited', 'coverSpineColor', 'binding'];
 const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
@@ -210,24 +210,34 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     another.disabled = true; const mine = ++wished;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false });
+      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverSpineColor: work.coverSpineColor, coverLost: false });
       newCover(w); if (mine === wished) await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true });
     drawForm(); onUpdated();
   }
-  const dye = c => set({ spineColor: c }, () => markChoice(cloth, c));
+  const dye = c => (c === '__auto__'
+    ? set({ spineColorEdited: false }, () => markChoice(cloth, '__auto__'))
+    : set({ spineColor: c, spineColorEdited: true }, () => markChoice(cloth, c)));
   const cloth = h('div', { class: 'det-cloth', role: 'radiogroup', 'aria-label': 'Cloth' }); roam(cloth, dye);
-  let came = null;
+  let cameKey = null;
   function dyes() {
-    const known = CLOTHS.find(([c]) => same(c, w.spineColor)), other = !known && w.spineColor;
-    if (!cloth.firstChild || (other && !same(other, came))) {
-      came = other || came;
-      cloth.replaceChildren(...[...(came ? [[came, 'As it came']] : []), ...CLOTHS].map(([c, name]) =>
-        h('button', { type: 'button', role: 'radio', 'data-id': c, 'aria-label': name, title: name, style: { '--dye': c }, onclick: () => dye(c) })));
+    const hasPic = Boolean(w.cover && w.binding !== 'cloth');
+    const known = CLOTHS.find(([c]) => same(c, w.spineColor));
+    const autoColor = w.coverSpineColor || (!w.spineColorEdited && w.spineColor) || (!known && w.spineColor) || '#7a6a58';
+    const showAuto = hasPic || (!known && Boolean(w.spineColor));
+    const nextKey = showAuto ? `1|${autoColor}` : '0';
+    if (!cloth.firstChild || nextKey !== cameKey) {
+      cameKey = nextKey;
+      const opts = [...(showAuto ? [['__auto__', 'As it came', autoColor]] : []), ...CLOTHS.map(([c, name]) => [c, name, c])];
+      cloth.replaceChildren(...opts.map(([id, name, swatch]) =>
+        h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-label': name, title: name, style: { '--dye': swatch }, onclick: () => dye(id) })));
     }
-    markChoice(cloth, known ? known[0] : other ? came : null);
-    if (!w.spineColor && cloth.firstChild) cloth.firstChild.tabIndex = 0;
+    const activeId = hasPic
+      ? (w.spineColorEdited && known ? known[0] : '__auto__')
+      : (known ? known[0] : showAuto ? '__auto__' : null);
+    markChoice(cloth, activeId);
+    if (!activeId && cloth.firstChild) cloth.firstChild.tabIndex = 0;
   }
 
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth);
@@ -682,7 +692,11 @@ export function mountDetails(page, app, w, route = null) {
     const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), body, reqOpts);
     const req = (opts?.urgent || !writing) ? send() : writing.then(send);
     const done = req.then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
+      for (const x of everyCopy()) {
+        for (const k of KEPT) if (k in work) x[k] = work[k];
+        if (!work.spineColorEdited) delete x.spineColorEdited;
+        nameless(x); tell(x);
+      }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
       if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
     }, e => {

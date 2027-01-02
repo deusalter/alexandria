@@ -4,7 +4,7 @@
 // then the most used, for as long as there is room; a cover without a picture only where its words are whole. After that the books stand in a case of two to four rows that fits
 // the window, and past that in a case that scrolls.
 
-const FACE = .66;                                   // a cover's width for its height
+const FACE = .66;                                   // default cover width for its height when a book has no cover picture
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
@@ -12,6 +12,27 @@ const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p
 const CJK_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
 const GRAPH_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** Geometry of a bound pictured volume: spine strip, even board lip, and length-scaled fore-edge page block.
+    Shared by shelf-plan.js (layout width) and stand.js (rendered .st-bound parts) so cover bands stay even on all four sides. */
+export function boundMetrics(pages, h, u = 1) {
+  const p = Math.max(40, pages || 220);
+  const t = Math.max(0, Math.min(1, Math.log10(p / 40) / Math.log10(900 / 40)));
+  const scaleF = Math.min(1, Math.max(.35, h / Math.max(1, 330 * u)));
+  const spineW = Math.max(4, Math.round((5.5 + 5.5 * scaleF) * u));
+  const blockW = Math.max(4, Math.round((3.5 + 19.5 * t) * (.48 + .52 * scaleF) * u));
+  const boardY = Math.max(2, Math.round((2 + 1.5 * scaleF) * u));
+  const pad = Math.max(2, Math.round((2 + 2.2 * scaleF) * u));
+  return { pages: Math.round(p), t, spineW, blockW, boardY, pad };
+}
+
+/** Width of a bound pictured volume sized to its cover picture's aspect ratio plus spine and page block. */
+export function boundWidth(b, h, u, maxW = Infinity) {
+  const m = boundMetrics(b.pages, h, u);
+  const ratio = b.aspect > 0 ? Math.max(.46, Math.min(1.12, b.aspect)) : FACE;
+  const imgH = Math.max(16, h - 2 * m.pad);
+  return Math.min(maxW, Math.round(imgH * ratio + m.spineW + m.blockW + 2 * m.pad));
+}
 
 /** Splits text into CSS-breakable pieces without losing hyphens or space-free script wrap points. */
 export function breakableParts(title) {
@@ -292,7 +313,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const readingFace = caseBook && !flat && g.name === 'Reading' && i < 4;
         const decorFace = caseBook && !flat && !readingFace && i % 19 === feature && top * FACE >= b.least;
         const face = mode === 'faces' || facing.has(b.id) || readingFace || decorFace;
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE, minW = w;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = face && !flat && b.pic ? boundWidth(b, h, u, W) : h * FACE, minW = w;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -302,7 +323,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
             stack.rise += h + 2 * u; continue;
           }
         } else if (caseBook && face) {
-          h = top; w = h * FACE; minW = w;
+          h = top; w = b.pic ? boundWidth(b, h, u, W) : h * FACE; minW = w;
         } else if (!face) {
           const sp = measureSpine(b);
           h = sp.h; px = sp.px; lines = sp.lines; label = sp.label; w = sp.w; minW = sp.minW;
@@ -455,14 +476,21 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   }
   const baseCap = (air < 100 ? 560 : 420) * u;
   if (books.length <= 6 && !low) {
-    const growth = Math.min(air, 120) * u;
-    const cap = Math.min((air < 100 ? 620 : 540) * u, H - growth - 40 * u);
+    const growth = Math.min(air, 120) * u, base = 40 * u;
+    const cap = Math.min((air < 100 ? 620 : 540) * u, H - growth - base);
     // Never shrink below baseCap just to force all covers onto one row (that makes small shelves smaller than base
     // and causes a height jump when details open); only grow taller than baseCap when all covers fit cleanly.
     const floor = Math.min(cap, baseCap);
     for (let lim = cap; lim >= floor - 1; lim -= 24 * u) {
-      const p = lay('faces', H, growth, 40 * u, undefined, 1, Math.max(floor, lim));
+      const p = lay('faces', H, growth, base, undefined, 1, Math.max(floor, lim));
       if (p.rows.length === 1 && p.width <= W && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return liftRow(p);
+    }
+    if (books.some((b) => b.pic)) {
+      const baseTop = Math.min(baseCap, H - growth - base);
+      for (const f of [0.94, 0.88, 0.82, 0.76]) {
+        const q = lay('faces', H, growth, base, undefined, 1, baseTop * f);
+        if (q.rows.length === 1 && q.width <= W && q.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return liftRow(q);
+      }
     }
   } // a word in pieces: that book shows its spine
   /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
