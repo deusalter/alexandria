@@ -43,44 +43,50 @@ async function waitIndexed(server) {
   }
 }
 
-/** Seed 12 marks across early/mid/late blocks of Chapter 1 and later chapters of a book. */
+/** Seed marks across text 0 (first chapter) and the 3 longest prose chapters of a book. */
 async function seedMarksForWork(server, workId) {
   const { texts } = await apiJson(server, 'GET', `/api/works/${encodeURIComponent(workId)}/texts?include=blocks`);
-  assert.ok(texts.length >= 5, `${workId}: expected at least 5 texts, got ${texts.length}`);
-  // Pick Chapter 1 (6 marks spread across it) + 3 later long chapters (2 marks each) = 12 marks.
+  assert.ok(texts.length >= 2, `${workId}: expected at least 2 texts, got ${texts.length}`);
   const ch1 = texts[0];
+  const ch1Prose = (ch1.blocks || []).filter((b) => b.kind === 'p' && String(b.text || '').length > 90);
+  const ch1Any = (ch1.blocks || []).filter((b) => String(b.text || '').trim().length >= 16);
   const later = texts
     .slice(1)
-    .map((t, i) => ({ t, idx: i + 1, n: (t.blocks || []).filter((b) => b.kind === 'p' && String(b.text || '').length > 100).length }))
+    .map((t, i) => ({ t, idx: i + 1, n: (t.blocks || []).filter((b) => b.kind === 'p' && String(b.text || '').length > 90).length }))
     .filter((x) => x.n >= 6)
     .sort((a, b) => b.n - a.n)
     .slice(0, 3)
     .sort((a, b) => a.idx - b.idx);
-  assert.ok(later.length >= 3, `${workId}: expected at least 3 later prose chapters`);
 
-  const pickFrom = (ch, fracs) => {
-    const prose = (ch.blocks || []).filter((b) => b.kind === 'p' && String(b.text || '').length > 90);
-    assert.ok(prose.length >= fracs.length, `${workId} ${ch.id}: not enough prose blocks (${prose.length})`);
+  const pickFrom = (ch, fracs, poolOverride = null) => {
+    const prose = poolOverride || (ch.blocks || []).filter((b) => b.kind === 'p' && String(b.text || '').length > 90);
+    assert.ok(prose.length >= 1, `${workId} ${ch.id}: no usable text blocks`);
     const used = new Set();
-    return fracs.map((f) => {
+    const out = [];
+    for (const f of fracs) {
       let bi = Math.min(prose.length - 1, Math.max(0, Math.floor(f * prose.length)));
       while (used.has(bi) && bi + 1 < prose.length) bi++;
       while (used.has(bi) && bi - 1 >= 0) bi--;
+      if (used.has(bi)) continue;
       used.add(bi);
       const b = prose[bi];
       const text = String(b.text || '');
-      const mid = Math.min(Math.max(10, Math.floor(text.length * 0.45)), Math.max(10, text.length - 28));
+      const mid = Math.min(Math.max(4, Math.floor(text.length * 0.45)), Math.max(4, text.length - 18));
       const sp = text.indexOf(' ', mid);
-      const start = sp > 0 && sp + 22 < text.length ? sp + 1 : 0;
-      const end = Math.min(text.length, start + 22);
-      return { workId, textId: ch.id, target: b.id, start, end, quote: text.slice(start, end), isFirst: ch.id === ch1.id };
-    });
+      const start = sp > 0 && sp + 16 < text.length ? sp + 1 : 0;
+      const end = Math.min(text.length, start + Math.min(22, Math.max(10, text.length - start)));
+      out.push({ workId, textId: ch.id, target: b.id, start, end, quote: text.slice(start, end), isFirst: ch.id === ch1.id });
+    }
+    return out;
   };
 
   const specs = [
-    ...pickFrom(ch1, [0.06, 0.22, 0.40, 0.58, 0.76, 0.92]),
-    ...later.flatMap(({ t }) => pickFrom(t, [0.25, 0.78])),
+    ...(ch1Prose.length >= 6
+      ? pickFrom(ch1, [0.06, 0.22, 0.40, 0.58, 0.76, 0.92], ch1Prose)
+      : (ch1Any.length ? pickFrom(ch1, [0.5], ch1Any) : [])),
+    ...later.flatMap(({ t }) => pickFrom(t, ch1Prose.length >= 6 ? [0.25, 0.78] : [0.08, 0.36, 0.64, 0.90])),
   ];
+  assert.ok(specs.length >= 8, `${workId}: expected >= 8 marks, got ${specs.length}`);
   const created = [];
   for (const s of specs) {
     const res = await apiJson(server, 'POST', '/api/annotations', {
@@ -218,6 +224,48 @@ try {
   const { work: waldenWork } = await addStarter(tmpDir, 'walden');
   const { work: frankWork } = await addStarter(tmpDir, 'frankenstein');
 
+  // Also add a synthetic multi-page Chapter 1 book so never-opened multi-page Ch 1 exact breaks are always verified too.
+  {
+    const id = 'w-multi-ch1';
+    const bookDir = path.join(tmpDir, 'books', id);
+    const textDir = path.join(bookDir, 'text');
+    await fs.mkdir(textDir, { recursive: true });
+    const paras = [
+      'Along the northern seawall the harbour lanterns cast steady arcs across the wet cobbles while the clerks tallied crates of cedar, salt, brass instruments, and bound ledgers carried ashore before the winter tide turned.',
+      'In the lower room of the observatory the pendulums ticked against the stone pier, keeping an even measure through fog, gale, and long December afternoons when the estuary lay quiet under low cloud.',
+      'The keeper opened the third ledger to the margins where earlier hands had pencilled dates, wind bearings, and corrections to the tables of refraction published forty years before in Edinburgh.',
+      'Every vessel returning from the outer islands brought loose packets of letters, pressed leaves wrapped in oilskin, and rough sketches of headlands drawn while the anchor cable strained.',
+    ];
+    const mkCh = (cid, n, title, count) => {
+      const blocks = Array.from({ length: count }, (_, i) => ({
+        id: `${cid}:${i + 1}`,
+        n: i + 1,
+        kind: 'p',
+        text: `Paragraph ${n}.${i + 1}. ${paras[i % paras.length]} ${paras[(i + 1) % paras.length]}`,
+      }));
+      const chars = blocks.reduce((s, b) => s + b.text.length, 0);
+      return { id: cid, workId: id, n, label: `Chapter ${n}`, title, form: 'prose', words: Math.round(chars / 5.5), chars, blocks, footnotes: [] };
+    };
+    const chs = [
+      mkCh('t-multi-ch1-1', 1, 'The Sounding', 48),
+      mkCh('t-multi-ch1-2', 2, 'The Estuary', 24),
+      mkCh('t-multi-ch1-3', 3, 'The Beacon', 24),
+    ];
+    for (let i = 0; i < chs.length; i++) {
+      await fs.writeFile(path.join(textDir, `${String(i + 1).padStart(3, '0')}.json`), JSON.stringify(chs[i], null, 2) + '\n');
+    }
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id,
+      title: 'Soundings of the Pier',
+      short: 'Soundings of the Pier',
+      author: 'M. Halstead',
+      kind: 'fiction',
+      language: 'English',
+      textIds: chs.map((c) => c.id),
+      toc: chs.map((c) => ({ label: c.title, textId: c.id, depth: 0, chars: c.chars })),
+    }, null, 2) + '\n');
+  }
+
   srv = await startRealServer({ archiveDir: tmpDir, keepArchive: true });
   await waitIndexed(srv);
   await putState(srv, 'nav', 'left');
@@ -225,9 +273,11 @@ try {
 
   const walden = await seedMarksForWork(srv, waldenWork.id);
   const frank = await seedMarksForWork(srv, frankWork.id);
+  const multiCh1 = await seedMarksForWork(srv, 'w-multi-ch1');
   const BOOKS = [
     { id: waldenWork.id, name: 'Walden', ...walden },
     { id: frankWork.id, name: 'Frankenstein', ...frank },
+    { id: 'w-multi-ch1', name: 'Soundings of the Pier', ...multiCh1 },
   ];
 
   browser = await launchBrowser();
