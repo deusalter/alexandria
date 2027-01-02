@@ -368,6 +368,7 @@ try {
     await heading.click({ position: await heading.evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); const b = [...r.getClientRects()].at(-1), o = el.getBoundingClientRect(); return { x: b.x - o.x + 5, y: b.y - o.y + b.height / 2 }; }) }); // the name itself: the air above it is empty page
     await page.keyboard.press('End');
     await page.keyboard.type('s');
+    await page.keyboard.press('ArrowDown');
     await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');
     must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'a chapter you had written in was changed: ' + JSON.stringify(chapter('04')));
     // Two chapters made one after the other both have it, though the first answer comes when you are in the second.

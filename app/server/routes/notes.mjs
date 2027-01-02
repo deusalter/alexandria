@@ -398,7 +398,8 @@ export const routes = [
       const updateLinks = body.updateLinks !== false;
       const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey });
+      const fromId = typeof body.fromId === 'string' && body.fromId ? body.fromId : null;
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey, fromId });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});

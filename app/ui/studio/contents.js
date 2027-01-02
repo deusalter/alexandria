@@ -131,7 +131,7 @@ export function makeContents(o) {
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
   const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
+  const onVis = () => { if (document.visibilityState === 'hidden') commit(true); };
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
 
