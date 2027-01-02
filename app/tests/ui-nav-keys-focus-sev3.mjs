@@ -236,7 +236,8 @@ try {
 
     await page.keyboard.press('Control+k');
     await page.waitForSelector('#finder:not([hidden]) .fi-hit');
-    await page.locator('#finder .fi-hit', { hasText: /Last answer/i }).first().click();
+    await page.waitForFunction(() => /Last answer|fixed datum/i.test(document.querySelector('#finder .fi-hit[aria-selected="true"]')?.textContent || ''));
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.dlg .ans-body')?.textContent.includes('fixed datum'));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
@@ -272,10 +273,9 @@ try {
     // 4a-i. Studio Export overlay (.desk-export): Escape 1 reverts unsaved author, Escape 2 steps to Pages, Escape 3 closes overlay.
     await goHash(`#studio/${msId}/01`);
     await page.waitForSelector('.writing-page .cm-content');
-    await page.evaluate(async () => {
-      const { state } = await import('/ui/js/state.js');
-      state.place?.openTool?.('export');
-    });
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.pp-drawer-foot button:has-text("Export")');
+    await page.locator('.pp-drawer-foot button', { hasText: 'Export' }).first().click();
     await page.waitForSelector('.desk-export .press-by');
     await page.fill('.desk-export .press-by', 'A. Writer Overlay');
     await page.keyboard.press('Escape');
