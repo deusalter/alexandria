@@ -165,6 +165,22 @@ try {
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
+    // Opened from the bar / shortcut with nothing chosen in facing pages:
+    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
+    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    const barAskInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+    });
+    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.dl-leaf .mdl-list.is-inline');
@@ -179,7 +195,27 @@ try {
     // Second Escape closes the leaf itself
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // At 1280x800 with facing pages on a short chapter (empty right page), unchosen Ask covers zero words.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const narrowVpInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.ok(['margin', 'clear', 'facing'].includes(narrowVpInfo.side), '1280x800 unchosen Ask must stand in margin, clear space, or facing page: ' + JSON.stringify(narrowVpInfo));
+    assert.equal(narrowVpInfo.coversLeft, false, '1280x800 unchosen Ask must never cover the left page being read: ' + JSON.stringify(narrowVpInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
   await runner.check('A press beside the question closes it, and it never lies on words that stand in several pieces', async () => {
@@ -290,6 +326,184 @@ try {
     assert.ok(!is.over, 'on the next page ' + JSON.stringify(is));
     await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // Tall multi-paragraph choice in facing pages: leaf moves to margin or facing page instead of crushing into a tiny strip below.
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
+    const tallChosen = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const probe = document.createRange();
+      const leftPts = [];
+      const walk = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const n = walk.currentNode;
+        if (!n.parentElement?.closest?.('[data-block]')?._text || n.length < 4) continue;
+        for (let i = 0; i < n.length; i += 24) {
+          probe.setStart(n, i);
+          probe.setEnd(n, Math.min(n.length, i + 1));
+          const r = probe.getClientRects()[0];
+          if (r && r.width > 0 && r.left >= col.left && r.right <= mid - 4 && r.top >= col.top && r.bottom <= col.bottom - 48) {
+            leftPts.push({ n, i, top: r.top, bottom: r.bottom });
+          }
+        }
+      }
+      if (leftPts.length < 4) return { pts: leftPts.length };
+      const first = leftPts[0], last = leftPts.at(-1);
+      const r = document.createRange();
+      r.setStart(first.n, first.i);
+      r.setEnd(last.n, last.i + 1);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      const rs = [...r.getClientRects()].filter((x) => x.width > 4 && x.height > 4);
+      return { pts: leftPts.length, top: Math.round(Math.min(...rs.map(x => x.top))), bottom: Math.round(Math.max(...rs.map(x => x.bottom))) };
+    });
+    assert.ok(tallChosen && tallChosen.bottom - tallChosen.top > 400, 'tall selection covering most of left page: ' + JSON.stringify(tallChosen));
+    const longAnswer = Array.from({ length: 10 }, (_, i) => `Paragraph ${i + 1}: The watch keeps its lamp trimmed along the breakwater while the tide turns in the dark.`).join('\n\n');
+    await page.unroute('**/api/summon');
+    await page.route('**/api/summon', (r) => r.fulfill({
+      contentType: 'text/event-stream',
+      body: `event: done\ndata: ${JSON.stringify({
+        thread: {
+          id: 's-tall-leaf',
+          agent: 'claude',
+          turns: [
+            { id: 'turn-1', by: 'you', text: 'What connects these paragraphs?', status: 'done' },
+            { id: 'turn-2', by: 'claude', text: longAnswer, status: 'done' },
+          ],
+        },
+        turn: { id: 'turn-2', by: 'claude', text: longAnswer, status: 'done' },
+      })}\n\n`,
+    }));
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    await page.locator('.dl-leaf .dl-line').fill('What connects these paragraphs?');
+    await page.locator('.dl-leaf .dl-line').press('Enter');
+    await page.waitForFunction(() => document.querySelector('.dl-leaf .dl-said')?.innerText.includes('Paragraph 10'));
+    await page.waitForSelector('.dl-leaf .dl-foot button:has-text("Open out")');
+    const tallInfo = await page.evaluate(() => {
+      const leafEl = document.querySelector('.dl-leaf');
+      const lr = leafEl.getBoundingClientRect();
+      const body = leafEl.querySelector('.lf-body');
+      const br = body.getBoundingClientRect();
+      const cs = getComputedStyle(body);
+      const bottomFadeBeforeScroll = body.hasAttribute('data-scroll-bottom');
+      const topFadeBeforeScroll = body.hasAttribute('data-scroll-top');
+      const mask = cs.maskImage || cs.webkitMaskImage || '';
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const rg = document.createRange();
+      let cutLine = false;
+      for (let n; (n = walk.nextNode());) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        rg.selectNodeContents(n);
+        for (const r of rg.getClientRects()) {
+          if (r.width > 0 && r.height > 0 && r.top < br.bottom - 1 && r.bottom > br.bottom + 1) { cutLine = true; break; }
+        }
+        if (cutLine) break;
+      }
+      const openOut = leafEl.querySelector('.dl-foot .dl-open');
+      const words = [...document.querySelectorAll('.book .asked')].flatMap((m) => [...m.getClientRects()]);
+      const over = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const openRect = openOut?.getBoundingClientRect();
+      return {
+        side: leafEl.dataset.side,
+        height: Math.round(lr.height),
+        bottomFadeBeforeScroll,
+        topFadeBeforeScroll,
+        mask,
+        cutLine,
+        topFadeAfterScroll: body.hasAttribute('data-scroll-top'),
+        bottomFadeAfterScroll: body.hasAttribute('data-scroll-bottom'),
+        scrolls: body.scrollHeight > body.clientHeight + 20 && body.scrollTop > 0,
+        openOutVisible: Boolean(openRect && openRect.bottom <= lr.bottom + 1 && openRect.top >= lr.top - 1),
+        over,
+      };
+    });
+    assert.ok(['margin', 'facing'].includes(tallInfo.side), 'tall choice on facing pages must move to margin or facing page: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.over, false, 'tall choice leaf must not cover chosen words: ' + JSON.stringify(tallInfo));
+    assert.ok(tallInfo.height >= 300, 'tall choice leaf must get generous room: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.scrolls, true, 'long answer must scroll inside the leaf: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.bottomFadeBeforeScroll, true, 'fallback leaf must show bottom scroll fade from the first moment: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.topFadeBeforeScroll, false, 'no top fade before scrolling: ' + JSON.stringify(tallInfo));
+    assert.ok(tallInfo.mask.includes('linear-gradient'), 'scroll edge fade uses mask-image: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.cutLine, false, 'fallback leaf must end on a whole line: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.topFadeAfterScroll, true, 'top fade appears once scrolled to bottom: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.bottomFadeAfterScroll, false, 'bottom fade clears at end of scroll: ' + JSON.stringify(tallInfo));
+    assert.equal(tallInfo.openOutVisible, true, 'last row (Open out) must be reachable and uncut inside the leaf: ' + JSON.stringify(tallInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask falls back cleanly to the facing page, never covering the left page being read.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const fullSpread1280 = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.equal(fullSpread1280.side, 'facing', '1280x800 full spread with <190px margin must fall back to facing page: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.narrow, false, '1280x800 facing-page Ask must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.coversLeft, false, '1280x800 facing-page Ask must never cover the left page being read: ' + JSON.stringify(fullSpread1280));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // Narrow single-page view with a tall choice: falls back over the end of the choice (leaving its beginning visible) with >= 280px room and scrolling.
+    await page.setViewportSize({ width: 760, height: 720 });
+    await page.waitForTimeout(200);
+    const narrowChosen = await page.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const vis = [...document.querySelectorAll('.book [data-block]')].filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 120 && r.height > 40 && r.left >= col.left - 2 && r.right <= col.right + 2 && r.top >= col.top && r.bottom <= col.bottom;
+      });
+      if (vis.length < 2) return null;
+      const first = vis[0], last = vis.at(-1);
+      const r = document.createRange();
+      r.setStart(first, 0);
+      r.setEnd(last, last.childNodes.length);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      return { top: Math.round(first.getBoundingClientRect().top), bottom: Math.round(last.getBoundingClientRect().bottom) };
+    });
+    if (narrowChosen && narrowChosen.bottom - narrowChosen.top > 300) {
+      await page.keyboard.press('Alt+a');
+      await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+      await page.locator('.dl-leaf .dl-line').fill('Summarize this page');
+      await page.locator('.dl-leaf .dl-line').press('Enter');
+      await page.waitForFunction(() => document.querySelector('.dl-leaf .dl-said')?.innerText.includes('Paragraph 10'));
+      const narrowInfo = await page.evaluate((ancTop) => {
+        const leafEl = document.querySelector('.dl-leaf');
+        const lr = leafEl.getBoundingClientRect();
+        const body = leafEl.querySelector('.lf-body');
+        body.scrollTop = body.scrollHeight;
+        return {
+          side: leafEl.dataset.side,
+          height: Math.round(lr.height),
+          beginningClear: lr.top > ancTop + 20,
+          scrolls: body.scrollHeight > body.clientHeight + 20 && body.scrollTop > 0,
+        };
+      }, narrowChosen.top);
+      assert.equal(narrowInfo.side, 'over-end', 'single-page tall choice must fall back over the end of the choice: ' + JSON.stringify(narrowInfo));
+      assert.ok(narrowInfo.height >= 280, 'narrow tall choice must not crush into a 100px slit: ' + JSON.stringify(narrowInfo));
+      assert.equal(narrowInfo.beginningClear, true, 'beginning of choice must remain visible above the leaf: ' + JSON.stringify(narrowInfo));
+      assert.equal(narrowInfo.scrolls, true, 'long answer must scroll inside the narrow leaf: ' + JSON.stringify(narrowInfo));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dl-leaf', { state: 'detached' });
+    }
+
     await page.setViewportSize({ width: 1280, height: 800 });
     page.off('pageerror', heard);
     assert.deepEqual(thrown, []);

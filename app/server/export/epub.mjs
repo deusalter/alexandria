@@ -416,7 +416,7 @@ code {
   font-size: 0.9em;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .small-caps {
   font-variant-caps: small-caps;
   letter-spacing: 0.04em;

@@ -44,8 +44,9 @@ await t.runner.check('narrow facing pages lend the words to one leaf and return 
   await p.keyboard.press('Enter'); await clear(mark);
   equal(await leaf.locator('.nt').innerText(), 'Is the bell still there?');
   await p.setViewportSize({ width: 1920, height: 1080 });
-  await leaf.waitFor({ state: 'hidden' }); await p.waitForSelector('.margin.right .note .nt');
-  equal(await p.innerText('.margin.right .note .nt'), 'Is the bell still there?');
+  await leaf.waitFor({ state: 'hidden' }); await p.waitForSelector('.margin.left .note .nt');
+  equal(await p.innerText('.margin.left .note .nt'), 'Is the bell still there?');
+  equal(await p.locator('.margin .note[data-no], .column mark[data-no]').count(), 0, 'beside its own page it needs no sign');
 });
 await t.runner.check('the note keeps clear of every piece of its passage, and a press at the edge only closes it', async () => {
   const p = await t.page('#reader/' + work.id, { query: '?theme=proof&light=night&nohint' });
@@ -86,12 +87,18 @@ await t.runner.check('the note keeps clear of every piece of its passage, and a 
     await p.waitForTimeout(400);
     equal(await left(), was, 'the page stays');
   }
-  // On wide facing pages both stand in the margin, each with its own sign at its words.
+  // On wide facing pages each note stands in the margin of its own page, without a sign.
   await p.setViewportSize({ width: 1920, height: 1080 });
-  await p.waitForFunction(() => document.querySelectorAll('.margin.right .note[data-no]').length > 1);
-  const signs = await p.evaluate(() => [...document.querySelectorAll('.margin.right .note[data-no]')].map(n => [n.dataset.no, [...document.querySelectorAll('.column mark[data-a~="' + n.dataset.a + '"][data-no]')].map(m => m.dataset.no)]));
-  equal(new Set(signs.map(x => x[0])).size, signs.length, 'signs ' + JSON.stringify(signs));
-  for (const [sign, at] of signs) equal(at, [sign], 'at its words ' + JSON.stringify(signs));
+  await p.waitForFunction(() => document.querySelectorAll('.margin .note:not([hidden])').length > 1);
+  const placed = await p.evaluate(() => {
+    const P = AX.state.page, mid = P.col.getBoundingClientRect().left + P.flow.geo.measure + P.flow.geo.fold / 2;
+    return [...document.querySelectorAll('.margin .note:not([hidden])')].map(n => {
+      const m = document.querySelector('.column mark[data-a~="' + n.dataset.a + '"]');
+      const want = m.getBoundingClientRect().left < mid ? 'left' : 'right';
+      return { side: n.closest('.margin').classList.contains(want), noteNo: n.dataset.no || '', markNo: m.dataset.no || '' };
+    });
+  });
+  for (const x of placed) equal(x, { side: true, noteNo: '', markNo: '' }, 'own margin, no sign ' + JSON.stringify(placed));
 });
 await t.runner.check('beside an open note the edge of a long chapter does not turn the page, and every note keeps its sign', async () => {
   const long = createSampleEpub({ title: 'The Long Ferry', author: 'Walter Bell', chapters: [{ title: 'The river', body: Array.from({ length: 60 }, (_, i) => `Crossing ${i + 1} began before light. The ferryman counted the ropes twice, and the river carried the count away.`) }] });
@@ -125,11 +132,19 @@ await t.runner.check('beside an open note the edge of a long chapter does not tu
   equal(await sheet(), first, 'the press only closed the note');
   await p.mouse.click(1280 - 5, 400);
   await waitInPage(p, first => AX.state.page.flow.place().sheet !== first, first, 'the next press turns');
-  // Its sign on the right page goes with the narrow margin, also when the window grew while another page was open.
+  // On wide facing pages every note moves to the margin of its own page and loses its narrow-leaf sign.
   await p.setViewportSize({ width: 1920, height: 1080 });
   const seen = () => p.evaluate(() => [...document.querySelectorAll('.column mark.hl')].some(m => { const x = m.getBoundingClientRect().left; return x > 0 && x < innerWidth; }));
   for (let i = 0; i < 4 && !await seen(); i++) { const now = await sheet(); await p.keyboard.press('ArrowLeft'); await waitInPage(p, now => AX.state.page.flow.place().sheet !== now, now, 'a page back'); }
-  await p.waitForSelector('.margin.right .note:not([hidden]) .nt');
-  await waitInPage(p, () => [...document.querySelectorAll('.column mark.hl')].every(m => { const r = m.getBoundingClientRect(), n = document.querySelector('.margin.right .note[data-a~="' + m.dataset.a + '"]'); return r.left > innerWidth || r.right < 0 || (m.dataset.no || '') === (n?.dataset.no || ''); }), null, 'each sign stands at the note and at its words, or at neither');
+  await p.waitForSelector('.margin .note:not([hidden]) .nt');
+  await waitInPage(p, () => {
+    const P = AX.state.page, c = P.col.getBoundingClientRect(), mid = c.left + P.flow.geo.measure + P.flow.geo.fold / 2;
+    return [...document.querySelectorAll('.column mark.hl')].every(m => {
+      const r = m.getBoundingClientRect();
+      if (r.left >= c.right - 2 || r.right <= c.left + 2) return !m.dataset.no;
+      const want = r.left < mid ? 'left' : 'right', n = document.querySelector(`.margin.${want} .note[data-a~="${m.dataset.a}"]`);
+      return !!n && !n.hidden && !m.dataset.no && !n.dataset.no;
+    });
+  }, null, 'each note stands beside its own page without a sign');
 });
 await t.finish();
