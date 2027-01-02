@@ -108,7 +108,7 @@ await check('History opened from the front page, with the writing kept behind it
   await p.waitForTimeout(600);
   await p.keyboard.press('Alt+h');
   await p.waitForSelector('.page.studio-front .sf-sheet');
-  await p.locator('#rail-here a:text-is("History")').click();
+  await p.locator('#rail-here :is(a, button):has-text("History"):visible').first().click();
   await here(p);
   await p.waitForFunction(() => document.activeElement?.classList.contains('ht-list'), null, { timeout: 10000 });
 });
