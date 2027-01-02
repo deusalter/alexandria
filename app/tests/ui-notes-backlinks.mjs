@@ -24,6 +24,17 @@ try {
   fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({ id: 'ms-harbour', title: 'The Harbour', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'First Light', file: '01.md' }] }));
   fs.writeFileSync(path.join(msDir, '01.md'), 'See [[Clara]] along the pier.\n');
 
+  // Separate project with a linked folder of many alphabetical body-mention notes plus a plot note matching "Master Beat Sheet"
+  const msMeridian = path.join(srv.archiveDir, 'manuscripts', 'ms-meridian');
+  fs.mkdirSync(msMeridian, { recursive: true });
+  fs.writeFileSync(path.join(msMeridian, 'manuscript.json'), JSON.stringify({ id: 'ms-meridian', title: 'The Meridian', kind: 'novel', parts: [], chapters: [{ n: 1, title: 'Low Tide', file: '01.md' }] }));
+  fs.writeFileSync(path.join(msMeridian, 'belongs.json'), JSON.stringify({ folders: ['The Meridian'] }));
+  fs.writeFileSync(path.join(msMeridian, '01.md'), 'Before dawn the tide-bell struck twice.\n');
+  for (let i = 1; i <= 25; i++) {
+    put(`The Meridian/characters/Admiralty Councillor ${String(i).padStart(2, '0')}.md`, `# Admiralty Councillor ${i}\n\nCross-referenced against [[Act I — Master Beat Sheet]].\n`);
+  }
+  put('The Meridian/plot/Act I — Master Beat Sheet.md', '# Act I — Master Beat Sheet\n\nChapter beats for the harbour council.\n');
+
   // Clara has many outgoing links (pushing backlinks below the fold) AND 3 incoming backlinks
   put('Characters/Clara.md', '# Clara\n\nWorks at [[Old Foundry]], visits [[North Quay]], repairs [[Brass Astrolabe]], reads [[Optics]], watches [[Harbour Lantern]], and writes [[Ledger]].\n');
   for (const name of ['Old Foundry', 'North Quay', 'Brass Astrolabe', 'Optics', 'Harbour Lantern', 'Ledger']) {
@@ -150,6 +161,20 @@ try {
       const btn = document.querySelector('.ns-back-count');
       return !!sec?.hidden && btn?.getAttribute('aria-pressed') === 'false';
     }), 'widening window did not hide inline backlinks and reset aria-pressed');
+  });
+
+  await runner.check('Studio Beside search ranks title matches ahead of alphabetical body mentions', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#studio/ms-meridian/01`);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Alt+b');
+    await page.waitForSelector('.desk-beside input.pp-find');
+    await page.fill('.desk-beside input.pp-find', 'Master Beat Sheet');
+    await waitForCondition(async () => {
+      const first = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent().catch(() => '')).trim();
+      return first === 'Act I — Master Beat Sheet';
+    }, 'title match did not rank first in Beside search');
+    const topName = (await page.locator('.desk-beside .beside-book .begin-name').first().textContent()).trim();
+    must(topName === 'Act I — Master Beat Sheet', 'expected Act I — Master Beat Sheet first, got ' + topName);
   });
 
   await runner.check('hub note shows four distinct notes first, stays in sight when reopened mid-note, and expands in fast scrollable batches', async () => {
