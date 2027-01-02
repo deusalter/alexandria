@@ -1,87 +1,14 @@
 // Having your pages read: who is told what, that every remark stands on words of the page, that a reading goes on where it was
-// stopped, that what you close stays closed, and that no word of yours is ever touched. The agent is a stand-in.
+// stopped, and that no word of yours is ever touched. What you close: letters-closed.mjs. The agent is a stand-in.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { deepStrictEqual as equal, ok } from 'node:assert';
-import { resetConversationRunner, setConversationRunner } from '../server/agents.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
-import { startServer } from '../server/index.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
-import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
 import { bothPoetics, oneLetter } from '../server/readers/both.mjs';
 import { inWords, measure } from '../server/readers/measure.mjs';
 import { answerFrom, corrected, notInPages, placeOf, readingFrom, settled } from '../server/readers/reading.mjs';
 import { nearAndFar, OLD_ONES } from '../server/readers/touchstones.mjs';
-
-const MS = 'ms-the-salt-road', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-letters-')), servers = [];
-let failed = 0;
-const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.message).replace(/\s+/g, ' ').slice(0, 600)); } finally { resetConversationRunner(); } };
-const until = async (fn, what) => { for (let i = 0; i < 400; i++) { const got = await fn(); if (got) return got; await new Promise((r) => setTimeout(r, 15)); } throw new Error('never: ' + what); };
-
-const ONE = `# The pour
-
-My father used to say waiting. We all took it for patience, and it was not patience, it was the name of the thing between the core and the cope.
-
-I counted seven. There are eight. <!-- the vent is Lorn's fault --> I counted them again with my lips moving.
-
-The moon hung over the yard like a forgotten coin in the purse of eternity.
-
-Put your face down here, Lorn said. It is only slow.`;
-const TWO = 'The cart came on Tuesday and nobody had swept the yard.\n\nLorn sat on the wheel and ate an onion, and would not say whose it was.';
-
-async function open({ texts = [ONE, TWO], book = false } = {}) {
-  const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS);
-  await ensureArchiveLayout(dir);
-  fs.mkdirSync(at, { recursive: true });
-  const chapters = texts.map((text, i) => { const file = `0${i + 1}-c${i + 1}.md`; fs.writeFileSync(path.join(at, file), text); return { id: `${MS}/0${i + 1}`, n: i + 1, title: ['The pour', 'The cart', 'The third'][i], file, ...(i === 0 && { summary: 'Lorn must be seen kneeling before anyone is afraid.' }) }; });
-  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Salt Road', kind: 'novel', chapters }));
-  if (book) {
-    const its = path.join(dir, 'books', 'w-tide');
-    fs.mkdirSync(path.join(its, 'text'), { recursive: true });
-    fs.writeFileSync(path.join(its, 'meta.json'), JSON.stringify({ id: 'w-tide', title: 'The Tide', author: 'A. Writer', texts: ['t-tide-1'] }));
-    fs.writeFileSync(path.join(its, 'text', '001.json'), JSON.stringify({ id: 't-tide-1', workId: 'w-tide', n: 1, title: 'One', blocks: [{ type: 'p', text: LOVED }, { type: 'p', text: 'Another paragraph.' }] }));
-  }
-  const srv = await startServer({ archiveDir: dir, port: 0 }), base = `http://127.0.0.1:${srv.port}`;
-  servers.push(srv);
-  const api = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { 'X-Alexandria-Token': srv.token, Origin: base, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) }); return { status: r.status, ...(await r.json()) }; };
-  const ms = (method, url, body) => api(method, `/api/manuscripts/${MS}${url}`, body);
-  const done = (id) => until(async () => { const { letter } = await ms('GET', `/letters/${id}`); return letter.state !== 'running' && letter; }, 'the letter is finished');
-  return { dir, at, api, ms, done, file: (n) => path.join(at, `0${n}-c${n}.md`), ask: (more = {}) => ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }), read: async (more) => { const r = await ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }); equal(r.status, 202, JSON.stringify(r)); return done(r.letter.id); } };
-}
-const PLAIN = 'There is one thing only that I would look at again before anything else, and it is how these pages begin, because whoever comes to them has to cross a good deal of ground there before anybody speaks, and I am not sure that you want it to be crossed so slowly or so much alone.';
-const LOVED = 'The tide that night came in under the houses and lifted them, one after another, the way you lift a sleeping child to put a sheet under it, and not one of the people in the houses knew until morning that they had been carried, and by then they were somewhere else, and it looked the same.';
-
-// ---------- the stand-in ----------
-
-const READING = {
-  seen: [{ quote: 'I counted seven. There are eight.', what: 'The second sentence is in the present.' }],
-  bet: 'They give up suspense for the grammar of a trade.', laws: [{ law: 'Every claim is measured in fingers.', quote: 'between the core and the cope' }], standing: 'The bet is won but for one sentence.',
-  remarks: [
-    { p: 4, quote: 'like a forgotten coin in the purse of eternity', kind: 'fails', says: 'A second voice, grander than the teller.', against: 'It may be put on.', rests_on: 'page' },
-    { p: 3, quote: '“I counted seven. There are eight.”', kind: 'works', says: 'The shortfall comes without a cry.', rests_on: 'page' },
-    { p: 2, quote: 'it was not patience', kind: 'less', says: 'This is too long.', rests_on: 'guess' },
-    { p: 2, quote: 'words that stand nowhere in it', kind: 'less', says: 'This is about nothing.', rests_on: 'page' },
-  ],
-  chief: 'The moon is not the teller’s.', possibility: { says: 'Stay longer with the last vent.', cost: 'The pour loses its haste.' }, kin: null, question: 'Did you mean the moon?',
-};
-const LETTER = 'You let the trade do the grieving, and it can. The one false thing is “a forgotten coin in the purse of eternity”, which nobody in that yard would say.\n\nThe eighth vent is the third thing here. Leave “It is only slow” alone. I would like to know what the hands are doing while the last vent cannot be settled, and how long you can bear to stay there.\n\nDid you mean the moon?';
-const stepOf = (prompt) => (/^You are reading something for the first time/.test(prompt) ? 'cold' : /^You are .*reading unpublished pages/.test(prompt) ? 'reading' : /^Somebody has read these pages/.test(prompt) ? 'doubting' : /^You are .*You have read somebody/.test(prompt) ? 'writing' : /^Here are some pages, and a letter/.test(prompt) ? 'checking' : /^You are .*You wrote to somebody/.test(prompt) ? 'talking' : 'other');
-function standIn(more = {}) {
-  const calls = [];
-  const says = {
-    cold: () => ({ going_on: 'Somebody is pouring a bell.', who: 'A founder, I think.', moments: [{ p: 3, quote: 'There are eight', state: 'struck', says: 'I counted with the teller.' }], expect: 'The last vent.', stays: 'The face going down to the clay.', about: 'Waiting.' }),
-    reading: () => READING,
-    doubting: () => ({ remarks: [{ id: 1, rule: 'A teller keeps to one voice.', verdict: 'stands', why: 'The next sentence is plain.' }, { id: 2, verdict: 'sharper', why: 'More can be said.', says: 'The tense moves, and the missing one is missing now.' }, { id: 3, rule: 'Short is better.', verdict: 'dropped', why: 'It would spoil the other passages.' }], bet: null, possibility: { verdict: 'stands', why: 'It is theirs.' }, kin: null, standing: null, missed: null }),
-    writing: () => LETTER,
-    checking: () => ({ places: [{ words: 'The eighth vent is the third thing here.', why: 'Counted wrongly.', instead: 'The eighth vent comes last.' }, { words: 'Not in the letter at all.', why: 'x', instead: 'y' }] }),
-    talking: () => ({ brought: 'insistence', new: null, words: '', stand: 'held', says: 'I still hear two voices there.', meant: null, remark: 'withdrawn' }),
-    ...more,
-  };
-  setConversationRunner(async (o) => { const step = stepOf(o.prompt); calls.push({ step, ...o }); const got = await says[step](o, calls.filter((c) => c.step === step).length); return typeof got === 'string' ? got : JSON.stringify(got); });
-  return calls;
-}
-const steps = (calls) => calls.map((c) => c.step).join(' ');
+import { ONE, LOVED, READING, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
 
 // ---------- what comes back is made safe ----------
 
@@ -205,63 +132,6 @@ await check('you answer a letter: insistence moves nothing, a reason may', async
   equal((await a.ms('GET', '/poetics')).entries, [], 'only you write down what is meant');
 });
 
-// ---------- what is closed ----------
-
-await check('a private chapter is not read, and one left out of this book is not either', async () => {
-  const a = await open(), calls = standIn(); await setExclusion(a.dir, `${MS}/01`, true); equal([(await a.ask()).status, calls.length], [403, 0]);
-  await a.read({ about: { chapters: [2] } }); ok(calls.filter((c) => /cold|reading/.test(c.step)).every((c) => !/The pour|between the core|seen kneeling/.test(c.prompt)), 'nothing of it goes along with the other');
-  await setExclusion(a.dir, `${MS}/01`, false); await setBookLeftOut(a.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'The pour' }); const r = await a.ask(); equal([r.status, r.code], [409, 'left_out']);
-});
-await check('what you close after a letter does not go out again with it', async () => {
-  const a = await open(); standIn(); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'meant', says: 'The forgotten coin in the purse of eternity is the sermon.' });
-  fs.writeFileSync(a.file(1), ONE.replace('The moon hung over the yard like a forgotten coin in the purse of eternity.', '<!-- The moon hung over the yard like a forgotten coin in the purse of eternity. -->\n\nIt was dark.'));
-  const calls = standIn({ reading: () => ({ ...READING, remarks: [READING.remarks[1]] }), doubting: () => ({ remarks: [] }), writing: () => LETTER.replace('“a forgotten coin in the purse of eternity”', 'one sentence') }); const two = await a.read();
-  equal([two.state, calls.filter((c) => c.prompt.includes('purse of eternity')).map((c) => c.step)], ['done', []]);
-  // And while it is being read: closed between two calls, the rest does not leave.
-  const b = await open(), more = standIn({ cold: async (o) => { await setExclusion(b.dir, `${MS}/01`, true); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; } }), cut = await b.read(); equal([cut.state, steps(more)], ['stopped', 'cold']);
-});
-await check('a place holds only words that may be read', async () => {
-  const note = '<!-- Secretly: extraordinarily_long_name hidden in the cellar behind the wall -->', a = await open({ texts: [`${note} It was<!-- tiny --> fine. Nobody had asked.\n\n${note}\nThe yard was swept by nine.`, TWO] });
-  let calls = standIn({ cold: () => ({ going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }), reading: () => ({ ...READING, seen: [], laws: [], remarks: [{ p: 1, quote: 'It was fine.', kind: 'fails', says: 'Too little.', rests_on: 'page' }, { p: 2, quote: 'The yard was swept', kind: 'works', says: 'At last.', rests_on: 'page' }] }), doubting: () => ({ remarks: [] }), writing: () => PLAIN });
-  const l = await a.read(); equal(l.reading.remarks.map((r) => r.place.words), ['It was', 'The yard was swept']);
-  await a.ms('POST', `/letters/${l.id}/say`, { text: 'Why?', remark: 'r1' }); await until(() => calls.some((c) => c.step === 'talking'), 'an answer'); await until(async () => (await a.ms('GET', `/letters/${l.id}`)).letter.talk.at(-1).state !== 'running', 'it is there');
-  calls = [...calls, ...standIn()]; await a.read(); ok(calls.every((c) => !/extraordinarily|Secretly|tiny/.test(c.prompt)), 'a note to yourself went along');
-});
-await check('what a letter rests on is looked at again before anything of it leaves', async () => {
-  const say = async (a, id, remark) => { await a.ms('POST', `/letters/${id}/say`, { text: 'Does the opening work?', ...(remark && { remark }) }); return until(async () => { const { letter: x } = await a.ms('GET', `/letters/${id}`); return x.talk.at(-1).state !== 'running' && x.talk.at(-1).state; }, 'an answer'); };
-  const tells = { reading: () => ({ ...READING, bet: 'After the theft at the abbey the pages slow down.', remarks: [] }), doubting: () => ({ remarks: [] }), writing: () => `After the theft at the abbey you slow down. ${PLAIN}` }, about = { chapters: [2] };
-  for (const close of [(a) => setExclusion(a.dir, `${MS}/01`, true), (a) => setBookLeftOut(a.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }), (a) => setBookLeftOut(a.dir, MS, { ref: 'kind:plan', kind: 'plan', label: 'x' })]) {
-    const a = await open(); if (/plan/.test(String(close))) { const f = path.join(a.at, 'manuscript.json'), m = JSON.parse(fs.readFileSync(f, 'utf8')); m.chapters[1].summary = 'The cart must be late.'; fs.writeFileSync(f, JSON.stringify(m)); }
-    let calls = standIn(tells); const l = await a.read({ about }); equal(l.state, 'done'); await close(a); calls = standIn(tells); equal([await say(a, l.id), steps(calls)], ['stopped', '']);
-    await a.read({ about }); ok(calls.length === 5 && calls.every((c) => !(c.step === 'reading' && c.prompt.includes('abbey'))), 'the next reading is told nothing of it');
-    // Stopped halfway, closed, and gone on with: it begins again, and nothing made before is used.
-    const b = await open(); standIn({ ...tells, doubting: () => { throw new Error('The line is down.'); } }); const two = await b.read({ about }); equal(two.state, 'stopped'); await setExclusion(b.dir, `${MS}/01`, true);
-    calls = standIn({ ...tells, reading: () => READING, writing: () => PLAIN }); await b.ms('POST', `/letters/${two.id}/go-on`); equal([(await b.done(two.id)).state, steps(calls), calls.some((c) => c.prompt.includes('abbey'))], ['done', 'cold reading doubting writing checking', false]);
-  }
-  // A remark that was settled, and whose words are a note to yourself by now.
-  const a = await open(); standIn({ writing: () => PLAIN }); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); fs.writeFileSync(a.file(1), ONE.replace(/The moon hung.*\n/, (m) => `<!-- ${m.trim()} -->\n\nIt was dark.\n`));
-  const calls = standIn(); equal([await say(a, l.id, 'r1'), steps(calls)], ['stopped', '']);
-});
-await check('what is closed while the pages are read is not told to whoever comes next', async () => {
-  const LONG = Array.from({ length: 24 }, (_, i) => `Helena counted the steps to the landing for the ${i + 1}th time, ${'and the lamp went on burning beside the door '.repeat(10)}.`).join('\n\n');
-  const a = await open({ texts: [LONG, LONG.replaceAll('Helena', 'Ivo')] }); let calls = standIn({ cold: async (_, n) => { if (n === 1) await setExclusion(a.dir, `${MS}/01`, true); return { going_on: 'Helena hid the key.', who: 'x', moments: [], expect: '' }; } });
-  equal([(await a.read({ agent: 'antigravity', about: { chapters: [1, 2] } })).state, calls.length], ['stopped', 1]);
-  const b = await open({ texts: [LONG] }); calls = standIn({ reading: () => ({ ...READING, seen: [], laws: [], remarks: [] }), doubting: () => ({ remarks: [] }), writing: async () => { await setExclusion(b.dir, `${MS}/01`, true); return PLAIN; } });
-  equal((await b.read({ agent: 'antigravity' })).state, 'stopped'); ok(!calls.some((c) => c.step === 'checking')); ok(calls.find((c) => c.step === 'writing').prompt.includes('Helena counted'), 'with no remark the letter still has pages before it');
-  // Left out while the stranger reads: the editor is told what may be told then.
-  const c = await open(); calls = standIn({ cold: async () => { await setBookLeftOut(c.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; } }); equal((await c.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((x) => x.prompt.includes('Put your face down')), 'the end of the chapter before');
-});
-await check('a passage you marked follows what you left out of its book and of this one', async () => {
-  for (const [work, ref] of [['w-tide', 'kind:notes'], ['w-tide', 't-tide-1:1'], [MS, 'w-tide']]) {
-    const a = await open({ book: true }); await a.api('POST', '/api/annotations', { textId: 't-tide-1', block: 't-tide-1:1', start: 0, end: 48, quote: LOVED.slice(0, 48), kind: 'note', note: 'this' });
-    let calls = standIn(); const l = await a.read(); ok(calls.some((c) => c.prompt.includes('sleeping child')), 'it went along'); await setBookLeftOut(a.dir, work, { ref, kind: 'item', label: 'x' });
-    calls = standIn(); await a.ms('POST', `/letters/${l.id}/say`, { text: 'Go on.' }); await until(async () => (await a.ms('GET', `/letters/${l.id}`)).letter.talk.at(-1).state === 'stopped', 'no answer'); await a.read(); ok(calls.length === 5 && !calls.some((c) => c.prompt.includes('sleeping child') || (c.step === 'reading' && c.prompt.includes('The bet is won'))), `${ref} is left out`);
-  }
-});
-await check('a rule stays when its chapter is gone', async () => {
-  const a = await open(); standIn(); await a.read({ about: { chapters: [1, 2] } }); await setExclusion(a.dir, `${MS}/01`, true); const f = path.join(a.at, 'manuscript.json'), m = JSON.parse(fs.readFileSync(f, 'utf8')); m.chapters.shift(); fs.writeFileSync(f, JSON.stringify(m)); fs.rmSync(a.file(1));
-  const calls = standIn(); equal((await a.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((c) => c.step === 'reading' && c.prompt.includes('The bet is won but')), 'the earlier letter is not told');
-});
 await check('small things: odd quotations, a reason put differently, a damaged list, two at the same time', async () => {
   equal([placeOf([{ n: 1, text: 'Hello world here.' }], '***', 1), placeOf([{ n: 1, text: 'İstanbul is bright today.' }], 'bright', 1)], [null, { p: 1, from: 12, to: 18 }]); equal(corrected('İstanbul is bright today.', { places: [{ words: 'bright today.', instead: 'dark tonight.', why: 'x' }] }).letter, 'İstanbul is dark tonight.');
   const t = (at) => ({ id: 'l-2027-01-01-abcdef', date: '1', agent: 'claude', state: 'done', at, rests: [{ kind: 'chapter', ref: at }], talk: [{ id: 't', at, by: 'claude', state: 'running', text: '' }] }); equal(oneLetter(t('1'), t('2')), oneLetter(t('2'), t('1'))); equal(oneLetter(t('1'), t('2')).rests.length, 2);
@@ -270,8 +140,4 @@ await check('small things: odd quotations, a reason put differently, a damaged l
   const go = []; standIn({ cold: () => new Promise((r) => go.push(() => r({ going_on: 'x', who: 'y', moments: [], expect: '' }))) }); const all = await Promise.all([1, 2, 3, 4].map(() => a.ask({ cold: true }))); equal(all.map((r) => r.status).sort(), [202, 202, 409, 409]); await until(() => go.length === 2, 'two are at work'); go.forEach((f) => f()); equal((await a.ms('GET', '/letters')).letters.length, 3, 'nothing is left behind by the others');
 });
 
-
-for (const s of servers) await s.close?.();
-fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-console.log(failed ? `${failed} failed` : 'all passed');
-process.exit(failed ? 1 : 0);
+await end();
