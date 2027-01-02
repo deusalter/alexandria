@@ -310,7 +310,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // More than the page holds: they follow each other from its top, and this margin scrolls.
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
     if (brim && P[side]._first !== shown[0]) P[side].scrollTop = 0; P[side]._first = shown[0];   // another page’s begin at the first of them
-    if (brim) { let y = Math.max(off, Math.min(shown[0]._y, height - 120)); for (const it of shown) { it._top = y; y += it._h + gap; } }
+    if (brim) { let y = shown.length === 1 && shown[0].open ? Math.max(off, Math.min(shown[0]._y, height - 120)) : off; for (const it of shown) { it._top = y; y += it._h + gap; } }
     if (floating.length) {
       measureList(floating); stackList(floating);
       for (const it of shown) {
