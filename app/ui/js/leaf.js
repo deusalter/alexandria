@@ -427,19 +427,25 @@ export function openLeaf(o = {}) {
 
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
     // 1. beside the choice in the margin when there is one,
-    // 2. otherwise over the facing page of a two-page spread,
+    // 2. otherwise over the facing page of a two-page spread (or an uncovered band when the choice spans both pages),
     // 3. otherwise over the part of the choice farthest from its beginning (bottom of the page),
     // always giving at least floorH (up to vhCap / boxH) with internal scrolling for longer answers.
     const tryFallback = () => {
       const minMarginW = NARROW_MARGIN_W;
 
-      // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
+      // 1. Margin beside the choice (outer margin on a spread — either side if choice spans both pages — or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
       if (isSpread) {
-        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = anc.left - gap;
-        const r0 = anc.right + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
-        if (ancOnLeft && l1 - l0 >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
-        else if (!ancOnLeft && r1 - r0 >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = (leftChoice ? leftChoice.left : anc.left) - gap;
+        const r0 = (rightChoice ? rightChoice.right : anc.right) + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
+        const lW = l1 - l0, rW = r1 - r0;
+        if (spansBoth) {
+          if (Math.max(lW, rW) >= minMarginW) {
+            if (rW >= lW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+            else { mLeft = l0; mRight = l1; mSide = 'left'; }
+          }
+        } else if (ancOnLeft && lW >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
+        else if (!ancOnLeft && rW >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
       } else {
         const lW = anc.left - gap - vp.left;
         const rW = vp.right - (anc.right + gap);
@@ -556,6 +562,14 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
     syncScrollFade();
   }
+
+  function syncFallbackFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+  bodyEl.addEventListener('scroll', syncFallbackFade, { passive: true });
 
   // ---- dragging by the head ----
   let drag = null;

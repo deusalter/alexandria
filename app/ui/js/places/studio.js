@@ -152,8 +152,8 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  const id = String(store.get('last.studio', '')).split('/')[0];
-  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  const id = studioTarget()?.ms?.id || '';
+  return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
 const targetMsId = (route) => {
@@ -225,6 +225,13 @@ export function mount(main, route, shell) {
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
   const wantHome = !wantProjects && !wantFolder && !wantTable && !begun && isHomeRoute(route, A.manuscripts);
+  if (wantHome && !route.arg) {
+    const msId = homeManuscriptId();
+    if (msId) {
+      shell.replace('#studio/' + msId + '/home');
+      route = state.route;
+    }
+  }
   const wantOther = wantHome || wantProjects || wantFolder || wantTable;
   const wantDash = wantTable || wantHome;
   const wantId = targetMsId(route);

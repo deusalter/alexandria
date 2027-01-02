@@ -276,6 +276,126 @@ try {
     await assertBookPageMatches(after.page, 'after restart');
     await after.ctx.close();
   });
+
+  await runner.check('whole-book walk: leaf, Reader notes list (non-active chapters too), and book page agree for every mark in Proof 1920 facing, Mordant 1280 facing, and Scrolled', async () => {
+    const ch3Id = meta.toc[2].textId;
+    const ch4Id = meta.toc[3].textId;
+    for (const [tid, blk, label] of [
+      [ch3Id, `${ch3Id}:18`, 'Ch 3 mid mark'],
+      [ch4Id, `${ch4Id}:25`, 'Ch 4 late mark'],
+    ]) {
+      const r = await fetch(`${activeSrv.baseUrl}/api/annotations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-alexandria-token': activeSrv.token },
+        body: JSON.stringify({
+          workId: work.id,
+          textId: tid,
+          block: blk,
+          start: 0,
+          end: 26,
+          quote: `Chapter ${tid === ch3Id ? 3 : 4}, paragraph ${tid === ch3Id ? 18 : 25}.`,
+          kind: 'note',
+          note: label,
+        }),
+      }).then(x => x.json());
+      ok(r?.annotation?.id, `created ${label}`);
+    }
+
+    const scenarios = [
+      { label: 'Proof 1920 facing', theme: 'proof', light: 'night', w: 1920, h: 1080, turned: true },
+      { label: 'Mordant 1280 facing', theme: 'mordant', light: 'day', w: 1280, h: 800, turned: true },
+      { label: 'Proof 1920 scrolled', theme: 'proof', light: 'night', w: 1920, h: 1080, turned: false },
+    ];
+
+    for (const sc of scenarios) {
+      const ctx = await browser.newContext({ viewport: { width: sc.w, height: sc.h }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, activeSrv);
+      const page = await ctx.newPage();
+      await page.goto(`${activeSrv.baseUrl}/?fresh&theme=${sc.theme}&light=${sc.light}#reader/${ch1Id}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.book .blk', { timeout: 15000 });
+      const isTurned = await page.locator('.book.turned').count();
+      if (sc.turned && !isTurned) {
+        await page.click('.read-foot button:text-is("Pages")');
+        await page.waitForSelector('.book.turned .blk', { timeout: 10000 });
+      } else if (!sc.turned && isTurned) {
+        await page.click('.read-foot button:text-is("Pages")');
+        await page.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
+      }
+      await page.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
+
+      // Walk every chapter with marks so each chapter is laid out live and its leaf page is read directly.
+      const leafByNote = new Map();
+      for (const tid of [ch1Id, ch2Id, ch3Id, ch4Id]) {
+        await page.evaluate((id) => { location.hash = `#reader/${id}`; }, tid);
+        await page.waitForSelector(`.book[data-text="${tid}"] .blk`, { timeout: 10000 });
+        await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page.bookPages?.certain, tid, { timeout: 10000 });
+        const chMarks = await page.evaluate(async (id) => {
+          const { rangeOf } = await import('/ui/reader/offsets.js');
+          const P = AX.state.page;
+          const out = [];
+          for (const m of (P.chapter.marks || []).filter(x => !x.draft && x.note)) {
+            const entry = P.blocks.get(m.block);
+            if (!entry?.el) continue;
+            let leafPage;
+            if (P.flow.type.turned) {
+              const at = m.start || 0;
+              const r = entry.el._text ? rangeOf(entry.el, at, Math.min(entry.el._text.length, at + 1))?.getClientRects()[0] || entry.el.getClientRects()[0] : entry.el.getClientRects()[0];
+              const cRect = P.col.getBoundingClientRect();
+              const from = r.left - cRect.left + P.col.scrollLeft;
+              const colIdx = Math.max(0, Math.floor((from + 2) / (P.flow.geo.measure + P.flow.geo.fold)));
+              const sheetIdx = P.flow.geo.spread ? Math.floor(colIdx / 2) : colIdx;
+              const [fl, fr] = P.bookPages.folioPair(P, sheetIdx, P.flow.geo.spread, false);
+              leafPage = Number((P.flow.geo.spread ? (colIdx % 2 === 0 ? fl : fr) : fr || fl).replace(/,/g, ''));
+            } else {
+              leafPage = Number(P.bookPages.placeLabel({ textId: id, block: m.block, start: m.start || 0 }).replace(/,/g, ''));
+            }
+            out.push({ note: m.note, leafPage });
+          }
+          return out;
+        }, tid);
+        for (const item of chMarks) leafByNote.set(item.note, item.leafPage);
+      }
+      ok(leafByNote.size >= 9, `${sc.label}: expected >=9 marks across 4 chapters, got ${leafByNote.size}`);
+
+      // While on Chapter 4, open Reader's Contents -> Notes panel so Chapters 1, 2, 3 are non-active chapters.
+      await page.keyboard.press('c');
+      await page.waitForSelector('.page-panel:not([hidden])', { timeout: 6000 });
+      await page.click('.page-panel button:text-is("Notes")');
+      await page.waitForSelector('.page-panel .pp-row .pp-p', { timeout: 6000 });
+      const panelByNote = await page.evaluate(() => {
+        const out = {};
+        for (const el of document.querySelectorAll('.page-panel .pp-row')) {
+          const note = el.querySelector('.pp-note')?.textContent?.trim() || '';
+          const pg = Number((el.querySelector('.pp-p')?.textContent || '').replace(/,/g, ''));
+          if (note && pg) out[note] = pg;
+        }
+        return out;
+      });
+      await page.keyboard.press('Escape');
+
+      // Open the Book Page and compare every single mark across all three surfaces.
+      await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, work.id);
+      await page.waitForSelector('.bs-item .bs-pg', { timeout: 10000 });
+      await page.waitForTimeout(200);
+      const bookByNote = await page.evaluate(() => {
+        const out = {};
+        for (const el of document.querySelectorAll('.bs-item')) {
+          const note = el.querySelector('.bs-snip-n')?.textContent?.trim() || '';
+          const pg = Number((el.querySelector('.bs-pg')?.textContent || '').replace(/^p\.\s*/, '').replace(/,/g, ''));
+          if (note && pg) out[note] = pg;
+        }
+        return out;
+      });
+
+      for (const [note, leafPage] of leafByNote) {
+        const panelPage = panelByNote[note];
+        const bookPage = bookByNote[note];
+        equal(panelPage, leafPage, `${sc.label}: Reader Notes list matches leaf for "${note}"`);
+        equal(bookPage, leafPage, `${sc.label}: Book Page matches leaf for "${note}"`);
+      }
+      await ctx.close();
+    }
+  });
 } finally {
   await browser.close();
   await activeSrv.stop(false);

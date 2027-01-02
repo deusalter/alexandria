@@ -163,7 +163,10 @@ export function makePanel(o) {
   }
   field.addEventListener('input', () => {
     restoringSearch = false;
-    if (!field.value.trim()) lastSearch = { query: '', scrollTop: 0, on: -1 };
+    if (!field.value.trim()) {
+      openedAs = 'contents';
+      lastSearch = { query: '', scrollTop: 0, on: -1 };
+    }
     clearTimeout(wait); wait = setTimeout(draw, 60);
   });
   el.addEventListener('keydown', (e) => {

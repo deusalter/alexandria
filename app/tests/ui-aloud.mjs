@@ -2,7 +2,7 @@
 // a voice that goes on while you are somewhere else.
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { voices } from './helpers/voices.mjs';
-import { patient, waitInPage } from './ui-harness.mjs';
+import { nav, patient, waitInPage } from './ui-harness.mjs';
 import { LANG_MAP } from '../server/import/common.mjs';
 import { makeVoice } from '../ui/aloud/voice.js';
 import { base, calledBy, languageOf, plain, sentenceFrom, sentences, tongueOf, voicesFor } from '../ui/aloud/words.js';
@@ -135,7 +135,7 @@ const checks = [
     await p.evaluate(() => AX.go('#library')); await p.waitForSelector('#heard:not([hidden])'); const mine = await stored('place.w-moby-dick'); await p.click('#heard .heard-stop'); equal(await stored('place.w-moby-dick'), mine, 'Stop only ends the voice');
   }),
   () => check('another book can be opened meanwhile, and Listen there reads that one', async () => {
-    const p = await open(); await p.keyboard.press('l'); await count(p, 2); await p.evaluate(() => AX.go('#reader/t-phaedrus-1')); await p.waitForSelector('[data-block^="t-phaedrus"]'); await p.waitForSelector('#heard:not([hidden])'); equal((await foot(p))[0], ['Contents', 'Search', 'Listen'], 'its foot is its own'); equal((await now(p)).key, 'w-moby-dick', 'still the first'); await p.keyboard.press('l'); await p.waitForSelector('.read-foot button:has-text("Pause")'); equal((await now(p)).key, 'w-phaedrus', 'this one'); equal(await p.locator('#heard').isVisible(), false, 'nothing in the bar');
+    const p = await open(); await p.keyboard.press('l'); await count(p, 2); await p.evaluate(() => AX.go('#reader/t-phaedrus-1')); await p.waitForSelector('[data-block^="t-phaedrus"]'); await nav.show(p); await p.waitForSelector('#heard:not([hidden])'); await nav.hide(p); equal((await foot(p))[0], ['Contents', 'Search', 'Listen'], 'its foot is its own'); equal((await now(p)).key, 'w-moby-dick', 'still the first'); await p.keyboard.press('l'); await p.waitForSelector('.read-foot button:has-text("Pause")'); equal((await now(p)).key, 'w-phaedrus', 'this one'); await nav.show(p); equal(await p.locator('#heard').isVisible(), false, 'nothing in the bar'); await nav.hide(p);
   }),
   () => check('when no voice here speaks the language of the book, the foot says so and nothing is read', async () => {
     const p = await open({ french: 'cloud' }); await p.evaluate(async () => { const { voice } = await import('/ui/js/aloud.js'), read = voice.read; voice.read = (text, ...at) => read(Object.assign(text, { lang: 'French', get: ((get) => async (x) => ({ ...await get(x), lang: 'French' }))(text.get) }), ...at); }); await p.keyboard.press('l'); await p.waitForFunction(() => document.querySelector('.read-foot.saying .read-status')?.textContent === 'There is no French voice on this computer.');

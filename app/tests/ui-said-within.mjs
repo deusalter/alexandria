@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EAR, listen, stillReading, twice } from './ear.mjs';
 import { ownTime } from './helpers/time.mjs';
-import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
 const srv = await startRealServer(), notes = path.join(srv.archiveDir, 'memory', 'notes'), errors = [];
@@ -36,7 +36,7 @@ try {
     await go('#human-memory', '.nc-note');
     await page.locator('.nc-note', { hasText: 'Low water' }).focus(); await ear.said();
     await page.keyboard.press('Enter'); await page.waitForSelector('textarea.ns-title');
-    equal(await heard(), ['Notes · Low water, article'], 'opened'); ok((await page.title()).startsWith('Notes · Low water'), await page.title());
+    equal(await heard(), [await nav.isRailOpen(page) ? 'main › Notes · Low water, article' : 'Notes · Low water, article'], 'opened'); ok((await page.title()).startsWith('Notes · Low water'), await page.title());
     ok(/Name of the note, textbox, Low water/.test((await ear.press('Tab')).join()), 'the next Tab is in the note');
     await go('#human-memory/n/Harbours/Whitby.md', 'textarea.ns-title'); equal(await page.evaluate(() => document.activeElement.ariaLabel), 'Notes · Whitby', 'another');
   });

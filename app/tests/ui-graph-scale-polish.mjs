@@ -3,7 +3,7 @@
 // Uranographia own work at the pole, and Pixelfield note block ground clear of book hills.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, waitForCondition, nav } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 45000 : 15000;
 const runner = createRunner();
@@ -76,15 +76,14 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
 
   const openGraph = async (label, slug) => {
-    if (!(await page.locator('.gfoot-which').count())) {
+    if (!(await page.locator('.page.graph').count())) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
       await page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
     }
-    const cur = await page.locator('.gfoot-which .gn').textContent().catch(() => '');
-    if (cur?.trim() !== label) {
-      await page.click('.gfoot-which');
-      await page.locator('.mind-menu').getByText(label, { exact: true }).click();
-      await page.waitForFunction((x) => document.querySelector('.gfoot-which .gn')?.textContent?.trim() === x, label);
+    const cur = await page.evaluate(() => document.querySelector('#graph-host')?.dataset.graph || '');
+    if (cur !== slug) {
+      await nav.graph(page, label);
+      await page.waitForFunction((s) => document.querySelector('#graph-host')?.dataset.graph === s, slug);
     }
     await waitForCondition(
       () =>

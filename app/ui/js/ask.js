@@ -229,6 +229,13 @@ const isNarrowMargin = P => {
 const piecesOf = (o, target) => [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
 /** Pages that are turned stand side by side: the ones before and after the open ones lie beyond the edges of the column. */
 const inSight = (rects, P) => { const col = P.col.getBoundingClientRect(); return rects.filter(r => { const x = (r.left + r.right) / 2; return x > col.left && x < col.right; }); };
+const boundsOf = rects => {
+  const left = Math.min(...rects.map(r => r.left));
+  const top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right));
+  const bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+};
 /** Bounding rect of the chosen words (or block) for anchoring a leaf. */
 function anchorRectOf(o) {
   const target = o.mark || o.about?.block;
@@ -236,16 +243,20 @@ function anchorRectOf(o) {
   // The words can stand in several pieces: the lines of a stanza, or on both sides of a word in italics.
   let rects = piecesOf(o, target);
   if (!rects.length) return target.getBoundingClientRect();
+  let otherPage = null;
   const host = o.about?.P?.col?.closest('.reading-host.turning')?.getBoundingClientRect();
   if (host) { // of words that run over to another page, those on the page where they begin, of the two that are open
     const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half, seen = inSight(rects, o.about.P);
-    if (seen.length) rects = seen.filter(r => left(r) === left(seen[0]));
+    if (seen.length) {
+      const startLeft = left(seen[0]);
+      const rest = seen.filter(r => left(r) !== startLeft);
+      rects = seen.filter(r => left(r) === startLeft);
+      if (rest.length) otherPage = boundsOf(rest);
+    }
   }
-  const left = Math.min(...rects.map(r => r.left));
-  const top = Math.min(...rects.map(r => r.top));
-  const right = Math.max(...rects.map(r => r.right));
-  const bottom = Math.max(...rects.map(r => r.bottom));
-  return { left, top, right, bottom, width: right - left, height: bottom - top };
+  const rect = boundsOf(rects);
+  if (otherPage) rect.otherPage = otherPage;
+  return rect;
 }
 /** You have gone on: what it is about stands on neither of the open pages, or not on the page at all any more. */
 function goneFrom(o) {
@@ -263,6 +274,15 @@ function pageBoundsOf(P, about, rect) {
     const footEl = host.querySelector('.read-foot');
     const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
     const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : hRect.bottom - 12;
+    const isSpread = Boolean(P.page?.classList.contains('spread'));
+    if (!isSpread) {
+      return {
+        left: hRect.left + 12,
+        right: hRect.right - 12,
+        top: hRect.top + 8,
+        bottom: Math.min(hRect.bottom - 12, footBottom),
+      };
+    }
     const mid = hRect.left + hRect.width / 2;
     const cx = rect ? (rect.left + rect.right) / 2 : (colRect.left + colRect.width / 2);
     const onLeft = cx < mid;
@@ -311,8 +331,15 @@ function stand(o) {
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
   if (P && o.about.place === 'reader' && isNarrowMargin(P)) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
-    if (item.el && item.el !== o.view.el) item.el.remove();
-    o.at = { P, item, dock: null, leaf: true };
+    const keepSign = Boolean(P.page?.classList.contains('full-book') && P.page?.classList.contains('narrow') && item.el && item.el !== o.view.el && item.el.matches?.('.gloss'));
+    if (keepSign) {
+      item.el.classList.add('is-sign-open');
+      item.el.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'true');
+    } else if (item.el && item.el !== o.view.el) {
+      item.el.remove();
+    }
+    const signEl = keepSign ? item.el : null;
+    o.at = { P, item, dock: null, leaf: true, signEl };
     o.leaf = openLeaf({
       anchor: () => anchorRectOf(o),
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
@@ -329,7 +356,7 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf')),
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf') || (signEl && signEl.contains(t))),
       onKey(e) {
         if (e.key === 'Escape') {
           if (document.querySelector('.word-leaf:not([hidden])')) return true;
@@ -338,10 +365,15 @@ function stand(o) {
         }
         return false;
       },
-      onClose() {
+      onClose({ outside, leaving, from } = {}) {
         if (open === o) {
           o.leaf = null;
+          if (outside || leaving) o.from = null;
           closeAsk();
+          if (!outside && !leaving) {
+            const back = (o.own && o.at?.item?.el?.querySelector?.('.gloss-toggle')) || from;
+            if (back?.isConnected) back.focus({ preventScroll: true });
+          }
         }
       },
     });
@@ -352,7 +384,7 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
+    Object.assign(item, { el: o.view.el, anchor: o.mark || block, block: o.about.blockId, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
@@ -419,7 +451,11 @@ function leave(o, { soft = false } = {}) {
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
-  const stays = !!o.id, { P, item } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  const stays = !!o.id, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  if (signEl) {
+    signEl.classList.remove('is-sign-open');
+    signEl.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'false');
+  }
   if (!stays) o.mark = unmark(o.mark);
   if (stays && P && P.col.isConnected) {
     o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
@@ -429,6 +465,7 @@ function leave(o, { soft = false } = {}) {
     item.whole = () => wholeGloss(o.id);
     item.el?.remove();
     item.anchor = o.mark || o.about.block;
+    item.block = o.about.blockId;
     item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
@@ -1147,9 +1184,10 @@ const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').tri
 export function glossOf(s) {
   if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
+  const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
-  const el = agentGloss(t ? t.by : s.agent, { kind: now ? 'answering' : !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text, x.status === 'streaming' ? '…' : '']));
   return el;
 }
@@ -1170,6 +1208,10 @@ async function wholeGloss(id) {
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el, { quietly = false } = {}) {
   if (s.two) { go('#two/' + s.id); return null; }
+  if (open && open.id === s.id && open.leaf && el?.classList.contains('is-sign-open')) {
+    closeAsk();
+    return null;
+  }
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
   const a = s.anchor || {}, listed = A.get(s.id), known = item && item.anchor && item.anchor.closest('[data-block]');
