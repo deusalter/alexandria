@@ -26,8 +26,7 @@ export function makeFacing(c) {
     clearTimeout(writing); writing = setTimeout(() => { try { localStorage.setItem(book, JSON.stringify({ sig, cols: [...cols] })); } catch { /* only a cache */ } }, 400);
   }
   // Counted here, or kept with the page numbers from before: what was counted once is not counted a second time.
-  // The opening one is the exception: the quicker box of reader/book-pages.js only guesses at how a book opens, so it is set.
-  const have = (id) => cols.get(id) ?? (id === order[0] ? null : o.counted?.(id)) ?? null;
+  const have = (id) => cols.get(id) ?? o.counted?.(id) ?? null;
   /** 0 for a left page, 1 for a right one; null while a chapter before it has not been counted. */
   function side(id) {
     current(); let sum = 0;
