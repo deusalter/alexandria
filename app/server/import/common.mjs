@@ -554,6 +554,9 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'acquired',
   'addedAt',
   'spineColor',
+  'spineColorEdited',
+  'chosenSpineColor',
+  'coverSpineColor',
   'binding',
   'coverCustom',
   'format',
@@ -1208,6 +1211,452 @@ function sampleJpegColors(buffer) {
   return pickDominantFromSamples(samples);
 }
 
+const COVER_HEX_RE = /^#[0-9a-f]{6}$/i;
+
+export function isMetaSpineChosen(meta) {
+  if (!meta || typeof meta !== 'object') return false;
+  const edited = Boolean(meta.spineColorEdited || meta.fieldEdits?.spineColor);
+  if (!edited) return false;
+  const cur = typeof meta.spineColor === 'string' && COVER_HEX_RE.test(meta.spineColor.trim())
+    ? meta.spineColor.trim().toLowerCase()
+    : null;
+  if (!cur) return false;
+  if (typeof meta.chosenSpineColor === 'string' && COVER_HEX_RE.test(meta.chosenSpineColor.trim())) {
+    return meta.chosenSpineColor.trim().toLowerCase() === cur;
+  }
+  return true;
+}
+
+export function hashCoverBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
+  return crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 10);
+}
+
+function pickEdgeColorFromRing(ring, nonWhite, totalSlots) {
+  if (!ring.length || (totalSlots > 0 && ring.length < totalSlots * 0.35)) return null;
+  const pool = nonWhite.length >= ring.length * 0.35 ? nonWhite : ring;
+  if (!pool.length) return null;
+  const med = (ch) => {
+    const a = pool.map((p) => p[ch]).sort((x, y) => x - y);
+    return Math.max(0, Math.min(255, Math.round(a[a.length >> 1])));
+  };
+  return `#${[med(0), med(1), med(2)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function samplePngEdge(buffer) {
+  if (buffer.length < 33) return { decoded: false, color: null };
+  if (buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+    return { decoded: true, color: null };
+  }
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  const bitDepth = buffer[24];
+  const colorType = buffer[25];
+  const interlace = buffer[28];
+  if ((bitDepth !== 8 && bitDepth !== 16) || interlace !== 0 || width < 1 || height < 1 || width > 8000 || height > 8000) {
+    return { decoded: false, color: null };
+  }
+
+  let palette = null;
+  let trns = null;
+  const idatChunks = [];
+  let off = 8;
+  while (off + 8 <= buffer.length) {
+    const len = buffer.readUInt32BE(off);
+    const type = buffer.subarray(off + 4, off + 8).toString('ascii');
+    const dataStart = off + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd > buffer.length) break;
+    if (type === 'PLTE') palette = buffer.subarray(dataStart, dataEnd);
+    else if (type === 'tRNS') trns = buffer.subarray(dataStart, dataEnd);
+    else if (type === 'IDAT') idatChunks.push(buffer.subarray(dataStart, dataEnd));
+    else if (type === 'IEND') break;
+    off = dataEnd + 4;
+  }
+  if (!idatChunks.length) return { decoded: false, color: null };
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const chanCount = colorType === 2 ? 3 : colorType === 6 ? 4 : colorType === 3 ? 1 : colorType === 0 ? 1 : colorType === 4 ? 2 : 0;
+  if (!chanCount) return { decoded: false, color: null };
+  const bytesPerChan = bitDepth === 16 ? 2 : 1;
+  const bpp = chanCount * bytesPerChan;
+  const stride = width * bpp;
+  if (raw.length < height * (stride + 1)) return { decoded: false, color: null };
+
+  // Sample an outer ring inset ~2% (skipping 1-2px stray scanner borders) across 32x48 perimeter slots.
+  const insetX = width >= 40 ? Math.max(1, Math.min(4, Math.floor(width * 0.02))) : 0;
+  const insetY = height >= 40 ? Math.max(1, Math.min(4, Math.floor(height * 0.02))) : 0;
+  const xMin = insetX, xMax = Math.max(xMin, width - 1 - insetX);
+  const yMin = insetY, yMax = Math.max(yMin, height - 1 - insetY);
+  const cols = Math.min(32, Math.max(2, xMax - xMin + 1));
+  const rows = Math.min(48, Math.max(2, yMax - yMin + 1));
+  const xs = Array.from({ length: cols }, (_, i) => xMin + Math.round((xMax - xMin) * i / Math.max(1, cols - 1)));
+  const ys = Array.from({ length: rows }, (_, i) => yMin + Math.round((yMax - yMin) * i / Math.max(1, rows - 1)));
+  const sampleYs = new Map();
+  for (let ri = 0; ri < rows; ri++) {
+    const y = ys[ri];
+    const isEdgeRow = ri === 0 || ri === rows - 1;
+    let set = sampleYs.get(y);
+    if (!set) { set = new Set(); sampleYs.set(y, set); }
+    if (isEdgeRow) {
+      for (const x of xs) set.add(x);
+    } else {
+      set.add(xs[0]);
+      set.add(xs[cols - 1]);
+    }
+  }
+  const lastY = ys[rows - 1];
+  const trnsGray = colorType === 0 && trns && trns.length >= 2 ? (bitDepth === 16 ? trns[0] : trns[1]) : -1;
+  const trnsRgb = colorType === 2 && trns && trns.length >= 6
+    ? (bitDepth === 16 ? [trns[0], trns[2], trns[4]] : [trns[1], trns[3], trns[5]])
+    : null;
+
+  const ring = [];
+  const nonWhite = [];
+  let totalSlots = 0;
+  let prevRow = new Uint8Array(stride);
+  let curRow = new Uint8Array(stride);
+
+  for (let y = 0; y <= lastY; y++) {
+    const rowOff = y * (stride + 1);
+    const filter = raw[rowOff];
+    for (let x = 0; x < stride; x++) {
+      const byte = raw[rowOff + 1 + x];
+      const a = x >= bpp ? curRow[x - bpp] : 0;
+      const b = prevRow[x];
+      const c = x >= bpp ? prevRow[x - bpp] : 0;
+      let val = byte;
+      if (filter === 1) val = (byte + a) & 0xff;
+      else if (filter === 2) val = (byte + b) & 0xff;
+      else if (filter === 3) val = (byte + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        val = (byte + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+      }
+      curRow[x] = val;
+    }
+    const wantXs = sampleYs.get(y);
+    if (wantXs) {
+      for (const px of wantXs) {
+        totalSlots++;
+        const i = px * bpp;
+        let r = 0, g = 0, b = 0, alpha = 255;
+        if (colorType === 2 || colorType === 6) {
+          r = curRow[i];
+          g = curRow[i + bytesPerChan];
+          b = curRow[i + 2 * bytesPerChan];
+          if (colorType === 6) alpha = curRow[i + 3 * bytesPerChan];
+          else if (trnsRgb && r === trnsRgb[0] && g === trnsRgb[1] && b === trnsRgb[2]) alpha = 0;
+        } else if (colorType === 3 && palette) {
+          const idx = curRow[i];
+          if (trns && idx < trns.length) alpha = trns[idx];
+          if (idx * 3 + 2 < palette.length) {
+            r = palette[idx * 3];
+            g = palette[idx * 3 + 1];
+            b = palette[idx * 3 + 2];
+          }
+        } else if (colorType === 0 || colorType === 4) {
+          r = g = b = curRow[i];
+          if (colorType === 4) alpha = curRow[i + bytesPerChan];
+          else if (trnsGray >= 0 && r === trnsGray) alpha = 0;
+        }
+        if (alpha < 128) continue;
+        ring.push([r, g, b]);
+        const l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        if (l < 0.92) nonWhite.push([r, g, b]);
+      }
+    }
+    const tmp = prevRow; prevRow = curRow; curRow = tmp;
+  }
+  return { decoded: true, color: pickEdgeColorFromRing(ring, nonWhite, totalSlots) };
+}
+
+function sampleJpegEdge(buffer) {
+  if (buffer.length < 64) return { decoded: false, color: null };
+  if (buffer[0] !== 0xff || buffer[1] !== 0xd8) return { decoded: true, color: null };
+  const quantTables = new Map();
+  const huffTables = { dc: new Map(), ac: new Map() };
+  let sof = null;
+  let scanComps = null;
+  let scanStart = -1;
+  let restartInterval = 0;
+
+  let off = 2;
+  while (off + 4 < buffer.length) {
+    if (buffer[off] !== 0xff) { off++; continue; }
+    while (off < buffer.length && buffer[off] === 0xff) off++;
+    if (off >= buffer.length) break;
+    const marker = buffer[off++];
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (marker === 0xd9) break;
+    if (off + 2 > buffer.length) break;
+    const len = buffer.readUInt16BE(off);
+    if (len < 2 || off + len > buffer.length) break;
+    const segEnd = off + len;
+
+    if (marker === 0xdb) {
+      let p = off + 2;
+      while (p < segEnd) {
+        const pqTq = buffer[p++];
+        const prec = pqTq >> 4;
+        const tq = pqTq & 0x0f;
+        const dcQuant = prec === 0 ? buffer[p] : buffer.readUInt16BE(p);
+        quantTables.set(tq, dcQuant);
+        p += prec === 0 ? 64 : 128;
+      }
+    } else if (marker === 0xc4) {
+      let p = off + 2;
+      while (p < segEnd) {
+        const tcTh = buffer[p++];
+        const tc = tcTh >> 4;
+        const th = tcTh & 0x0f;
+        const counts = buffer.subarray(p, p + 16);
+        p += 16;
+        const table = new Map();
+        let code = 0;
+        for (let bits = 1; bits <= 16; bits++) {
+          for (let j = 0; j < counts[bits - 1]; j++) {
+            const sym = buffer[p++];
+            table.set((bits << 16) | code, sym);
+            code++;
+          }
+          code <<= 1;
+        }
+        (tc === 0 ? huffTables.dc : huffTables.ac).set(th, table);
+      }
+    } else if (marker === 0xdd) {
+      if (off + 4 <= segEnd) restartInterval = buffer.readUInt16BE(off + 2);
+    } else if (marker === 0xc0) {
+      const height = buffer.readUInt16BE(off + 3);
+      const width = buffer.readUInt16BE(off + 5);
+      const nComp = buffer[off + 7];
+      const comps = [];
+      let maxH = 1, maxV = 1;
+      for (let i = 0; i < nComp; i++) {
+        const id = buffer[off + 8 + i * 3];
+        const hv = buffer[off + 9 + i * 3];
+        const h = hv >> 4, v = hv & 0x0f;
+        const qt = buffer[off + 10 + i * 3];
+        if (h > maxH) maxH = h;
+        if (v > maxV) maxV = v;
+        comps.push({ id, h, v, qt });
+      }
+      sof = { width, height, comps, maxH, maxV };
+    } else if (marker === 0xda) {
+      const ns = buffer[off + 2];
+      scanComps = [];
+      for (let i = 0; i < ns; i++) {
+        const id = buffer[off + 3 + i * 2];
+        const tdTa = buffer[off + 4 + i * 2];
+        scanComps.push({ id, dcTable: tdTa >> 4, acTable: tdTa & 0x0f });
+      }
+      scanStart = segEnd;
+      break;
+    }
+    off = segEnd;
+  }
+
+  if (!sof || !scanComps || scanStart < 0 || (sof.comps.length !== 3 && sof.comps.length !== 1) || scanComps.length !== sof.comps.length) {
+    return { decoded: false, color: null };
+  }
+
+  let pos = scanStart;
+  let bitBuf = 0;
+  let bitCount = 0;
+  let eof = false;
+
+  const nextBit = () => {
+    if (bitCount === 0) {
+      if (pos >= buffer.length) { eof = true; return 0; }
+      const b = buffer[pos++];
+      if (b === 0xff) {
+        if (pos >= buffer.length) { eof = true; return 0; }
+        const next = buffer[pos++];
+        if (next === 0x00) {
+          // stuffed 0xFF data byte
+        } else if (next >= 0xd0 && next <= 0xd7) {
+          return nextBit();
+        } else {
+          eof = true;
+          return 0;
+        }
+      }
+      bitBuf = b;
+      bitCount = 8;
+    }
+    bitCount--;
+    return (bitBuf >> bitCount) & 1;
+  };
+  const readBits = (n) => { let val = 0; for (let i = 0; i < n; i++) val = (val << 1) | nextBit(); return val; };
+  const decodeSigned = (len) => { if (len === 0) return 0; const v = readBits(len); const half = 1 << (len - 1); return v < half ? v - (1 << len) + 1 : v; };
+  const decodeHuff = (table) => {
+    let code = 0;
+    for (let bits = 1; bits <= 16; bits++) {
+      code = (code << 1) | nextBit();
+      if (eof) return -1;
+      const sym = table.get((bits << 16) | code);
+      if (sym !== undefined) return sym;
+    }
+    return -1;
+  };
+
+  const compMeta = scanComps.map((sc) => {
+    const c = sof.comps.find((x) => x.id === sc.id) || sof.comps[0];
+    return {
+      h: c.h,
+      v: c.v,
+      dcQuant: quantTables.get(c.qt) || 1,
+      dcTable: huffTables.dc.get(sc.dcTable),
+      acTable: huffTables.ac.get(sc.acTable),
+      pred: 0,
+    };
+  });
+  if (compMeta.some((c) => !c.dcTable || !c.acTable)) return { decoded: false, color: null };
+
+  const mcuW = Math.ceil(sof.width / (sof.maxH * 8));
+  const mcuH = Math.ceil(sof.height / (sof.maxV * 8));
+  const totalMcus = mcuW * mcuH;
+  if (totalMcus <= 0 || totalMcus > 65536) return { decoded: false, color: null };
+
+  const ring = [];
+  const nonWhite = [];
+  let totalSlots = 0;
+
+  for (let mcu = 0; mcu < totalMcus && !eof; mcu++) {
+    if (restartInterval > 0 && mcu > 0 && mcu % restartInterval === 0) {
+      for (const cm of compMeta) cm.pred = 0;
+      bitCount = 0;
+    }
+    const dcVals = [0, 128, 128];
+    for (let ci = 0; ci < compMeta.length; ci++) {
+      const cm = compMeta[ci];
+      let sum = 0;
+      const blocks = cm.h * cm.v;
+      for (let bi = 0; bi < blocks; bi++) {
+        const s = decodeHuff(cm.dcTable);
+        if (s < 0 || s > 15 || eof) { eof = true; break; }
+        cm.pred += decodeSigned(s);
+        sum += cm.pred;
+        let k = 1;
+        while (k < 64 && !eof) {
+          const rs = decodeHuff(cm.acTable);
+          if (rs < 0) { eof = true; break; }
+          if (rs === 0x00) break;
+          const run = rs >> 4;
+          const size = rs & 0x0f;
+          if (size === 0 && run === 15) { k += 16; continue; }
+          if (size > 0) readBits(size);
+          k += run + 1;
+        }
+      }
+      dcVals[ci] = (sum / blocks) * cm.dcQuant / 8 + 128;
+    }
+    if (eof) break;
+    const mx = mcu % mcuW;
+    const my = Math.floor(mcu / mcuW);
+    if (mx === 0 || mx === mcuW - 1 || my === 0 || my === mcuH - 1) {
+      totalSlots++;
+      const Y = dcVals[0];
+      const Cb = compMeta.length === 3 ? dcVals[1] - 128 : 0;
+      const Cr = compMeta.length === 3 ? dcVals[2] - 128 : 0;
+      const r = Math.max(0, Math.min(255, Y + 1.402 * Cr));
+      const g = Math.max(0, Math.min(255, Y - 0.344136 * Cb - 0.714136 * Cr));
+      const b = Math.max(0, Math.min(255, Y + 1.772 * Cb));
+      ring.push([r, g, b]);
+      const l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      if (l < 0.92) nonWhite.push([r, g, b]);
+    }
+  }
+  if (!totalSlots) return { decoded: false, color: null };
+  return { decoded: true, color: pickEdgeColorFromRing(ring, nonWhite, totalSlots) };
+}
+
+function sampleSvgEdge(buffer) {
+  const txt = buffer.subarray(0, Math.min(buffer.length, 32768)).toString('utf8');
+  if (!/<svg\b/i.test(txt)) return { decoded: true, color: null };
+  const vb = /viewBox\s*=\s*["']\s*([-\d.]+)[,\s]+([-\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(txt);
+  const wAttr = /\bwidth\s*=\s*["']\s*([\d.]+)/i.exec(txt);
+  const hAttr = /\bheight\s*=\s*["']\s*([\d.]+)/i.exec(txt);
+  const svgW = vb ? Number(vb[3]) : (wAttr ? Number(wAttr[1]) : 0);
+  const svgH = vb ? Number(vb[4]) : (hAttr ? Number(hAttr[1]) : 0);
+  const rectRe = /<rect\b([^>]*)\/?>/gi;
+  let m;
+  while ((m = rectRe.exec(txt))) {
+    const attrs = m[1];
+    const xM = /\bx\s*=\s*["']\s*([-\d.]+)/i.exec(attrs);
+    const yM = /\by\s*=\s*["']\s*([-\d.]+)/i.exec(attrs);
+    const rwM = /\bwidth\s*=\s*["']\s*([\d.]+)(%?)/i.exec(attrs);
+    const rhM = /\bheight\s*=\s*["']\s*([\d.]+)(%?)/i.exec(attrs);
+    const x = xM ? Number(xM[1]) : 0;
+    const y = yM ? Number(yM[1]) : 0;
+    const coversW = rwM && (rwM[2] === '%' ? Number(rwM[1]) >= 95 : (svgW > 0 && Number(rwM[1]) >= svgW * 0.95));
+    const coversH = rhM && (rhM[2] === '%' ? Number(rhM[1]) >= 95 : (svgH > 0 && Number(rhM[1]) >= svgH * 0.95));
+    if (x > 2 || y > 2 || !coversW || !coversH) continue;
+    const opM = /\bfill-opacity\s*=\s*["']\s*([\d.]+)/i.exec(attrs);
+    if (opM && Number(opM[1]) < 0.5) return { decoded: true, color: null };
+    const fillM = /\bfill\s*=\s*["']\s*([^"']+)/i.exec(attrs);
+    const fill = fillM ? fillM[1].trim().toLowerCase() : '#000000';
+    if (fill === 'none' || fill === 'transparent') return { decoded: true, color: null };
+    if (/^#[0-9a-f]{6}$/i.test(fill)) return { decoded: true, color: fill };
+    if (/^#[0-9a-f]{3}$/i.test(fill)) {
+      return { decoded: true, color: `#${fill[1]}${fill[1]}${fill[2]}${fill[2]}${fill[3]}${fill[3]}` };
+    }
+    if (fill === 'white') return { decoded: true, color: '#ffffff' };
+    if (fill === 'black') return { decoded: true, color: '#000000' };
+    return { decoded: false, color: null };
+  }
+  return { decoded: true, color: null };
+}
+
+export function extractCoverEdgeColor(buffer, ext = '') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return { decoded: true, color: null };
+  const e = String(ext || '').toLowerCase();
+  const isPng = buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  const isJpg = buffer[0] === 0xff && buffer[1] === 0xd8;
+  const isWebp = buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  const isGif = buffer.length >= 6 && (buffer.subarray(0, 6).toString('ascii') === 'GIF87a' || buffer.subarray(0, 6).toString('ascii') === 'GIF89a');
+  const isSvg = e === '.svg' || looksLikeSvgBuffer(buffer);
+  try {
+    if (isPng) return samplePngEdge(buffer);
+    if (isJpg) return sampleJpegEdge(buffer);
+    if (isSvg) return sampleSvgEdge(buffer);
+    if (isWebp || isGif) return { decoded: false, color: null };
+    // Non-picture bytes on disk: no edge colour, fall back to theme dye.
+    return { decoded: true, color: null };
+  } catch {
+    return { decoded: false, color: null };
+  }
+}
+
+export async function inspectCoverOnDisk(bookDir, coverField) {
+  const file = typeof coverField === 'string'
+    ? coverField
+    : (coverField && typeof coverField.file === 'string' ? coverField.file : null);
+  if (!file || file.includes('/') || file.includes('\\')) return null;
+  let fullPath;
+  try {
+    fullPath = safeResolve(bookDir, file);
+  } catch {
+    return null;
+  }
+  try {
+    const st = await fs.stat(fullPath);
+    if (!st.isFile() || st.size <= 0 || st.size > 32 * 1024 * 1024) {
+      return { relFile: file, missing: true, stat: null, hash: null, decoded: true, edgeColor: null };
+    }
+    const buf = await fs.readFile(fullPath);
+    const ext = path.extname(file).toLowerCase();
+    const hash = hashCoverBuffer(buf);
+    const edge = extractCoverEdgeColor(buf, ext);
+    return { relFile: file, missing: false, stat: st, hash, decoded: edge.decoded, edgeColor: edge.color };
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      return { relFile: file, missing: true, stat: null, hash: null, decoded: true, edgeColor: null };
+    }
+    return null;
+  }
+}
+
 export function extractDominantSpineColor(buffer, ext) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
   try {
@@ -1583,6 +2032,7 @@ export async function writeImportedWork(archiveDir, {
           file: coverFile,
           width: cover.width ?? null,
           height: cover.height ?? null,
+          hash: hashCoverBuffer(cover.buffer),
         };
       }
 
@@ -2551,7 +3001,8 @@ export async function finalizeDocumentWork(archiveDir, {
   const optCollections = Array.isArray(options.collections) ? options.collections : [];
   const cleanCollections = [...new Set([...collections, ...optCollections].map(collapseProseWhitespace).filter(Boolean))];
   const kind = inferKind(cleanTitle, cleanSubjects, builtTexts.map((t) => t.data));
-  const coverSpineColor = cover ? extractDominantSpineColor(cover.buffer, cover.ext) : null;
+  const coverEdge = cover ? extractCoverEdgeColor(cover.buffer, cover.ext) : null;
+  const coverSpineColor = coverEdge?.color || (cover && !coverEdge?.decoded ? extractDominantSpineColor(cover.buffer, cover.ext) : null);
   const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, cleanTitle, pages, coverSpineColor);
   const textIds = builtTexts.map((t) => t.data.id);
   const workDir =
@@ -2592,6 +3043,7 @@ export async function finalizeDocumentWork(archiveDir, {
     pages,
     format,
     spineColor,
+    ...(coverEdge?.decoded ? { coverEdgeColor: coverEdge.color } : {}),
     heightMm,
     spineMm,
     rights,

@@ -63,8 +63,15 @@ kit.registerTheme({
     shelf(container, ctx) {
       kit.stand(container, ctx, {
         spine: { font: '400 "Junicode"' }, cover: { font: 'italic 400 "Junicode"' }, air: 60, bend: 3.2,
-        dress(book, w, b, { u }) {
-          if (w.spineColor) book.style.setProperty('--cloth', w.spineColor);
+        dress(book, w, b, { u, night }) {
+          const cloth = kit.bookCloth(w, { night, theme: 'engine' });
+          const fallbackHex = kit.hasPicture(w) && w.coverEdgeColor === null ? (w.arrivalSpineColor || '') : (w.spineColor || '');
+          if (cloth?.raw || fallbackHex) book.style.setProperty('--cloth', cloth ? cloth.raw : fallbackHex);
+          if (cloth && !w.offered) {
+            book.style.setProperty('--wash', cloth.bg);
+            book.style.backgroundColor = cloth.bg;
+            book.style.color = cloth.ink;
+          }
           if (w.offered) return;
           const far = Math.max(0, Math.min(1, w.progress || 0)), notes = w.annotationCount || 0;
           if (far) book.prepend(kit.h('i', { class: 'pe-ruled', style: { height: far * 100 + '%' } }));

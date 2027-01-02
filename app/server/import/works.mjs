@@ -10,8 +10,13 @@ import { wrote } from '../writers.mjs';
 import { rememberFormerTitles } from '../memory/closed-names.mjs';
 import { placeMarksIn } from './place-marks.mjs';
 import {
+  deterministicShelfStyle,
   inspectAndSanitizeImage,
+  extractCoverEdgeColor,
   extractDominantSpineColor,
+  hashCoverBuffer,
+  inspectCoverOnDisk,
+  isMetaSpineChosen,
   withWorkLock,
   mergePreservedUserMeta,
 } from './common.mjs';
@@ -322,12 +327,41 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
       else delete next.description;
       markEdited('description');
     }
-    if (has('spineColor')) {
-      if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
-        throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+    const restoreArrivalSpine = async () => {
+      delete next.spineColorEdited;
+      delete next.chosenSpineColor;
+      delete fieldEdits.spineColor;
+      let came = typeof next.coverSpineColor === 'string' && HEX_COLOR_RE.test(next.coverSpineColor)
+        ? next.coverSpineColor.toLowerCase()
+        : null;
+      if (!came) {
+        const info = next.cover ? await inspectCoverOnDisk(bookDir, next.cover) : null;
+        if (info?.decoded) next.coverEdgeColor = info.edgeColor;
+        came = info?.edgeColor || deterministicShelfStyle(next.id, next.title, next.pages || 200).spineColor;
+        next.coverSpineColor = came;
       }
-      next.spineColor = patch.spineColor.trim().toLowerCase();
-      markEdited('spineColor');
+      next.spineColor = came;
+    };
+    if (has('spineColor')) {
+      if (patch.spineColor === null || patch.spineColor === '') {
+        await restoreArrivalSpine();
+      } else {
+        if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
+          throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+        }
+        if (userEdit && !isMetaSpineChosen(existing) && !next.coverSpineColor && typeof existing.spineColor === 'string' && HEX_COLOR_RE.test(existing.spineColor)) {
+          next.coverSpineColor = existing.spineColor.toLowerCase();
+        }
+        next.spineColor = patch.spineColor.trim().toLowerCase();
+        if (userEdit) {
+          next.spineColorEdited = true;
+          next.chosenSpineColor = next.spineColor;
+        }
+        markEdited('spineColor');
+      }
+    }
+    if (has('spineColorEdited') && patch.spineColorEdited === false) {
+      await restoreArrivalSpine();
     }
     if (has('binding')) {
       if (patch.binding === null || patch.binding === '') {
@@ -346,12 +380,18 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
     }
 
     if (Object.keys(fieldEdits).length) next.fieldEdits = fieldEdits;
+    else delete next.fieldEdits;
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
     if (next.title !== existing.title || next.short !== existing.short) {
       await rememberFormerTitles(archiveDir, next.id, [existing.title, existing.short]).catch(() => {});
     }
     await atomicWriteJson(metaPath, next);
-    return { work: displayBook(next) };
+    const det = deterministicShelfStyle(next.id, next.title, next.pages || 200).spineColor;
+    const outWork = displayBook(next);
+    outWork.arrivalSpineColor = (typeof next.coverEdgeColor === 'string' && HEX_COLOR_RE.test(next.coverEdgeColor))
+      ? next.coverEdgeColor.toLowerCase()
+      : (typeof next.coverSpineColor === 'string' && HEX_COLOR_RE.test(next.coverSpineColor) ? next.coverSpineColor.toLowerCase() : det);
+    return { work: outWork };
   });
 }
 
@@ -405,7 +445,11 @@ export async function setWorkCover(archiveDir, workId, buffer) {
     const coverFile = `cover${checked.ext}`;
     await atomicWriteFile(safeResolve(bookDir, coverFile), checked.buffer);
 
-    const dominant = extractDominantSpineColor(checked.buffer, checked.ext);
+    const coverHash = hashCoverBuffer(checked.buffer);
+    const edge = extractCoverEdgeColor(checked.buffer, checked.ext);
+    const det = deterministicShelfStyle(existing.id || safeId, existing.title || safeId, existing.pages || 200).spineColor;
+    const arrival = edge.color || (edge.decoded ? det : (extractDominantSpineColor(checked.buffer, checked.ext) || det));
+    const keepChosen = isMetaSpineChosen(existing);
     const next = {
       ...existing,
       id: existing.id || safeId,
@@ -413,12 +457,20 @@ export async function setWorkCover(archiveDir, workId, buffer) {
         file: coverFile,
         width: checked.width ?? null,
         height: checked.height ?? null,
+        hash: coverHash,
       },
       coverCustom: true,
-      ...(dominant ? { spineColor: dominant } : {}),
+      coverSpineColor: arrival,
+      ...(!keepChosen ? { spineColor: arrival } : {}),
     };
+    if (edge.decoded) next.coverEdgeColor = edge.color;
+    else delete next.coverEdgeColor;
+    if (!keepChosen) {
+      delete next.spineColorEdited;
+      delete next.chosenSpineColor;
+    }
     await atomicWriteJson(metaPath, next);
-    return { work: next };
+    return { work: { ...next, arrivalSpineColor: edge.color || arrival } };
   });
 }
 
@@ -445,6 +497,7 @@ export async function deleteWorkCover(archiveDir, workId) {
     const next = { ...existing, id: existing.id || safeId };
     delete next.cover;
     delete next.coverCustom;
+    delete next.coverEdgeColor;
     await atomicWriteJson(metaPath, next);
     return { work: next };
   });

@@ -55,22 +55,32 @@ function shadeSpine(baseHex, dx, day) {
   const seen = day ? 1 : clamp(0.44 + I * 0.95, 0.44, 1);
   const lz = 280;
   const stops = [];
-  let mid = alb;
-  for (let k = 0; k <= 4; k++) {
+  const sampleAt = (k, boost = 1) => {
     const a = (k / 4 - 0.5) * 2.35;
     const nx = Math.sin(a), nz = Math.cos(a);
     const ll = Math.hypot(-dx, lz);
     const lam = Math.max(0, (nx * (-dx) + nz * lz) / ll);
-    const e = (day ? 0.62 : 0.28) + I * (0.24 + 0.76 * lam);
-    const c = alb.map((v, j) => {
+    const e = ((day ? 0.62 : 0.28) + I * (0.24 + 0.76 * lam)) * boost;
+    return alb.map((v, j) => {
       const cool = lum * [0.76, 0.88, 1.24][j];
       return lerp(cool, v, seen) * e;
     });
-    if (k === 2) mid = c;
+  };
+  let boost = 1;
+  const clampY = (v) => 0.2126 * clamp(v[0], 0, 1) + 0.7152 * clamp(v[1], 0, 1) + 0.0722 * clamp(v[2], 0, 1);
+  let mid = sampleAt(2, 1);
+  let midY = clampY(mid);
+  // Keep shaded midpoint clear of the WCAG contrast dead zone so title ink always reaches >= 4.5:1
+  if (midY > 0.148 && midY < 0.225) {
+    boost = midY <= 0.184 ? (0.140 / midY) : (0.232 / midY);
+    mid = sampleAt(2, boost);
+    midY = clampY(mid);
+  }
+  for (let k = 0; k <= 4; k++) {
+    const c = sampleAt(k, boost);
     stops.push(`rgb(${toSrgb(c[0])},${toSrgb(c[1])},${toSrgb(c[2])}) ${k * 25}%`);
   }
-  const midY = Math.min(1, 0.2126 * mid[0] + 0.7152 * mid[1] + 0.0722 * mid[2]);
-  const ink = midY > 0.176 ? '#18130E' : '#F3EBDA';
+  const ink = midY > 0.184 ? '#12100D' : '#FAF7F0';
   const titleAlpha = day ? 0.95 : clamp(0.78 + I * 0.22, 0.78, 1);
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
@@ -151,7 +161,9 @@ kit.registerTheme({
         for (const { s, x, y } of at) {
           if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
           const far = s.w.id === chosen ? 0 : Math.hypot(x - from.x, (y - from.y) * .8) / kit.scale;
-          const c = shadeSpine(s.w.spineColor || '#555555', far, day);
+          const bc = kit.bookCloth(s.w, { night: !day, theme: 'lucubration' });
+          const baseHex = bc ? bc.raw : (kit.hasPicture(s.w) && s.w.coverEdgeColor === null ? (s.w.arrivalSpineColor || '#555555') : (s.w.spineColor || '#555555'));
+          const c = shadeSpine(baseHex, far, day);
           s.el.style.background = s.w.offered ? `linear-gradient(var(--veil) 0 0), ${c.bg}` : c.bg; if (s.w.offered) s.el.style.setProperty('--own', c.ink); else s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
         }
       }

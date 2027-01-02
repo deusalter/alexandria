@@ -413,7 +413,12 @@ kit.registerTheme({
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(rawW * dpr / dotPx), height: fit(rawH * dpr / dotPx) });
           const cssW = +(c.width * dotPx / dpr).toFixed(4), cssH = +(c.height * dotPx / dpr).toFixed(4);
           Object.assign(c.style, { width: cssW + 'px', height: cssH + 'px' });
-          const p = palette(night);
+          const baseP = palette(night);
+          const chosen = kit.chosenSpine(w, night);
+          const p = chosen ? (() => {
+            const c = hex(chosen.raw);
+            return { ...baseP, blue: c, both: night ? baseP.red : c.map((v, i) => Math.round(v * baseP.red[i] / 255 * .7 + 14)), key: `${baseP.key}|c:${chosen.raw}` };
+          })() : baseP;
           const seedId = w.offered ? w.id + ' pull' : w.id;
           const hasPic = kit.hasPicture(w);
           const coverUrl = hasPic ? kit.coverOf(w) : null;

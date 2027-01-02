@@ -18,29 +18,32 @@
 .st-title { position: relative; line-height: 1.1; text-wrap: balance; overflow-wrap: normal; } .st-author { position: relative; margin-top: auto; font-size: var(--t-2); line-height: var(--l-2); }
 .st-book.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* Bound picture-cover volume (js/stand.js boundCover — shared across all ten themes).
-   Each theme supplies only its material tokens (--bk-spine, --bk-board, --bk-edge, --bk-edge-rule, --bk-hinge, --bk-rim, --bk-filter). */
+   Each book's cloth comes from its own cover colour brought into the theme's range via one shared recipe;
+   each theme supplies only subtle tone/material tokens (--bk-tone, --bk-edge, --bk-edge-rule, --bk-board-tex, --bk-filter). */
 :is(.st-book, .m-book).face.st-has-pic { padding: 0; background: transparent !important; }
 .st-bound {
-  --bk-base: var(--bk-spine, var(--bk-book-spine, #3e3a35));
-  --bk-cloth: color-mix(in srgb, var(--bk-base) 82%, #1d1a16);
-  --bk-board-fill: var(--bk-board, color-mix(in srgb, var(--bk-base) 74%, var(--ground-2, #2a2622)));
+  --bk-theme-dye: var(--fs-bg, var(--gl-bg, var(--hb-bg, var(--lg-bg, var(--lc-bg, var(--pe-bg, var(--sv-bg, var(--t-bg, var(--z-bg, var(--bk-dye, var(--bk-tone, #4a4239)))))))))));
+  --bk-base: color-mix(in srgb, var(--bk-book-spine, var(--bk-theme-dye)) var(--bk-own-mix, 86%), var(--bk-tone, var(--ground-2, #2a2622)));
+  --bk-cloth: color-mix(in srgb, var(--bk-base) 86%, #181512);
+  --bk-board-fill: color-mix(in srgb, var(--bk-base) 92%, var(--bk-tone, var(--ground-2, #2a2622)));
   --bk-hinge-dark: var(--bk-hinge, rgba(0, 0, 0, .52));
   --bk-hinge-light: var(--bk-hinge-hi, rgba(255, 255, 255, .18));
   --bk-page-paper: var(--bk-edge, #e8e1ce);
-  --bk-page-line: var(--bk-edge-rule, rgba(35, 28, 18, .22));
+  --bk-page-line: var(--bk-edge-rule, rgba(35, 28, 18, .24));
   --bk-board-rim: var(--bk-rim, rgba(0, 0, 0, .34));
   --bk-frame-line: var(--bk-plate-rule, rgba(0, 0, 0, .28));
   --bk-contact: var(--bk-foot-shadow, rgba(0, 0, 0, .42));
-  position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none;
+  position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none; contain: layout style;
   box-shadow: 0 2px 0 var(--bk-contact), 0 0 0 1px color-mix(in srgb, var(--bk-board-rim) 72%, transparent);
 }
 html[data-light=night] .st-bound {
-  --bk-cloth: color-mix(in srgb, var(--bk-base) 68%, #0e0d0c);
-  --bk-board-fill: var(--bk-board, color-mix(in srgb, var(--bk-base) 56%, #141210));
+  --bk-base: color-mix(in srgb, var(--bk-book-spine, var(--bk-theme-dye)) var(--bk-own-mix, 86%), var(--bk-tone, #161412));
+  --bk-cloth: color-mix(in srgb, var(--bk-base) 84%, #0c0b0a);
+  --bk-board-fill: color-mix(in srgb, var(--bk-base) 90%, var(--bk-tone, #121110));
   --bk-hinge-dark: var(--bk-hinge, rgba(0, 0, 0, .68));
   --bk-hinge-light: var(--bk-hinge-hi, rgba(255, 248, 232, .12));
-  --bk-page-paper: var(--bk-edge, #7c7464);
-  --bk-page-line: var(--bk-edge-rule, rgba(16, 13, 10, .36));
+  --bk-page-paper: var(--bk-edge, #837a69);
+  --bk-page-line: var(--bk-edge-rule, rgba(16, 13, 10, .40));
   --bk-board-rim: var(--bk-rim, rgba(0, 0, 0, .56));
   --bk-frame-line: var(--bk-plate-rule, rgba(255, 248, 232, .14));
   --bk-contact: var(--bk-foot-shadow, rgba(0, 0, 0, .64));
@@ -55,14 +58,14 @@ html[data-light=night] .st-bound {
 }
 .st-bound-board {
   flex: 1 1 auto; min-width: 0; position: relative; display: flex; align-items: center; justify-content: center;
-  box-sizing: border-box; padding: var(--bk-pad-y, 4px) var(--bk-pad-x, 5px);
+  box-sizing: border-box; padding: var(--bk-pad-y, 4px) var(--bk-pad-x, 4px);
   background-color: var(--bk-board-fill); background-image: var(--bk-board-tex, none);
   box-shadow: inset 1px 0 0 var(--bk-hinge-light), inset 0 1px 0 rgba(255, 255, 255, .14),
     inset -1.5px 0 0 var(--bk-board-rim), inset 0 -1.5px 0 var(--bk-board-rim);
 }
 :is(.st-book, .m-book).face .st-bound-img {
-  position: static; inset: auto; display: block; width: auto; height: auto;
-  max-width: 100%; max-height: 100%; object-fit: contain; mix-blend-mode: normal;
+  position: static; inset: auto; display: block; width: 100%; height: 100%;
+  object-fit: contain; mix-blend-mode: normal;
   box-shadow: 0 0 0 1px var(--bk-frame-line);
   filter: var(--bk-filter, none);
 }
@@ -70,16 +73,16 @@ html[data-light=night] :is(.st-book, .m-book).face .st-bound-img {
   filter: var(--bk-night-filter, brightness(.77) contrast(.97));
 }
 .st-bound-pages {
-  flex: 0 0 var(--bk-block-w, 7px); align-self: stretch; margin: var(--bk-board-y, 3px) 0;
+  flex: 0 0 var(--bk-block-w, 10px); align-self: stretch; margin: var(--bk-board-y, 3px) 0;
   position: relative; box-sizing: border-box; background-color: var(--bk-page-paper);
   background-image:
-    linear-gradient(90deg, rgba(0, 0, 0, .30) 0%, rgba(0, 0, 0, .06) 35%, transparent 72%, rgba(0, 0, 0, .14) 100%),
-    repeating-linear-gradient(90deg, transparent 0 1.4px, var(--bk-page-line) 1.4px 2.3px);
+    linear-gradient(90deg, rgba(0, 0, 0, .34) 0%, rgba(0, 0, 0, .10) 26%, transparent 64%, rgba(0, 0, 0, .16) 100%),
+    repeating-linear-gradient(90deg, transparent 0 1.4px, var(--bk-page-line) 1.4px 2.2px);
   border-top: 1px solid var(--bk-board-rim); border-bottom: 1px solid var(--bk-board-rim);
-  border-right: 1.5px solid var(--bk-cloth);
+  border-right: 2px solid var(--bk-cloth);
 }
 .st-bound-pages::before, .st-bound-pages::after {
-  content: ''; position: absolute; left: 0; right: -1.5px; height: var(--bk-board-y, 3px);
+  content: ''; position: absolute; left: 0; right: -2px; height: var(--bk-board-y, 3px);
   background: var(--bk-cloth); box-shadow: inset -1px 0 0 var(--bk-board-rim);
 }
 .st-bound-pages::before { top: calc(-1 * var(--bk-board-y, 3px) - 1px); border-top: 1px solid rgba(255, 255, 255, .10); }

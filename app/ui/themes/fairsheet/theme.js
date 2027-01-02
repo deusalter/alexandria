@@ -293,8 +293,11 @@ kit.registerTheme({
         spine: { font: '500 "STIX Two Text"' }, cover: { font: 'italic 400 "STIX Two Text"' }, air: 60,
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = bindOf(w, look.night);
+          const basePal = bindOf(w, look.night);
+          const cloth = kit.bookCloth(w, { night: look.night, theme: 'fairsheet' });
+          const pal = cloth ? { ...basePal, bg: cloth.bg, ink: cloth.ink, trim: cloth.trim } : basePal;
           const mine = String(w.id || '').startsWith('ms-');
+          book.dataset.fsInk = cloth && !cloth.lightInk ? 'dark' : '';
           book.style.setProperty('--fs-bg', pal.bg);
           book.style.setProperty('--fs-ink', pal.ink);
           book.style.setProperty('--fs-trim', pal.trim);

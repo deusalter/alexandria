@@ -205,8 +205,8 @@ html[data-theme=habitus][data-light=night] .st-book {
 html[data-theme=habitus] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=habitus] .st-bound { --bk-spine: var(--hb-bg, var(--bk-book-spine, #44473c)); --bk-edge: #e6e0ce; --bk-edge-rule: rgba(29, 28, 25, .22); }
-html[data-theme=habitus][data-light=night] .st-bound { --bk-edge: #746e5f; --bk-edge-rule: rgba(14, 14, 12, .38); }
+html[data-theme=habitus] .st-bound { --bk-tone: #393b33; --bk-edge: #e6e0ce; --bk-edge-rule: rgba(29, 28, 25, .24); }
+html[data-theme=habitus][data-light=night] .st-bound { --bk-tone: #171815; --bk-edge: #7c7666; --bk-edge-rule: rgba(14, 14, 12, .40); }
 html[data-theme=habitus] .hb-spine-top,
 html[data-theme=habitus] .hb-spine-bot {
   position: absolute; left: calc(3 * var(--u)); right: calc(3 * var(--u)); height: calc(2 * var(--u));
