@@ -296,7 +296,7 @@ const isStudioWriting = () => {
     const id = studioTarget()?.ms?.id || '';
     return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
   }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table') && !/^[^/]+\/letters(\/|$)/.test(arg);
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 

@@ -20,6 +20,7 @@ import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountFront } from '../../studio/front.js';
+import { mountLetters } from '../../studio/letter-page.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited, nn } from '../../studio/basics.js';
 import '../project-rules.js';
@@ -110,6 +111,7 @@ on('elsewhere', ({ changes, own }) => {
   if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
     now.studio.followProjects?.();
   }
+  if (id && now?.studio.letters && (!changes || changes.some(c => c.kind === 'letters' && c.id === id))) now.studio.followLetters();
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
     deskNow?.asked.load();
     if (now?.studio.table) now.studio.follow?.(own);
@@ -147,7 +149,7 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: editorMod?.READY,
-  agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
+  agents: { ids: AGENTS, nameOf: agentName, hear: askServer, here: agentsHere },
   agentGloss,
   desk: room => (deskNow = editorMod?.makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk({ direct: true }),
@@ -176,9 +178,10 @@ const context = shell => ({
 const isProjectsRoute = (route) => String(route.arg || '') === 'projects';
 const isFolderRoute = (route) => String(route.arg || '').startsWith('folder/');
 const isTableRoute = (route) => String(route.arg || '').endsWith('/table');
+const isLettersRoute = (route) => /^[^/]+\/letters(\/|$)/.test(String(route.arg || ''));
 function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
-  if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
+  if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table') || isLettersRoute(route)) return false;
   if (arg.endsWith('/home')) return true;
   const id = studioTarget()?.ms?.id || '';
   return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
@@ -212,7 +215,7 @@ function dropParked() {
 }
 
 function isDashboardRoute(route) {
-  if (isProjectsRoute(route) || isFolderRoute(route) || isTableRoute(route)) return true;
+  if (isProjectsRoute(route) || isFolderRoute(route) || isTableRoute(route) || isLettersRoute(route)) return true;
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   return !begun && isHomeRoute(route, A.manuscripts);
 }
@@ -264,10 +267,11 @@ export function mount(main, route, shell) {
   const wantProjects = isProjectsRoute(route);
   const wantFolder = isFolderRoute(route);
   const wantTable = isTableRoute(route);
+  const wantLetters = isLettersRoute(route);
   // The window was closed before your first words were in the archive: the piece they began opens, and they go into it.
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
-  const wantHome = !wantProjects && !wantFolder && !wantTable && !begun && isHomeRoute(route, A.manuscripts);
+  const wantHome = !wantProjects && !wantFolder && !wantTable && !wantLetters && !begun && isHomeRoute(route, A.manuscripts);
   if (wantHome && !route.arg) {
     const msId = homeManuscriptId();
     if (msId) {
@@ -275,7 +279,7 @@ export function mount(main, route, shell) {
       route = state.route;
     }
   }
-  const wantOther = wantHome || wantProjects || wantFolder || wantTable;
+  const wantOther = wantHome || wantProjects || wantFolder || wantTable || wantLetters;
   const wantDash = wantTable || wantHome;
   const wantId = targetMsId(route);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
@@ -341,6 +345,8 @@ export function mount(main, route, shell) {
       ? mountProjects(it.host, route, baseCtx)
       : wantFolder
         ? mountFolderHome(it.host, route, baseCtx)
+        : wantLetters
+          ? mountLetters(it.host, route, baseCtx)
         : wantDash
           ? mountFront(it.host, route, baseCtx)
           : editorMod
@@ -387,7 +393,7 @@ export function mount(main, route, shell) {
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text, .page.studio-front, .page.studio-table') || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text, .page.studio-front, .page.studio-letters, .page.studio-table') || it.host.querySelector('input, a, button'),
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
