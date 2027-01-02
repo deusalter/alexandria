@@ -30,10 +30,20 @@ export function backup(host, o) {
   const chooser = window.alexandriaDesktop?.chooseFolder;
   const when = h('span', { class: 'back-when', role: 'status' }), say = h('p', { class: 'back-say', role: 'alert' }), go = h('button', { type: 'button', class: 'primary', hidden: true, onclick: () => broken ? mend() : run(asked) }, 'Back up now');
   const now = async () => { const made = await o.api('POST', '/api/backup', { save: true, timestamped: true }); set.lastBackupAt = new Date().toISOString(); return made; };
-  // Choosing an empty folder makes a backup at once. Asked for again within moments, with nothing changed, it is not made twice.
-  let just = 0;
-  const offChanged = on('archive:changed', (e) => { if (!e?.changes?.length || e.changes.some((c) => c.kind !== 'backup')) just = 0; });
-  const asked = async () => { if (Date.now() - just < 60000) say.textContent = 'Already backed up.'; else await now(); };
+  // Choosing an empty folder makes a backup at once. Asked for again within moments, with nothing changed and that backup still there, it is not made twice.
+  let just = null;
+  const offChanged = on('archive:changed', (e) => { if (!e?.changes?.length || e.changes.some((c) => c.kind !== 'backup')) just = null; });
+  const asked = async () => {
+    if (just && Date.now() - just.at < 60000 && set.folder === just.folder) {
+      await read();
+      if (!gone && list.some((b) => b.filename === just.file && b.own !== false && b.whole !== false)) {
+        say.textContent = 'Already backed up.';
+        return;
+      }
+      just = null;
+    }
+    await now();
+  };
   const pathInner = h('bdi', { dir: 'ltr' }), path = h('span', { class: 'set-path set-path-trim' }, pathInner), pick = h('button', { type: 'button', class: 'word', onclick: ask });
   const typed = h('input', { type: 'text', class: 'back-path', 'aria-label': 'Backup folder', placeholder: 'Folder', autocomplete: 'off', spellcheck: 'false' });
   const form = h('form', { class: 'back-form', hidden: true, onsubmit: (e) => { e.preventDefault(); const to = typed.value.trim(); if (/^([a-z]:[\\/]|\/)/i.test(to)) use(to); else if (to) say.textContent = 'Write the whole path of the folder.'; }, onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } } }, typed, h('button', { type: 'submit', class: 'word' }, 'Use'));
@@ -51,7 +61,7 @@ export function backup(host, o) {
   const shut = () => { form.hidden = true; place.hidden = path.hidden = !set.folder; pick.hidden = false; pick.focus(); };
   async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; place.hidden = form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
   // The first folder chosen turns Daily on, shows what is already there, and only writes a first backup when the folder is empty and this library is not.
-  const use = (folder) => run(async () => { const first = !set.folder, before = Date.now(); set = (await o.api('PUT', '/api/backup/settings', { folder, ...(first ? { enabled: true } : {}) })).settings; if (!form.hidden) shut(); await read(); if (!list.length && !empty) await now(); if (first && (await read(), list.some((b) => b.own !== false && +new Date(b.mtime) > before - 2000))) just = Date.now(); });
+  const use = (folder) => run(async () => { just = null; const first = !set.folder, before = Date.now(); set = (await o.api('PUT', '/api/backup/settings', { folder, ...(first ? { enabled: true } : {}) })).settings; if (!form.hidden) shut(); await read(); if (!list.length && !empty) await now(); if (first) { await read(); const made = !gone && list.find((b) => b.own !== false && b.whole !== false && +new Date(b.mtime) > before - 2000); if (made) just = { at: Date.now(), folder: set.folder, file: made.filename }; } });
   async function daily(enabled) {
     if (busy || enabled === set.enabled) return; const mine = ++turned, was = set.enabled; set.enabled = enabled; if (enabled || !gone) say.textContent = ''; if (enabled) making++; draw(); const slow = enabled && setTimeout(() => { if (mine === turned) when.textContent = 'Backing up'; }, 700);
     try { const got = await o.api('PUT', '/api/backup/settings', { enabled, runNow: enabled }); if (mine === turned) set = got.settings; if (enabled) { await read(); if (mine === turned) why(got.failed); } } catch (e) { if (mine === turned) { set.enabled = was; tell(e, enabled ? undefined : 'turned off'); } }

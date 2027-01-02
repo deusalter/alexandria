@@ -547,6 +547,9 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
   #head, #toast, .word:not(.lib-details, .lw-folder), .choice button, .modes, .set-sheet dd
 ) { font-size: var(--pf-t3, 15px); }
+/* Settings, Look: a name and what is chosen of it are one size. The #head in :is() only outweighs the rule above. */
+html[data-theme=proof] body:not([style*="--f-label"]) .set-look .set-index :is(#head, .set-name, .set-face, .dial, button) { font-size: var(--pf-t3, 15px); font-size-adjust: none; }
+@media (min-width: 90.0625em) { html[data-theme=proof] body:not([style*="--f-label"]) .set-look .set-index :is(#head, .set-name, .set-face, .dial, button) { font-size: var(--pf-t4, 18px); } }
 html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
 html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
 html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #places .rail-morning, #rail-here .rh-item) {
@@ -690,3 +693,6 @@ html[data-theme=proof] .page.studio-projects .sp-leaf-caret { background: var(--
 html[data-nav="left"][data-theme=proof] .rh-item.on::before {
   background: var(--p-you);
 }
+
+/* In the Type panel this theme's dotted line reads as a slider beside the real ones: the chosen book or every book is underlined already. */
+html[data-theme=proof] .type-sheet .faces-rule { height: var(--s-1); opacity: 0; }

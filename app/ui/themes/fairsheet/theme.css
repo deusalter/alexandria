@@ -1188,6 +1188,6 @@ html[data-theme=fairsheet] .page.settings .set-sample {
   html[data-theme=fairsheet] .sgp-art { min-height: calc(130 * var(--u)); }
   html[data-theme=fairsheet] .set-graph { height: calc(36 * var(--u)); }
   html[data-theme=fairsheet] .set-graph-block + .set-lines { margin-top: var(--s-2); }
-  html[data-theme=fairsheet] .set-look .set-lines { gap: var(--s-1); }
+  html[data-theme=fairsheet] .set-look .set-lines { row-gap: var(--s-1); }
   html[data-theme=fairsheet] .set-look.set-part { padding-bottom: var(--s-1); }
 }

@@ -37,8 +37,9 @@ async function bookLines(work, marks, level) {
 }
 
 /** The marks of one book, or of all: { name, text, count }, or null when there is none. */
-export async function marksFile(bookId = null) {
-  const marks = allMarks(), books = bookId ? [{ id: bookId }] : booksOf(marks).sort((x, y) => x.name.localeCompare(y.name));
+const cleanPart = s => String(s ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
+export async function marksFile(bookId = null, subset = null) {
+  const marks = Array.isArray(subset) ? subset : allMarks(), books = bookId ? [{ id: bookId }] : booksOf(marks).sort((x, y) => x.name.localeCompare(y.name));
   const lines = bookId ? [] : ['# Marks', ''];
   let count = 0;
   for (const { id } of books) {
@@ -49,24 +50,31 @@ export async function marksFile(bookId = null) {
   }
   if (!count) return null;
   while (lines.at(-1) === '' || lines.at(-1) === '---') lines.pop();
-  const work = bookId && A.get(bookId), title = work ? `${work.short || work.title} marks` : 'Marks';
-  return { name: title.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120).replace(/^\.+/, '') + '.md', text: lines.join('\n') + '\n', count };
+  const work = bookId && A.get(bookId), stem = work ? cleanPart(work.short || work.title) : '', title = stem ? `${stem} marks` : 'Marks';
+  return { name: title.slice(0, 120).trim() + '.md', text: lines.join('\n') + '\n', count };
 }
 
 /** Saves the file as the other exports do: the desktop says where it went, a browser downloads it. */
-export async function saveMarks(bookId = null) {
+let saving = false;
+export async function saveMarks(bookId = null, subset = null) {
+  if (saving) return;
+  saving = true;
   let file;
-  try { file = await marksFile(bookId); } catch (e) { toast('Your marks could not be saved. ' + e.message, 6000); return; }
-  if (!file) return;
-  const url = URL.createObjectURL(new Blob([file.text], { type: 'text/markdown;charset=utf-8' })), a = document.createElement('a'), desktop = window.alexandriaDesktop;
-  Object.assign(a, { href: url, download: file.name, hidden: true });
-  if (desktop?.onExportFinished && desktop.revealExport) {
-    const off = desktop.onExportFinished(url, actual => {
-      off?.();
-      if (!actual) toast('The file was not saved.', 6000);
-      else toast('Saved ' + actual, 9000, { label: 'Show in folder', run: () => desktop.revealExport(url).then(ok => ok || toast('The folder could not be shown.'), () => toast('The folder could not be shown.')) });
-    });
-  } else toast('Saved ' + file.name, 6000);
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  try {
+    try { file = await marksFile(bookId, subset); } catch (e) { toast('Your marks could not be saved. ' + e.message, 6000); return; }
+    if (!file) return;
+    const url = URL.createObjectURL(new Blob([file.text], { type: 'text/markdown;charset=utf-8' })), a = document.createElement('a'), desktop = window.alexandriaDesktop;
+    Object.assign(a, { href: url, download: file.name, hidden: true });
+    if (desktop?.onExportFinished && desktop.revealExport) {
+      const off = desktop.onExportFinished(url, actual => {
+        off?.();
+        if (!actual) toast('The file was not saved.', 6000);
+        else toast('Saved ' + actual, 9000, { label: 'Show in folder', run: () => desktop.revealExport(url).then(ok => ok || toast('The folder could not be shown.'), () => toast('The folder could not be shown.')) });
+      });
+    } else toast('Saved ' + file.name, 6000);
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } finally {
+    saving = false;
+  }
 }

@@ -4,7 +4,7 @@ import { choose, chosenFace, families, family, names, own, titleOf, voices } fro
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
-export function faceList({ store, voice, book, words, size, host, before, close: closeEl = null, preview, done, picked }) {
+export function faceList({ store, voice, book, words, size, host, before, preview, done, picked, called }) {
   const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
   let one = book && store.get('face.book.' + book, null) != null, closed = false, local = false, busy = false;
@@ -13,7 +13,7 @@ export function faceList({ store, voice, book, words, size, host, before, close:
   const error = h('span', { role: 'status' }), field = h('input', { placeholder: 'Find a face', 'aria-label': 'Find a face', autocomplete: 'off' });
   const file = h('input', { type: 'file', hidden: true, accept: '.otf,.ttf,.woff,.woff2', onchange: () => { add(file.files[0]); file.value = ''; } });
   const foot = h('div', { class: 'faces-foot' });
-  const head = h('div', { class: 'faces-head' }, h('strong', null, heading));
+  const head = h('div', { class: 'faces-head' }, h('strong', null, called || heading));
   const el = h('section', { class: 'faces even', 'aria-label': heading + ' face' }, head, rule, rows, foot, error, file);
   el.dataset.voice = voice;
   if (before) before.before(el); else host.append(el);
@@ -58,7 +58,8 @@ export function faceList({ store, voice, book, words, size, host, before, close:
     return option;
   }
   function focus() { (rows.querySelector('[aria-pressed=true]') || rows.firstChild)?.focus({ preventScroll: true }); }
-  const back = () => { draw(); focus(); };
+  // The list stays where it was read: a row that came under a resting pointer would be tried on the page.
+  const back = () => { const at = local ? 0 : rows.scrollTop; draw(); rows.scrollTop = at; focus(); };
   function draw() {
     local = false; error.textContent = '';
     const id = selected();
@@ -69,7 +70,7 @@ export function faceList({ store, voice, book, words, size, host, before, close:
     if (book) for (const [label, value] of [['This book', true], ['Every book', false]]) {
       choices.push(button(label, () => { one = value; back(); }, { 'aria-pressed': String(!!one === value) }));
     }
-    head.replaceChildren(head.firstChild, ...choices, ...(closeEl ? [closeEl] : []));
+    head.replaceChildren(head.firstChild, ...choices);
     styled.then(() => { if (!closed) requestAnimationFrame(() => { if (!closed && rule.isConnected) handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') }); }); });
   }
   async function computer() {
@@ -77,7 +78,7 @@ export function faceList({ store, voice, book, words, size, host, before, close:
     rows.replaceChildren();
     field.value = ''; field.oninput = null;
     foot.replaceChildren(button('Add a font', () => file.click()), button('Back', back));
-    head.replaceChildren(head.firstChild, field, ...(closeEl ? [closeEl] : [])); field.focus();
+    head.replaceChildren(head.firstChild, field); field.focus();
     error.textContent = '';
     try {
       const available = await (await import('./private-face.js')).localFamilies();
