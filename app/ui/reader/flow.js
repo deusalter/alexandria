@@ -568,6 +568,7 @@ export function makeFlow(scroller, o) {
     P[side].append(it.el); P.items[side].push(it); if (type.turned && P === active) leafBed.invalidate(); return foldable(P, it);
   }
   function foldable(P, it) {
+    if (it.summons && it.el.matches('.gloss:not([data-taken], [data-two])')) return it;
     const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); if (e.key) o.said?.(it.el.innerText); };
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
