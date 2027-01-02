@@ -141,11 +141,13 @@ try {
       assert.equal(steppedOnly, true);
       await f.waitForFunction(() => window.graph.atlas.userAtlas().onlyLand === -1, null, { timeout: 5000 });
 
-      // 2. Colour -> choose Hue 3 -> saved in state.json atlas.colours
+      // 2. Colour -> choose swatch 2 -> saved by family in state.json atlas.colourFamilies (with legacy numeric colours)
       await f.waitForFunction(() => !window.graph.atlas.moving && window.graph.atlas.names.boxes.length > 0, null, { timeout: 15000 });
       qBox = await getBox('Quarry');
       await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
-      await f.locator('#land-menu .lm-sw[data-hue="2"]').click();
+      const sw2 = f.locator('#land-menu .lm-sw[data-hue="2"]');
+      const pickedFamily = await sw2.getAttribute('data-family');
+      await sw2.click();
       await page.keyboard.press('Escape');
 
       // 3. Shut -> collapses Harbor into round island -> saved in state.json atlas.shut
@@ -153,17 +155,18 @@ try {
       await f.locator('#gl').click({ button: 'right', position: { x: hBox.x, y: hBox.y } });
       await f.locator('#land-menu .lm-act', { hasText: 'Shut' }).click();
 
-      // Wait until PUT /api/state has persisted both colours and shut
-      await waitInPage(page, async () => {
+      // Wait until PUT /api/state has persisted both colourFamilies/colours and shut
+      await waitInPage(page, async fam => {
         const r = await fetch('/api/state', { cache: 'no-store' }).then(x => x.json());
-        return r?.state?.atlas?.colours?.Quarry === 2 && r?.state?.atlas?.shut?.Harbor === true;
-      }, undefined, 'atlas colours and shut persisted', 8000);
+        return r?.state?.atlas?.colourFamilies?.Quarry === fam && Number.isInteger(r?.state?.atlas?.colours?.Quarry) && r?.state?.atlas?.shut?.Harbor === true;
+      }, pickedFamily, 'atlas colours and shut persisted', 8000);
 
       // Reload page -> Quarry colour & Harbor shut island persist!
       await page.reload({ waitUntil: 'domcontentloaded' });
       f = await waitAtlasReady(page);
       const afterReload = await f.evaluate(() => window.graph.atlas.userAtlas());
-      assert.equal(afterReload.colours.Quarry, 2, 'chosen colour must persist across reload');
+      assert.equal(afterReload.colourFamilies.Quarry, pickedFamily, 'chosen colour family must persist across reload');
+      assert.ok(Number.isInteger(afterReload.colours.Quarry), 'legacy numeric colour must stay recorded across reload');
       assert.equal(afterReload.shut.Harbor, true, 'shut land must persist across reload');
 
       // Right-click Harbor's shut island -> menu offers Open
