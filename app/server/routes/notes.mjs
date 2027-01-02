@@ -278,6 +278,7 @@ export const routes = [
             updateLinks: body.updateLinks !== false,
           }).catch(() => null);
           if (moved?.to) {
+            await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, note.path, moved.to)).catch(() => {});
             const after = await getNote(archiveDir, moved.to).catch(() => null);
             if (after) return after;
           }

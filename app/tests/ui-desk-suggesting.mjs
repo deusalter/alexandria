@@ -6,10 +6,10 @@ import { anchor } from '../ui/desk/passage.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner, TEXT = 'The lorries came down very slowly before light.\n\nHe goes home. She waits there. Nobody spoke.', SECOND = 'It is late, and he goes out.';
-const make = (n, id, text, words, instead, more = {}) => ({ id, agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten this', chapter: n, kind: 'wordy', why: '', state: 'open', ...anchor(text, text.indexOf(words), text.indexOf(words) + words.length), instead, ...more });
+const make = (n, id, text, words, instead, more = {}) => ({ id, agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten this', chapter: n, kind: 'wordy', why: '', state: 'open', ...anchor(text, text.indexOf(words), text.indexOf(words) + words.length, instead), instead, ...more });
 const THREE = [make(1, 's-0001', TEXT, 'came down very slowly', 'crept down', { why: 'One verb does it.' }), make(1, 's-0002', TEXT, 'goes', 'went', { kind: 'tense' }), make(1, 's-0003', TEXT, 'waits', 'waited', { kind: 'tense' }), make(2, 's-0004', SECOND, 'goes', 'went', { kind: 'tense' })];
 async function open(list = THREE, { w = 1280, before } = {}) {
-  const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: SECOND }] }), file = path.join(a.at, 'suggestions.json'); if (list.length) fs.writeFileSync(file, JSON.stringify(list, null, 2)); before?.(a);
+  const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: SECOND }] }), file = path.join(a.at, 'suggestions.json'); if (list.length) fs.writeFileSync(file, JSON.stringify(list, null, 2)); await before?.(a);
   const c = await t.context({ viewport: { width: w, height: 800 } }), p = t.watch(await c.newPage()), go = async () => { await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready); }; await go();
   return { a, p, go, one: () => a.files()['01'], two: () => a.files()['02'], states: () => Object.fromEntries(JSON.parse(fs.readFileSync(file, 'utf8')).map((s) => [s.id, s.state])), kept: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
@@ -187,6 +187,57 @@ const checks = [
     await p.waitForSelector('.read-status:has-text("2 private chapters left alone.")');
     const msg = await p.textContent('.read-status');
     ok(!msg.includes('Secret Ledger') && !msg.includes('Hidden Room'), 'status never names private chapters: ' + msg);
+  }),
+  () => check('a shown suggestion never jumps onto a look-alike block when its own block is cut', async () => {
+    const bram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+    const cora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+    const both = bram + '\n' + cora;
+    const at = both.indexOf('nineteen');
+    const sug = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'update age', chapter: 1, kind: 'fact', why: 'Bram is twenty.', state: 'open', ...anchor(both, at, at + 8), instead: 'twenty' };
+    const { p, one } = await open([sug], { before: (a) => { fs.writeFileSync(a.file(1), cora); } });
+    await p.waitForSelector('.read-foot >> text=/^1 edit$/');
+    equal(await p.locator('.ed-in[data-id=s-0001]').count(), 0, 'not drawn onto Cora');
+    await p.keyboard.press('Alt+n');
+    await p.waitForSelector('.sug.here:has-text("You have changed these words since.")');
+    equal(await p.locator('.sug.here >> text=Take').count(), 0, 'cannot be taken on Cora');
+    await p.keyboard.press('Alt+t');
+    equal(one(), cora, 'Cora stays untouched');
+  }),
+  () => check('a shown suggestion keeps Mira when her hair is edited and Sal is added, never touches Sal when Mira is cut, and survives prose edits below', async () => {
+    const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+    const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+    const at = miraTobit.indexOf('grey');
+    const sug = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'update eyes', chapter: 1, kind: 'fact', why: 'Mira has green eyes.', state: 'open', ...anchor(miraTobit, at, at + 4), instead: 'green' };
+
+    // Case A: Mira's hair edited + Sal added -> suggestion stands on Mira and taking it changes Mira, not Sal.
+    const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
+    const { p: pA, one: oneA } = await open([sug], { before: (a) => { fs.writeFileSync(a.file(1), caseA); } });
+    await pA.waitForSelector('.ed-in[data-id=s-0001]');
+    await pA.click('.ed-in[data-id=s-0001]');
+    await pA.keyboard.press('Alt+t');
+    await within(() => oneA() === caseA.replace('- Eyes: grey', '- Eyes: green'), 'Case A takes on Mira and leaves Sal grey');
+
+    // Case B: Mira cut + Sal added -> suggestion is not drawn onto Sal and cannot be taken there.
+    const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
+    const { p: pB, one: oneB } = await open([sug], { before: (a) => { fs.writeFileSync(a.file(1), caseB); } });
+    await pB.waitForSelector('.read-foot >> text=/^1 edit$/');
+    equal(await pB.locator('.ed-in[data-id=s-0001]').count(), 0, 'Case B not drawn onto Sal');
+    await pB.keyboard.press('Alt+n');
+    await pB.waitForSelector('.sug.here:has-text("You have changed these words since.")');
+    equal(await pB.locator('.sug.here >> text=Take').count(), 0, 'Case B cannot be taken on Sal');
+    await pB.keyboard.press('Alt+t');
+    equal(oneB(), caseB, 'Case B leaves Sal untouched');
+
+    // Reviewer Case 3: plain prose whose paragraphs begin with "She", adding a paragraph below or a sentence at end keeps the suggestion live and takeable.
+    const prose = 'The ferry came in late that evening.\n\nShe had meant to be at the quay before dark.\n\nShe counted the ropes twice and found one short.\n\nHe said nothing about the ledger.\n\nShe went home by the long way.';
+    const dAt = prose.indexOf('dark.');
+    const pSug = { id: 's-0002', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten', chapter: 1, kind: 'wordy', why: 'Use nightfall.', state: 'open', ...anchor(prose, dAt, dAt + 5), instead: 'nightfall.' };
+    const proseAdded = prose.replace('before dark.', 'before dark. The mist was already thick.\n\nA cold wind rose from the estuary.');
+    const { p: pC, one: oneC } = await open([pSug], { before: (a) => { fs.writeFileSync(a.file(1), proseAdded); } });
+    await pC.waitForSelector('.ed-in[data-id=s-0002]');
+    await pC.click('.ed-in[data-id=s-0002]');
+    await pC.keyboard.press('Alt+t');
+    await within(() => oneC() === proseAdded.replace('before dark.', 'before nightfall.'), 'prose suggestion taken cleanly after adding sentence and paragraph below');
   }),
 ];
 const lanes = [checks.filter((_, i) => i % 2), checks.filter((_, i) => i % 2 === 0)]; await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));

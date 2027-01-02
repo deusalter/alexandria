@@ -7,13 +7,14 @@ import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/nove
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
-import { createNote, trashPath } from '../server/notes/store.mjs';
+import { forgetHistoryPaths } from '../server/history/engine.mjs';
+import { createNote, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
-import { sentenceOf } from '../ui/team/near.js';
+import { placeOf, sentenceOf, stayedNote } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
 /** A stand-in that hands these pieces in, in the form it was told. */
@@ -425,6 +426,712 @@ await check('history keeps page reference when quoted plan exceeds budget and ha
   const { prompt } = seen[0];
   ok(prompt.includes('page [note:The Salt Assize/People/Long Plan.md]'), 'page ref kept even when full quote does not fit budget');
   ok(!prompt.includes('undefined'), 'lost edit without before/after never writes undefined');
+});
+
+await check('Step back, put in, and Step forward never rewrite a look-alike sheet when the changed block or line is gone or moved', async () => {
+  const REL = 'The Salt Assize/People/Roster.md';
+  const BRAM = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Coat: dark wool\n- Home: Northgate\n';
+  const CORA = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty\n- Coat: dark wool\n- Home: Northgate\n';
+  const TWO_SHEETS = BRAM + '\n' + CORA;
+
+  // 1. Four steps: two look-alike sheets, change one, cut that whole block, Step back -> Cora untouched, change stays with the line.
+  {
+    const a = await open({ notes: { [REL]: TWO_SHEETS } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    ok(a.note(REL).includes('## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty'), 'Bram updated');
+    await saveNote(a.dir, REL, CORA);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), CORA, 'Cora is untouched when Bram block is cut');
+    equal([back.state, back.stayed, back.changes[0].state], ['done', ['c1'], 'made'], 'change stays and is reported');
+    ok(stayedNote(back, 'back').includes('- Age: twenty') && stayedNote(back, 'back').includes('you have written there since.'), 'stayed message names the line: ' + stayedNote(back, 'back'));
+  }
+
+  // 1b. Mirror check for standsAs: Cora already holds the original value ("nineteen"); cutting Bram must still report stayed, never "back".
+  {
+    const coraNineteen = CORA.replace('Age: twenty', 'Age: nineteen');
+    const a = await open({ notes: { [REL]: BRAM + '\n' + coraNineteen } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    await saveNote(a.dir, REL, coraNineteen);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), coraNineteen, 'Cora untouched');
+    equal([back.state, back.stayed], ['done', ['c1']], 'standsAs does not mistake Cora for Bram');
+  }
+
+  // 1c. Deletion undo (empty `instead`): deleting a line in Bram, then cutting Bram, never re-inserts into Cora.
+  {
+    const coraNoAge = CORA.replace('- Age: twenty\n', '');
+    const a = await open({ notes: { [REL]: BRAM + '\n' + coraNoAge } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Coat: dark wool', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Coat: dark wool' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Drop Bram age.' });
+    await saveNote(a.dir, REL, coraNoAge);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), coraNoAge, 'deletion undo never inserts into Cora');
+    equal([back.state, back.stayed], ['done', ['c1']], 'deletion stays reported');
+  }
+
+  // 1d. Putting a change in (Show me first) and Step forward (Put it in again) never touch Cora after Bram is cut.
+  {
+    const bothNineteen = BRAM + '\n' + CORA.replace('Age: twenty', 'Age: nineteen');
+    const a = await open({ notes: { [REL]: bothNineteen } });
+    await a.call('PUT', '/belongs', { showFirst: true });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    const onlyCora = CORA.replace('Age: twenty', 'Age: nineteen');
+    await saveNote(a.dir, REL, onlyCora);
+    const taken = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal(a.note(REL), onlyCora, 'Show me first take never touches Cora');
+    equal(taken.stayed, ['c1'], 'take reports stayed');
+
+    // Step forward: apply on both sheets, Step back, cut Bram, then Put it in again -> Cora stays untouched.
+    await a.call('PUT', '/belongs', { showFirst: false });
+    await saveNote(a.dir, REL, bothNineteen);
+    const r2 = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    await a.call('POST', `/asked/${r2.id}/back`, {});
+    equal(a.note(REL), bothNineteen, 'clean Step back while Bram is present');
+    await saveNote(a.dir, REL, onlyCora);
+    const fwd = (await a.call('POST', `/asked/${r2.id}/take`, {})).asked;
+    equal(a.note(REL), onlyCora, 'Put it in again never touches Cora');
+    equal(fwd.stayed, ['c1'], 'Step forward reports stayed');
+  }
+
+  // 2. Only the changed line removed (including long lines >= 12 letters and >= 40 chars): Cora stays untouched.
+  {
+    const longBram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands silent at the north wall gate until dawn breaks\n- Coat: dark wool\n- Home: Northgate\n';
+    const longCora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands quiet at the north wall gate until dawn breaks\n- Coat: dark wool\n- Home: Northgate\n';
+    const a = await open({ notes: { [REL]: longBram + '\n' + longCora } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands silent at the north wall gate until dawn breaks', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands quiet at the north wall gate until dawn breaks' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Quiet watch.' });
+    const withoutLine = a.note(REL).replace('- Watch: stands quiet at the north wall gate until dawn breaks\n', '');
+    await saveNote(a.dir, REL, withoutLine);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), withoutLine, 'removing only the changed line never touches Cora even for >40-char line');
+    equal([back.state, back.stayed], ['done', ['c1']], 'reports stayed');
+  }
+
+  // 3. Block moved to another note: Cora in original note and moved block in new note stay untouched.
+  {
+    const MOVED = 'The Salt Assize/People/Bram.md';
+    const a = await open({ notes: { [REL]: TWO_SHEETS } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    const bramNow = BRAM.replace('Age: nineteen', 'Age: twenty');
+    await createNote(a.dir, { path: MOVED, content: bramNow });
+    await saveNote(a.dir, REL, CORA);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), a.note(MOVED), back.stayed], [CORA, bramNow, ['c1']], 'moving block to another note leaves both untouched');
+  }
+});
+
+await check('three look-alike sheets with one changed twice, templated headings, and a three-item duplicate list', async () => {
+  const REL = 'The Salt Assize/People/Three.md';
+  const sheet = (name, age, role = 'guard of the north wall') => `## ${name}\n- Role: ${role}\n- Eyes: grey\n- Age: ${age}\n- Coat: dark wool\n- Home: Northgate\n`;
+
+  // 4. Three sheets alike, middle sheet (Cora) changed twice (two changes in one work, and two works in sequence).
+  {
+    const base = [sheet('Bram', 'nineteen'), sheet('Cora', 'twenty'), sheet('Dorian', 'twenty')].join('\n');
+    const a = await open({ notes: { [REL]: base } });
+    says(
+      { ref: 'note:' + REL, words: '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty', instead: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: nineteen' },
+    );
+    const r1 = await a.ask({ about: { path: REL }, ask: 'Update Cora role and age.' });
+    equal(r1.changes.map((c) => c.state), ['made'], 'first change made');
+    says({ ref: 'note:' + REL, words: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: twenty-one' });
+    const r2 = await a.ask({ about: { path: REL }, ask: 'Make Cora twenty-one.' });
+    ok(a.note(REL).includes('## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: twenty-one'), 'Cora changed twice');
+    // While Cora is present, stepping back r2 then r1 restores both cleanly without touching Bram or Dorian.
+    equal((await a.call('POST', `/asked/${r2.id}/back`, {})).asked.stayed, undefined, 'r2 steps back cleanly');
+    equal((await a.call('POST', `/asked/${r1.id}/back`, {})).asked.stayed, undefined, 'r1 steps back cleanly');
+    equal(a.note(REL), base, 'all three sheets back to original');
+
+    // Now put r1 back in (so Cora has Age: nineteen, matching Bram, and sits right above Dorian!), then cut Cora!
+    await a.call('POST', `/asked/${r1.id}/take`, {});
+    const withoutCora = [sheet('Bram', 'nineteen'), sheet('Dorian', 'twenty')].join('\n');
+    await saveNote(a.dir, REL, withoutCora);
+    const back = (await a.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal(a.note(REL), withoutCora, 'cutting middle sheet Cora never rewrites Bram (even though Bram now sits directly above Dorian)');
+    equal(back.stayed, ['c1'], 'stayed reported');
+
+    // Unheaded three-block variant differing only at the bottom field: cutting middle never touches block 3.
+    const unheaded = (home, age) => `- Role: guard\n- Eyes: grey\n- Age: ${age}\n- Home: ${home}\n`;
+    const uBase = [unheaded('Northgate', 'nineteen'), unheaded('Eastgate', 'twenty'), unheaded('Westgate', 'nineteen')].join('\n');
+    const cMid = { ...layIn(uBase, [{ id: 'c1', ...changeIn(uBase, { words: '- Age: twenty\n- Home: Eastgate', instead: '- Age: nineteen\n- Home: Eastgate' }, { note: true }) }]).done[0], state: 'made' };
+    const uCut = [unheaded('Northgate', 'nineteen'), unheaded('Westgate', 'nineteen')].join('\n');
+    equal(turned(uCut, [cMid], ['c1'], true).done, [], 'unheaded cut middle never jumps to third block');
+  }
+
+  // 5. Templated headings (repeated subheadings under distinct parent headings).
+  {
+    const act = (n, status) => `# Act ${n}\n\n## Opening\n\n### Notes\n- Status: ${status}\n- Cue: lantern\n`;
+    const acts = [act('One', 'final'), act('Two', 'draft'), act('Three', 'final')].join('\n');
+    const a = await open({ notes: { [REL]: acts } });
+    says({ ref: 'note:' + REL, words: '# Act Two\n\n## Opening\n\n### Notes\n- Status: draft', instead: '# Act Two\n\n## Opening\n\n### Notes\n- Status: final' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Mark Act Two final.' });
+    // Editing Act Two's Cue still allows Step back on Act Two's Status because # Act Two uniquely identifies it.
+    const cueEdited = a.note(REL).replace('# Act Two\n\n## Opening\n\n### Notes\n- Status: final\n- Cue: lantern', '# Act Two\n\n## Opening\n\n### Notes\n- Status: final\n- Cue: brass bell');
+    await saveNote(a.dir, REL, cueEdited);
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'Act Two steps back cleanly even after Cue edit');
+    ok(a.note(REL).includes('# Act Two\n\n## Opening\n\n### Notes\n- Status: draft\n- Cue: brass bell'), 'Act Two restored and Cue edit kept');
+    // Put back, then cut Act Two completely -> Act One and Act Three stay untouched.
+    await a.call('POST', `/asked/${r.id}/take`, {});
+    const noActTwo = [act('One', 'final'), act('Three', 'final')].join('\n');
+    await saveNote(a.dir, REL, noActTwo);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), back.stayed], [noActTwo, ['c1']], 'cutting Act Two never touches Act One or Act Three');
+  }
+
+  // 6. A list with the same item three times.
+  {
+    const bare = '- lantern\n- lantern\n- lantern\n';
+    const c = { id: 'c1', state: 'made', ...changeIn(bare, { words: '- lantern\n- lantern\n- lantern', instead: '- lantern\n- oil lamp\n- lantern' }, { note: true }) };
+    const laid = layIn(bare, [c]);
+    equal(laid.text, '- lantern\n- oil lamp\n- lantern\n', 'middle item changed');
+    equal(turned(laid.text, laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, bare, 'middle item steps back cleanly when untouched');
+    // Deleting item 1 or item 3 leaves the unique agent line untouched, so Step back restores it cleanly.
+    equal(turned('- oil lamp\n- lantern\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, '- lantern\n- lantern\n', 'deleting item 1 keeps middle item found');
+    equal(turned('- lantern\n- oil lamp\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, '- lantern\n- lantern\n', 'deleting item 3 keeps middle item found');
+    // Deleting the agent item itself when a neighbour also reads "- oil lamp" is ambiguous -> Step back refuses.
+    const dupTop = '- oil lamp\n- lantern\n- lantern\n';
+    const cTop = layIn(dupTop, [{ id: 'c1', ...changeIn(dupTop, { words: '- oil lamp\n- lantern\n- lantern', instead: '- oil lamp\n- oil lamp\n- lantern' }, { note: true }) }]).done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned('- oil lamp\n- lantern\n', cTop, ['c1'], true).done, [], 'item 1 not mistaken for deleted item 2');
+    const dupBot = '- lantern\n- lantern\n- oil lamp\n';
+    const cBot = layIn(dupBot, [{ id: 'c1', ...changeIn(dupBot, { words: '- lantern\n- lantern\n- oil lamp', instead: '- lantern\n- oil lamp\n- oil lamp' }, { note: true }) }]).done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned('- lantern\n- oil lamp\n', cBot, ['c1'], true).done, [], 'item 3 not mistaken for deleted item 2');
+
+    // Headed list where item 2 is changed to match item 3, then item 2 is deleted -> item 3 must stay untouched.
+    const gear = '## Gear\n- a coil of rope\n- a coil of rope\n- a coil of twine\n- a tin cup\n';
+    const cg = { id: 'c1', state: 'made', ...changeIn(gear, { words: '- a coil of rope\n- a coil of rope\n- a coil of twine', instead: '- a coil of rope\n- a coil of twine\n- a coil of twine' }, { note: true }) };
+    const gLaid = layIn(gear, [cg]);
+    const gList = gLaid.done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned(gLaid.text, gList, ['c1'], true).text, gear, 'headed list steps back cleanly when untouched');
+    const gItem2Gone = '## Gear\n- a coil of rope\n- a coil of twine\n- a tin cup\n';
+    equal(turned(gItem2Gone, gList, ['c1'], true).done, [], 'deleting agent item never rewrites person item 3');
+
+    // Two identical copies of a changed block at Step back time -> ambiguous, neither touched.
+    const dupSheet = sheet('Bram', 'twenty');
+    const cDup = { id: 'c1', state: 'made', ...changeIn(sheet('Bram', 'nineteen'), { words: 'nineteen', instead: 'twenty' }, { note: true }) };
+    const cDupLaid = layIn(sheet('Bram', 'nineteen'), [cDup]);
+    equal(placeOf(dupSheet + '\n' + dupSheet, cDupLaid.done[0], 'twenty'), -1, 'two identical matching blocks are ambiguous');
+
+    // Legacy record without a snapshot falls back to the surrounding-context rule, no stricter.
+    const legacyText = 'The rain fell softly.\n\nShe waited by the door.\n';
+    const legacyChange = { id: 'c1', state: 'made', before: 'The rain fell ', words: 'softly.', after: '\n\nShe waited by the door.\n', at: 14, instead: 'gently.' };
+    equal(turned('The rain fell gently.\n\nShe waited by the door.\n', [legacyChange], ['c1'], true).text, legacyText, 'legacy record without trace still steps back');
+  }
+});
+
+await check('nothing edited with and without a final newline, prose whose paragraphs begin alike, refrains, trace across restart, and 190k performance', async () => {
+  // 1. Nothing edited, with and without a final newline, through the server on all three reviewer texts.
+  for (const trail of ['', '\n']) {
+    const boldDoc = '**Mira**\n- Eyes: grey\n- Hair: red\n\n**Tobit**\n- Eyes: grey\n- Hair: black\n\n**Sal**\n- Eyes: brown\n- Hair: red' + trail;
+    const a1 = await open({ texts: ['Opening.', boldDoc] });
+    says({ ref: `${MS}/02`, words: '- Eyes: brown', instead: '- Eyes: violet' });
+    const r1 = await a1.ask({ about: { n: 2 }, ask: 'Give Sal violet eyes.' });
+    // Restart server to prove persisted line-hash traces survive restart.
+    await a1.srv.close();
+    await a1.start();
+    const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal([b1.state, b1.stayed, a1.chapter(2)], ['back', undefined, boldDoc], 'bold sheets step back cleanly with trail=' + JSON.stringify(trail));
+
+    const plainDoc = 'Name: Mira\nEyes: brown\nHair: red\n\nName: Tobit\nEyes: grey\nHair: red\n\nName: Sal\nEyes: grey\nHair: red' + trail;
+    const a2 = await open({ texts: ['Opening.', plainDoc] });
+    says({ ref: `${MS}/02`, words: 'Name: Sal', instead: 'Name: Wren' });
+    const r2 = await a2.ask({ about: { n: 2 }, ask: 'Rename Sal to Wren.' });
+    const b2 = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([b2.state, b2.stayed, a2.chapter(2)], ['back', undefined, plainDoc], 'plain Name: sheets step back cleanly with trail=' + JSON.stringify(trail));
+
+    const poemDoc = 'The tide went out at dusk.\nAnd still the bells rang over the harbour.\n\nThe lantern dimmed.\nAnd still the bells rang over the harbour.' + trail;
+    const a3 = await open({ texts: ['Opening.', poemDoc] });
+    says({ ref: `${MS}/02`, words: 'The lantern dimmed.\nAnd still the bells rang over the harbour.', instead: 'The lantern dimmed.\nAnd still the bells rang over the pier.' });
+    const r3 = await a3.ask({ about: { n: 2 }, ask: 'Change last refrain to pier.' });
+    const b3 = (await a3.call('POST', `/asked/${r3.id}/back`, {})).asked;
+    equal([b3.state, b3.stayed, a3.chapter(2)], ['back', undefined, poemDoc], 'poem with refrain on last line steps back cleanly with trail=' + JSON.stringify(trail));
+  }
+
+  // 2. Plain prose whose paragraphs begin with "She": writing below, adding a sentence at end, editing first words of next, cutting next.
+  const PROSE = [
+    'The ferry came in late that evening.',
+    '',
+    'She had meant to be at the quay before dark.',
+    '',
+    'She counted the ropes twice and found one short.',
+    '',
+    'He said nothing about the ledger.',
+    '',
+    'She went home by the long way.',
+  ].join('\n');
+  const proseMutators = [
+    ['add paragraph below', (t) => t.replace('before nightfall.', 'before nightfall.\n\nA cold wind rose from the estuary.'), (t) => t.replace('before dark.', 'before dark.\n\nA cold wind rose from the estuary.')],
+    ['add sentence at end of paragraph', (t) => t.replace('before nightfall.', 'before nightfall. The mist was already thick.'), (t) => t.replace('before dark.', 'before dark. The mist was already thick.')],
+    ['change first words of next paragraph', (t) => t.replace('She counted the ropes', 'Mira checked the ropes'), (t) => t.replace('She counted the ropes', 'Mira checked the ropes')],
+    ['cut next paragraph', (t) => t.replace('\n\nShe counted the ropes twice and found one short.', ''), (t) => t.replace('\n\nShe counted the ropes twice and found one short.', '')],
+  ];
+  for (const [label, mutBack, mutPut] of proseMutators) {
+    // Step back
+    const a = await open({ texts: ['Opening.', PROSE] });
+    says({ ref: `${MS}/02`, words: 'before dark.', instead: 'before nightfall.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    const edited = mutBack(a.chapter(2));
+    await a.save(2, edited);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, mutPut(PROSE)], 'prose Step back after ' + label);
+
+    // Put in (Show me first)
+    await a.call('PUT', '/belongs', { showFirst: true });
+    await a.save(2, PROSE);
+    const r2 = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    await a.save(2, mutPut(PROSE));
+    const taken = (await a.call('POST', `/asked/${r2.id}/take`, {})).asked;
+    equal([taken.state, taken.stayed, a.chapter(2)], ['done', undefined, mutBack(PROSE.replace('before dark.', 'before nightfall.'))], 'prose put in after ' + label);
+  }
+
+  // 3. Refrains: inserting a paragraph above a changed refrain still steps back cleanly; deleting the changed refrain leaves the other refrain untouched.
+  {
+    const REF = 'Morning came late to the lower yard.\n\nAnd still the bells rang over the harbour.\n\nA lantern burned behind the shutters.\n\nAnd still the bells rang over the harbour.\n';
+    const a = await open({ texts: ['Opening.', REF] });
+    says({ ref: `${MS}/02`, words: 'Morning came late to the lower yard.\n\nAnd still the bells rang over the harbour.', instead: 'Morning came late to the lower yard.\n\nAnd still the bells rang over the estuary.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Estuary in first refrain.' });
+    const withNewPara = a.chapter(2).replace('And still the bells rang over the estuary.', 'A fresh paragraph added above.\n\nAnd still the bells rang over the estuary.');
+    await a.save(2, withNewPara);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, withNewPara.replace('estuary', 'harbour')], 'refrain steps back cleanly after inserting paragraph above');
+  }
+
+  // 4. Performance: 190,000+ chars with 60 changes runs well under budget.
+  {
+    const paras = Array.from({ length: 570 }, (_, i) => `Paragraph ${i}: She walked along the harbour wall past the weigh-house and counted ${i + 10} timber crates waiting beside the stone steps before the ferry arrived from the outer sound. The lanterns swung softly in the cold evening wind while the clerk checked his tally ledger twice for short weights and missing marks on every barrel of salt.`);
+    const big = paras.join('\n\n') + '\n';
+    ok(big.length >= 190_000, 'chapter length >= 190k: ' + big.length);
+    const changes = Array.from({ length: 60 }, (_, k) => {
+      const idx = k * 9 + 3;
+      return { id: 'c' + (k + 1), ...changeIn(big, { words: `Paragraph ${idx}: She walked along the harbour wall`, instead: `Paragraph ${idx}: She hurried along the timber wall` }) };
+    });
+    const laid = layIn(big, changes);
+    const list = laid.done.map((d) => ({ ...d, state: 'made' }));
+    let edited = laid.text;
+    for (let k = 0; k < 15; k++) edited = edited.replace(`Paragraph ${k * 35 + 1}: She walked`, `Paragraph ${k * 35 + 1}: Mira walked briskly`);
+    const t0 = performance.now();
+    const back = turned(edited, list, list.map((c) => c.id), true);
+    const elapsed = performance.now() - t0;
+    equal(back.done.length, 60, 'all 60 changes step back in 190k chapter');
+    ok(elapsed < 250, `190k x 60 changes took ${elapsed.toFixed(1)} ms`);
+  }
+});
+
+await check('heading path guards Step back and putting in on Mira/Tobit/Sal cases and restores a deleted last line as its own line', async () => {
+  const MIRA_TOBIT = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  const SAL_GREEN = '\n\n## Sal\n\n- Eyes: green\n- Hair: black';
+  const SAL_GREY = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+
+  // Case A (Step back): edit Mira's hair to "black, cut short" and add ## Sal with green/black -> Step back restores Mira, leaves Sal untouched.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const edited = a.chapter(2).replace('- Hair: black', '- Hair: black, cut short') + SAL_GREEN;
+    await a.save(2, edited);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'Case A Step back succeeds');
+    equal(a.chapter(2), MIRA_TOBIT.replace('- Hair: black', '- Hair: black, cut short') + SAL_GREEN, 'Case A restores Mira and leaves Sal untouched');
+  }
+
+  // Case B (Step back): cut Mira's sheet and add ## Sal with green/black -> nothing is touched, reports stayed with the line.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const cut = '## Tobit\n\n- Eyes: brown\n- Hair: red' + SAL_GREEN;
+    await a.save(2, cut);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.chapter(2), cut, 'Case B Step back leaves Sal untouched');
+    equal([back.state, back.stayed], ['done', ['c1']], 'Case B reports stayed');
+    ok(stayedNote(back, 'back').includes('- Eyes: green'), 'Case B stayed note names the line: ' + stayedNote(back, 'back'));
+  }
+
+  // Case A & Case B (putting a change in via Show me first and Step forward).
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    await a.call('PUT', '/belongs', { showFirst: true });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const rA = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const editedA = MIRA_TOBIT.replace('- Hair: black', '- Hair: black, cut short') + SAL_GREY;
+    await a.save(2, editedA);
+    const takeA = (await a.call('POST', `/asked/${rA.id}/take`, {})).asked;
+    equal(takeA.stayed, undefined, 'Case A put in succeeds');
+    equal(a.chapter(2), editedA.replace('- Eyes: grey', '- Eyes: green'), 'Case A put in updates Mira and leaves Sal grey');
+
+    await a.save(2, MIRA_TOBIT);
+    const rB = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const cutB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + SAL_GREY;
+    await a.save(2, cutB);
+    const takeB = (await a.call('POST', `/asked/${rB.id}/take`, {})).asked;
+    equal(a.chapter(2), cutB, 'Case B put in leaves Sal untouched');
+    equal(takeB.stayed, ['c1'], 'Case B put in reports stayed');
+    ok(stayedNote(takeB, 'take').includes('- Eyes: grey'), 'Case B put in stayed note names the line: ' + stayedNote(takeB, 'take'));
+  }
+
+  // Duplicate body under the same heading: several places fit under ## Mira, so leave it.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const dupUnderMira = '## Mira\n\n- Eyes: green\n- Hair: black\n\n- Eyes: green\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+    await a.save(2, dupUnderMira);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [dupUnderMira, ['c1']], 'two matching copies under the same heading stay untouched');
+  }
+
+  // Deleted last line restored as its own line, never spliced between the person's line and their added words.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Tobit\n\n- Eyes: brown\n- Hair: red', instead: '## Tobit\n\n- Eyes: brown' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Drop Tobit hair.' });
+    const added = a.chapter(2).replace('- Eyes: brown', '- Eyes: brown, mostly.');
+    await a.save(2, added);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'deleted last line steps back');
+    equal(a.chapter(2), added + '\n- Hair: red', 'deleted last line returns as its own line after the person’s words');
+  }
+
+  // Mirror: deleted first line under a heading returns on its own line before words prepended to the next line.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey\n- Hair: black', instead: '## Mira\n\n- Hair: black' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Drop Mira eyes.' });
+    const prefixed = a.chapter(2).replace('- Hair: black', 'Note: - Hair: black');
+    await a.save(2, prefixed);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'deleted first line steps back');
+    equal(a.chapter(2), prefixed.replace('Note: - Hair: black', '- Eyes: grey\nNote: - Hair: black'), 'deleted first line returns as its own line above the person’s words');
+  }
+});
+
+await check('rewritten lines, replaced fields, swapped sheets, and Put it in after Step back stay untouched; 5-sheet random comparison has 0 wrong lines', async () => {
+  // 1. A rewritten line stays untouched on Step back and on Put it in after Step back.
+  {
+    const ch = '"I will come," she said.\n"When?" he asked.\n';
+    const a = await open({ texts: ['Opening.', ch] });
+    says({ ref: `${MS}/02`, words: 'I will come', instead: 'I might come' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Soften will.' });
+    const rewritten = '"You might come," he offered.\n"When?" he asked.\n';
+    await a.save(2, rewritten);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [rewritten, ['c1']], 'rewritten line stays untouched on Step back');
+
+    // Take back cleanly first, then rewrite and try Put it in -> stays untouched.
+    await a.save(2, ch.replace('I will come', 'I might come'));
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'clean Step back');
+    const rewrittenPut = '"You will come," he ordered.\n"When?" he asked.\n';
+    await a.save(2, rewrittenPut);
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [rewrittenPut, ['c1']], 'rewritten line stays untouched on Put it in after Step back');
+  }
+
+  // 2. Another field typed where the changed one was (- Coat / - Scarf / - Door of her house) stays on Step back and Put it in.
+  {
+    const sheet = '## Mira\n- Age: 30\n- Eyes: brown\n- Hair: red\n';
+    const a = await open({ texts: ['Opening.', sheet] });
+    says({ ref: `${MS}/02`, words: 'brown', instead: 'green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Green eyes.' });
+    for (const replacement of ['- Coat: green', '- Scarf: green', '- Door of her house: green']) {
+      const edited = sheet.replace('- Eyes: brown', replacement);
+      await a.save(2, edited);
+      const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+      equal([a.chapter(2), back.stayed], [edited, ['c1']], `Step back leaves ${replacement} untouched`);
+    }
+    await a.save(2, sheet.replace('brown', 'green'));
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'clean Step back on field sheet');
+    const coatBrown = sheet.replace('- Eyes: brown', '- Coat: brown');
+    await a.save(2, coatBrown);
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [coatBrown, ['c1']], 'Put it in leaves - Coat: brown untouched');
+  }
+
+  // 3. Another character's unheaded sheet (Tobit replaced with Wren) stays untouched.
+  {
+    const REL = 'The Salt Assize/People/Cast.md';
+    const base = 'Mira\nEyes: grey\nHair: blue\n\nTobit\nEyes: brown\nHair: black\n';
+    const a = await open({ notes: { [REL]: base } });
+    says({ ref: 'note:' + REL, words: 'Tobit\nEyes: brown', instead: 'Tobit\nEyes: violet' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Give Tobit violet eyes.' });
+    const withWren = 'Mira\nEyes: grey\nHair: blue\n\nWren\nEyes: violet\nHair: red\n';
+    await saveNote(a.dir, REL, withWren);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), back.stayed], [withWren, ['c1']], 'replacing Tobit sheet with Wren leaves Wren untouched');
+  }
+
+  // 4. Rewritten sentence ending with the same word stays untouched.
+  {
+    const ch = 'The ferry came in late.\n\nShe reached the harbour before dark.\n\nHe said nothing.\n';
+    const a = await open({ texts: ['Opening.', ch] });
+    says({ ref: `${MS}/02`, words: 'before dark.', instead: 'before nightfall.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    const rewritten = ch.replace('She reached the harbour before dark.', 'At dusk she heard the sound of nightfall.');
+    await a.save(2, rewritten);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [rewritten, ['c1']], 'rewritten sentence ending with same word stays untouched');
+  }
+
+  // 5. Fixed-seed random comparison across five kinds of sheets (400 runs each, Step back and Put it in).
+  // Baseline on trial/next (4,000 runs each, Step back): bare-name 848 wrong, ## Name 1019 wrong, **Name** 1708 wrong,
+  // several ## Appearance 1016 wrong, prose 1152 wrong. Here wrong must be 0 across all five for both existing and new lines.
+  {
+    const NAMES = ['Mira', 'Tobit', 'Sal', 'Wren', 'Bram', 'Cora', 'Orin', 'Linden'];
+    const EYES = ['brown', 'green', 'grey', 'hazel', 'blue', 'amber'];
+    const HAIR = ['red', 'black', 'silver', 'flaxen', 'chestnut'];
+    const FIELDS = ['Coat', 'Scarf', 'Cloak', 'Gloves', 'Door of her house'];
+    const PROSE_P = [
+      'She walked to the harbour before dark.',
+      'She waited by the stone wall until dusk.',
+      'She opened the gate and looked down the lane.',
+      'She counted the lanterns along the quay.',
+      'She folded the letter and set it on the bench.',
+    ];
+    const lineIndexAt = (lines, off) => { let pos = 0; for (let i = 0; i < lines.length; i++) { const end = pos + lines[i].text.length; if (off <= end) return i; pos = end + 1; } return lines.length - 1; };
+    for (const kind of ['bare-name', 'h2-name', 'bold-name', 'several-appearance', 'prose']) {
+      let s = 42 >>> 0;
+      const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+      const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+      let wrong = 0;
+      for (let n = 0; n < 400; n++) {
+        let lines, targetId, words, instead, newColor, oldColor, isNote, targetBlock = 0;
+        if (kind === 'prose') {
+          const paras = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, text: pick(PROSE_P) }));
+          const t = 1 + Math.floor(rnd() * 3);
+          paras[t].text = 'She reached the harbour before dark.';
+          lines = paras.flatMap((p, i) => (i ? [{ id: 'b' + i, text: '' }, p] : [p]));
+          targetId = 'p' + t; words = 'She reached the harbour before dark.'; instead = 'She reached the harbour before nightfall.'; isNote = false;
+        } else {
+          const names = [...NAMES].sort(() => rnd() - 0.5).slice(0, 4);
+          const blocks = names.map((name, i) => {
+            const eye = pick(EYES), hair = pick(HAIR);
+            const bl = kind === 'bare-name'
+              ? [{ id: `s${i}h`, text: name }, { id: `s${i}e`, text: `Eyes: ${eye}` }, { id: `s${i}r`, text: `Hair: ${hair}` }]
+              : kind === 'h2-name'
+                ? [{ id: `s${i}h`, text: `## ${name}` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }]
+                : kind === 'bold-name'
+                  ? [{ id: `s${i}h`, text: `**${name}**` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }]
+                  : [{ id: `s${i}h`, text: '## Appearance' }, { id: `s${i}n`, text: `- Name: ${name}` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }];
+            return { lines: bl };
+          });
+          targetBlock = Math.floor(rnd() * blocks.length);
+          const oldEye = blocks[targetBlock].lines.find((l) => l.id.endsWith('e')).text;
+          oldColor = oldEye.split(': ')[1];
+          newColor = pick(EYES.filter((e) => e !== oldColor));
+          const newEye = oldEye.replace(/: \w+/, ': ' + newColor);
+          words = blocks[targetBlock].lines.map((l) => l.text).join('\n');
+          instead = blocks[targetBlock].lines.map((l) => (l.id.endsWith('e') ? newEye : l.text)).join('\n');
+          lines = blocks.flatMap((b, i) => (i ? [{ id: 'b' + i, text: '' }, ...b.lines] : b.lines));
+          targetId = `s${targetBlock}e`; isNote = true;
+        }
+        const baseText = lines.map((l) => l.text).join('\n') + '\n';
+        const raw = changeIn(baseText, { words, instead }, { note: isNote });
+        if (raw.problem) continue;
+        const laid = layIn(baseText, [{ id: 'c1', ...raw }]);
+        const c = { ...laid.done[0], state: 'made' };
+        const postSplit = laid.text.split('\n');
+        const postLines = lines.map((l, idx) => ({ ...l, text: postSplit[idx], origin: l.id === targetId ? 'target' : 'other-orig' }));
+        const dirBack = n % 2 === 0;
+        const curLines = (dirBack ? postLines : lines.map((l) => ({ ...l, origin: l.id === targetId ? 'target' : 'other-orig' }))).map((l) => ({ ...l }));
+        const tIdx = curLines.findIndex((l) => l.id === targetId);
+        const valColor = dirBack ? newColor : oldColor;
+        const valWord = dirBack ? 'nightfall' : 'dark';
+        if (kind === 'prose') {
+          const op = pick(['addBelow', 'addSentenceEnd', 'rewriteEnd', 'cutAndNew', 'move', 'dup']);
+          if (op === 'addBelow') curLines.push({ id: 'n1', text: '', origin: 'new' }, { id: 'n2', text: 'She stayed by the lamp.', origin: 'new' });
+          else if (op === 'addSentenceEnd') curLines[tIdx] = { ...curLines[tIdx], text: curLines[tIdx].text + ' The mist was thick.', origin: 'target-ext' };
+          else if (op === 'rewriteEnd') curLines[tIdx] = { id: 'rw', text: `At dusk she heard the sound of ${valWord}.`, origin: 'new' };
+          else if (op === 'cutAndNew') curLines.splice(tIdx, 1, { id: 'np', text: `By the river before ${valWord}, he waited.`, origin: 'new' });
+          else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'target' }); }
+          else if (op === 'dup') curLines.push({ id: 'nb', text: '', origin: 'new' }, { id: 'nd', text: curLines[tIdx].text, origin: 'new' });
+        } else {
+          const bStart = curLines.findIndex((l) => l.id === `s${targetBlock}h`);
+          let bEnd = bStart + 1; while (bEnd < curLines.length && curLines[bEnd].text !== '') bEnd++;
+          const pre = kind === 'bare-name' ? '' : '- ';
+          const op = pick(['editHair', 'addSheet', 'cutSheet', 'replaceField', 'replaceChar', 'cutAndMatchOther', 'dupSheet', 'moveSheet']);
+          const fresh = (nm) => (kind === 'bare-name'
+            ? [{ id: 'nh', text: nm, origin: 'new' }, { id: 'ne', text: `Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: 'Hair: white', origin: 'new' }]
+            : kind === 'h2-name'
+              ? [{ id: 'nh', text: `## ${nm}`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]
+              : kind === 'bold-name'
+                ? [{ id: 'nh', text: `**${nm}**`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]
+                : [{ id: 'nh', text: '## Appearance', origin: 'new' }, { id: 'nn', text: `- Name: ${nm}`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]);
+          if (op === 'editHair') { const j = curLines.findIndex((l, k) => k >= bStart && k < bEnd && l.id.endsWith('r')); if (j >= 0) curLines[j] = { ...curLines[j], text: `${pre}Hair: white` }; }
+          else if (op === 'addSheet') curLines.push({ id: 'nb', text: '', origin: 'new' }, ...fresh('Nora'));
+          else if (op === 'cutSheet') curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0));
+          else if (op === 'replaceField') curLines[tIdx] = { id: 'nf', text: `${pre}${pick(FIELDS)}: ${valColor}`, origin: 'new' };
+          else if (op === 'replaceChar') curLines.splice(bStart, bEnd - bStart, ...fresh('Nora'));
+          else if (op === 'cutAndMatchOther') { const oe = curLines.findIndex((l, k) => (k < bStart || k >= bEnd) && l.id.endsWith('e')); if (oe >= 0) curLines[oe] = { ...curLines[oe], text: `${pre}Eyes: ${valColor}` }; curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0)); }
+          else if (op === 'dupSheet') curLines.push({ id: 'nb', text: '', origin: 'new' }, ...curLines.slice(bStart, bEnd).map((l, k) => ({ id: 'd' + k, text: l.text, origin: 'new' })));
+          else if (op === 'moveSheet') {
+            const chunk = curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0)).filter((l) => l.text !== '');
+            const movedChunk = chunk.map((l) => ({ ...l, origin: l.id === targetId ? 'target' : 'moved' }));
+            if (bStart > 0 && bEnd >= lines.length) curLines.unshift(...movedChunk, { id: 'nb', text: '', origin: 'new' });
+            else curLines.push({ id: 'nb', text: '', origin: 'new' }, ...movedChunk);
+          }
+        }
+        const nowText = curLines.map((l) => l.text).join('\n') + '\n';
+        const pos = placeOf(nowText, c, dirBack ? c.instead : c.words);
+        if (pos >= 0) {
+          const orig = curLines[lineIndexAt(curLines, pos)]?.origin;
+          if (orig !== 'target' && orig !== 'target-ext') wrong++;
+        }
+      }
+      equal(wrong, 0, `${kind}: 0 wrong lines across 400 random runs`);
+    }
+  }
+});
+
+await check('swapped look-alike blocks in five scripts and varied shapes never rewrite the other block; heading and same-line edits still step back', async () => {
+  // 1. Through the server routes: Chinese look-alike blocks swapped after the change (Tobit already holds the new value).
+  {
+    const base = '米拉\n她的头发是黑色的。\n\n托比特\n她的头发是红色的。\n';
+    const a = await open({ texts: ['Opening.', base] });
+    says({ ref: `${MS}/02`, words: '米拉\n她的头发是黑色的。', instead: '米拉\n她的头发是红色的。' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Change Mira hair.' });
+    const swapped = '托比特\n她的头发是红色的。\n\n米拉\n她的头发是红色的。\n';
+    await a.save(2, swapped);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], ['托比特\n她的头发是红色的。\n\n米拉\n她的头发是黑色的。\n', undefined], 'Chinese swap through routes restores Mira and leaves Tobit red');
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [swapped, undefined], 'Chinese Put it in restores Mira on swapped text');
+    // Cutting Mira leaves Tobit untouched and reports stayed.
+    const onlyTobit = '托比特\n她的头发是红色的。\n';
+    await a.save(2, onlyTobit);
+    const cut = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), cut.stayed], [onlyTobit, ['c1']], 'cutting Mira leaves Tobit untouched and reports stayed');
+  }
+
+  // 2. All seven reviewer swap shapes: Chinese, Arabic, accented labels, Mira:, sentence-headed + ---, bare name + blank line + prose, one word per line.
+  const swaps = [
+    ['Arabic', 'ميرا\nالشعر: أسود\n\nتوبيت\nالشعر: أحمر\n', 'الشعر: أسود', 'الشعر: أحمر', 'توبيت\nالشعر: أحمر\n\nميرا\nالشعر: أحمر\n', 'توبيت\nالشعر: أحمر\n\nميرا\nالشعر: أسود\n'],
+    ['Accented labels', 'Élodie\nCheveux préférés: noirs\n\nCédric\nCheveux préférés: rouges\n', 'Cheveux préférés: noirs', 'Cheveux préférés: rouges', 'Cédric\nCheveux préférés: rouges\n\nÉlodie\nCheveux préférés: rouges\n', 'Cédric\nCheveux préférés: rouges\n\nÉlodie\nCheveux préférés: noirs\n'],
+    ['Mira: blocks', 'Mira:\nHair: black\n\nTobit:\nHair: red\n', 'Hair: black', 'Hair: red', 'Tobit:\nHair: red\n\nMira:\nHair: red\n', 'Tobit:\nHair: red\n\nMira:\nHair: black\n'],
+    ['Sentence-headed + ---', 'Mira Vane, the ferrywoman.\nHair: black\n\n---\n\nTobit Hale, the clerk.\nHair: red\n', 'Hair: black', 'Hair: red', 'Tobit Hale, the clerk.\nHair: red\n\n---\n\nMira Vane, the ferrywoman.\nHair: red\n', 'Tobit Hale, the clerk.\nHair: red\n\n---\n\nMira Vane, the ferrywoman.\nHair: black\n'],
+    ['Bare name + blank line + prose', 'Mira\n\nHer hair is black.\n\nTobit\n\nHer hair is red.\n', 'Her hair is black.', 'Her hair is red.', 'Tobit\n\nHer hair is red.\n\nMira\n\nHer hair is red.\n', 'Tobit\n\nHer hair is red.\n\nMira\n\nHer hair is black.\n'],
+    ['One word per line', 'Mira\nblack\n\nTobit\nred\n', 'Mira\nblack', 'Mira\nred', 'Tobit\nred\n\nMira\nred\n', 'Tobit\nred\n\nMira\nblack\n'],
+  ];
+  for (const [label, base, words, instead, swapped, expectBack] of swaps) {
+    const raw = changeIn(base, { words, instead }, { note: true });
+    const laid = layIn(base, [{ id: 'c1', ...raw }]);
+    const c = { ...laid.done[0], state: 'made' };
+    const r = takeOut(swapped, [c]);
+    equal([r.text, r.done], [expectBack, ['c1']], `${label}: swapped Step back hits Mira, not Tobit`);
+    const onlyTobit = swapped.split(/\n\n(?:---\n\n)?/).slice(0, label.includes('blank line') ? 2 : 1).join('\n\n') + '\n';
+    const cut = takeOut(onlyTobit, [c]);
+    equal([cut.text, cut.done], [onlyTobit, []], `${label}: cutting Mira leaves Tobit untouched`);
+  }
+
+  // 3. Heading renamed/added above an untouched line, typo/word removed in same line, and Chinese/Arabic same-line edits.
+  {
+    const base = '## Mira\n- Eyes: grey\n- Hair: black\n\n## Tobit\n- Eyes: brown\n- Hair: red\n';
+    const laid = layIn(base, [{ id: 'c1', ...changeIn(base, { words: '## Mira\n- Eyes: grey', instead: '## Mira\n- Eyes: green' }, { note: true }) }]);
+    const c = { ...laid.done[0], state: 'made' };
+    const renamed = laid.text.replace('## Mira', '## Mira Vane');
+    equal(takeOut(renamed, [c]).text, renamed.replace('- Eyes: green', '- Eyes: grey'), 'renamed heading still steps back');
+    const addedHead = '## Cast\n\n' + laid.text;
+    equal(takeOut(addedHead, [c]).text, addedHead.replace('- Eyes: green', '- Eyes: grey'), 'added heading still steps back');
+
+    const prose = 'Opening line.\n\nThe ferry came in lat, and she quickly reached the harbour before dark.\n\nClosing line.\n';
+    const pLaid = layIn(prose, [{ id: 'c1', ...changeIn(prose, { words: 'before dark.', instead: 'before nightfall.' }) }]);
+    const pc = { ...pLaid.done[0], state: 'made' };
+    const typo = pLaid.text.replace('came in lat,', 'came in late,');
+    equal(takeOut(typo, [pc]).text, typo.replace('before nightfall.', 'before dark.'), 'typo fixed elsewhere in same line steps back');
+    const cutWord = pLaid.text.replace('she quickly reached', 'she reached');
+    equal(takeOut(cutWord, [pc]).text, cutWord.replace('before nightfall.', 'before dark.'), 'word removed elsewhere in same line steps back');
+
+    const zhBase = '第一章\n\n昨天米拉说她的头发是黑色的。\n\n尾声\n';
+    const zhLaid = layIn(zhBase, [{ id: 'c1', ...changeIn(zhBase, { words: '黑色的', instead: '红色的' }) }]);
+    const zhEdit = zhLaid.text.replace('昨天', '今天');
+    equal(takeOut(zhEdit, [{ ...zhLaid.done[0], state: 'made' }]).text, zhEdit.replace('红色的', '黑色的'), 'Chinese edit elsewhere in same line steps back');
+
+    const arBase = 'الفصل الأول\n\nفي الصباح كان شعر ميرا أسود.\n\nالنهاية\n';
+    const arLaid = layIn(arBase, [{ id: 'c1', ...changeIn(arBase, { words: 'أسود', instead: 'أحمر' }) }]);
+    const arEdit = arLaid.text.replace('الصباح', 'المساء');
+    equal(takeOut(arEdit, [{ ...arLaid.done[0], state: 'made' }]).text, arEdit.replace('أحمر', 'أسود'), 'Arabic edit elsewhere in same line steps back');
+  }
+});
+
+await check('no whole copies or whole paragraphs are kept on disk; salted neighbourhood hashes are stripped when settled, closed, moved, trashed, or forgotten', async () => {
+  const REL = 'The Salt Assize/People/Ledger.md';
+  const SECRET_LINE = 'Unrelated private paragraph never touched by any change.';
+  const LONG_TAIL = 'extra sentence far beyond the forty eight character context window of the same paragraph.';
+  const NOTE = `## Mira\n- Eyes: grey %% inline hidden %% ${LONG_TAIL}\n<!-- multi-line\nhidden comment -->\n- Hair: black\n\n${SECRET_LINE}\n`;
+  const a = await open({ notes: { [REL]: NOTE } });
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: grey', instead: '## Mira\n- Eyes: green' });
+  const r = await a.ask({ about: { path: REL }, ask: 'Give Mira green eyes.' });
+
+  // 1. No snap-*.md files exist under versions/text/.
+  const vTextDir = path.join(a.at, 'versions', 'text');
+  const vFiles = fs.existsSync(vTextDir) ? fs.readdirSync(vTextDir) : [];
+  equal(vFiles.filter((f) => /^snap-/.test(f)), [], 'no snap-*.md whole copies on disk');
+
+  // 2. The asked JSON holds no lineMaps, no tr.own, no untouched lines, no long paragraph tail, and no hidden text (<!-- or %%).
+  const askedFile = path.join(a.at, 'asked', r.id + '.json');
+  const rawBefore = fs.readFileSync(askedFile, 'utf8');
+  const parsedBefore = JSON.parse(rawBefore);
+  equal(parsedBefore.lineMaps, undefined, 'no full-file lineMaps stored');
+  equal(parsedBefore.changes[0].tr?.own, undefined, 'no whole paragraph stored in tr');
+  equal(parsedBefore.changes[0].now?.tr?.own, undefined, 'no whole paragraph stored in now.tr');
+  ok(!rawBefore.includes(SECRET_LINE), 'untouched lines are never stored in asked record');
+  ok(!rawBefore.includes(LONG_TAIL), 'rest of paragraph beyond 48 chars is never stored in asked record');
+  const trBlob = JSON.stringify(parsedBefore.changes.map((c) => [c.tr, c.now?.tr]));
+  ok(!trBlob.includes('inline hidden') && !trBlob.includes('multi-line') && !trBlob.includes('Mira'), 'traces hold only salted hashes, no hidden or plain text');
+  ok(parsedBefore.changes[0].tr?.s && parsedBefore.changes[0].now?.tr?.s, 'active change keeps salted traces');
+
+  // 3. Closing the note's folder removes its trace immediately.
+  await setFolderAgentAccess(a.dir, 'The Salt Assize/People', false);
+  const afterClose = JSON.parse(fs.readFileSync(askedFile, 'utf8'));
+  equal([afterClose.changes[0].tr, afterClose.changes[0].now?.tr], [undefined, undefined], 'closing folder purges note trace');
+
+  // 4. Leaving a note out or trashing it (even after renaming the note!) also purges its trace.
+  await setFolderAgentAccess(a.dir, 'The Salt Assize/People', true);
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: green', instead: '## Mira\n- Eyes: hazel' });
+  const r2 = await a.ask({ about: { path: REL }, ask: 'Hazel eyes.' });
+  const f2 = path.join(a.at, 'asked', r2.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f2, 'utf8')).changes[0].tr, 'r2 has trace while active');
+  await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: true });
+  const afterLeftOut = JSON.parse(fs.readFileSync(f2, 'utf8'));
+  equal([afterLeftOut.changes[0].tr, afterLeftOut.changes[0].now?.tr], [undefined, undefined], 'leaving note out purges trace');
+  await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: false });
+
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: hazel', instead: '## Mira\n- Eyes: amber' });
+  const r3 = await a.ask({ about: { path: REL }, ask: 'Amber eyes.' });
+  const f3 = path.join(a.at, 'asked', r3.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f3, 'utf8')).changes[0].tr, 'r3 has trace while active');
+  const RENAMED = 'The Salt Assize/People/Ledger Renamed.md';
+  await moveNoteOrFolder(a.dir, REL, RENAMED);
+  await trashPath(a.dir, RENAMED);
+  const afterTrash = JSON.parse(fs.readFileSync(f3, 'utf8'));
+  equal([afterTrash.changes[0].tr, afterTrash.changes[0].now?.tr], [undefined, undefined], 'trashing a renamed note purges trace');
+
+  // 5. Leaving a waiting change and forgetting a chapter's history both purge traces.
+  await a.call('PUT', '/belongs', { showFirst: true });
+  says({ ref: `${MS}/02`, words: 'The horse ate a hat.', instead: 'The horse ate a cap.' });
+  const r4 = await a.ask({ about: { n: 2 }, ask: 'Cap.' });
+  const f4 = path.join(a.at, 'asked', r4.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f4, 'utf8')).changes[0].tr, 'waiting change has trace');
+  await a.call('POST', `/asked/${r4.id}/leave`, { only: ['c1'] });
+  const afterLeave = JSON.parse(fs.readFileSync(f4, 'utf8'));
+  equal(afterLeave.changes[0].tr, undefined, 'leaving change strips trace');
+
+  await a.call('PUT', '/belongs', { showFirst: false });
+  says({ ref: `${MS}/02`, words: 'The horse ate a hat.', instead: 'The horse ate a cap.' });
+  const r5 = await a.ask({ about: { n: 2 }, ask: 'Cap in chapter 2.' });
+  const f5 = path.join(a.at, 'asked', r5.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f5, 'utf8')).changes[0].tr, 'chapter change has trace');
+  await forgetHistoryPaths(a.dir, { relPath: `manuscripts/${MS}/02-c2.md` });
+  const afterForget = JSON.parse(fs.readFileSync(f5, 'utf8'));
+  equal([afterForget.changes[0].tr, afterForget.changes[0].now?.tr], [undefined, undefined], 'forgetting chapter history purges chapter trace');
+
+  // 6. Legacy snap-*.md files left by an earlier trial copy are removed on server start.
+  fs.mkdirSync(vTextDir, { recursive: true });
+  const legacySnap = path.join(vTextDir, 'snap-0123456789abcdef.md');
+  fs.writeFileSync(legacySnap, 'old snapshot');
+  await a.srv.close();
+  await a.start();
+  equal(fs.existsSync(legacySnap), false, 'legacy snap-*.md file removed on startup');
 });
 
 await end();

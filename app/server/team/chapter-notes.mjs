@@ -43,7 +43,7 @@ function exact(item, words, originals) {
   if (typeof words !== 'string' || words.trim().length < 3 || words.length > 1600 || !item.text.includes(words)) return null;
   const text = originals.get(item.ref), at = text.indexOf(words);
   if (at < 0 || text.indexOf(words, at + 1) >= 0) return null;
-  const side = { ref: item.ref, ...anchor(text, at, at + words.length) };
+  const side = { ref: item.ref, ...anchor(text, at, at + words.length, false) };
   return standsOpen(text, side) === at ? side : null;
 }
 

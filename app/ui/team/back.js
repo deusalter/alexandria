@@ -5,7 +5,8 @@ import { enc } from '../js/address.js';
 import { h, md } from '../js/dom.js';
 import { parseInlineTokens, plainMarkdown, stripTruncatedMarks } from '../js/plain-markdown.js';
 import { runs } from '../desk/passage.js';
-import { sentenceOf } from './near.js';
+import { sentenceOf, stayedNote } from './near.js';
+export { stayedNote };
 import { crossing, plies } from './plies.js';
 
 export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];

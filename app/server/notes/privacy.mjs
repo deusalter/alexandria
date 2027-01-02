@@ -340,6 +340,8 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
   }
   if (normalized.some((e) => !e.allowAgents)) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+    const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+    for (const e of normalized) if (!e.allowAgents) await purgeNoteTracesInAsked(archiveDir, { path: e.folder, isFolder: true }).catch(() => {});
   }
   return result;
 }
@@ -605,8 +607,15 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   const openedFiles = list.filter((e) => e.allowAgents && e.ref.startsWith('note:')).map((e) => e.ref.slice('note:'.length));
   if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
   if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
-  if (list.some((e) => !e.allowAgents && (e.ref.startsWith('note:') || e.ref.startsWith('note-folder:')))) {
+  if (list.some((e) => !e.allowAgents && (e.ref.startsWith('note:') || e.ref.startsWith('note-folder:') || SCOPES.includes(e.ref)))) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+    const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+    for (const e of list) {
+      if (e.allowAgents) continue;
+      if (SCOPES.includes(e.ref)) await purgeNoteTracesInAsked(archiveDir, 'all').catch(() => {});
+      else if (e.ref.startsWith('note-folder:')) await purgeNoteTracesInAsked(archiveDir, { path: e.ref.slice('note-folder:'.length), isFolder: true }).catch(() => {});
+      else if (e.ref.startsWith('note:')) await purgeNoteTracesInAsked(archiveDir, { path: e.ref.slice('note:'.length), isFolder: false }).catch(() => {});
+    }
   }
   return done;
 }

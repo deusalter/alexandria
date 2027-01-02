@@ -505,6 +505,7 @@ export async function startServer({
     finishMove(resolvedArchiveDir).catch(() => {}),
     finishSplit(resolvedArchiveDir).catch(() => {}),
     noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
+    import('./manuscripts/versions.mjs').then((m) => m.removeLegacySnapFiles(resolvedArchiveDir)).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes = null;

@@ -54,7 +54,7 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
   const metaExists = await fs.access(metaPath).then(() => true, () => false);
   if (!metaExists) throw httpError(404, `${isMs ? 'Manuscript' : 'Book'} "${cleanWorkId}" not found.`);
 
-  return withArchiveLock(resolvedArchiveDir, `knows:${cleanWorkId}`, async () => {
+  const next = await withArchiveLock(resolvedArchiveDir, `knows:${cleanWorkId}`, async () => {
     const cur = await readBookLeftOut(resolvedArchiveDir, cleanWorkId);
     const list = cur.leftOut.filter((x) => x.ref !== cleanRef);
     if (leaveOut !== false) {
@@ -69,6 +69,18 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
     await atomicWriteJson(leftOutFilePath(resolvedArchiveDir, cleanWorkId), next);
     return next;
   });
+  if (leaveOut !== false && isMs) {
+    const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+    if (cleanRef === 'kind:notes') await purgeNoteTracesInAsked(resolvedArchiveDir, { all: true, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef === 'kind:chapters') await purgeNoteTracesInAsked(resolvedArchiveDir, { allChapters: true, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef.startsWith('note-folder:')) await purgeNoteTracesInAsked(resolvedArchiveDir, { path: cleanRef.slice('note-folder:'.length), isFolder: true, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef.startsWith('note:')) await purgeNoteTracesInAsked(resolvedArchiveDir, { path: cleanRef.slice('note:'.length), isFolder: false, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef.startsWith(cleanWorkId + '/')) {
+      const n = Number(cleanRef.slice(cleanWorkId.length + 1));
+      if (Number.isInteger(n) && n > 0) await purgeNoteTracesInAsked(resolvedArchiveDir, { msId: cleanWorkId, chapterN: n }).catch(() => {});
+    }
+  }
+  return next;
 }
 
 function normalizeCandidateRef(ref, kind) {

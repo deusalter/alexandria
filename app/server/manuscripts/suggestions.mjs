@@ -6,6 +6,7 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { namedSkills, projectRules } from '../agents/project-rules.mjs';
 import { bookAllowance } from '../memory/book-left-out.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { isTrace } from '../../ui/desk/carry.js';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { closed, given, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
@@ -55,6 +56,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
       if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
       if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
       if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
+      if (p.tr !== undefined && p.tr !== null && !isTrace(p.tr)) throw fail(400, 'place.tr must be a valid trace.');
     }
   }
   return change(archiveDir, id, (list) => {
@@ -63,7 +65,8 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
     for (const s of list) {
       if (hasStates && Object.hasOwn(states, s.id)) {
         s.state = states[s.id];
-        if (s.state === 'open') delete s.settled; else s.settled = now;
+        if (s.state === 'open') delete s.settled;
+        else { s.settled = now; delete s.tr; }
         settled++;
       }
       if (hasPlaces && Object.hasOwn(places, s.id)) {
@@ -72,6 +75,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
         if (p.before !== undefined) s.before = p.before;
         if (p.after !== undefined) s.after = p.after;
         if (p.at !== undefined) s.at = p.at;
+        if (p.tr !== undefined) { if (p.tr) s.tr = p.tr; else delete s.tr; }
         moved++;
       }
     }
@@ -177,8 +181,8 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
-        const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; delete o.tr; }
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.tr && { tr: p.tr }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {
