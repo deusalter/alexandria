@@ -349,50 +349,56 @@ function clearActsShift(margin) {
 }
 
 function syncHoverActs(margin, hovered, { redraw = true } = {}) {
+  const heldShift = hovered && !hovered.hidden ? (hovered._actsShift || 0) : 0;
+  const shifted = margin._actsShifted || (margin._actsShifted = new Set());
+  const motion = reducedMotion() ? '' : 'translate var(--m-1, 140ms) var(--ease, ease)';
+  // When moving the pointer down onto an already-shifted note, hold its current shift so it stays still under the pointer.
+  if (!hovered || hovered.hidden) {
+    const had = clearActsShift(margin);
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const prevShifted = new Map([...shifted].map((el) => [el, el._actsShift || 0]));
   const had = clearActsShift(margin);
-  if (!hovered || hovered.hidden || hovered.classList.contains('folded') || hovered.matches(':focus-within, .held')) {
-    if (had && redraw) margin._hoverPage?._drawn?.();
-    return;
-  }
-  const acts = hovered.querySelector(':scope > .note-acts, :scope > .cf-acts');
-  if (!acts) {
-    if (had && redraw) margin._hoverPage?._drawn?.();
-    return;
-  }
-  const cs = getComputedStyle(acts);
-  if (cs.display === 'none' || cs.position !== 'absolute') {
-    if (had && redraw) margin._hoverPage?._drawn?.();
-    return;
-  }
-  const ar = acts.getBoundingClientRect();
-  if (ar.height < 1 || ar.width < 1) {
-    if (had && redraw) margin._hoverPage?._drawn?.();
-    return;
-  }
   const z = hovered.currentCSSZoom || 1;
+  if (heldShift > 0) {
+    hovered._actsShift = heldShift;
+    hovered.style.transition = '';
+    hovered.style.translate = `0 ${Math.ceil(heldShift / z)}px`;
+    shifted.add(hovered);
+  }
+  const hr = hovered.getBoundingClientRect();
+  const hTop = hr.top;
+  const acts = !hovered.classList.contains('folded') && !hovered.matches(':focus-within, .held')
+    ? hovered.querySelector(':scope > .note-acts, :scope > .cf-acts')
+    : null;
+  const cs = acts ? getComputedStyle(acts) : null;
+  const ar = acts && cs.display !== 'none' && cs.position === 'absolute' ? acts.getBoundingClientRect() : null;
+  const hasActs = Boolean(ar && ar.height >= 1 && ar.width >= 1);
+  if (!hasActs && heldShift <= 0) {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
   const gap = Math.round(6 * z);
   const sibGap = Math.round(GAP * z);
-  const hTop = hovered.getBoundingClientRect().top;
   const sibs = [...margin.children]
     .filter((el) => el !== hovered && !el.hidden)
     .map((el) => {
       const r = el.getBoundingClientRect();
-      return { el, top: r.top, bottom: r.bottom, height: r.height };
+      return { el, top: r.top, bottom: r.bottom, height: r.height, prev: prevShifted.get(el) || 0 };
     })
-    .filter((s) => s.height > 0 && s.top >= hTop - 1)
+    .filter((s) => s.height > 0 && s.top >= hTop - heldShift - 1)
     .sort((a, b) => a.top - b.top);
-  const shifted = margin._actsShifted || (margin._actsShifted = new Set());
-  const motion = reducedMotion() ? '' : 'translate var(--m-1, 140ms) var(--ease, ease)';
-  let floor = ar.bottom + gap;
+  let floor = hasActs ? Math.max(ar.bottom + gap, hr.bottom + sibGap) : hr.bottom + sibGap;
   for (const s of sibs) {
-    if (s.top < floor) {
-      const delta = floor - s.top;
-      s.el._actsShift = delta;
+    const need = Math.max(s.top < floor ? floor - s.top : 0, heldShift > 0 ? Math.min(s.prev, heldShift) : 0);
+    if (need > 0.5) {
+      s.el._actsShift = need;
       if (motion) s.el.style.transition = motion;
-      s.el.style.translate = `0 ${Math.ceil(delta / (s.el.currentCSSZoom || 1))}px`;
+      s.el.style.translate = `0 ${Math.ceil(need / (s.el.currentCSSZoom || 1))}px`;
       shifted.add(s.el);
-      floor = s.bottom + delta + sibGap;
-    } else {
+      floor = Math.max(floor, s.bottom + need + sibGap);
+    } else if (!heldShift) {
       break;
     }
   }

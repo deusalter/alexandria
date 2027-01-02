@@ -202,6 +202,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 .reading-host.turning { --leaf-paper: var(--leaf); overflow: clip; }
 html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
 html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
+html[data-theme][data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]).book-pages #main { left: var(--rail-w); }
 html.book-pages .pe-wheel-wrap { top: 0; }
 html.book-edge #ornament { display: none; }
 html.book-edge .book.turned .furniture > :not(.lg-art-mark, .lg-rule-v) { display: none; }

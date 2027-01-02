@@ -47,15 +47,41 @@ async function months(root) {
   return names.filter(s => /^\d{4}-\d{2}\.jsonl$/.test(s)).map(s => s.slice(0, 7));
 }
 
+const fileCache = new Map(); // file path -> { size, mtimeMs, ctimeMs, rows }
+const FILE_CACHE_MAX = 256;
+
+function dropCached(file) {
+  fileCache.delete(file);
+}
+
+async function readParsed(root, month) {
+  const file = location(root, month);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) { fileCache.delete(file); return []; }
+  const hit = fileCache.get(file);
+  if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs && hit.ctimeMs === stat.ctimeMs) {
+    return hit.rows;
+  }
+  const { lines } = await read(root, month);
+  const parsed = [];
+  for (const text of lines) {
+    const row = parse(text);
+    if (row) parsed.push(row);
+  }
+  if (fileCache.size >= FILE_CACHE_MAX && !fileCache.has(file)) {
+    fileCache.delete(fileCache.keys().next().value);
+  }
+  fileCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, rows: parsed });
+  return parsed;
+}
+
 export async function sessions(root, { forPace = false } = {}) {
   const rows = new Map();
   for (const month of await months(root)) {
-    let lines;
-    try { ({ lines } = await read(root, month)); }
+    let parsed;
+    try { parsed = await readParsed(root, month); }
     catch (e) { if (forPace) continue; throw e; }
-    for (const text of lines) {
-      const row = parse(text);
-      if (!row) continue;
+    for (const row of parsed) {
       const was = rows.get(row.id);
       if (!was || was.end < row.end || (was.end === row.end && was.paceSeconds < row.paceSeconds)) rows.set(row.id, row);
     }
@@ -71,9 +97,12 @@ function bin(root, name) {
   return file;
 }
 
-const rewrite = (root, month, { file, raw }, lines) => atomicWriteFile(file, lines.length ? lines.join('\n') + '\n' : '', {
-  lastLook() { location(root, month); holdsNow(file, raw); },
-});
+const rewrite = async (root, month, { file, raw }, lines) => {
+  await atomicWriteFile(file, lines.length ? lines.join('\n') + '\n' : '', {
+    lastLook() { location(root, month); holdsNow(file, raw); },
+  });
+  dropCached(file);
+};
 
 // Save the complete selection in one file before changing a single month. A failed
 // write partway through is recoverable by the same Step back as a successful one.

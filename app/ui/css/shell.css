@@ -401,6 +401,6 @@ html[data-first] :is(#head, #main, #ornament) { opacity: 0; transition: none; an
 .unseen { opacity: 0; }
 
 /* Miniature theme windows inside The Pharos "Make it yours" show pure shelf artwork only. */
-body.in-preview #head, body.in-preview #rail-edge, body.in-preview #win-drag, body.in-preview .lib-lead, body.in-preview .lib-hand { display: none !important; }
+body.in-preview #head, body.in-preview #rail-edge, body.in-preview #win-drag, body.in-preview .lib-lead, body.in-preview .lib-hand, body.in-preview .lib-flap { display: none !important; }
 body.in-preview #main { top: 0 !important; left: 0 !important; overflow: hidden !important; }
 body.in-preview .page.library { padding-top: 12px !important; }

@@ -11,7 +11,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { inDay, placeAfter, spotAt, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
-import { wroteIn } from './folders.js';
+import { ofNotes, toNote, wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
@@ -50,17 +50,23 @@ async function opened(id) {
   }
   return kept.get(id);
 }
-function write(k, text) {
+function write(k, text, opts) {
   k.text = text;
   k.keepaliveSent = null;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, patience(k), k);
+  if (opts?.immediate) {
+    k.immediate = true;
+    void send(k);
+  } else {
+    k.timer = setTimeout(send, patience(k), k);
+  }
 }
 async function send(k, opts = {}) {
   clearTimeout(k.timer);
   k.since = 0;
   if (k.busy || !unsaved(k)) return;
+  k.immediate = false;
   k.busy = true;
   let again = 0;
   const text = (k.sent = k.text);
@@ -85,7 +91,7 @@ async function send(k, opts = {}) {
   k.busy = false;
   if (!unsaved(k)) return;
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, again || 300, k);
+  k.timer = setTimeout(send, again || (k.immediate ? 0 : 300), k);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. The box
     stays under your hands; what the other file says is there once you leave it. */
@@ -189,6 +195,45 @@ keeps(async () => {
   return !loose();
 });
 
+let dailyNotes = [];
+let dailyLoaded = false;
+let dailyInFlight = null;
+
+on('elsewhere', ({ changes } = {}) => {
+  if (!changes || changes.some(ofNotes)) dailyLoaded = false;
+});
+on('notes:changed', ({ words } = {}) => {
+  if (!words) dailyLoaded = false;
+});
+
+function loadDailyNotes() {
+  if (dailyInFlight) return dailyInFlight;
+  dailyInFlight = api('GET', '/api/notes/daily')
+    .then(res => {
+      const next = Array.isArray(res?.daily) ? res.daily : [];
+      const changed = JSON.stringify(next) !== JSON.stringify(dailyNotes);
+      dailyNotes = next;
+      dailyLoaded = true;
+      return changed;
+    })
+    .catch(() => false)
+    .finally(() => {
+      dailyInFlight = null;
+    });
+  return dailyInFlight;
+}
+
+/** A daily note living in your Notes folder, shown on its day and opened as its own note. */
+function dailyLink(d) {
+  const shown = d.path.replace(/\.(?:md|markdown|txt)$/i, '');
+  return h(
+    'a',
+    { class: 'db-daily', href: toNote(d.path) },
+    h('span', { class: 'db-daily-path' }, shown),
+    d.opening ? h('span', { class: 'db-daily-say' }, d.opening) : null,
+  );
+}
+
 // ---------- the page ----------
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
@@ -198,8 +243,10 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const today = iso();
   const days = [];
   const beside = book || only === 'notes' || only === 'marks';
-  if (!beside)
+  if (!beside) {
     for (const m of A.memories) if (m.turns || (m.text || []).length || kept.has(m.id)) days.push({ date: m.date || today, id: m.id, m });
+    for (const d of dailyNotes) days.push({ date: d.date, id: 'daily:' + d.path, daily: d });
+  }
   if (only !== 'entries')
     for (const a of A.annotations)
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
@@ -247,7 +294,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   let from = '';
   const fill = some => { for (const x of some) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
-    if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
+    if (x.daily) add(x, dailyLink(x.daily), () => (x.daily.opening || x.daily.path).length);
+    else if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
     else {
       // Among marks a book and its chapter are named once, over all that you marked there that day.
       const here = x.date + ' ' + x.a.workId + ' ' + x.a.textId;
@@ -357,6 +405,15 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
   const offArchive = on('archive:changed', e => {
     const changes = e?.changes || [];
+    const hasNotes = !changes.length || changes.some(ofNotes);
+    if (hasNotes && !beside) {
+      dailyLoaded = false;
+      void loadDailyNotes().then(changed => {
+        if (!changed || !P.leaf.isConnected) return;
+        if (editingHere()) stale = true;
+        else redraw();
+      });
+    }
     if (changes.length && !changes.some(c => c.kind === 'memory')) return;
     // Opened, and not written on: its words are fetched again with the page.
     if (ready()) for (const c of changes) if (kept.has(c.id) && !unsaved(kept.get(c.id)) && !kept.get(c.id).busy) kept.delete(c.id);
@@ -367,6 +424,13 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     }
     redraw();
   });
+  if (!beside && !dailyLoaded) {
+    void loadDailyNotes().then(changed => {
+      if (!changed || !P.leaf.isConnected) return;
+      if (editingHere()) stale = true;
+      else redraw();
+    });
+  }
   const onFocusOut = () => {
     if (!stale) return;
     queueMicrotask(() => {
@@ -397,7 +461,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
   if (order === 'kind') {
-    const kind = x => (x.a ? 'In your books' : (x.m.kind || 'journal').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
+    const kind = x => (x.a ? 'In your books' : x.daily ? 'Daily notes' : (x.m.kind || 'journal').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
     days.sort((x, y) => kind(x).localeCompare(kind(y)));
     return x => (x.id === 'today' ? monthOf(x.date) : kind(x));
   }
@@ -499,7 +563,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t), complete: noteNames });
+    const s = sheet({ text: k.text, ctx, onChange: (t, opts) => write(k, t, opts), complete: noteNames });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -734,7 +798,7 @@ function writeToday(P, has) {
     all.querySelector('.md-edit')?.dispatchEvent(new InputEvent('input', { bubbles: true }));
   });
   /** What stands on the page of today now, to be kept. */
-  function wrote(text) {
+  function wrote(text, opts) {
     grew();
     if (!f.id && text === f.given) return void (f.text = '');
     f.text = text;
@@ -742,19 +806,20 @@ function writeToday(P, has) {
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
-      return write(kept.get(f.id), f.text);
+      return write(kept.get(f.id), f.text, opts);
     }
     clearTimeout(f.timer);
-    f.timer = setTimeout(begin, patience(f));
+    if (opts?.immediate) void begin();
+    else f.timer = setTimeout(begin, patience(f));
   }
   /** From a template on, and from the first link, today is read as it is written, as every other day is. It stays a page when you
       empty it, with every step to go back; only a template you take back, when nothing is before it, leaves the box and the names again. */
   function asPage(text) {
     let given = null, back = false; // what the template wrote, and whether a step back is under way
-    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
+    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: (now, opts) => {
       given ??= f.given;
       [f.cleared, f.given] = [!now, now && now === given ? given : null];
-      wrote(now);
+      wrote(now, opts);
       if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && s.atFirst() && toBox(s));
     } });
     s.el.addEventListener('keydown', e => {
