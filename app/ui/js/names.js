@@ -77,10 +77,20 @@ function boxOf(el, frame) {
   return [r.left + (f?.left || 0), r.top + (f?.top || 0), r.width, r.height];
 }
 
+const ACTIVE_MS = 3000;
+const QUIET_MS = 15000;
+
+function pruneLent() {
+  for (const el of [...lent.keys()]) if (!el.isConnected) giveBack(el);
+  if (over && !over.isConnected) over = null;
+}
+
 function hush() {
-  clearInterval(timer);
+  clearTimeout(timer);
+  timer = 0;
   owed = null;
   putAway();
+  pruneLent();
 }
 
 /** `frame` is the frame the element is drawn in, when it is in one. */
@@ -117,8 +127,18 @@ function seen(el) {
   return xs.some((x) => ys.some((y) => el.contains(el.ownerDocument.elementFromPoint(x, y))));
 }
 
+function scheduleLook() {
+  clearTimeout(timer);
+  timer = 0;
+  if (!owed || document.hidden) return;
+  const age = performance.now() - (shown() ? (owed.shownAt || owed.since) : owed.since);
+  if (age >= QUIET_MS) return;
+  timer = setTimeout(look, age < ACTIVE_MS ? 50 : 250);
+}
+
 /** Looked at again and again while a label is owed: it goes when the thing moves, and comes once the thing lies still. */
 function look() {
+  timer = 0;
   if (!owed) return;
   const { el, frame, byKeys } = owed;
   if (!el.isConnected || (frame && !frame.isConnected)) return hush();
@@ -126,19 +146,35 @@ function look() {
   if (box.some((v, i) => Math.abs(v - owed.box[i]) > 1)) {
     owed.box = box;
     owed.since = performance.now();
-    return putAway();
+    owed.shownAt = 0;
+    putAway();
+    return scheduleLook();
   }
   // What the pointer rests on is in sight; what the keys came to may since have been scrolled away from.
-  if (!textOf(el) || !box[2] || !box[3] || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) return putAway();
+  if (!textOf(el) || !box[2] || !box[3] || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) {
+    if (shown()) {
+      owed.since = performance.now();
+      owed.shownAt = 0;
+    }
+    putAway();
+    return scheduleLook();
+  }
   if (shown()) {
-    if (label.textContent !== textOf(el)) show();
-  } else if (performance.now() - owed.since >= WAIT) show();
+    if (label.textContent !== textOf(el)) {
+      show();
+      owed.shownAt = performance.now();
+    }
+  } else if (performance.now() - owed.since >= WAIT) {
+    show();
+    owed.shownAt = performance.now();
+  }
+  scheduleLook();
 }
 
 function wait(el, frame, byKeys) {
   hush();
-  owed = { el, frame, byKeys, box: boxOf(el, frame), since: performance.now() };
-  timer = setInterval(look, 50);
+  owed = { el, frame, byKeys, box: boxOf(el, frame), since: performance.now(), shownAt: 0 };
+  scheduleLook();
 }
 
 function away() {
@@ -173,7 +209,9 @@ export function watchNames(doc, frame = null) {
   doc.addEventListener('pointerdown', () => { walked = false; hush(); }, true);
   doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); hush(); }, true);
   doc.addEventListener('scroll', look, { capture: true, passive: true }); // at once, not at the next look
+  win.addEventListener('resize', () => { if (owed) look(); });
   win.addEventListener('blur', hush);
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) away(); });
   // Under the keys nothing is lent: the system draws no name for them.
   doc.addEventListener('focusin', (e) => { if (walked && e.target.matches?.(':focus-visible') && titled(e.target)) wait(e.target, frame, true); }, true);
   doc.addEventListener('focusout', (e) => { if (owed?.el === e.target) hush(); }, true);
