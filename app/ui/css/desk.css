@@ -370,8 +370,13 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 
 /* Drawer foot: Sources, Questions, Export, plus populated tools */
 .pp-drawer-foot { flex: none; margin-top: auto; flex-wrap: wrap; padding: var(--s-1) var(--s-3) var(--s-1) calc(var(--edge, 46px) - 7px); gap: 0 2px; font-size: var(--t-1); }
-.pp-drawer-foot.two-rows { display: grid; grid-template-columns: repeat(3, minmax(0, max-content)); justify-content: space-between; column-gap: var(--s-2); padding-inline-end: calc(var(--s-4) - 7px); }
+.pp-drawer-foot.two-rows { display: grid; grid-template-columns: repeat(3, minmax(0, max-content)); justify-content: space-between; column-gap: var(--s-1); padding-inline-end: var(--s-2); }
 .pp-drawer-foot :is(button, a) { color: var(--ink-soft); min-height: 34px; padding: 0 7px; }
+.pp-drawer-foot.two-rows :is(button, a) { padding: 0 4px; }
+@media (max-width: 68em) {
+  .pp-drawer-foot.two-rows { display: flex; flex-wrap: wrap; justify-content: flex-start; column-gap: var(--s-2); }
+  .pp-drawer-foot.two-rows :is(button, a) { padding: 0 7px; }
+}
 .pp-drawer-foot :is(button, a):hover { color: var(--ink); }
 
 /* Embedded mode when placed inside an external column (e.g. a left navigation bar) */
