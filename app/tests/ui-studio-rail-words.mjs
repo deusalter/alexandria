@@ -22,7 +22,7 @@ await check('a book with no sources and no questions has People, Notes, History 
   equal(await words(p), ['People', 'Notes', 'History', 'Export'], 'the words');
   equal(await p.evaluate(() => [...document.querySelectorAll('#rail-here .rh-label, #rail-here .rh-proj-list')].length), 0, 'no headings, no other projects');
   await p.locator('#rail-here .rh-tools-grid .rh-item', { hasText: 'History' }).click();
-  await p.waitForSelector('.desk-days:not([hidden])');
+  await p.waitForSelector('.desk-panel.history:not([hidden])');
 });
 
 await check('Sources stands there when the book cites one, Questions when the book has a question, Notes leads to its folder', async () => {

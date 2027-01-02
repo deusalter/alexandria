@@ -225,7 +225,7 @@ try {
           ['studio People', 'people', '.people-page:not([hidden])'],
           ['studio Versions', 'versions', '.desk-panel:not([hidden])'],
           ['studio Sources', 'sources', '.src-panel:not([hidden])'],
-          ['studio Days', 'days', '.desk-days:not([hidden])'],
+          ['studio Days', 'days', '.desk-panel[aria-label="History"]:not([hidden])'],
           ['studio Find', 'find', '.desk-panel:not([hidden])'],
         ]) {
           await page.evaluate(async w => (await import('/ui/js/bus.js')).emit('studio:panel', w), which);

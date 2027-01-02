@@ -24,8 +24,8 @@ await Promise.all([
         for (const at of ['.text-title', '.blk-h', '.lib-title', '.wait-name', '.gc-head h2', '.gc-name', '.rt-book']) { const e = box.querySelector(at); got.push({ theme, name, at, words: e.title || e.textContent, black: /Jacquard/.test(getComputedStyle(e).fontFamily) }); }
       }
       wear('selvedge', 'day'); box.innerHTML = '<h2 class="fi-title voice" data-agent="codex">ONE</h2><h2 class="fi-title voice" data-agent="codex" data-capitals>TWO</h2>'; const [one, two] = [...box.children].map((e) => getComputedStyle(e).fontFamily);
-      box.innerHTML = '<span class="rt-q"></span><span class="rt-book"></span><input class="rt-add"><input class="ev-new"><button class="ev-row ev-q"></button><div class="gd-names"><button data-kind="work" data-by="book"></button><button data-kind="work" data-by="human"></button></div><div class="rt-corner"><h1></h1></div><div class="desk-days"><svg><g class="days-names"></g></svg></div><h1 class="mn-day"></h1>';
-      const small = ['.rt-q', '.rt-book', '.rt-add', '.ev-new', '.ev-q', '.gd-names button', '.gd-names button + button', '.rt-corner h1', '.days-names', '.mn-day'].filter((at) => /Jacquard/.test(getComputedStyle(box.querySelector(at)).fontFamily));
+      box.innerHTML = '<span class="rt-q"></span><span class="rt-book"></span><input class="rt-add"><input class="ev-new"><button class="ev-row ev-q"></button><div class="gd-names"><button data-kind="work" data-by="book"></button><button data-kind="work" data-by="human"></button></div><div class="rt-corner"><h1></h1></div><h1 class="mn-day"></h1>';
+      const small = ['.rt-q', '.rt-book', '.rt-add', '.ev-new', '.ev-q', '.gd-names button', '.gd-names button + button', '.rt-corner h1', '.mn-day'].filter((at) => /Jacquard/.test(getComputedStyle(box.querySelector(at)).fontFamily));
       const face = (at) => getComputedStyle(box.querySelector(at)).fontFamily, yours = ['.rt-corner h1', '.gd-names button + button'].filter((at) => face(at) !== face('.rt-q'));
       return { got, small, yours, kept: one === two, wrong: ['AI في الأدب', 'NASA と月', 'A Tale', '1984', ''].filter((n) => capitals(n)['data-capitals'] !== null) };
     });

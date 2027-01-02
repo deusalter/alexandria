@@ -795,8 +795,8 @@ try {
     await page.locator('#rail-here .rh-pinned button:has-text("People")').click();
     await assertBesideRail('#main .people-page:not([hidden])', 'Studio People');
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here .rh-pinned button:has-text("History")').click();
-    await assertBesideRail('#main .desk-days:not([hidden])', 'Studio History');
+    await page.locator('#rail-here .rh-pinned a:has-text("History")').click();
+    await assertBesideRail('#main .desk-panel[aria-label="History"]:not([hidden])', 'Studio History');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Alt+v');
     await assertBesideRail('#main .ver-panel:not([hidden]), #main .desk-panel:not([hidden])', 'Studio Versions');

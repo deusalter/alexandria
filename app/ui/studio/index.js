@@ -819,7 +819,7 @@ export function mount(host, route, ctx) {
       }, () => {
         if (!still(mine)) return;
         asked = null; pendingKeys = []; coverSpot = null;
-        say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
+        say((what === 'versions' ? 'History' : buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
         if (document.activeElement === document.body) view.focus();
       });
       return;
@@ -1182,9 +1182,9 @@ export function mount(host, route, ctx) {
     }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
     const out = (what) => (from, opts) => {
       press(buttons[what], false);
-      if (what === 'versions' && inHistory() && !dead && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`);
       if (opts?.stay) { returnHome = null; coverSpot = null; }
       else if (leaveToHome(what)) { coverSpot = null; return; }
+      if (what === 'versions' && inHistory() && !dead && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`);
       const isCover = what === 'people' || what === 'versions';
       const keepSpot = isCover && !switchingCover && !people?.open && !versions?.open ? coverSpot : null;
       if (keepSpot) coverSpot = null;
