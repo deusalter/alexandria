@@ -9,7 +9,7 @@
 // - keyboard arrows take a thing, walk ties, and Enter opens it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, waitForCondition, nav } from '../ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, waitForCondition, lettersApart, nav } from '../ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 45000 : 15000;
 const must = (ok, what) => {
@@ -25,6 +25,7 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
   const errors = [];
   let srv = null, browser = null;
   try {
+    const launching = launchBrowser();
     srv = await startRealServer();
     await importEpubApi(
       srv.baseUrl,
@@ -73,7 +74,7 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
       }
     }
 
-    browser = await launchBrowser();
+    browser = await launching;
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
@@ -189,14 +190,14 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
         must((await page.evaluate(() => location.hash)).startsWith('#graph'), `${slug}: right-click left graph`);
 
         // 5. Escape unwinds: Legend -> Find -> Inspect Card -> Whole.
-        await page.waitForTimeout(760);
+        await lettersApart(page);
         await page.keyboard.press('l');
         await waitForCondition(() => f.evaluate(() => window.graph.legend()), `${slug}: legend opened`, 8000);
         await page.keyboard.press('Escape');
         await waitForCondition(() => f.evaluate(() => !window.graph.legend()), `${slug}: Escape closed legend`, 8000);
         must(await page.locator('.gc:not([hidden])').count(), `${slug}: Escape closed card while closing legend`);
 
-        await page.waitForTimeout(760);
+        await lettersApart(page);
         await page.keyboard.press('/');
         await page.keyboard.type('Northern');
         await page.waitForSelector('.gfoot-hits button', { timeout: 8000 });
@@ -208,10 +209,10 @@ export async function runGraphNavSuite(graphs, { includeContract = false, includ
         await waitForCondition(() => page.locator('.gc:not([hidden])').count().then((n) => n === 0), `${slug}: Escape closed card`, 8000);
 
         // 6. Key `i` opens inspect card and toggles it closed.
-        await page.waitForTimeout(760);
+        await lettersApart(page);
         await page.keyboard.press('i');
         await page.waitForSelector('.gc:not([hidden]) h2', { timeout: 8000 });
-        await page.waitForTimeout(760);
+        await lettersApart(page);
         await page.keyboard.press('i');
         await waitForCondition(() => page.locator('.gc:not([hidden])').count().then((n) => n === 0), `${slug}: second i closed card`, 8000);
 

@@ -1,10 +1,9 @@
 // What the suites of ui-graph-names share: archives of one, two, four and ten books, and the titles in the pixel graph looked at in
 // the picture itself: what lies under each of them.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
+import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner, seedStarterArchive } from '../ui-harness.mjs';
 
 const runner = createRunner();
 let browser = null;
@@ -180,12 +179,13 @@ export async function besideCard(srv, graph) {
 /** For each of these shelves: checks({ check, srv, shelf, books, sizes }). */
 export async function onShelves(shelves, checks) {
   try {
-    browser = await launchBrowser();
+    const launching = launchBrowser();
     for (const shelf of shelves) {
       const { books, sizes } = SHELVES[shelf],
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-graph-names-'));
-      if (!books) execFileSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { stdio: 'ignore' });
+      if (!books) seedStarterArchive(dir);
       const srv = await startRealServer({ archiveDir: dir });
+      browser ||= await launching;
       try {
         for (const [i, b] of (books || []).entries()) await importEpubApi(srv.baseUrl, book(b), `book-${i}.epub`);
         await checks({ check: runner.check, srv, shelf, books, sizes });

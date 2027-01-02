@@ -55,6 +55,24 @@ await check('a suite that stops early, or leaves a named check out, does not pas
   assert.deepEqual(leftUndone(source, 'PASS the first'), ['the line that ends a suite, "failed: N"']);
   assert.deepEqual(leftUndone(source, 'PASS the first\nfailed: 0'), ["it's the second"]);
   assert.deepEqual(leftUndone(source, 'PASS the first\nSKIP the second, no window here\nfailed: 0'), []);
+  const helperDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-every-check-'));
+  try {
+    fs.mkdirSync(path.join(helperDir, 'helpers'), { recursive: true });
+    fs.writeFileSync(path.join(helperDir, 'helpers', 'demo.mjs'), [
+      'export async function runDemo(hour, extra) {',
+      `  await runner.${c}(\`at hour \${hour} enamel holds\`, () => {});`,
+      `  if (extra) await runner.${c}("only when asked", () => {});`,
+      `  await runner.${c}("nothing broke on the way", () => {});`,
+      '}',
+    ].join('\n'));
+    const caller = "import { runDemo } from './helpers/demo.mjs';\nawait runDemo(12, false);\n";
+    const callerPath = path.join(helperDir, 'ui-demo.mjs');
+    assert.deepEqual(leftUndone(caller, 'PASS at hour 12 enamel holds\nPASS nothing broke on the way\nfailed: 0', callerPath), []);
+    assert.deepEqual(leftUndone(caller, 'PASS at hour 12 enamel holds\nfailed: 0', callerPath), ['nothing broke on the way']);
+    assert.deepEqual(leftUndone(caller, 'PASS nothing broke on the way\nfailed: 0', callerPath), ['at hour ${hour} enamel holds']);
+  } finally {
+    fs.rmSync(helperDir, { recursive: true, force: true });
+  }
   const runner = createRunner(), log = console.log, said = [];
   console.log = (line) => said.push(line);
   try {

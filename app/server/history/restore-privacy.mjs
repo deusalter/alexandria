@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { isOfDraft, numberIn, numberingNow, numberingOf, under } from '../manuscripts/chapter-numbers.mjs';
-import { formatChapterKey, isManuscriptId, numberInName } from '../manuscripts/paths.mjs';
+import { formatChapterId, formatChapterKey, isManuscriptId, numberInName } from '../manuscripts/paths.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { chaptersShown } from '../manuscripts/draft.mjs';
 import { chaptersForRules, getExclusions, matchExclusion } from '../memory/privacy.mjs';
@@ -177,7 +177,7 @@ export async function chaptersLeftOver(base, msId, thatDay, words) {
   const chapters = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
   const byNumber = new Map(chapters(then).map((c) => [formatChapterKey(Number(c.n)), c]));
   const byFile = new Map(chapters(then).map((c) => [c.file.toLowerCase(), c]));
-  const as = (c) => (c ? { path: `manuscripts/${msId}/${c.file}`, id: c.id || `${msId}/${formatChapterKey(Number(c.n))}`, n: Number(c.n), numbering: there } : null);
+  const as = (c) => (c ? { path: `manuscripts/${msId}/${c.file}`, id: c.id || formatChapterId(msId, Number(c.n)), n: Number(c.n), numbering: there } : null);
   const rules = (await readPrivacyDoc(base)).items.filter(isOfDraft(msId));
   const go = new Map(), stay = [];
   for (const c of chapters(now)) {
@@ -194,7 +194,7 @@ export async function chaptersLeftOver(base, msId, thatDay, words) {
 }
 
 const lowerName = (file) => file.normalize('NFC').toLowerCase();
-const refOfChapter = (msId, n) => `${msId}/${formatChapterKey(n)}`;
+const refOfChapter = (msId, n) => formatChapterId(msId, n);
 const ruleFor = (rules, msId, n, chapters = null) => matchExclusion(rules, refOfChapter(msId, n), { kind: 'chapter', manuscriptId: msId }, { chapters });
 const couldClose = (rules) => rules.items.some((x) => /^(ms-|all:manuscripts$)/i.test(x.ref));
 
