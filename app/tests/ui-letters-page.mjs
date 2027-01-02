@@ -178,10 +178,13 @@ try {
     await p.evaluate((near) => { const e = document.querySelector(near + '[data-kind="fails"]'), box = e.closest('.cm-scroller') || document.querySelector('.cm-scroller'); box.scrollTop += e.getBoundingClientRect().top - (innerHeight - 110); }, NEAR);
     await waitInPage(p, (near) => { const r = document.querySelector(near + '[data-kind="fails"]')?.getBoundingClientRect(); return r && r.top > innerHeight - 260 && r.top < innerHeight - 60; }, NEAR, 'it stands low in the window'); await p.click(NEAR + '[data-kind="fails"] .lt-r-says');
     await waitInPage(p, () => { const r = document.querySelector('.lt-near.is-open .lt-acts')?.getBoundingClientRect(); return r && r.height > 0 && r.bottom <= innerHeight - 50; }, null, 'all of it and what you can do about it are in sight'); ok(await apart(p));
-    const [from, to] = await p.evaluate(() => { const all = [...[...CSS.highlights.get('remark')][0].getClientRects()].filter((r) => r.width > 1), a = all[0], b = all.at(-1); return [[a.left + .5, a.top + a.height / 2], [b.right - .5, b.top + b.height / 2]]; });
+    const ends = () => p.evaluate(() => { const all = [...[...CSS.highlights.get('remark')][0].getClientRects()].filter((r) => r.width > 1), a = all[0], b = all.at(-1); return [[a.left + .5, a.top + a.height / 2], [b.right - .5, b.top + b.height / 2]]; }), [from, to] = await ends();
     await p.mouse.click(...from); await p.keyboard.down('Shift'); await p.mouse.click(...to); await p.keyboard.up('Shift'); await p.keyboard.press('Delete');
     await waitInPage(p, () => !/purse of eternity/.test(document.querySelector('.cm-content').textContent) && !document.querySelector('.lt-near[data-kind="fails"]:not([hidden])') && !CSS.highlights.has('remark'), null, 'without its words it is gone');
     await p.keyboard.press('Control+z'); await waitInPage(p, (moon) => [...(CSS.highlights.get('remark') || [])].map((r) => r.toString()).join('') === moon && document.querySelector('.lt-near[data-kind="fails"]:not([hidden])'), MOON, 'with them it is back');
+    const [a, b] = await ends(); await p.mouse.click(...a); await p.keyboard.down('Shift'); await p.mouse.click(...b); await p.keyboard.up('Shift'); await p.keyboard.type('It was');
+    await waitInPage(p, () => /It was/.test(document.querySelector('.cm-content').textContent) && !document.querySelector('.lt-near[data-kind="fails"]:not([hidden])') && !CSS.highlights.has('remark'), null, 'written over, it does not go on to the new words');
+    await p.keyboard.press('Control+z'); await waitInPage(p, () => /purse of eternity/.test(document.querySelector('.cm-content').textContent) && document.querySelector('.lt-near[data-kind="fails"]:not([hidden])'), null, 'and is back with the old');
     await p.context().close();
   });
   await check('every chapter has what its newest letter said, also when there are more letters than a dozen', async () => {
@@ -232,6 +235,8 @@ try {
         return [...seen].map(([n, r]) => `${n} ${r}`);
       }, what)).map((s) => `${theme} ${light} ${at.slice(0, 4)}: ${s}`));
     }
+    await p.setViewportSize({ width: 820, height: 900 }); await p.goto(`${srv.baseUrl}/?theme=zwischenraum&light=day&nohint#studio/${id}/01`); await p.reload(); await p.waitForSelector('.said-spot[data-sign]');
+    equal(await p.evaluate(() => { const s = document.querySelector('.said-spot[data-sign]'), c = getComputedStyle(s), e = document.createElement('i'); e.style.color = 'var(--v-' + (s.dataset.agent || 'claude') + ')'; s.append(e); return c.color === getComputedStyle(e).color; }), true, 'on the leaf its sign has the ink for the leaf');
     equal(few, []); await p.context().close();
   });
   await check('the pages raised no errors', () => equal(errors, []));

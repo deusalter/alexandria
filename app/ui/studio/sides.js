@@ -243,8 +243,9 @@ export function makeSides(o) {
   // What a letter says of words that are gone goes with them, and is there again when you step back to them.
   const FADE = 52, lost = (it) => it.find && it.to != null && it.to <= it.from; let again = 0;
   function update(u) {
-    if (u.docChanged && u.transactions.some((t) => t.isUserEvent('undo') || t.isUserEvent('redo'))) { clearTimeout(again); again = setTimeout(() => { if (!dead) remarks(); }, 120); }
-    if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
+    let over = false; if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; if (it.find && it.to > it.from) u.changes.iterChangedRanges((a, b) => { if (a <= it.from && b >= it.to) { it.to = it.from; over = true; } }); it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
+    // Written over in one go, its words may still be there: put in bold, or pasted back.
+    if (over || u.docChanged && u.transactions.some((t) => t.isUserEvent('undo') || t.isUserEvent('redo'))) { clearTimeout(again); again = setTimeout(() => { if (!dead) remarks(); }, 120); }
     if (u.docChanged || u.viewportChanged || u.geometryChanged) soon();
   }
   // What agents said, each beside the words it was about, wherever those are now.
