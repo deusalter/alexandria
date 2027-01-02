@@ -370,8 +370,17 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     const pinTop = (bend ? look.sag : 0) + 4 * look.u;
     pinName.style.top = pinTop + 'px';
-    const nextHead = r.names.find(n => n.x > 4);
-    pinName.style.maxWidth = nextHead ? Math.max(72, nextHead.x - 14 * look.u) + 'px' : '';
+    let cap = '';
+    if (p.nameY != null) {
+      const nextHead = r.names.find(n => n.x > 4);
+      if (nextHead) {
+        const pinY = el.scrollTop + pinTop;
+        const headTop = over + topIdx * p.rowH + p.nameY + (nextHead.y || 0);
+        const headBot = over + topIdx * p.rowH + (p.growth || 24 * look.u);
+        if (pinY < headBot && pinY + 26 * look.u > headTop) cap = Math.max(72, nextHead.x - 14 * look.u) + 'px';
+      }
+    }
+    pinName.style.maxWidth = cap;
     pin.hidden = false;
   };
   el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });

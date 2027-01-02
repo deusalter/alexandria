@@ -300,7 +300,7 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
     if (!it.dismissOutside) continue;
     if (it.el.contains(e.target)) continue;
     if (it.trigger?.contains?.(e.target)) continue;
-    if (it.ignoreOutside?.(e.target)) continue;
+    if (it.ignoreOutside?.(e.target, e)) continue;
     hit.push(it);
   }
   if (!hit.length) return;
