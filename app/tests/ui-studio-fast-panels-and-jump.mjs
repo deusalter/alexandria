@@ -279,14 +279,11 @@ try {
     equal(footGeo.nextDisabled, false, 'next enabled on chapter 1');
     equal(footGeo.nextTitle, 'The Brass Rule', 'next hover title names chapter 2');
 
-    // What the hint says; under the pointer it stands in the description instead of the title.
-    const hint = (which) => p.locator('.read-place ' + which).evaluate((e) => e.getAttribute('title') ?? e.getAttribute('aria-description'));
-
     // One press on foot › steps to Chapter 2
     await p.locator('.read-place .ch-next').click();
     await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
-    equal(await hint('.ch-prev'), 'Low Water', 'prev hover title names chapter 1');
-    equal(await hint('.ch-next'), 'Winter Crossing', 'next hover title names chapter 3');
+    equal(await p.locator('.read-place .ch-prev').getAttribute('title'), 'Low Water', 'prev hover title names chapter 1');
+    equal(await p.locator('.read-place .ch-next').getAttribute('title'), 'Winter Crossing', 'next hover title names chapter 3');
 
     // One press on foot ‹ steps back to Chapter 1
     await p.locator('.read-place .ch-prev').click();
