@@ -211,7 +211,7 @@ export function mountProjects(host, route, ctx) {
     projects: true, id: null, ready,
     again() { if (delegatedHome) delegatedHome.again?.(); else render(); },
     follow() { if (delegatedHome) delegatedHome.follow?.(); else load().catch(() => {}); },
-    focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-row, .sp-continue-btn')?.focus({ preventScroll: true }); },
+    focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-row')?.focus({ preventScroll: true }); },
     save() { return delegatedHome?.save?.() || null; },
     destroy() {
       dead = true;
