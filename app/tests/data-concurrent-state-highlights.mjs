@@ -225,6 +225,121 @@ try {
       assert.ok(notesOnDisk.has(want), `missing highlight on disk: ${want}`);
     }
   });
+
+  await check('saving highlights while a sync conflict copy of notes/*.jsonl is merging never hangs and keeps every row', async () => {
+    const notesPath = path.join(archiveDir, 'notes', `${WORK_ID}.jsonl`);
+    const withTimeout = (promise, ms, label) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+      ]);
+
+    const expectedExtraIds = new Set();
+    const expectedNotes = new Set();
+
+    for (let round = 0; round < 6; round += 1) {
+      const currentRaw = await fs.readFile(notesPath, 'utf8');
+      const extraId = `a-sync-copy-${round}`;
+      const extraNote = `From sync conflict copy round ${round}`;
+      expectedExtraIds.add(extraId);
+      expectedNotes.add(extraNote);
+      const extraRow = JSON.stringify({
+        id: extraId,
+        workId: WORK_ID,
+        textId: TEXT_ID,
+        block: `${TEXT_ID}:${round + 1}`,
+        kind: 'highlight',
+        quote: `Passage ${round + 1} along the stone quay`,
+        start: 0,
+        end: 16,
+        note: extraNote,
+        date: '2026-12-31',
+      });
+      const copyPath = path.join(archiveDir, 'notes', `${WORK_ID}.sync-conflict-20261231-12000${round}-ABCDEFG.jsonl`);
+      await fs.writeFile(copyPath, `${currentRaw.trimEnd()}\n${extraRow}\n`, 'utf8');
+
+      // Simultaneously trigger sync scan and fire concurrent highlight saves on the SAME server.
+      const batch = [srvA.api('POST', '/api/sync/scan', {})];
+      for (let i = 0; i < 6; i += 1) {
+        const noteText = `During merge R${round}-${i}`;
+        expectedNotes.add(noteText);
+        batch.push(
+          srvA.api('POST', '/api/annotations', {
+            workId: WORK_ID,
+            textId: TEXT_ID,
+            block: `${TEXT_ID}:${round * 6 + i + 1}`,
+            kind: 'highlight',
+            quote: `Passage ${round * 6 + i + 1} along the stone quay`,
+            start: 0,
+            end: 20,
+            note: noteText,
+          })
+        );
+      }
+      const results = await withTimeout(Promise.all(batch), 10_000, `round ${round} merge+highlight`);
+      assert.equal(results[0].status, 200, `scan failed in round ${round}: ${results[0].status}`);
+      for (let i = 1; i < results.length; i += 1) {
+        assert.equal(results[i].status, 201, `highlight ${i} failed in round ${round}: ${results[i].status}`);
+      }
+    }
+
+    // Follow-up highlight after all merges must also succeed immediately (no leaked lock).
+    const afterText = 'Highlight after concurrent sync merges';
+    expectedNotes.add(afterText);
+    const afterRes = await withTimeout(
+      srvA.api('POST', '/api/annotations', {
+        workId: WORK_ID,
+        textId: TEXT_ID,
+        block: `${TEXT_ID}:1`,
+        kind: 'highlight',
+        quote: 'Passage 1 along the stone quay',
+        start: 0,
+        end: 15,
+        note: afterText,
+      }),
+      5_000,
+      'post-merge highlight'
+    );
+    assert.equal(afterRes.status, 201, 'post-merge highlight succeeds');
+
+    // Ensure final sync scan completes and all rows from both conflict copies and highlights are on disk.
+    await withTimeout(srvA.api('POST', '/api/sync/scan', {}), 5_000, 'final sync scan');
+    const finalLines = (await fs.readFile(notesPath, 'utf8')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const finalIds = new Set(finalLines.map((a) => a.id));
+    const finalNotes = new Set(finalLines.map((a) => a.note));
+    for (const id of expectedExtraIds) assert.ok(finalIds.has(id), `missing merged copy highlight ${id}`);
+    for (const n of expectedNotes) assert.ok(finalNotes.has(n), `missing highlight note "${n}"`);
+  });
+
+  await check('saving state while a sync conflict copy of state.json is merging never hangs and keeps every key', async () => {
+    const withTimeout = (promise, ms, label) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+      ]);
+    const expected = new Map();
+    for (let round = 0; round < 4; round += 1) {
+      const copyKey = `sync_copy_state_${round}`;
+      expected.set(copyKey, `copy-val-${round}`);
+      const copyPath = path.join(archiveDir, `state.sync-conflict-20261231-13000${round}-ABCDEFG.json`);
+      await fs.writeFile(copyPath, JSON.stringify({ [copyKey]: `copy-val-${round}` }, null, 2), 'utf8');
+
+      const batch = [srvA.api('POST', '/api/sync/scan', {})];
+      for (let i = 0; i < 4; i += 1) {
+        const k = `during_state_merge_${round}_${i}`;
+        const v = `live-${round}-${i}`;
+        expected.set(k, v);
+        batch.push(srvA.api('PUT', '/api/state', { key: k, value: v }));
+      }
+      const results = await withTimeout(Promise.all(batch), 10_000, `state round ${round}`);
+      for (const r of results) assert.equal(r.status, 200, `state merge request failed: ${r.status}`);
+    }
+    await withTimeout(srvA.api('POST', '/api/sync/scan', {}), 5_000, 'final state sync scan');
+    const disk = JSON.parse(await fs.readFile(path.join(archiveDir, 'state.json'), 'utf8'));
+    for (const [k, v] of expected) {
+      assert.equal(disk[k], v, `missing state key ${k}`);
+    }
+  });
 } finally {
   if (srvA) await srvA.close();
   if (srvB) await srvB.close();

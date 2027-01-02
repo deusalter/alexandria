@@ -921,7 +921,7 @@ export async function reconcileSyncArchive(
 
         // Smart merge for `state.json` conflict copies (never resurrects stepped-back arrangements).
         if (cls.domain === 'state' && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
-          await withArchiveLock(base, 'state', () => untilKept(async () => {
+          await inTurn(base, primaryRel, () => untilKept(async () => {
             const curRaw = await fs.readFile(primaryAbs, 'utf8').catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
             const curStat = curRaw !== null ? await safeStat(primaryAbs) : null;
             let curObj = {};
@@ -964,14 +964,7 @@ export async function reconcileSyncArchive(
           const res = await merge(seen);
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
-              const runMerge = () => mergeInto(base, primaryRel, seen, merge);
-              const ok = primaryRel.startsWith('notes/')
-                ? await withArchiveLock(base, 'notes', async () => {
-                    const cur = await fs.readFile(primaryAbs, 'utf8').catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
-                    return mergeInto(base, primaryRel, cur, merge);
-                  })
-                : await runMerge();
-              if (!ok) {
+              if (!(await mergeInto(base, primaryRel, seen, merge))) {
                 incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
                 continue;
               }
@@ -1085,8 +1078,10 @@ export async function reconcileSyncArchive(
               const theirsObj = JSON.parse(info.markers.theirsText);
               if (oursObj && typeof oursObj === 'object' && theirsObj && typeof theirsObj === 'object') {
                 const { merged } = mergeStateJson(oursObj, theirsObj);
-                await copyToTrash(base, fullPath).catch(() => {});
-                await atomicWriteJson(fullPath, merged);
+                await inTurn(base, relPath, async () => {
+                  await copyToTrash(base, fullPath).catch(() => {});
+                  await atomicWriteJson(fullPath, merged);
+                });
                 fileCheckCache.delete(relPath);
                 autoMerged += 1;
                 mergedRelPaths.push(relPath);
@@ -1402,8 +1397,14 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
-/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
-const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
+/** What you save here takes its turn to write a book's marks, state, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => {
+  const domain = classifyArchiveFile(relPath).domain;
+  const queue = { annotations: 'notes', words: 'memory::yours', state: 'state' }[domain];
+  const lock = { annotations: 'notes', state: 'state' }[domain];
+  const run = lock ? () => withArchiveLock(base, lock, work) : work;
+  return queue ? enqueueWrite(archiveQueueKey(base, queue), run) : run();
+};
 
 /** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
 async function writeJoinedRules(base) {
