@@ -262,9 +262,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-find-sec { margin: var(--s-3) 0 var(--s-1) var(--s-3); font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); text-transform: var(--label-case, none); letter-spacing: var(--label-track, 0); }
 .nc-find-sec:first-of-type { margin-top: var(--s-1); }
 .nc-list .nc-hit { padding: var(--s-2) calc(6 * var(--u)) var(--s-2) var(--s-3); margin-left: 0; }
-.nc-scope { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) var(--s-1) var(--s-2) var(--s-3); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); border-bottom: 1px solid var(--rule); margin-bottom: var(--s-1); }
-.nc-scope span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nc-scope .nc-scope-btn { flex: none; font: var(--t-1)/1.4 var(--f-label); color: var(--accent-ink); padding: 0; }
+.nc-scope { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); padding: var(--s-1) var(--s-1) var(--s-2) var(--s-3); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); border-bottom: 1px solid var(--rule); margin-bottom: var(--s-1); }
+.nc-scope .nc-scope-all { flex: none; white-space: nowrap; }
+.nc-scope .nc-scope-in { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-scope .nc-scope-btn { display: block; height: auto; margin: 0; font: var(--t-1)/1.4 var(--f-label); color: var(--accent-ink); padding: 0; max-width: 100%; }
 .nc-hit > span { display: block; }
 .nc-t { font: var(--t-3)/1.34 var(--f-you); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
 .nc-list .nc-hit .nc-say { font-size: var(--t-2); line-height: 1.42; color: var(--ground-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
