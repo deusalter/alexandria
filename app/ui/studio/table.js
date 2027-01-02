@@ -808,6 +808,7 @@ export function mountTable(host, route, ctx) {
         });
       }
       const spreadChs = activeGroup.chapters.filter(c => !compact || Number(c.n) !== openN);
+      const roomy = !compact && spreadChs.length <= 6;
       const anySlip = spreadChs.some((c) => Number(c.words || 0) > 0 && hasPlanCardContent(planNow(Number(c.n))));
 
       const partsBar = hasParts
@@ -820,8 +821,9 @@ export function mountTable(host, route, ctx) {
       const sheetNodes = spreadChs.map((ch) => {
         const n = Number(ch.n), idx = idxByN.get(n) ?? 0, plan = planNow(n), form = cardFormOf(ch, plan);
         const isHere = n === openN, hasPlan = hasPlanCardContent(plan), title = chapterLabel(ch, idx, essay);
-        const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: 2 }) : '';
-        const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 145) : '';
+        const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: compact || roomy ? 3 : 2 }) : '';
+        const cardChars = compact || roomy ? 200 : 145;
+        const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), cardChars) : '';
         const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
         const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
           ? h(
@@ -872,7 +874,7 @@ export function mountTable(host, route, ctx) {
               },
               h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
-              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: 145, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planToCardText(plan), { maxChars: 145, open: true })) : null
+              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planToCardText(plan), { maxChars: cardChars, open: true })) : null
             ),
             canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
@@ -892,7 +894,7 @@ export function mountTable(host, route, ctx) {
 
       manuscriptCol.replaceChildren(
         focal,
-        h('section', { class: 'tb-spread' + (chs.length <= 4 && !hasParts ? ' is-compact' : '') + (anySlip ? ' has-slips' : ''), 'aria-label': 'Chapters' }, partsBar, h('div', { class: 'tb-sheets' }, ...sheetNodes, addSlot))
+        h('section', { class: 'tb-spread' + (compact ? ' is-compact' : roomy ? ' is-roomy' : '') + (anySlip ? ' has-slips' : ''), 'aria-label': 'Chapters' }, partsBar, h('div', { class: 'tb-sheets' }, ...sheetNodes, addSlot))
       );
     } finally {
       redrawing = false;
@@ -932,9 +934,9 @@ export function mountTable(host, route, ctx) {
   }
 
   function fitNotes() {
-    notebook.classList.remove('three', 'four');
-    if (notebook.hidden || !root.classList.contains('is-few-chapters') || root.clientWidth < 1550) return;
-    for (const size of ['three', 'four']) {
+    notebook.classList.remove('three', 'four', 'five');
+    if (notebook.hidden || notebook.classList.contains('is-band') || root.clientWidth < 1500) return;
+    for (const size of ['three', 'four', 'five']) {
       notebook.classList.add(size);
       if (root.scrollHeight > root.clientHeight + 1) { notebook.classList.remove(size); break; }
     }
@@ -948,7 +950,7 @@ export function mountTable(host, route, ctx) {
     notebook.hidden = !groups.length;
     notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
       h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
-      ...notes.slice(0, 4).map(note => {
+      ...notes.slice(0, 5).map(note => {
         const [title, date] = noteLabel(note.title);
         return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
       })
