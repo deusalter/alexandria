@@ -220,13 +220,10 @@ export async function auditPage(page, opts = {}) {
       if (!el || el.nodeType !== 1) return true;
       if (el.closest('[aria-hidden="true"], [inert], .sr-only, .sr, #skip, #say, #graph-host, #ornament, svg, template, script, style, noscript')) return true;
       if (!el.checkVisibility || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
-      for (let cur = el; cur && cur.nodeType === 1 && cur !== document.body; cur = cur.parentElement) {
-        const cs = getComputedStyle(cur);
-        if (cs.clipPath === 'inset(50%)') return true;
-        const r = cur.getBoundingClientRect();
-        if (r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow)) return true;
-      }
-      return false;
+      const cs = getComputedStyle(el);
+      if (cs.clipPath === 'inset(50%)') return true;
+      const r = el.getBoundingClientRect();
+      return r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow);
     };
 
     const activeModal = (() => {
@@ -621,7 +618,7 @@ export async function runThemeAudit(theme, lightsOverride = null) {
       await go(`#reader/${longTextId}`, '.page.reader .blk');
       found.push(...await sweepPlace('reader-multilingual'));
 
-      await go(`#reader/${surveyTextId}`, '.book .blk');
+      await go(`#reader/${surveyTextId}`, '.book .leaf-no');
       await page.locator('.book .note .nt').first().focus().catch(() => {});
       found.push(...await sweepPlace('reader-margins'));
       return found;

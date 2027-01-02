@@ -30,10 +30,11 @@ try {
   });
 
   await check('it is what you wrote: not a clipping, a template, a drawing or a stub', async () => {
-    const dir = archive({ [note('Sea/The second book')]: SAID, [note('Clippings/Tides')]: `---\nsource: "https://example.org/tides"\n---\n${SAID}`, [note('By another')]: `---\nauthor: Ann Pell\n---\n${SAID}`, [note('Empty field')]: `---\nauthor:\n---\n${SAID}`, [note('Templates/Day')]: SAID, [note('_templates/Person')]: SAID,
+    const dir = archive({ [note('Sea/The second book')]: SAID, [note('Sea/tide-tables')]: `---\ntitle: Tide Tables of the North Coast\n---\n\n${SAID}`, [note('Clippings/Tides')]: `---\nsource: "https://example.org/tides"\n---\n${SAID}`, [note('By another')]: `---\nauthor: Ann Pell\n---\n${SAID}`, [note('Empty field')]: `---\nauthor:\n---\n${SAID}`, [note('Templates/Day')]: SAID, [note('_templates/Person')]: SAID,
       [note('Board')]: `---\nkanban-plugin: basic\n---\n${SAID}`, [note('Stub')]: 'Only a few words.', 'memory/notes/chart.canvas': '{}', ...day('2026-10-03'), 'memory/letters/2026-10-01-from-ann.md': `---\nid: h-letter\ndate: 2026-10-01\nkind: letter\nvoice: correspondent\n---\n${SAID}\n` });
-    assert.deepEqual((await ask(dir)).sort(), ['Empty field.md', 'Sea/The second book.md', 'h-2026-10-03']);
+    assert.deepEqual((await ask(dir)).sort(), ['Empty field.md', 'Sea/The second book.md', 'Sea/tide-tables.md', 'h-2026-10-03']);
     const [got] = (await olderNotes(dir, { day: DAY, now: NOW, id: 'note:Sea/The second book.md' })); assert.deepEqual(got, { id: 'note:Sea/The second book.md', date: null, title: 'The second book', content: SAID });
+    const [titled] = (await olderNotes(dir, { day: DAY, now: NOW, id: 'note:Sea/tide-tables.md' })); assert.equal(titled.title, 'Tide Tables of the North Coast');
     assert.deepEqual((await olderNotes(dir, { day: DAY, id: 'h-2026-10-03' })).map((n) => [n.date, n.title, n.content.trim()]), [['2026-10-03', 'A day', SAID]]);
     assert.deepEqual(await ask(dir, DAY, { id: 'note:../../state.json' }), [], 'a file that is no note was read');
   });

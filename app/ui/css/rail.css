@@ -125,7 +125,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -1139,6 +1139,13 @@ html[data-nav="left"] #rail-here.is-notes .nc-top .mbt:last-child {
 html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
   height: auto;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-picked,
+html[data-nav="left"] #rail-here.is-notes .nc-root-drop {
+  top: var(--s-1);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-picked .mbt:last-child {
+  margin-right: 0;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-move-acts {
   flex-wrap: wrap;
