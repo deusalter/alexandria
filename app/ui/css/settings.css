@@ -347,6 +347,7 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
   .look-lectern > .look-try, html[data-theme=engine] .look-lectern > .look-try { top: var(--s-2); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
   .look-in { --look-pad-t: calc(var(--s-2) + min(var(--t-3), 6.5cqi) * 1.65); padding: 0 var(--s-4) var(--look-pad-b); }
   .look-head { padding-bottom: calc(6 * var(--u)); }
+  html[data-theme=habitus] .look-head { padding-bottom: calc(16 * var(--u)); }
   .look-in b { padding-right: 0; font-size: min(var(--t-5), 11cqi); overflow-wrap: break-word; }
   .look-words { font-size: min(calc(var(--sample-size) * var(--u)), 7.5cqi); }
 }

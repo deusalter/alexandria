@@ -14,7 +14,7 @@ export function opening(el, ctx) {
   const headR = inSettings && el.parentElement ? el.parentElement.getBoundingClientRect() : null;
   const tryBtn = inSettings ? el.closest('.look-lectern')?.querySelector('.look-try') : null;
   const tryR = tryBtn ? tryBtn.getBoundingClientRect() : null;
-  const foot = (ctx.text?.y ?? ctx.head.h) - (inSettings ? 6 * u : 16 * u);
+  const foot = (ctx.text?.y ?? ctx.head.h) - (inSettings ? 4 * u : 16 * u);
   const fullRight = inSettings ? Math.min(ctx.room.right - 6 * u, ctx.head.w) : (ctx.turned ? ctx.room.right - 6 * u : ctx.room.right - 44 * u);
   const gap = inSettings ? 12 * u : 20 * u;
   let topBound = Math.round(inSettings ? 6 * u : 8 * u);
@@ -22,9 +22,9 @@ export function opening(el, ctx) {
   if (inSettings && headR && tryR && tryR.width > 0) {
     const besideRight = Math.min(fullRight, Math.floor(tryR.left - headR.left - 12 * u));
     const besideW = Math.min(foot - topBound, besideRight - (titleRight + gap));
-    const belowTop = Math.max(topBound, Math.ceil(tryR.bottom - headR.top + 4 * u));
+    const belowTop = Math.max(topBound, Math.ceil(tryR.bottom - headR.top + 2 * u));
     const belowW = Math.min(foot - belowTop, fullRight - (titleRight + gap));
-    if (belowW > besideW && belowW >= 44 * u) {
+    if (belowW > besideW && belowW >= 38 * u) {
       topBound = belowTop;
       rightEdge = fullRight;
     } else {
@@ -33,12 +33,13 @@ export function opening(el, ctx) {
   } else if (inSettings) {
     rightEdge = Math.min(ctx.room.right - 8 * u, ctx.head.w - 120 * u);
   }
-  if (ctx.work || mine) {
+  const sampleWork = ctx.work || (inSettings && !mine ? { id: ctx.seed || 'look-divine-comedy-1', kind: 'poetry', pages: 420, year: 1320, progress: 0.35 } : null);
+  if (sampleWork || mine) {
     // Beside the title where there is clean room; otherwise above it, scaled to fit; never over the letters.
     const availRight = rightEdge - (titleRight + gap), availH = Math.min(foot - topBound, 310 * u);
     const availAbove = titleTop - 14 * u - 6 * u;
-    const minSide = inSettings ? 44 * u : 88 * u;
-    const minWide = inSettings ? 44 * u : 64 * u;
+    const minSide = inSettings ? 38 * u : 88 * u;
+    const minWide = inSettings ? 38 * u : 64 * u;
     let x = 0, y = 0, wide = 0;
     if (availRight >= minSide && availH >= minSide) {
       wide = Math.min(availH, availRight, 310 * u);
@@ -60,7 +61,7 @@ export function opening(el, ctx) {
       const hold = document.createElement('div');
       hold.className = 'hb-plate';
       Object.assign(hold.style, { left: Math.round(x) + 'px', top: Math.round(y) + 'px', width: Math.round(wide) + 'px', height: Math.round(wide) + 'px' });
-      hold.innerHTML = ctx.work ? specimen(ctx.work, { high: Math.round(wide), chapters: chapterCount(ctx.work) }) : manuscript(mine, Math.round(wide));
+      hold.innerHTML = sampleWork ? specimen(sampleWork, { high: Math.round(wide), chapters: chapterCount(sampleWork) }) : manuscript(mine, Math.round(wide));
       el.append(hold);
     }
   }

@@ -161,8 +161,11 @@ try {
         assert.ok(en.rightPx <= en.tryLeft - 4, `Paper Engine ${w}x${h}: ruler overlaps "On your page": ${JSON.stringify(en)}`);
       }
 
-      // Habitus
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nav=left&nohint&nopharos=1#settings/look`, { waitUntil: 'load' });
+      // Habitus (test both fresh #settings and #settings/look so narrow 900px lectern is always covered)
+      const hbUrl = w === 900
+        ? `${srv.baseUrl}/ui/index.html?fresh&theme=habitus&light=day&nav=left&nohint&nopharos=1#settings`
+        : `${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nav=left&nohint&nopharos=1#settings/look`;
+      await page.goto(hbUrl, { waitUntil: 'load' });
       await page.waitForSelector('.look-lectern .look-head > .opens .hb-plate svg', { timeout: 10000 });
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(140);
@@ -177,12 +180,13 @@ try {
         return {
           h: Math.round(plate.height),
           w: Math.round(plate.width),
+          lecW: Math.round(lec.width),
           hitsTitle: overlaps(plate, titleR),
           hitsTry: overlaps(plate, tryR),
           inLectern: plate.top >= lec.top + 2 && plate.right <= lec.right - 2,
         };
       });
-      const minH = w >= 1920 ? 80 : w >= 1280 ? 68 : 44;
+      const minH = w >= 1920 ? 80 : w >= 1280 ? 68 : 40;
       assert.ok(hb.h >= minH, `Habitus ${w}x${h}: specimen too small (${hb.h}px < ${minH}px): ${JSON.stringify(hb)}`);
       assert.equal(hb.hitsTitle, false, `Habitus ${w}x${h}: specimen overlaps title: ${JSON.stringify(hb)}`);
       assert.equal(hb.hitsTry, false, `Habitus ${w}x${h}: specimen overlaps "On your page": ${JSON.stringify(hb)}`);
