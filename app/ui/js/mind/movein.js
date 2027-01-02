@@ -62,8 +62,30 @@ export function closeOne() {
     redraw();
     return true;
   }
+  if (S?.manual && Array.isArray(S.found) && S.found.length && !S.report) {
+    S.manual = false;
+    S.unsent = false;
+    redraw();
+    return true;
+  }
+  if (S?.unsent && !S.report) {
+    S.unsent = false;
+    const ae = document.activeElement;
+    if (ae && ae.closest?.('#main .mv')) {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable) {
+        const next = document.querySelector('#main .mv .mv-go:not([hidden]), #main .mv .mv-choose:not([hidden])');
+        (next || document.getElementById('main'))?.focus({ preventScroll: true });
+      }
+      return true;
+    }
+  }
   S = null;
   return false;
+}
+
+/** Clears transient unsent-input state when leaving #human-memory/movein via navigation. */
+export function leave() {
+  if (S) S.unsent = false;
 }
 
 /** Esc: one step back. A copy goes on until you stop it. */
@@ -96,7 +118,14 @@ function where(page) {
   const foundHost = h('div', { class: 'mv-found', hidden: true });
   const chooseBtn = hasChooser ? b('Choose a folder', pickFolder, 'main big mv-choose', { disabled: !!S.busy }) : null;
   const lookBtn = b('Look inside', null, hasChooser ? 'mv-go' : 'main big mv-go', { type: 'submit', hidden: !box.value.trim() });
-  box.addEventListener('input', () => { lookBtn.hidden = !box.value.trim(); });
+  box.addEventListener('input', () => {
+    at.path = box.value;
+    at.unsent = Boolean(box.value.trim());
+    lookBtn.hidden = !box.value.trim();
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && box.value.trim()) at.unsent = false;
+  });
   const pathRow = h('div', { class: 'mv-row' }, box, hasChooser ? lookBtn : null);
   const acts = S.busy
     ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')

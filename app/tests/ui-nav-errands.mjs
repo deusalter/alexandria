@@ -179,7 +179,7 @@ try {
 
   await runner.check('Studio dashboard -> People / Days / Versions / Sources returns cleanly to dashboard on Escape or x', async () => {
     const waitStudioHome = async () => {
-      await page.waitForSelector('.page.studio-table .tb-write-btn');
+      await page.waitForSelector('.page.studio-front .sf-write');
       await page.waitForFunction(() => location.hash.endsWith('/home') && !document.documentElement.dataset.railFolded);
       await page.waitForSelector('#rail-here .rh-tools-grid button', { state: 'visible' });
     };
@@ -201,51 +201,33 @@ try {
     await page.locator('.people-page .close-btn, .people-page button[aria-label="Close"]').first().click();
     await waitStudioHome();
 
-    // 2. Days via left rail -> open a day's leaf -> 1st Escape returns to Days (NOT dashboard), 2nd Escape returns to dashboard
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'History' }));
-    await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
-    assert.equal(await page.evaluate(() => Boolean(document.documentElement.dataset.railPeek)), false, 'opening Days from Studio dashboard must not leave the bar peeking over it');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
-    await page.locator('.desk-panel[aria-label="Versions"]').focus();
+    // 2. History from the left bar of the dashboard: Escape returns there
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid a', { hasText: 'History' }));
+    await page.waitForSelector('.desk-panel.history:not([hidden]) .ht-list [role="option"]');
+    assert.equal(await page.evaluate(() => Boolean(document.documentElement.dataset.railPeek)), false, 'opening History from Studio dashboard must not leave the bar peeking over it');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.desk-days:not([hidden])');
-    assert.ok(await page.locator('.desk-days:not([hidden])').isVisible(), 'Escape on day leaf returns to Days, not dashboard');
-    await page.keyboard.press('Escape');
-    await waitStudioHome();
-
-    // 2b. Dashboard writing-days graph (.tb-days-link) carries from=home: day leaf x -> Days -> Days x -> dashboard
-    const daysGraph = page.locator('.page.studio-table .tb-days-link');
-    await daysGraph.waitFor({ state: 'visible' });
-    await daysGraph.click();
-    await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
-    await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
-    await page.waitForSelector('.desk-days:not([hidden])');
-    await page.locator('.desk-days button[aria-label="Close"]').click();
     await waitStudioHome();
 
     // 3. Versions via left rail -> focus version diff (.desk-then) -> 1st Escape returns to Versions list, 2nd Escape returns to dashboard; x returns to dashboard
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     const thenPane = page.locator('.desk-then:not([hidden])');
     if (await thenPane.count()) {
       await thenPane.focus();
       await page.keyboard.press('Escape');
-      await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
-      assert.ok(await page.locator('.desk-panel[aria-label="Versions"]:not([hidden])').isVisible(), '1st Escape inside .desk-then stays in Versions');
+      await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
+      assert.ok(await page.locator('.desk-panel[aria-label="History"]:not([hidden])').isVisible(), '1st Escape inside .desk-then stays in Versions');
     }
     await page.keyboard.press('Escape');
     await waitStudioHome();
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
-    await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
+    await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
+    await page.locator('.desk-panel[aria-label="History"] button[aria-label="Close"]').click();
     await waitStudioHome();
 
     // 3a. Versions opened from dashboard -> pressing Find or chapter-step at the foot dismisses Versions and goes there, NOT back to dashboard
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Find' }));
     await page.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
     assert.equal(await page.evaluate(() => location.hash.endsWith('/home')), false, 'pressing Find while dashboard Versions is open must open Find, not return to dashboard');
@@ -255,14 +237,14 @@ try {
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
     await waitStudioHome();
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     const stepBtn = page.locator('.desk-host > .read-foot button.ch-next:not([disabled]), .desk-host > .read-foot button.ch-prev:not([disabled])').first();
     if (await stepBtn.count()) {
       const beforeHash = await page.evaluate(() => location.hash);
       await moveAndClick(page, stepBtn);
-      await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+      await page.waitForSelector('.desk-panel[aria-label="History"]', { state: 'hidden' });
       await page.waitForTimeout(180);
-      const afterStep = await page.evaluate(() => ({ hash: location.hash, hasEditor: Boolean(document.querySelector('.writing-page .cm-content')), hasHome: Boolean(document.querySelector('.page.studio-table')) }));
+      const afterStep = await page.evaluate(() => ({ hash: location.hash, hasEditor: Boolean(document.querySelector('.writing-page .cm-content')), hasHome: Boolean(document.querySelector('.page.studio-front')) }));
       assert.equal(afterStep.hasEditor, true, `pressing chapter arrow while dashboard Versions is open must stay in editor: ${JSON.stringify(afterStep)}`);
       assert.equal(afterStep.hasHome, false, `pressing chapter arrow while dashboard Versions is open must not return to dashboard: ${JSON.stringify(afterStep)}`);
       assert.notEqual(afterStep.hash, beforeHash, 'chapter arrow must move to adjacent chapter');
@@ -297,7 +279,7 @@ try {
       return {
         hash: location.hash,
         hasEditor: Boolean(document.querySelector('.writing-page .cm-content')),
-        hasHome: Boolean(document.querySelector('.page.studio-table')),
+        hasHome: Boolean(document.querySelector('.page.studio-front')),
         selected: v && sel ? v.state.sliceDoc(sel.from, sel.to) : '',
       };
     });
@@ -473,7 +455,7 @@ try {
       assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h}: #rail-corner returns after Studio Find closes`);
 
       // Studio Contents, Versions, and Sources also hide #rail-corner while open
-      for (const [key, label] of [['Alt+c', 'Contents'], ['Alt+v', 'Versions'], ['Alt+s', 'Sources']]) {
+      for (const [key, label] of [['Alt+c', 'Contents'], ['Alt+v', 'History'], ['Alt+s', 'Sources']]) {
         await page.keyboard.press(key);
         await page.waitForSelector(`.desk-panel[aria-label="${label}"]:not([hidden])`);
         assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display), 'none', `${theme} ${w}x${h} Studio ${label}: #rail-corner must be hidden`);

@@ -31,7 +31,7 @@ async function snap(page) {
       hashes: r.trail.entries.map((e) => e.hash),
       backDisabled: Boolean(b?.disabled),
       fwdDisabled: Boolean(f?.disabled),
-      hasTable: Boolean(document.querySelector('.studio-table')),
+      hasTable: Boolean(document.querySelector('.studio-front')),
       hasWrite: Boolean(document.querySelector('.writing-page:not(.blank-sheet)')),
       hasReader: Boolean(document.querySelector('.page.reader, .reader-place .book')),
       hasNotesFront: Boolean(document.querySelector('.page.nts') && !document.querySelector('.nt-leaf .ns-title, .nt-leaf .cm-content')),
@@ -86,7 +86,7 @@ try {
 
     // Reader -> Studio dashboard (#studio canonicalizes to #studio/<ms>/home).
     await page.locator('#places a[href="#studio"]').click();
-    await page.waitForSelector('.studio-table');
+    await page.waitForSelector('.studio-front');
     const dash = await snap(page);
     assert.equal(dash.hasTable, true);
     assert.ok(dash.hash.endsWith('/home'), 'dashboard hash must canonicalize: ' + dash.hash);
@@ -102,11 +102,11 @@ try {
     await page.waitForSelector('.book .blk');
     assert.equal((await snap(page)).hash, readerHash, 'Back from Studio dashboard must return to Reader');
     await nav(page, 'forward', 'click');
-    await page.waitForSelector('.studio-table');
+    await page.waitForSelector('.studio-front');
     assert.equal((await snap(page)).hash, dash.hash);
 
     // Dashboard -> Write chapter, and type a character so writtenDay is set to today.
-    await page.locator('.studio-table button, .studio-table a').filter({ hasText: /^Write$/ }).first().click();
+    await page.locator('.studio-front button, .studio-front a').filter({ hasText: /^Write$/ }).first().click();
     await page.waitForSelector('.writing-page .cm-content');
     await page.locator('.cm-content').click();
     await page.keyboard.type(' ');
@@ -120,7 +120,7 @@ try {
     // Walk Back -> Dashboard -> Back -> Reader -> Forward -> Dashboard -> Forward -> Chapter with all three inputs.
     for (const via of ['click', 'key', 'mouse']) {
       await nav(page, 'back', via);
-      await page.waitForSelector('.studio-table');
+      await page.waitForSelector('.studio-front');
       let s = await snap(page);
       assert.equal(s.hash, dash.hash, `${via}: first Back must return to Studio dashboard`);
       assert.equal(s.hasTable, true, `${via}: dashboard must be visible`);
@@ -134,7 +134,7 @@ try {
       assert.equal(s.fwdDisabled, false);
 
       await nav(page, 'forward', via);
-      await page.waitForSelector('.studio-table');
+      await page.waitForSelector('.studio-front');
       s = await snap(page);
       assert.equal(s.hash, dash.hash, `${via}: first Forward must return to Studio dashboard`);
       assert.equal(s.hasTable, true);
@@ -317,7 +317,7 @@ try {
 
     // Key 3 from Reader opens Studio dashboard; left bar is docked open at 1280x800.
     await page.keyboard.press('3');
-    await page.waitForSelector('.studio-table');
+    await page.waitForSelector('.studio-front');
     const dash = await snap(page);
     assert.ok(dash.hash.endsWith('/home'), dash.hash);
     assert.equal(dash.len, 2);
@@ -331,7 +331,7 @@ try {
     }
 
     // Open chapter via Write button, type a letter so writtenDay is set.
-    await page.locator('.studio-table button, .studio-table a').filter({ hasText: /^Write$/ }).first().click();
+    await page.locator('.studio-front button, .studio-front a').filter({ hasText: /^Write$/ }).first().click();
     await page.waitForSelector('.writing-page .cm-content');
     await page.locator('.cm-content').click();
     await page.keyboard.type(' ');
@@ -343,7 +343,7 @@ try {
     await page.keyboard.press('Control+\\');
     await page.waitForSelector('#back:visible');
     await nav(page, 'back', 'click');
-    await page.waitForSelector('.studio-table');
+    await page.waitForSelector('.studio-front');
     assert.equal((await snap(page)).hash, dash.hash);
 
     await nav(page, 'back', 'click');
@@ -352,7 +352,7 @@ try {
 
     // Forward 1 (Alt+Right) -> Dashboard; Forward 2 (mouse side button 4) -> Chapter; Forward disabled.
     await nav(page, 'forward', 'key');
-    await page.waitForSelector('.studio-table');
+    await page.waitForSelector('.studio-front');
     assert.equal((await snap(page)).hash, dash.hash);
 
     await nav(page, 'forward', 'mouse');
@@ -419,7 +419,7 @@ try {
     await page.locator('#places a[href="#graph"]').click();
     await page.waitForSelector('.page.graph');
     await page.locator('#places a[href="#studio"]').click();
-    await page.waitForSelector('.page.studio, .studio-table, .writing-page');
+    await page.waitForSelector('.page.studio, .studio-front, .writing-page');
 
     await page.keyboard.press('Control+k');
     await page.waitForSelector('#finder:not([hidden]) input');

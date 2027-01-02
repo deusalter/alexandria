@@ -24,9 +24,9 @@ import { settingsPending, SETTINGS_ARRIVING_MESSAGE } from '../sync/archive-meta
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
 import { gather, placeIn, standsNow, versionsOf, yoursIn } from './material.mjs';
-import { inWords, measure } from './measure.mjs';
-import { checkPrompt, doubterPrompt, editorPrompt, letterPrompt, strangerPrompt } from './prompts.mjs';
-import { accountFrom, corrected, notInPages, readingFrom, settled } from './reading.mjs';
+import { countOf, inWords, measure } from './measure.mjs';
+import { checkPrompt, doubterPrompt, editorPrompt, letterPrompt, strangerPrompt, trialPrompt } from './prompts.mjs';
+import { accountFrom, byWords, corrected, notInPages, readingFrom, settled, sides, trials, tried } from './reading.mjs';
 import { lookAgain, numbersOf, ofChapter, ofMark, ofNote, restsOf, sameNumbers, together as allOf } from './rests.mjs';
 import { changeLetter, getLetter, listLetters, newLetter } from './store.mjs';
 import { touchstonesFor } from './touchstones.mjs';
@@ -34,7 +34,7 @@ import { touchstonesFor } from './touchstones.mjs';
 const MOST_ASKED = 2000, PATIENCE = 15 * 60_000, AT_ONCE = 2;
 // The pages of one call, in signs. Antigravity may take its prompt on the command line, which ends at 32,767.
 export const ROOM = { claude: 90_000, codex: 90_000, antigravity: 14_000 }, MOST_CALLS = 40;
-const now = () => new Date().toISOString(), count = (t) => (t.match(/[\p{L}\p{N}]+/gu) || []).length, sum = (l) => l.reduce((a, b) => a + b, 0);
+const now = () => new Date().toISOString(), count = countOf, sum = (l) => l.reduce((a, b) => a + b, 0);
 const SHUT = 'Something that was read for this is no longer open to agents.', shut = () => Object.assign(httpError(409, SHUT), { shut: true });
 
 // ---------- who is at work ----------
@@ -88,7 +88,7 @@ const lettersWords = (paragraphs) => Math.round(Math.min(900, 280 + sum(paragrap
 /** What a reading would take. Nobody is called. */
 export async function planLetter(archiveDir, ms, body) {
   const { agent, about, cold } = ask(body), { paragraphs, chapters } = await gather(archiveDir, ms, about), room = ROOM[agent];
-  const first = sittings(paragraphs, room).length, calls = cold ? first : first + 2 * stretches(paragraphs, room).length + 2;
+  const first = sittings(paragraphs, room).length, calls = cold ? first : first + 3 * stretches(paragraphs, room).length + 2; // at most: nothing is tried where nothing would be taken out
   return { calls, words: sum(paragraphs.map((p) => count(p.text))), chapters: chapters.map((c) => c.n), tooLong: calls > MOST_CALLS };
 }
 
@@ -224,10 +224,10 @@ async function run(archiveDir, ms, id, signal) {
     const before = i && signs(cold.slice(0, i + 1).flat()) <= room ? cold.slice(0, i).flat() : i && signs([...cold[i - 1], ...cold[i]]) <= room ? cold[i - 1] : [];
     const got = await readable(() => call([...before, ...cold[i]], strangerPrompt({ before, now: cold[i], said: account, last: i === cold.length - 1 }), { derived: account.length ? JSON.stringify(account) : '' }), (t) => accountFrom(t, paragraphs), name);
     account.push(got);
-    await keep('cold', (x) => { x.took.account = account; });
+    await keep('cold', (x) => { x.took.account = account; x.took.moments = momentsOf(account); });
   }
   const stranger = account.map((a) => JSON.stringify(a)).join('\n');
-  const moments = account.flatMap((a) => a.moments).map((m, i) => ({ id: `c${i + 1}`, state: m.state, says: m.says, ...placed(m) }));
+  const moments = momentsOf(account);
   if (it.cold) return finish({ moments, account: summary(account) });
 
   // What the editor is told besides is looked up when the stranger is done, and written down before anybody hears of it.
@@ -243,28 +243,37 @@ async function run(archiveDir, ms, id, signal) {
       readings[i] = await readable(() => call(part, editorPrompt({ name, paragraphs: part, title: material.title, poetics: told.poetics, around: told.around, earlier: told.earlier, since: told.since, touchstones: stones.loved, stranger: its, facts, ask: it.ask }), { ask: it.ask, items: marks, derived: [spoken, its].filter(Boolean).join('\n\n'), rules: true }), (t) => readingFrom(t, part), name);
       await keep('doubting', (x) => { x.took.readings = readings; });
     }
-    const against = await call(part, doubterPrompt({ paragraphs: part, reading: readings[i], touchstones: stones.others, poetics: told.poetics, stranger: its, facts }), { items: marks, derived: [told.poetics, its, JSON.stringify(readings[i])].filter(Boolean).join('\n\n') });
-    settledOnes.push(settled(readings[i], against, part));
-    await keep('doubting', (x) => { x.took.settled = settledOnes; });
+    let one = took.doubted?.at === i ? took.doubted.one : null;
+    if (!one) {
+      const against = await call(part, doubterPrompt({ paragraphs: part, reading: readings[i], touchstones: stones.others, poetics: told.poetics, stranger: its, facts }), { items: marks, derived: [told.poetics, its, JSON.stringify(readings[i])].filter(Boolean).join('\n\n') });
+      one = settled(readings[i], against, part);
+      await keep('doubting', (x) => { x.took.doubted = { at: i, one }; });
+    }
+    // Every cut is tried before it is asked for: somebody who is not told which came first reads the place with the words and without them.
+    const { pages: signed, places } = trials(one, part);
+    if (places.length) one = tried(one, await call(part, trialPrompt({ pages: signed, places: sides(places) })), places);
+    settledOnes.push(one);
+    await keep('doubting', (x) => { x.took.settled = settledOnes; delete x.took.doubted; });
   }
   const reading = together(settledOnes);
 
   // The letter has all pages before it when they fit, and otherwise the paragraphs that something was said of.
-  const named = new Set([...reading.remarks, ...reading.seen].map((r) => r.p)), some = paragraphs.filter((p) => named.has(p.n)), pages = fitting(paragraphs, room, some), notes = { ...reading, dropped: undefined };
+  const named = new Set([...reading.remarks, ...reading.seen].map((r) => r.p)), some = paragraphs.filter((p) => named.has(p.n)), pages = fitting(paragraphs, room, some), notes = { ...reading, dropped: undefined, remarks: reading.remarks.map((r) => (r.take ? { ...r, take: { from: r.take.first, to: r.take.last } } : r)) };
   const derived = [told.poetics, stranger, JSON.stringify(notes)].filter(Boolean).join('\n\n');
   let letter = took.letter;
   if (!letter) {
     await keep('writing');
-    letter = await readable(() => call(pages, letterPrompt({ name, paragraphs: pages, reading: notes, title: material.title, words: lettersWords(paragraphs), poetics: told.poetics, earlier: told.earlier, since: told.since, stranger, ask: it.ask }), { ask: it.ask, derived: [told.earlier, told.since, derived].filter(Boolean).join('\n\n'), rules: true }), (t) => (count(t) > 40 ? t.trim() : null), name);
+    letter = await readable(() => call(pages, letterPrompt({ name, paragraphs: pages, reading: notes, title: material.title, words: lettersWords(paragraphs), poetics: told.poetics, earlier: told.earlier, since: told.since, stranger, ask: it.ask }), { ask: it.ask, derived: [told.earlier, told.since, derived].filter(Boolean).join('\n\n'), rules: true }), (t) => (count(t) > 40 ? byWords(t.trim(), paragraphs) : null), name);
     await keep('checking', (x) => { x.took.letter = letter; });
   }
-  const last = corrected(letter, await call(pages, checkPrompt({ paragraphs: pages, letter, poetics: told.poetics }), { derived: [told.poetics, letter].filter(Boolean).join('\n\n') }));
+  const last = corrected(letter, await call(pages, checkPrompt({ paragraphs: pages, letter, poetics: told.poetics }), { derived: [told.poetics, letter].filter(Boolean).join('\n\n') }), pages, (await listLetters(archiveDir, ms)).map((l) => l.letter || '').join('\n'));
   const remarks = reading.remarks.map((r, i) => ({ id: `r${i + 1}`, kind: r.kind, says: r.says, ...(r.against && { against: r.against }), rests: r.rests, state: 'open', ...placed(r) }));
   return finish({
     letter: last.letter, moments, account: summary(account), loose: notInPages(last.letter, paragraphs, [told.poetics, told.earlier, told.since, ...stones.loved.map((s) => s.text)].filter(Boolean).join('\n')),
     reading: { bet: reading.bet, laws: reading.laws.map((l) => ({ law: l.law, ...(l.place && placed(l.place)) })), standing: reading.standing, chief: reading.chief, possibility: reading.possibility, kin: reading.kin, question: reading.question, remarks, dropped: reading.dropped.map((d) => ({ kind: d.kind, says: d.says, why: d.why, quote: d.quote })) },
   });
 
+  function momentsOf(list) { return list.flatMap((a) => a.moments).map((m, i) => ({ id: `c${i + 1}`, state: m.state, says: m.says, ...placed(m) })); }
   function placed(r) { const p = paragraphs.find((x) => x.n === r.p), c = chapters.find((x) => x.n === p.chapter); return { n: c.n, place: placeIn(c.raw, p, p.text.slice(r.from, r.to)) }; }
   async function finish(what) { await changeLetter(archiveDir, ms, id, (x) => { Object.assign(x, what, { state: 'done', ended: now(), seen: false }); delete x.took; delete x.step; delete x.problem; }); }
 }
@@ -281,8 +290,9 @@ function together(list) {
 
 /** One letter, its places looked up in the chapters as they are today. */
 export async function letterNow(archiveDir, ms, id) {
-  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took: _, own: __, heard: ___, shut: ____, ...out } = it;
+  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took, own: _, heard: __, shut: ___, ...out } = it;
   if (out.talk) out.talk = out.talk.map(({ own: _, ...t }) => t);
+  if (took?.moments && !out.moments) out.moments = took.moments; // while the others are still at it, what the stranger said can be read
   const text = (n) => draft.texts[formatChapterKey(n)]?.text, on = (x) => { const place = text(x.n) === undefined ? null : standsNow(text(x.n), x.place); return { ...x, place: place || x.place, there: Boolean(place) }; };
   return { ...out, ...(out.moments && { moments: out.moments.map(on) }), ...(out.reading && { reading: { ...out.reading, remarks: out.reading.remarks.map(on) } }), changed: Object.entries(out.read || {}).some(([n, r]) => draft.texts[formatChapterKey(Number(n))]?.rev !== r.rev) };
 }
@@ -290,7 +300,7 @@ export async function letterNow(archiveDir, ms, id) {
 export async function lettersNow(archiveDir, ms) {
   const draft = await getDraft(archiveDir, ms), texts = new Map(draft.manuscript.chapters.map((c) => [c.n, draft.texts[formatChapterKey(c.n)]?.text]));
   return (await listLetters(archiveDir, ms)).map((l) => shown(archiveDir, ms, l)).map((l) => ({
-    id: l.id, date: l.date, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
+    id: l.id, date: l.date, at: l.at, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
     begins: l.letter ? l.letter.split(/\n\n+/).slice(0, 2).join('\n\n') : l.account?.stays || '',
     remarks: (l.reading?.remarks || []).filter((r) => r.state === 'open' && texts.get(r.n) !== undefined).map((r) => { const p = standsNow(texts.get(r.n), r.place); return p && { id: r.id, n: r.n, at: p.at, kind: r.kind }; }).filter(Boolean),
   }));

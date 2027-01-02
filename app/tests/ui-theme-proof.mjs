@@ -29,9 +29,19 @@ try {
     await p.waitForFunction((id) => document.querySelector('.st-book[aria-selected=true]')?.id !== id, first); assert.notEqual(await look(), first);
     await p.context().close();
   });
-  await runner.check('a title has the room its plate leaves', async () => {
+  await runner.check('a title stands on its own cover plate with no side label', async () => {
     const p = await open('#library/classics', 'day', [1540, 800]); await shelf(p); await p.evaluate(() => document.fonts.ready);
-    const lines = await p.evaluate(() => [...document.querySelectorAll('.p-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })); assert.deepEqual(lines, [1]);
+    const info = await p.evaluate(() => ({
+      sideWords: document.querySelectorAll('.p-words').length,
+      religio: [...document.querySelectorAll('.p-cov-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => ({
+        text: t.textContent,
+        lines: (() => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })(),
+        inside: t.getBoundingClientRect().right <= t.closest('.p-face').getBoundingClientRect().right + 1,
+      })),
+    }));
+    assert.equal(info.sideWords, 0, 'Proof must not render side labels beside covers');
+    assert.equal(info.religio.length, 1, `expected Religio Medici cover plate: ${JSON.stringify(info)}`);
+    assert.equal(info.religio[0].inside, true, `cover title overflowed cover face: ${JSON.stringify(info.religio[0])}`);
     await p.context().close();
   });
   const got = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), id = got?.work?.id || (await (await fetch(srv.baseUrl + '/api/works', { headers: srv.headers })).json().catch(() => ({}))).works?.[0]?.id;
@@ -54,23 +64,23 @@ try {
     const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
-  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+  await runner.check('with one to four books Proof shows large cover-only bound volumes with readable cover plates', async () => {
     const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
     await p.evaluate(() => document.fonts.ready);
     const few = await p.evaluate(() => {
-      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
-      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      const t = document.querySelector('.p-cov-title'), a = document.querySelector('.p-cov-author'), pl = document.querySelector('.p-plate');
       return {
-        cls: s.classList.contains('p-few'),
-        px: parseFloat(getComputedStyle(t).fontSize),
-        wide: w.getBoundingClientRect().width,
+        sideWords: document.querySelectorAll('.p-words').length,
+        px: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
         authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
-        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+        coverH: pl ? Math.round(pl.getBoundingClientRect().height) : 0,
+        titleText: t?.textContent || '',
       };
     });
-    assert.equal(few.cls, true, 'small library must carry p-few');
-    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
-    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
+    assert.equal(few.sideWords, 0, 'small Proof library must not show side labels');
+    assert.ok(few.coverH >= 260, `small library cover too small: ${JSON.stringify(few)}`);
+    assert.ok(few.px >= 16 && few.px > few.authorPx, `small library cover title too small: ${JSON.stringify(few)}`);
+    assert.ok(!few.titleText.includes('…'), `cover title must not truncate with ellipsis: ${JSON.stringify(few)}`);
     await p.context().close();
   });
   await runner.check('Departure Mono stays >= 13px with bars within 2px across 100/125/150/200%, primary actions use Proof cobalt, and other themes are untouched', async () => {
@@ -595,7 +605,7 @@ try {
     await p.context().close();
   });
 
-  await runner.check('Proof small shelf: one very long word breaks or shrinks by itself without shrinking neighbouring titles below author size', async () => {
+  await runner.check('Proof small shelf: one very long word breaks or shrinks inside its own cover plate without shrinking neighbouring covers', async () => {
     const fewSrv = await startRealServer();
     try {
       await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'A Short Treatise on Sea Soundings', author: 'A. Bellamy' }), 'soundings.epub');
@@ -609,12 +619,12 @@ try {
         await shelf(p);
         await p.evaluate(() => document.fonts.ready);
         const books = await p.evaluate(() => [...document.querySelectorAll('.st-book')].map((b) => {
-          const t = b.querySelector('.p-title'), a = b.querySelector('.p-author'), w = b.querySelector('.p-words');
+          const t = b.querySelector('.p-cov-title'), a = b.querySelector('.p-cov-author'), band = b.querySelector('.p-cover-band');
           return {
             title: t?.textContent?.trim() || '',
             titlePx: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
             authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
-            overflowX: w ? t.getBoundingClientRect().right - w.getBoundingClientRect().right : 0,
+            overflowX: band && t ? t.getBoundingClientRect().right - band.getBoundingClientRect().right : 0,
           };
         }));
         await c.close();
@@ -623,13 +633,15 @@ try {
       await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Über die Brücke zur Donaudampfschifffahrtsgesellschaft und weiter hinaus in die Nacht', author: 'K. Lindemann' }), 'longword.epub');
       for (const [light, size] of [['night', [1920, 1080]], ['day', [1280, 800]]]) {
         const books = await measureShelf(light, size);
-        assert.equal(books.length, 3, `expected 3 books on p-few shelf (${size})`);
+        assert.equal(books.length, 3, `expected 3 books on Proof shelf (${size})`);
         for (const b of books) {
-          assert.ok(b.titlePx > b.authorPx, `title must stay larger than author (${size}): ${JSON.stringify(b)}`);
-          assert.ok(b.overflowX <= 2, `long-word title must not overflow its column (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.titlePx >= 12, `title shrank below 12px (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.overflowX <= 2, `long-word title must not overflow its cover plate (${size}): ${JSON.stringify(b)}`);
+          assert.ok(!b.title.includes('…'), `cover title must not use ellipsis (${size}): ${JSON.stringify(b)}`);
         }
         const normal = books.filter((b) => !b.title.includes('Donaudampf'));
-        assert.ok(normal.every((b) => b.titlePx >= (size[0] >= 1920 ? 24 : 20)), `neighbouring titles must keep display size (${size}): ${JSON.stringify(books)}`);
+        assert.ok(normal.every((b) => b.titlePx > b.authorPx && b.titlePx >= (size[0] >= 1920 ? 18 : 14)),
+          `neighbouring covers must keep larger title type (${size}): ${JSON.stringify(books)}`);
       }
     } finally {
       await fewSrv.stop(true);

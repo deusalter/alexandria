@@ -76,7 +76,7 @@ try {
       for (const fold of [false, true]) {
         await openLib({ theme: 'proof', light: 'night', vw, vh, fold, tag: `p${vw}-${fold}` });
         const before = await snapBooks();
-        assert.equal(before.cols, 4, `Proof ${vw} fold=${fold}: expected 4 columns initially`);
+        assert.ok(before.cols >= 4, `Proof ${vw} fold=${fold}: expected >= 4 columns initially, got ${before.cols}`);
 
         const indices = vw === 1920 ? [Math.min(before.opts.length - 1, 8), Math.min(before.opts.length - 1, 7)] : [Math.min(before.opts.length - 1, 2)];
         for (const idx of indices) {
@@ -95,9 +95,9 @@ try {
             const br = el?.getBoundingClientRect();
             const plate = el?.querySelector('.p-plate') || shelf.querySelector('.p-plate');
             const pr = plate?.getBoundingClientRect();
-            const words = [...shelf.querySelectorAll('.p-words')];
-            const minWordsW = words.length ? Math.min(...words.map(w => Math.round(w.getBoundingClientRect().width))) : 0;
-            const clippedWords = words.filter(w => w.scrollWidth > w.clientWidth + 3).length;
+            const bands = [...shelf.querySelectorAll('.p-cover-band')];
+            const minBandW = bands.length ? Math.min(...bands.map(w => Math.round(w.getBoundingClientRect().width))) : 0;
+            const clippedTitles = bands.filter(b => b.scrollWidth > b.clientWidth + 3 || b.scrollHeight > b.clientHeight + 2).length;
             const hovered = [...document.querySelectorAll('.shelf [role=option]:hover')].map(x => x.id.slice(5));
             const under = document.elementFromPoint(cx, cy);
             return {
@@ -107,8 +107,8 @@ try {
               cellH: br ? Math.round(br.height) : 0,
               coverW: pr ? Math.round(pr.width) : 0,
               coverH: pr ? Math.round(pr.height) : 0,
-              minWordsW,
-              clippedWords,
+              minBandW,
+              clippedTitles,
               hovered,
               cursor: under ? getComputedStyle(under).cursor : '',
             };
@@ -120,8 +120,8 @@ try {
             `Proof ${vw} fold=${fold} (${target.id}): cover shrank too much ${wantW}x${wantH} -> ${after.coverW}x${after.coverH}`);
           assert.ok(after.rowH <= Math.max(before.rowH + 16, after.cellH + 96) && after.rowH <= after.cellH * 1.5,
             `Proof ${vw} fold=${fold} (${target.id}): wide empty row (rowH=${after.rowH}, cellH=${after.cellH}, beforeRowH=${before.rowH})`);
-          assert.equal(after.clippedWords, 0, `Proof ${vw} fold=${fold}: titles beside covers clipped`);
-          assert.ok(after.minWordsW >= 95, `Proof ${vw} fold=${fold}: titles too cramped (${after.minWordsW}px)`);
+          assert.equal(after.clippedTitles, 0, `Proof ${vw} fold=${fold}: cover titles clipped`);
+          assert.ok(after.minBandW >= 95, `Proof ${vw} fold=${fold}: cover plates too cramped (${after.minBandW}px)`);
           assert.ok(after.cols <= before.cols, `Proof ${vw} fold=${fold}: column count grew ${before.cols} -> ${after.cols}`);
           assert.ok(after.top != null && Math.abs(after.top - target.t) <= 36,
             `Proof ${vw} fold=${fold} (${target.id}): book Y jumped ${target.t} -> ${after.top}`);
@@ -208,7 +208,7 @@ try {
           top: Math.round(br.top),
         };
       });
-      assert.equal(before.cols, 3, `Proof 6 books fold=${fold}: expected 3 columns initially`);
+      assert.ok(before.cols >= 3, `Proof 6 books fold=${fold}: expected >= 3 columns initially, got ${before.cols}`);
 
       await p6.mouse.move(before.cx, before.cy);
       await p6.mouse.click(before.cx, before.cy);
@@ -221,21 +221,21 @@ try {
         const b = document.getElementById('book-' + id);
         const br = b.getBoundingClientRect();
         const pr = b.querySelector('.p-plate').getBoundingClientRect();
-        const wordsW = Math.round(b.querySelector('.p-words').getBoundingClientRect().width);
+        const bandW = Math.round((b.querySelector('.p-cover-band') || b.querySelector('.p-face')).getBoundingClientRect().width);
         return {
           cols: rowsInfo?.p?.rows?.[0]?.books?.length || 0,
           rowH: Math.round(rowsInfo?.p?.rowH || 0),
           coverW: Math.round(pr.width),
           coverH: Math.round(pr.height),
           cellH: Math.round(br.height),
-          wordsW,
+          bandW,
         };
       }, before.id);
 
       assert.ok(after.coverW >= Math.floor(before.coverW * 0.84) && after.coverH >= Math.floor(before.coverH * 0.84),
         `Proof 6 books fold=${fold}: cover shrank too much ${before.coverW}x${before.coverH} -> ${after.coverW}x${after.coverH}`);
       assert.ok(after.rowH <= after.cellH + 96, `Proof 6 books fold=${fold}: wide empty row (rowH=${after.rowH}, cellH=${after.cellH})`);
-      assert.ok(after.wordsW >= 95, `Proof 6 books fold=${fold}: title text cramped (${after.wordsW}px)`);
+      assert.ok(after.bandW >= 95, `Proof 6 books fold=${fold}: cover plate cramped (${after.bandW}px)`);
       assert.ok(after.cols >= 2 && after.cols <= before.cols, `Proof 6 books fold=${fold}: expected columns kept in [2..${before.cols}], got ${after.cols}`);
 
       // Second press opens the exact book

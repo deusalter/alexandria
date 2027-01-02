@@ -201,7 +201,7 @@ try {
 
     // Switch place to Studio: blossom moves along the stem on the same SVG without rebuilding text layout
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
-    await page.waitForSelector('.page.studio-table', { timeout: 10000 });
+    await page.waitForSelector('.page.studio-front', { timeout: 10000 });
     await settleFace(page);
     const y2 = await page.evaluate(() => document.querySelector('#rail-face .m-bar-bloom')?.style.transform || '');
     assert.notEqual(y2, mordantGeo.y1, `Mordant blossom must move to Studio: ${mordantGeo.y1} -> ${y2}`);
@@ -439,7 +439,7 @@ try {
     await checkNoCross('Library with resumes');
     // Also verify Studio home where the active Studio row itself carries a flush-right continuation name
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
-    await page.waitForSelector('.page.studio-table', { timeout: 10000 });
+    await page.waitForSelector('.page.studio-front', { timeout: 10000 });
     await checkNoCross('Studio home with active resume');
     await page.evaluate(() => window.AX.go('#library'));
     await page.waitForSelector('.page.library .shelf', { timeout: 10000 });

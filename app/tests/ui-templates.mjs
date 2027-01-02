@@ -252,30 +252,18 @@ try {
     await title.press('Enter');
     await until(() => note('Waders')?.includes('six of them'), 'not renamed after editing heading');
     must(note('Waders').startsWith('# Terns on the marsh\n'), 'a heading you changed yourself was altered: ' + JSON.stringify(note('Waders')));
-    // A name that is taken goes from the page as it goes from its field.
+    // A new note given a name that is already taken keeps that name as "Name 2", and its template carries it.
     await begin();
     await page.keyboard.type('Waders');
     must(/Waders/.test(await first.textContent()), 'the name is not on the page');
-    let go;
-    const held = new Promise(r => (go = r)); // the note is made, and the page does not know yet
-    await page.route('**/api/notes/file', async r => {
-      const res = await r.fetch();
-      if (res.ok()) await held;
-      await r.fulfill({ response: res });
-    }, { times: 2 });
     await page.keyboard.press('Enter');
-    await page.locator('#toast', { hasText: 'already a note called Waders' }).waitFor();
-    await sees(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')), 'a name that is taken stays on the page');
-    await until(() => note('Untitled') != null && !note('Untitled').includes('Waders'), 'the file has a name that is another note’s: ' + JSON.stringify(note('Untitled')));
-    must((await title.inputValue()) === '', 'the name that is taken is still there');
-    // You had gone on into the page, and are there still. Asked for again, it leaves the note as nameless as it was.
-    await title.fill('Waders');
-    await title.press('Enter');
-    go();
-    await sees(() => document.querySelector('textarea.ns-title').value === '', 'a name that is taken stays');
+    await until(() => note('Waders 2') != null, 'a new note with a taken name did not become Waders 2: ' + JSON.stringify(list(notes)));
+    await sees(() => document.querySelector('textarea.ns-title').value === 'Waders 2', 'the title did not update to Waders 2');
+    await until(() => note('Waders 2')?.startsWith('# Waders 2\n\nSeen on the walk'), 'the template heading did not follow Waders 2: ' + JSON.stringify(note('Waders 2')));
+    must(note('Untitled') === null, 'Untitled was created instead of Waders 2');
     await page.keyboard.type('and the tide');
-    await until(() => note('Untitled').includes('and the tide'), 'words written after a name that was taken are lost: ' + JSON.stringify(note('Untitled')));
-    must(note('Untitled').replace(/\s+/g, ' ').startsWith('# Seen on the walk and the tide'), 'the page was changed: ' + JSON.stringify(note('Untitled')));
+    await until(() => note('Waders 2')?.includes('and the tide'), 'words written after a taken name are lost: ' + JSON.stringify(note('Waders 2')));
+    must(note('Waders 2').replace(/\s+/g, ' ').startsWith('# Waders 2 Seen on the walk and the tide'), 'the page was changed: ' + JSON.stringify(note('Waders 2')));
     // One step back takes the template and the name in it.
     await begin();
     await page.keyboard.type('Knots');
@@ -368,6 +356,7 @@ try {
     await heading.click({ position: await heading.evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); const b = [...r.getClientRects()].at(-1), o = el.getBoundingClientRect(); return { x: b.x - o.x + 5, y: b.y - o.y + b.height / 2 }; }) }); // the name itself: the air above it is empty page
     await page.keyboard.press('End');
     await page.keyboard.type('s');
+    await page.keyboard.press('ArrowDown');
     await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');
     must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'a chapter you had written in was changed: ' + JSON.stringify(chapter('04')));
     // Two chapters made one after the other both have it, though the first answer comes when you are in the second.

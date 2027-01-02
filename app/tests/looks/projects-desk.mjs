@@ -1,4 +1,4 @@
-// Multi-project Studio desk fixture for Proof, Mordant, and Legenda (day/night, 1280x800 and 1920x1080).
+// Several projects in the Studio (the all-projects page) for Proof, Mordant, and Legenda (day/night, 1280x800 and 1920x1080).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -134,6 +134,6 @@ export async function prepare(dir) {
 }
 
 export default async ({ page }) => {
-  await page.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio', { timeout: 15000 });
+  await page.waitForSelector('.page.studio.studio-projects .sp-list .sp-row', { timeout: 15000 });
   await page.evaluate(() => document.fonts.ready);
 };

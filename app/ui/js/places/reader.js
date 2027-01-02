@@ -7,7 +7,7 @@ import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBo
 import { askOnTurn, askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
 import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, explainPassageSel, openExplain } from '../explain.js';
 import { on } from '../bus.js';
-import { h, lead, looks } from '../dom.js';
+import { h, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
@@ -41,8 +41,8 @@ if (typeof window !== 'undefined') window.addEventListener('pagehide', () => tel
     stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. An
     objection you took says whom it is against, and what it was said of hangs from it. */
 function takenNote(x) {
-  const { lead: text, rest } = lead(x.text, 34), other = x.disputed || x.against;
-  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text, fullText: rest ? x.text : null,
+  const other = x.disputed || x.against;
+  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text: x.text, expandable: true,
     foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, A.get(x.from)?.two?.length > 2 ? 'asked of three agents' : 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from a reading report') });
   el.says = said(el.says, other?.agent, other?.note);
   if (other) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': other.agent }, h('b', { class: 'mk-name' }, agentName(other.agent)), ' ', other.note)); // in its own colour and letters, hanging from the claim

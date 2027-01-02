@@ -12,6 +12,7 @@ import { formatChapterId, formatChapterKey } from '../manuscripts/paths.mjs';
 import { filterOutboundItems, exclusionsForAgents, matchExclusion } from '../memory/privacy.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
+import { getPoetics } from '../readers/store.mjs';
 import { HELD, NOTES, placesOf } from '../../ui/desk/withheld.js';
 import { asRead } from './as-read.mjs';
 import { plain } from './hand.mjs';
@@ -36,7 +37,7 @@ function cut(text, whole, closely) {
  * All that is closed to agents at this moment. notes: the paths of the novel's notes, of which the open ones may be read.
  * -> hits(text, also, said): the signs of closed words in a text. also: texts of today, in which they give nothing away; said:
  * signs that you wrote yourself when they were closed already. allow: what may go along for this work (book-left-out.mjs). With it a
- * chapter you left out counts as closed, and so does every footnote in a chapter.
+ * chapter or a note you left out counts as closed, and so does every footnote in a chapter.
  */
 export async function closedNow(archiveDir, ms, notes, allow = null) {
   const [draft, { db }, rules] = await Promise.all([getDraft(archiveDir, ms), ensureNoteIndexReady(archiveDir, { upToDate: true }), exclusionsForAgents(archiveDir)]), at = `${path.resolve(archiveDir)}\n${ms}${allow ? '\nclosely' : ''}`, was = kept.get(at) || new Map(), now = new Map();
@@ -44,7 +45,9 @@ export async function closedNow(archiveDir, ms, notes, allow = null) {
   const chapters = draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '', is: draft.texts[formatChapterKey(c.n)] })).filter((c) => c.is), open = new Set((await filterOutboundItems(archiveDir, chapters)).allowed.map((c) => c.ref).filter((ref) => !allow || allow.mayGo(ref, 'chapter')));
   for (const c of chapters) { const text = plain(c.is.text); put(c.ref, c.is.rev, () => text, !open.has(c.ref), Boolean(allow)); }
   const access = agentAccess(rules), shut = (rel) => rules.items.length > 0 && (!access(rel).allowed || Boolean(matchExclusion(rules, `note:${rel}`, { kind: 'linked-note' }))), body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?'), its = new Set(notes);
-  for (const r of db.prepare("SELECT f.path, f.mtime_ms, f.size, m.fts_rowid AS id, instr(coalesce(n.said, n.body), '<!--') + instr(coalesce(n.said, n.body), '%%') AS held FROM files f JOIN fts_map m ON m.path = f.path JOIN notes_fts n ON n.rowid = m.fts_rowid").all()) { const whole = shut(r.path); if (whole || r.held || its.has(r.path)) put(`note:${r.path}`, `${r.id} ${r.mtime_ms} ${r.size}`, () => plain(body.get(r.id)?.text || ''), whole); }
+  for (const r of db.prepare("SELECT f.path, f.mtime_ms, f.size, m.fts_rowid AS id, instr(coalesce(n.said, n.body), '<!--') + instr(coalesce(n.said, n.body), '%%') AS held FROM files f JOIN fts_map m ON m.path = f.path JOIN notes_fts n ON n.rowid = m.fts_rowid").all()) { const whole = shut(r.path) || Boolean(allow && !allow.mayGo(`note:${r.path}`, 'note')); if (whole || r.held || its.has(r.path)) put(`note:${r.path}`, `${r.id} ${r.mtime_ms} ${r.size}`, () => plain(body.get(r.id)?.text || ''), whole); }
+  // A note to yourself in what you said the work is after stays with you like any other.
+  for (const e of await getPoetics(archiveDir, ms).catch(() => [])) if (/<!--|%%/.test(e.says || '')) put(`${ms}:after:${e.id}`, e.says, () => plain(e.says), false, Boolean(allow));
   kept.set(at, now); const all = [...now.values()], openly = [...open, ...notes.map((p) => `note:${p}`)].map((ref) => now.get(ref)).filter((x) => x && !x.whole);
   return function hits(text, also = [], said = []) {
     const its = every(text), there = new Set(), runs = new Set(), out = new Map(), starts = new Map(); for (const l of its) { for (const w of l) there.add(w); for (let i = 0; i + RUN <= l.length; i++) runs.add(key(l, i, RUN)); }

@@ -115,6 +115,37 @@ function marginLabels(P, col, view) {
   return out;
 }
 
+// Decide "is there a rest" from real visual truncation (scrollHeight > clientHeight), never by word count.
+function syncGlossRest(list, narrow) {
+  if (narrow) return;
+  const checks = [];
+  for (const it of list) {
+    const el = it.el;
+    if (!el.classList.contains('gloss') || el.classList.contains('ex-sign') || el.classList.contains('under')) continue;
+    const toggle = el.querySelector(':scope > .gloss-toggle');
+    if (!toggle) continue;
+    const gx = el.querySelector(':scope > .gx');
+    const gq = el.querySelector(':scope > .gq .mk-asked');
+    const expanded = el.classList.contains('is-expanded');
+    const gxCut = Boolean(gx && gx.clientHeight > 0 && gx.scrollHeight > gx.clientHeight + 2);
+    const gqCut = Boolean(gq && gq.clientHeight > 0 && gq.scrollHeight > gq.clientHeight + 2);
+    checks.push({ el, toggle, expanded, cut: gxCut || gqCut });
+  }
+  for (const { el, toggle, expanded, cut } of checks) {
+    if (toggle._expandable) {
+      const show = expanded || cut || Boolean(toggle._alwaysHasRest);
+      if (toggle.hidden === show) toggle.hidden = !show;
+      if (el.classList.contains('is-cut') !== cut) el.classList.toggle('is-cut', cut);
+    } else if (toggle._baseLabel != null) {
+      const next = cut || toggle._alwaysRest ? 'Read the rest' : toggle._baseLabel;
+      if (toggle.textContent !== next) toggle.textContent = next;
+      if (el.classList.contains('is-cut') !== cut) el.classList.toggle('is-cut', cut);
+    } else if (el.classList.contains('is-cut') !== cut) {
+      el.classList.toggle('is-cut', cut);
+    }
+  }
+}
+
 const SIGNS = '◆●■◇○□';   // one for each of your notes, so that two on a page are told apart
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
@@ -230,6 +261,8 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
       if (floor - gap > height) { let ceil = height; for (const it of list.toReversed()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
     };
     const measure = () => measureList(shown), stack = () => stackList(shown);
+    // Sync "Read the rest" toggles from real line-clamp overflow before measuring heights.
+    syncGlossRest(shown, P.page.classList.contains('narrow'));
     // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
     measure(); stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again. A footnote on a page has its
@@ -314,10 +347,11 @@ export function settleNearMargins(P) {
       it._ar = r;
       it._shown = true;
       it._y = (it.rise ? it.rise(r.top) : r.top) - bodyTop;
-      it._h = tall(it);
       touched.push(it);
     }
     if (!touched.length) continue;
+    syncGlossRest(touched, P.page.classList.contains('narrow'));
+    for (const it of touched) it._h = tall(it);
     touched.sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
     let floor = -Infinity;
     for (const it of touched) {

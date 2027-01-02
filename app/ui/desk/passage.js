@@ -1,14 +1,21 @@
 // Finding a passage again in a text that goes on being written, and telling which of its words another wording changes.
 // Used by the page and by the server.
+import { buildTrace, carryTrace, isTrace, traceMatchesWords } from './carry.js';
+
 export const NEAR = 48;
 const same = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a[n] === b[n]) n++; return n; };
 const sameEnd = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a.at(-1 - n) === b.at(-1 - n)) n++; return n; };
 
-// p: { words, before, after, at }. Where its words stand, or -1. The same words somewhere else are not it: what stood
-// beside them has to be there still, on one side at least, unless the passage is long enough to be known by itself. The empty
-// lines a file ends with are not among it: the page does not have them.
+// p: { words, before, after, at, tr? }. Where its words stand, or -1. When a salted neighbourhood trace is kept,
+// match by neighbourhood hashes (and same-line check when other words changed); otherwise fall back to what stood
+// beside them for older records, identical to trial/next.
 export function locate(text, p) {
-  if (!p.words) return -1; const before = p.before || '', after = (p.after || '').replace(/\s+$/, ''), need = p.words.length >= 40 ? 0 : Math.min(20, before.length + after.length); let best = -1, most = -1;
+  if (!p?.words) return -1;
+  const tr = p.tr;
+  if (isTrace(tr) && traceMatchesWords(tr, p.words)) {
+    return carryTrace(tr, p.words, text, p.instead ?? null);
+  }
+  const before = p.before || '', after = (p.after || '').replace(/\s+$/, ''), need = p.words.length >= 40 ? 0 : Math.min(20, before.length + after.length); let best = -1, most = -1;
   for (let i = text.indexOf(p.words); i >= 0; i = text.indexOf(p.words, i + 1)) {
     const n = sameEnd(before, text.slice(Math.max(0, i - before.length), i)) + same(after, text.slice(i + p.words.length, i + p.words.length + after.length));
     if (n >= need && (n > most || (n === most && Math.abs(i - (p.at || 0)) < Math.abs(best - (p.at || 0))))) { best = i; most = n; }
@@ -20,7 +27,16 @@ const GOES_ON = /[\p{L}\p{M}\p{N}-]/u;
 export function stands(text, p) {
   const i = locate(text, p), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
 }
-export const anchor = (text, from, to) => ({ before: text.slice(Math.max(0, from - NEAR), from), words: text.slice(from, to), after: text.slice(to, to + NEAR), at: from });
+export function anchor(text, from, to, traceOpt = null) {
+  const tr = traceOpt === false ? null : buildTrace(text, from, to, typeof traceOpt === 'string' ? traceOpt : null);
+  return {
+    before: text.slice(Math.max(0, from - NEAR), from),
+    words: text.slice(from, to),
+    after: text.slice(to, to + NEAR),
+    at: from,
+    ...(tr && { tr }),
+  };
+}
 
 const TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|\s+|[^\p{L}\p{N}\s]/gu, isWord = (t) => /[\p{L}\p{N}]/u.test(t);
 // What another wording changes: [{ from, to, insert }], counted from the beginning of the words. Changes with only a word or
@@ -39,6 +55,4 @@ export function runs(words, instead) {
 }
 export const reworded = (words, list) => { let out = '', at = 0; for (const r of list) { out += words.slice(at, r.from) + r.insert; at = r.to; } return out + words.slice(at); };
 
-/** A claim you took from an errand or from two agents is kept among the notes agents proposed, with its passage from there.
-    It is no such note. */
-export const ofErrand = p => !p.source && /^[es]-\d+: /.test(p.reason || '');
+export { ofErrand } from '../js/of-errand.js';

@@ -357,7 +357,7 @@ export function chooser(page) {
 
   // ---------- by keyboard ----------
   /** Where a place in the source is on the page. */
-  function spot(pos) {
+  function spot(pos, asEnd = false) {
     const i = Math.max(
         0,
         page.blocks.findLastIndex(b => page.moved(b.start) <= pos),
@@ -367,7 +367,7 @@ export function chooser(page) {
       { L, D } = maps(i);
     if (!L) return [el, (pos - start) * 2 > b.end - b.start ? i + 1 : i];
     const p = pos - start,
-      m = L.from.findIndex(x => x >= p),
+      m = asEnd ? L.from.findIndex(x => x >= p) : L.to.findIndex(x => x > p),
       n = m < 0 ? L.text.length : m,
       run = k => D.runs.findLast(r => r.n <= k),
       gap = n ? page.src.slice(start + L.to[n - 1], pos) : '';
@@ -406,7 +406,7 @@ export function chooser(page) {
   }
   function choose(from, to) {
     el.focus({ preventScroll: true });
-    getSelection().setBaseAndExtent(...spot(from), ...spot(to));
+    getSelection().setBaseAndExtent(...spot(from, false), ...spot(to, true));
     writing = true;
   }
   function all() {
@@ -677,6 +677,7 @@ export function chooser(page) {
     key,
     beyond,
     now: chosen,
+    select: choose,
     shown,
     destroy() {
       removeEventListener('pointermove', move);

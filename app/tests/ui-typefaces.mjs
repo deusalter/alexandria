@@ -45,6 +45,49 @@ await check('preview is temporary, matches the page size and holds the top line,
   equal(await letters(p), old, 'one book changed another');
 });
 
+await check('Type sheet samples stop at the first verse line or sentence on whole words', async () => {
+  const p = await t.page('#reader/t-leaves-of-grass-16', { w: 1920, h: 1080, scroll: true });
+  await p.waitForSelector('.book .stanza');
+  await open(p);
+  const sample = await p.locator('.face-option b').first().textContent();
+  equal(sample, 'Me imperturbe, standing at ease in Nature,', 'verse sample ran into the next line: ' + JSON.stringify(sample));
+  ok(!sample.includes('Master'), 'next verse line leaked into Type sheet sample');
+  await p.keyboard.press('Escape');
+
+  const cases = await p.evaluate(async () => {
+    const { sampleLine } = await import('/ui/js/face-list.js');
+    return {
+      dante: sampleLine('Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.'),
+      prose: sampleLine('The pale Usher—threadbare in coat, heart, body, and brain; I see him now. He was ever dusting his old lexicons.'),
+      abbrev: sampleLine('In 1851, Dr. Melville wrote a book about a whale. Later he moved inland.'),
+      ellipsis: sampleLine('They walked slowly down the corridor... then stopped at the iron gate. Another line follows.'),
+      longLine: sampleLine('A very long opening clause without any period at all that keeps going past one hundred and twenty characters into the next word boundary cleanly'),
+      cjk: sampleLine('国境の長いトンネルを抜けると雪国であった。夜の底が白くなった。'),
+    };
+  });
+  equal(cases.dante, 'Midway upon the journey of our life', 'Dante verse stops before line 2');
+  equal(cases.prose, 'The pale Usher—threadbare in coat, heart, body, and brain; I see him now.', 'prose stops after first sentence');
+  equal(cases.abbrev, 'In 1851, Dr. Melville wrote a book about a whale.', 'abbreviation does not split sentence');
+  equal(cases.ellipsis, 'They walked slowly down the corridor... then stopped at the iron gate.', 'ellipsis before lowercase does not split sentence');
+  ok(cases.longLine.length <= 120 && !cases.longLine.endsWith(' ') && cases.longLine.endsWith('the'), 'long line cuts on a whole word: ' + JSON.stringify(cases.longLine));
+  equal(cases.cjk, '国境の長いトンネルを抜けると雪国であった。', 'CJK stops at first sentence');
+
+  // A chapter whose first block is a heading skips the heading and samples the reading block that follows.
+  await p.evaluate(() => { location.hash = '#reader/t-moby-dick-pre-1'; });
+  await p.waitForSelector('.book[data-text="t-moby-dick-pre-1"] .blk-h');
+  await open(p);
+  const usher = await p.locator('.face-option b').first().textContent();
+  equal(usher, 'The pale Usher—threadbare in coat, heart, body, and brain; I see him now.', 'heading block was used instead of the prose after it: ' + JSON.stringify(usher));
+  await p.keyboard.press('Escape');
+
+  await p.evaluate(() => { location.hash = '#reader/t-leaves-of-grass-1'; });
+  await p.waitForSelector('.book[data-text="t-leaves-of-grass-1"] .blk-h');
+  await open(p);
+  const whitman = await p.locator('.face-option b').first().textContent();
+  equal(whitman, 'Come, said my soul,', 'heading block was used instead of the verse line after it: ' + JSON.stringify(whitman));
+  await p.keyboard.press('Escape');
+});
+
 await check('Look keeps the spines, dismisses with Escape, and the bar fits even with wide faces', async () => {
   const p = await t.page('#settings/look', { ready: '.looks', w: 960, h: 640 });
   const which = p.locator('.set-face').last(), original = await which.innerText();

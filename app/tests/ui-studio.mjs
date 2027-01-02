@@ -69,7 +69,15 @@ await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) 
   }),
   () => check('a version kept a moment ago is as long as the manuscript is now, whatever signs stand among the words', async () => {
     const a = await t.archive({ title: 'Signs', chapters: [{ n: 1, title: 'One', text: '# Low Water\n\nThe tide — all of it — went out.[^1]\n\n***\n\n- And in.\n\n<!-- a note -->\n\n[^1]: Twice a day.' }] }), p = await open(a, `/${t.MS}/01`); await here(p); await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Kept' });
-    await p.keyboard.press('Alt+v'); await p.waitForSelector('.desk-panel[aria-label=Versions] .eg-row'); let x; await within(async () => { x = await p.$$eval('.desk-panel[aria-label=Versions] .eg-line', (l) => l.map((e) => [Math.round(e.querySelector('i').getBoundingClientRect().width), !!e.querySelector('u')])); return x.length === 2 && x[0][0] > 20 && x[0][0] === x[1][0] && !x[0][1]; }, 'both of one length, nothing added').catch((e) => { throw new Error(e.message + JSON.stringify(x)); });
+    const versions = await a.api('GET', `/api/manuscripts/${t.MS}/versions`), kept = versions.find((v) => v.name === 'Kept');
+    const footWords = await p.waitForFunction(() => Number(/^(\d+)\s+words?\b/.exec(document.querySelector('.read-foot .read-n')?.textContent || '')?.[1] || 0) || false).then((h) => h.jsonValue());
+    ok(kept && kept.words > 0 && kept.words === footWords, `version words ${kept?.words} must match Studio ${footWords}`);
+    await p.keyboard.press('Alt+v'); await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden]) .ht-named');
+    await p.click('.desk-panel.history .ht-named:has-text("Kept")');
+    await p.waitForSelector('.desk-panel.history .vs-same');
+    equal(await p.textContent('.desk-panel.history .vs-same'), 'As it is now', 'no spurious diff');
+    equal(await p.locator('.desk-panel.history .vs-ch').count(), 0, 'no changed chapters');
+    equal(await p.isVisible('.desk-then'), false, 'diff page stays hidden');
   }),
   () => check('a number key brings you here and the next one takes you on; once you write, numbers are words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.type('x'); await p.keyboard.press('Backspace'); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.evaluate(() => document.activeElement?.blur());
@@ -144,7 +152,7 @@ await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) 
     await type('The Salt Coast'); await p.keyboard.press('Alt+1'); await p.waitForSelector('.page.library'); ok((await p.locator('.page.library').innerText()).includes('The Salt Coast'), 'in the Library'); await begin(); await p.waitForSelector('.begin-name'); equal(await names(), ['The Salt Coast'], 'among the manuscripts');
     equal(asks.length, 1, 'asked once'); refuse(); await p.waitForFunction((x) => document.querySelector('.begin-name').textContent === x, one); equal(await p.evaluate(() => window.ALEXANDRIA.manuscripts[0].title), one, 'and everywhere');
     await p.click('.begin-list a'); await here(p); await type('The Salt Coast'); await p.keyboard.press('Alt+1'); await p.waitForSelector('.page.library'); await within(() => asks.length === 1, 'asked again'); refuse(); await p.waitForFunction((x) => { const l = document.querySelector('.page.library').innerText; return l.includes(x) && !l.includes('The Salt Coast'); }, one);
-    await p.keyboard.press('Alt+3'); await p.click('.tb-write-btn'); await here(p); for (const words of ['Second', 'Third']) { await type(words); await p.keyboard.press('Enter'); await p.keyboard.press('Escape'); } await within(() => asks.length === 2, 'two on their way'); refuse(); await p.keyboard.press('Alt+c'); await p.click('.pp-book-more'); await p.waitForFunction((x) => document.querySelector('.pp-book').value === x, one); equal(a.meta().title, one, 'as it is in the archive'); await p.close();
+    await p.keyboard.press('Alt+3'); await p.click('.sf-write'); await here(p); for (const words of ['Second', 'Third']) { await type(words); await p.keyboard.press('Enter'); await p.keyboard.press('Escape'); } await within(() => asks.length === 2, 'two on their way'); refuse(); await p.keyboard.press('Alt+c'); await p.click('.pp-book-more'); await p.waitForFunction((x) => document.querySelector('.pp-book').value === x, one); equal(a.meta().title, one, 'as it is in the archive'); await p.close();
   }),
   () => check('an essay of one piece without a name goes by its title, also when that changes', async () => {
     const a = await t.archive({ title: 'Writing and Memory', kind: 'essay', chapters: [{ n: 1, title: '', text: 'He says it.' }] }), p = await open(a, `/${t.MS}/01`), on = (x) => p.waitForFunction((x) => document.querySelector('.ed-opening.unnamed')?.dataset.name === x && document.querySelector('.read-name')?.textContent.includes(x), x); await here(p); await on('Writing and Memory');

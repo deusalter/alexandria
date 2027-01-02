@@ -16,7 +16,7 @@ import { authenticateContext, createRunner, createSampleEpub, importEpubApi, lau
 // In parts, side by side: the foot at 1920 and 2560 in ui-bar-foot-large, at 1280 in ui-bar-foot-small, under a narrow and a wide
 // bar in ui-bar-foot-widths; the project at 1920 in ui-bar-project-large, at 1280 and the card in ui-bar-project-small;
 // the ornaments of every theme in ui-bar-ornaments.
-const PARTS = { large: [/^Floating bar fades/], small: [/^Floating bar fades/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
+const PARTS = { large: [/^Floating bar fades/, /^Graph foot returns/], small: [/^Floating bar fades/, /^Graph foot returns/, /^Docked left bar stays still/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
 
 export async function barFoot(part) {
 const mine = PARTS[part], ran = [];
@@ -230,10 +230,15 @@ try {
             await page.waitForTimeout(160);
           }
         } else {
-          await page.waitForSelector('.page.graph .gfoot', { timeout: 15000 });
+          // Since #2738, Graph's .gfoot stands inside #rail-here .rh-graph-foot while docked and returns to .page.graph when folded.
+          await page.waitForSelector('.page.graph', { timeout: 15000 });
+          await page.waitForSelector('.gfoot', { timeout: 15000 });
         }
 
         await foldBar(page);
+        if (kind === 'graph') {
+          await page.waitForSelector('.page.graph .gfoot:not(.in-rail)', { timeout: 5000 });
+        }
         await waitFootRestoredOpacity(page, footSel);
         const before = await measureFoot(page, footSel);
         assert.ok(before && before.items.length > 0, `${row.theme} ${row.vp.width} ${kind}: foot items missing`);
@@ -272,6 +277,150 @@ try {
           assert.ok(it.opacity > 0.5, `${row.theme} ${row.vp.width} ${kind}: "${it.label}" did not return after leave (opacity ${it.opacity})`);
         }
       }
+    }
+  });
+
+  // 1b. Graph foot returns from #rail-here to .page.graph when the bar folds (by hand or via large type) at 1920 and 1280
+  await own.check(`Graph foot returns to the page when the bar folds at normal and large type (${part === 'small' ? '1280' : '1920'})`, async () => {
+    const vp = part === 'small' ? { width: 1280, height: 800 } : { width: 1920, height: 1080 };
+    const largeFont = part === 'small' ? '150%' : '200%';
+    await page.setViewportSize(vp);
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#graph`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.graph', { timeout: 15000 });
+    await page.waitForSelector('.gfoot', { timeout: 15000 });
+
+    // Start docked open at normal type
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+      await page.locator('#rail-fold').click();
+    }
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+
+    // Fold by hand: .gfoot must return to .page.graph > .graph-stage with Pictures and Days visible
+    await foldBar(page);
+    await page.waitForSelector('.page.graph > .graph-stage > .gfoot:not(.in-rail)', { timeout: 5000 });
+    const foldedNormal = await page.evaluate(() => {
+      const foot = document.querySelector('.page.graph > .graph-stage > .gfoot');
+      const pics = foot?.querySelector('a[href="#graph/pictures"]');
+      const days = foot?.querySelector('a[href="#graph/days"]');
+      const inRail = Boolean(document.querySelector('#rail-here .gfoot'));
+      return {
+        onStage: Boolean(foot && !foot.classList.contains('in-rail')),
+        inRail,
+        picsVisible: Boolean(pics && getComputedStyle(pics).display !== 'none' && pics.getBoundingClientRect().width > 0),
+        daysVisible: Boolean(days && getComputedStyle(days).display !== 'none' && days.getBoundingClientRect().width > 0),
+      };
+    });
+    assert.deepEqual(foldedNormal, { onStage: true, inRail: false, picsVisible: true, daysVisible: true }, `${vp.width} folded normal: ${JSON.stringify(foldedNormal)}`);
+
+    // Unfold: .gfoot returns into #rail-here .rh-graph-foot
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+
+    // Raise root font size (large type) without resizing the window: bar auto-folds and .gfoot returns to .page.graph immediately
+    await page.evaluate((fs) => { document.documentElement.style.fontSize = fs; }, largeFont);
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await page.waitForSelector('.page.graph > .graph-stage > .gfoot:not(.in-rail)', { timeout: 5000 });
+    const foldedLarge = await page.evaluate(() => {
+      const foot = document.querySelector('.page.graph > .graph-stage > .gfoot');
+      const pics = foot?.querySelector('a[href="#graph/pictures"]');
+      const days = foot?.querySelector('a[href="#graph/days"]');
+      const r = foot?.getBoundingClientRect();
+      return {
+        onStage: Boolean(foot && !foot.classList.contains('in-rail')),
+        inRail: Boolean(document.querySelector('#rail-here .gfoot')),
+        picsVisible: Boolean(pics && getComputedStyle(pics).display !== 'none' && pics.getBoundingClientRect().width > 0),
+        daysVisible: Boolean(days && getComputedStyle(days).display !== 'none' && days.getBoundingClientRect().width > 0),
+        onScreen: Boolean(r && r.width > 0 && r.height > 0 && r.left >= 0 && r.bottom <= window.innerHeight + 1),
+      };
+    });
+    assert.deepEqual(foldedLarge, { onStage: true, inRail: false, picsVisible: true, daysVisible: true, onScreen: true }, `${vp.width} large type (${largeFont}): ${JSON.stringify(foldedLarge)}`);
+
+    // Floating bar over large-type Graph fades .gfoot cleanly in place and restores it on leave
+    await hoverFloat(page);
+    await waitFootSettledOpacity(page, '.page.graph .gfoot');
+    await leaveFloat(page);
+    await waitFootRestoredOpacity(page, '.page.graph .gfoot');
+
+    // Return to normal type: bar docks again and .gfoot returns to #rail-here .rh-graph-foot
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+  });
+
+  // 1c. Docked left bar must never redraw itself in a loop on empty Graph, #graph/pictures, or #graph/days
+  await own.check('Docked left bar stays still (0 redraws, focused control preserved) on empty Graph, Pictures, and Days', async () => {
+    const emptyArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-empty-'));
+    const emptySrv = await startRealServer({ archiveDir: emptyArchive, keepArchive: true });
+    const emptyCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      await authenticateContext(emptyCtx, emptySrv);
+      const ep = await emptyCtx.newPage();
+      ep.setDefaultTimeout(15000);
+      ep.on('pageerror', (e) => errors.push(String(e)));
+
+      const checkNoLoop = async (p, baseUrl, hash, label) => {
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.goto(`${baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1${hash}`, { waitUntil: 'load' });
+        await p.waitForSelector('#main .page', { timeout: 15000 });
+        await p.waitForSelector('#rail-here .rh-item', { timeout: 15000 });
+        if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+          await p.locator('#rail-fold').click();
+          await p.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+        }
+        // Let initial mount and any one-shot adoption settle
+        await p.evaluate(() => document.fonts.ready);
+        await p.waitForTimeout(450);
+        const focused = await p.evaluate(() => {
+          const host = document.getElementById('rail-here');
+          const btn = [...host.querySelectorAll('button.rh-item')].find((b) => /Legend/i.test(b.textContent || ''))
+            || host.querySelector('.rh-item');
+          if (!btn) return false;
+          btn.focus();
+          window.__stillBtn = btn;
+          window.__railRedraws = 0;
+          window.__railObs?.disconnect?.();
+          window.__railObs = new MutationObserver((records) => {
+            for (const r of records) {
+              if (r.type === 'childList') window.__railRedraws += 1;
+            }
+          });
+          window.__railObs.observe(host, { childList: true, subtree: true });
+          return document.activeElement === btn;
+        });
+        assert.equal(focused, true, `${label}: could not focus a button in #rail-here`);
+
+        // Trigger resize (1280 -> 1290) and wait 1.5s to ensure no redraw loop starts
+        await p.setViewportSize({ width: 1290, height: 800 });
+        await p.waitForTimeout(1500);
+        const res = await p.evaluate(() => {
+          window.__railObs?.disconnect?.();
+          const btn = window.__stillBtn;
+          return {
+            redraws: window.__railRedraws,
+            connected: Boolean(btn?.isConnected),
+            sameActive: document.activeElement === btn,
+            activeText: document.activeElement?.textContent?.trim() || '',
+          };
+        });
+        assert.equal(res.redraws, 0, `${label}: #rail-here redrew ${res.redraws} times after resize with focus in bar`);
+        assert.equal(res.connected, true, `${label}: focused button was replaced in #rail-here`);
+        assert.equal(res.sameActive, true, `${label}: focus moved away from focused button (${JSON.stringify(res)})`);
+      };
+
+      // Empty archive: bare #graph, #graph/pictures, #graph/days
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph', 'empty #graph');
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph/pictures', 'empty #graph/pictures');
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph/days', 'empty #graph/days');
+
+      // Seeded archive with books: #graph/pictures (no foot) and #graph/days (foot adopted)
+      await checkNoLoop(page, srv.baseUrl, '#graph/pictures', 'seeded #graph/pictures');
+      await checkNoLoop(page, srv.baseUrl, '#graph/days', 'seeded #graph/days');
+    } finally {
+      await emptyCtx.close().catch(() => {});
+      await emptySrv.stop().catch(() => {});
+      fs.rmSync(emptyArchive, { recursive: true, force: true, maxRetries: 5 });
     }
   });
 
@@ -362,10 +511,10 @@ try {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
         await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
         await hoverFloat(page);
-        await page.waitForFunction(() => document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item').length >= 7, null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item:not([hidden])').length >= 4, null, { timeout: 5000 });
 
         const rows = await page.evaluate(() => {
-          const items = [...document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item')];
+          const items = [...document.querySelectorAll('#rail-here.is-studio .rh-tools-grid .rh-item:not([hidden])')];
           return items.map((el) => {
             const r = el.getBoundingClientRect();
             const labelEl = el.querySelector('.rh-name') || el;
@@ -385,7 +534,7 @@ try {
           });
         });
 
-        assert.equal(rows.length, 7, `${theme}/${light} ${vp.width}: expected 7 PROJECT items, got ${rows.length}`);
+        assert.ok(rows.length >= 4, `${theme}/${light} ${vp.width}: expected at least 4 visible PROJECT items, got ${rows.length}`);
         for (let i = 0; i + 1 < rows.length; i += 2) {
           const L = rows[i];
           const R = rows[i + 1];

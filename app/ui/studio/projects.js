@@ -1,243 +1,153 @@
-// All Projects desk (#studio/projects): 1 project passes through to Studio Home;
-// several projects lie together on the desk (the one you were in last first, never alone on top),
-// each showing its last lines, how far it is, what changed lately, and the next thing left open.
+// All projects (#studio/projects): each is its name, the last words you wrote in it and the whole work in strokes, all to
+// one scale, the one you were in last first and larger. What rests and what is finished lies folded beneath. One project
+// alone passes through to its own page.
 import { enc } from '../js/address.js';
 import { emit } from '../js/bus.js';
-import { h, shape } from '../js/dom.js';
-import { mountTable } from './table.js';
-import { mountFolderHome } from './home.js';
-import { makeQuickThoughtBar } from './thought.js';
-import { renderFormattedInline } from './table-plan.js';
-import { projectLayersOf } from './table-ledger.js';
+import { h } from '../js/dom.js';
 import { nn, savedChapterOf, UNTITLED } from './basics.js';
+import { bookRows, chapterName } from './book-rows.js';
+import { mountFront } from './front.js';
+import { mountFolderHome } from './home.js';
+import { placeIn } from './laid.js';
+import { lastWords } from './last-words.js';
+import { makeQuickThoughtBar } from './thought.js';
 
-const projHomeHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/home`);
-const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
-
-const THREAD_VARS = ['var(--accent)', 'var(--v-claude, var(--p-claude))', 'var(--v-codex, var(--p-codex))', 'var(--v-antigravity, var(--p-antigravity))'];
-const num = (n) => Number(n || 0).toLocaleString('en');
-const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
-const workStateLabel = (w) => ((w.words || 0) > 0 ? plural(w.words, 'word', 'words') : (w.plannedCount || 0) > 0 ? 'planned' : (w.thoughtCount || 0) > 0 ? 'thought' : 'empty');
-
-function relativeWhen(ms, now = Date.now()) {
-  if (!ms || !Number.isFinite(ms)) return '';
-  const d = new Date(ms), t = new Date(now);
-  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((startOf(t) - startOf(d)) / 86_400_000);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'yesterday';
-  if (days < 7) return `${days} days ago`;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-}
-
-function howFarText(proj, work) {
-  if (proj.notesOnly) {
-    const n = proj.livingNoteCount ?? proj.noteCount ?? 0;
-    return [n ? plural(n, 'note', 'notes') : null, 'notes only'].filter(Boolean).join(' · ');
-  }
-  const bits = [];
-  if (work.targetWords > 0) bits.push(`${num(work.words)} of ${num(work.targetWords)} words`);
-  else if ((work.words || 0) > 0) bits.push(plural(work.words, 'word', 'words'));
-  else if ((work.plannedCount || 0) > 0) bits.push(`${plural(work.plannedCount, 'chapter', 'chapters')} planned`);
-  else if ((work.thoughtCount || 0) > 0) bits.push(plural(work.thoughtCount, 'thought', 'thoughts'));
-  else bits.push('empty');
-
-  if (work.chapterCount > 1) {
-    bits.push(work.draftedCount > 0 && work.draftedCount < work.chapterCount
-      ? `${num(work.draftedCount)} of ${num(work.chapterCount)} ch.`
-      : `${num(work.chapterCount)} ch.`);
-  }
-  const shownNotes = proj.livingNoteCount ?? proj.noteCount ?? 0;
-  if (shownNotes > 0 && bits.length < 3) bits.push(plural(shownNotes, 'note', 'notes'));
-  return bits.join(' · ');
-}
-
-function renderProgressStrip(work) {
-  if (work.targetWords > 0) {
-    const pct = Math.max(0, Math.min(100, Math.round(((work.words || 0) / work.targetWords) * 100)));
-    return h('div', { class: 'sp-meter', 'aria-hidden': 'true' },
-      h('span', { class: 'sp-meter-fill', style: { width: `${pct}%` } })
-    );
-  }
-  const gatherings = (work.gatherings || []).slice(0, 24);
-  if (gatherings.length < 2) return null;
-  return h('div', { class: 'sp-cadence', 'aria-hidden': 'true' },
-    ...gatherings.map((g) => h('span', { class: `sp-cad-mark form-${g.form}` + (g.n === work.stoppedN ? ' is-here' : '') }))
-  );
-}
-
-function trimLastPage(paras, limit) {
-  if (!Array.isArray(paras) || !paras.length) return [];
-  const kept = [];
-  for (let i = paras.length - 1, total = 0; i >= 0; i--) {
-    if (kept.length && total + paras[i].length + 2 > limit) break;
-    kept.unshift(paras[i]);
-    total += paras[i].length + 2;
-  }
-  if (kept.length === 1 && kept[0].length > limit) {
-    const s = kept[0], cut = s.slice(s.length - limit).replace(/^\S+\s+/, '').trim();
-    return [cut ? `… ${cut}` : s.slice(s.length - limit).trim()];
-  }
-  return kept;
-}
-
-function renderThoughtFrame(thoughtText, { compact = false } = {}) {
-  const cords = shape('svg', { class: 'sp-thought-cords', viewBox: '0 0 320 180', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  for (const y of [36, 72, 108, 144]) {
-    cords.append(
-      shape('path', { class: 'sp-thought-cord', d: `M10,${y} Q160,${y + 4} 310,${y}` }),
-      shape('circle', { class: 'sp-thought-peg', cx: '10', cy: String(y), r: '2' }),
-      shape('circle', { class: 'sp-thought-peg', cx: '310', cy: String(y), r: '2' })
-    );
-  }
-  return h('div', { class: 'sp-thought-frame' + (compact ? ' is-compact' : '') }, cords,
-    h('div', { class: 'sp-thought-slip' },
-      h('span', { class: 'sp-thought-pin', 'aria-hidden': 'true' }),
-      h('p', { class: 'sp-thought-text' }, thoughtText || '')));
-}
-
-function renderLastPageLeaf(work, { compact = false, showCaret = false } = {}) {
-  const raw = work.lastPageFormatted?.length ? work.lastPageFormatted : work.lastPage;
-  const paras = trimLastPage(raw, compact ? 180 : 280);
-  const headText = work.stoppedTitle || (work.stoppedN ? `Chapter ${work.stoppedN}` : '');
-  const layers = projectLayersOf(work.words);
-  return h('div', { class: `sp-leaf-stack layers-${layers}` + (compact ? ' is-compact' : '') },
-    h('div', { class: 'sp-leaf-front' },
-      headText ? h('div', { class: 'sp-leaf-head' }, headText) : null,
-      h('div', { class: 'sp-leaf-prose' },
-        ...paras.map((p) => h('p', null, renderFormattedInline(p, { maxChars: 300, open: true }))),
-        h('span', { class: 'sp-leaf-caret' + (showCaret ? ' is-live' : ''), 'aria-hidden': 'true' }))
-    )
-  );
-}
-
-function renderRecentLine(proj, work, { isEmptyLeaf = false } = {}) {
-  const change = (work && work.id === proj.leadWork?.id ? proj.recentChange : work?.recentChange) || proj.recentChange;
-  if (!change) return null;
-  const when = relativeWhen(change.atMs);
-  let href = projHomeHref(proj, work);
-  let text = '';
-  if (change.kind === 'running') {
-    href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    const verb = change.many || /\s&\s/.test(change.who || '') ? 'are' : 'is';
-    text = change.text ? `${change.who} ${verb} working on “${change.text}”` : `${change.who} ${verb} working on the draft…`;
-  } else if (change.kind === 'suggestion') {
-    href = `#studio/${work.id}/${nn(change.n)}?panel=suggest${change.id ? '&item=' + encodeURIComponent(change.id) : ''}`;
-    text = `${change.who} · Ch. ${change.n}: ${change.text}`;
-  } else if (change.kind === 'asked') {
-    href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    text = change.answered === false ? `You asked ${change.who} · ${change.text}` : `${change.who} · ${change.text}`;
-  } else if (change.kind === 'note') {
-    href = change.path ? `#human-memory/n/${enc(change.path)}` : projHomeHref(proj, work);
-    text = `Note · ${change.label}`;
-  } else if (change.kind === 'plan') {
-    href = `#studio/${work.id}/home?ch=${change.n}`;
-    text = `Plan · ${change.label}`;
-  } else {
-    href = `#studio/${work.id}/${nn(change.n)}`;
-    text = isEmptyLeaf && Number(change.n) === Number(work?.stoppedN) ? 'Started' : (change.label || `Chapter ${change.n}`);
-  }
-  return h('a', { class: 'sp-line is-lately' + (change.kind === 'running' ? ' is-running' : ''), href },
-    h('span', { class: 'sp-line-tag' }, 'Lately'),
-    h('span', { class: 'sp-line-body' }, text),
-    when ? h('span', { class: 'sp-line-when' }, when) : null
-  );
-}
-
-function renderOpenLine(proj, work, shownThought = '', { isEmptyLeaf = false } = {}) {
-  const open = work?.nextOpen;
-  if (!open) return null;
-  if (isEmptyLeaf && open.kind === 'empty' && Number(open.n) === Number(work?.stoppedN)) return null;
-  const textRaw = open.text || '';
-  if (shownThought && textRaw && shownThought.trim() === textRaw.trim()) return null;
-  let href = projHomeHref(proj, work);
-  let tag = 'Open';
-  let text = textRaw;
-  if (open.kind === 'mark') {
-    href = `#studio/${work.id}/${nn(open.n)}`;
-  } else if (open.kind === 'question') {
-    href = `#studio/${work.id}/home?ch=${open.n}`;
-  } else if (open.kind === 'planned') {
-    tag = 'Next';
-    href = `#studio/${work.id}/home?ch=${open.n}`;
-    text = open.chapterTitle && open.text !== open.chapterTitle ? `${open.chapterTitle} — ${open.text}` : text;
-  } else {
-    tag = 'Next';
-    href = `#studio/${work.id}/${nn(open.n)}`;
-  }
-  return h('a', { class: 'sp-line is-open', href },
-    h('span', { class: 'sp-line-tag' }, tag),
-    h('span', { class: 'sp-line-body' + (open.kind === 'mark' || open.kind === 'question' ? ' is-italic' : '') }, text),
-    open.n ? h('span', { class: 'sp-line-when' }, `Ch. ${open.n}`) : null
-  );
-}
-
-function renderMicroStrip(work) {
-  const gatherings = (work.gatherings || []).slice(0, 14), strands = (work.strands || []).slice(0, 3);
-  return h('div', { class: 'sp-micro', 'aria-hidden': 'true' },
-    h('div', { class: 'sp-micro-bars' }, ...gatherings.map((g) => h('span', { class: `sp-micro-bar form-${g.form}` }))),
-    strands.length ? h('div', { class: 'sp-micro-threads' }, ...strands.map((_, i) => h('span', { class: 'sp-micro-dot', style: { background: THREAD_VARS[i % THREAD_VARS.length] } }))) : null
-  );
-}
+const homeOf = (p, w) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/home`);
+// A project of several pieces has a row for each.
+const linesOf = (p) => (p.notesOnly || !(p.works?.length > 1) ? [{ p, w: p.leadWork, name: p.title || UNTITLED }] : p.works.map((w) => ({ p, w, name: w.title || UNTITLED })));
 
 export function mountProjects(host, route, ctx) {
-  let dead = false, delegatedHome = null, projects = [], quickBar = null, notice = '';
-  const chosenByProj = new Map();
+  let dead = false, delegatedHome = null, projects = [], quickBar = null, notice = '', unfolded = null;
+  let books = null, sized = null, width = 0;
   const root = h('div', { class: 'page studio studio-projects even' });
   host.append(root);
+
+  /** How tall the strokes stand: a few works share the page, many are each lower. */
+  function size() {
+    const count = root.querySelectorAll(root.querySelector('.sp-open') ? '.sp-open .sp-item' : '.sp-item').length;
+    const tall = Math.max(0.85, Math.min(1.5, window.innerHeight / 900));
+    let lead, rest;
+    if (count <= 4) {
+      const room = root.clientHeight - (root.querySelector('.sf-head')?.offsetHeight || 60) - 140 - count * 62;
+      const one = room / (count + 0.5);
+      lead = Math.max(120, Math.min(340, one * 1.5));
+      rest = Math.max(72, Math.min(240, one));
+    } else if (count <= 14) { lead = 150 * tall; rest = 58 * tall; } else { lead = 124 * tall; rest = 40 * tall; }
+    root.style.setProperty('--sp-lead-h', `${Math.round(lead)}px`);
+    root.style.setProperty('--sp-h', `${Math.round(rest)}px`);
+  }
+
+  function openChapter({ w }, chapter, at) {
+    const code = nn(chapter.n);
+    if (chapter.words) ctx.store.set('place.' + w.id, placeIn(chapter, at));
+    ctx.store.set('last.studio', `${w.id}/${code}`);
+    ctx.go(`#studio/${w.id}/${code}${chapter.words ? '' : '?panel=plan'}`);
+  }
+
+  /** One work: its name and words lead to its page, its strokes to a chapter. By keyboard, left and right choose a chapter. */
+  function item(line, rows, lead) {
+    const { p, w, name } = line, chapters = w?.gatherings || [];
+    const wordsText = lastWords(w, 160);
+    const words = h('span', { class: 'sp-words' }, wordsText);
+    const say = (i) => { words.textContent = i == null ? wordsText : chapterName(chapters[i], i); words.classList.toggle('is-chapter', i != null); };
+    const link = h('a', { class: 'sp-row', href: homeOf(p, w), 'data-key': w?.id || p.key, ...(w?.id ? { 'data-ms': w.id } : {}) },
+      h('span', { class: 'sp-name' }, name), words);
+    const li = h('li', { class: lead ? 'sp-item sp-lead' : 'sp-item' }, link);
+    let row = null;
+    if (chapters.length) {
+      const canvas = h('canvas', { class: 'sp-canvas', 'aria-hidden': 'true' });
+      const strokes = h('div', { class: 'sp-strokes' }, canvas);
+      li.append(strokes);
+      row = { el: li, canvas, work: w, chosen: null };
+      rows.push(row);
+      const over = (e) => {
+        const hit = books?.point(row, e.clientX, e.clientY);
+        books?.choose(row, hit ? hit.i : null);
+        strokes.style.cursor = hit ? 'pointer' : 'default';
+        say(hit ? hit.i : null);
+      };
+      strokes.addEventListener('pointermove', over);
+      strokes.addEventListener('pointerleave', () => { books?.choose(row, null); say(null); });
+      strokes.addEventListener('click', (e) => {
+        const hit = books?.point(row, e.clientX, e.clientY);
+        if (hit) openChapter(line, chapters[hit.i], hit.at);
+        else ctx.go(homeOf(p, w));
+      });
+    }
+    link.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const all = [...root.querySelectorAll('.sp-row')].filter((a) => a.offsetParent);
+        e.preventDefault();
+        all[all.indexOf(link) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+        return;
+      }
+      if (!row) return;
+      let i = row.chosen;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const here = Math.max(0, chapters.findIndex((c) => Number(c.n) === Number(w.stoppedN)));
+        i = i == null ? here : Math.max(0, Math.min(chapters.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)));
+      } else if (e.key === 'Escape' && i != null) i = null;
+      else if (e.key === 'Enter' && i != null) { e.preventDefault(); openChapter(line, chapters[i], 0); return; }
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      books?.choose(row, i);
+      say(i);
+      if (i != null) ctx.announce?.(chapterName(chapters[i], i));
+    });
+    link.addEventListener('blur', () => { if (row && row.chosen != null) { books?.choose(row, null); say(null); } });
+    return li;
+  }
 
   function render() {
     if (dead || delegatedHome) return;
     if (projects.length === 1) {
+      books?.destroy();
+      sized?.disconnect();
       root.remove();
       delegatedHome = projects[0].notesOnly
         ? mountFolderHome(host, { ...route, arg: `folder/${enc(projects[0].folder)}` }, ctx)
-        : mountTable(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
+        : mountFront(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
       emit('studio:project');
       return;
     }
-    if (!projects.length) {
-      root.replaceChildren(h('div', { class: 'sp-empty' }, h('a', { class: 'sp-continue-btn', href: '#studio/new' }, 'New project')));
-      return;
-    }
+    // With no project there is nothing to list: this is then the Studio's blank first page.
+    if (!projects.length) { location.replace('#studio'); return; }
 
-    const activeRaw = projects.filter((p) => p.stage === 'active');
-    const quietRaw = projects.filter((p) => p.stage !== 'active');
-    const deskProjects = activeRaw.length ? activeRaw : projects.slice(0, 2);
-    const quietRest = activeRaw.length ? quietRaw : projects.slice(deskProjects.length);
-    const isMany = projects.length >= 8;
-    root.classList.toggle('is-many', isMany);
+    const active = projects.filter((p) => p.stage === 'active');
+    const quiet = projects.filter((p) => !active.includes(p));
 
-    const barEl = h('div', { class: 'sp-bar' },
-      h('div', { class: 'sp-bar-acts' },
-        h('button', {
-          type: 'button', class: 'sp-bar-btn sp-divider-thought', 'aria-expanded': String(Boolean(quickBar)),
-          onclick: () => {
-            if (quickBar) { quickBar = null; render(); return; }
-            notice = '';
-            const bar = makeQuickThoughtBar({
-              api: ctx.api, projects, defaultKey: (deskProjects[1] || deskProjects[0]).key,
-              onClose: () => { if (quickBar === bar) { quickBar = null; render(); } },
-              onKept: (res, target) => {
-                if (res?.error) return;
-                if (quickBar === bar) {
-                  quickBar = null;
-                  notice = `Kept for ${target.title || UNTITLED}.`;
-                  ctx.announce?.(notice);
-                  render();
-                }
-                load().catch(() => { if (!dead) render(); });
-              },
-            });
-            quickBar = bar;
-            render();
-            quickBar.input.focus();
+    const thoughtBtn = h('button', {
+      type: 'button', class: 'sf-have-read sp-bar-btn sp-divider-thought', 'aria-expanded': String(Boolean(quickBar)),
+      onclick: () => {
+        if (quickBar) { quickBar = null; render(); return; }
+        notice = '';
+        const bar = makeQuickThoughtBar({
+          api: ctx.api, projects, defaultKey: (active[1] || active[0] || projects[0]).key,
+          onClose: () => { if (quickBar === bar) { quickBar = null; render(); } },
+          onKept: (res, target) => {
+            if (res?.error) return;
+            if (quickBar === bar) {
+              quickBar = null;
+              notice = `Kept for ${target.title || UNTITLED}.`;
+              ctx.announce?.(notice);
+              render();
+            }
+            load().catch(() => { if (!dead) render(); });
           },
-        }, 'Note a thought'),
-        h('a', { class: 'sp-bar-btn', href: '#bring-in' }, 'Bring in'),
-        h('a', { class: 'sp-bar-btn sp-divider-new', href: '#studio/new' }, 'New project')
-      )
-    );
+        });
+        quickBar = bar;
+        render();
+        quickBar.input.focus();
+      },
+    }, 'Note a thought');
+    const head = h('header', { class: 'sf-head sp-bar' },
+      h('div', { class: 'sf-title-wrap' }, h('h1', { class: 'sf-title' }, 'Projects')),
+      h('div', { class: 'sf-head-actions' },
+        thoughtBtn,
+        h('a', { class: 'sf-have-read sp-bar-btn', href: '#bring-in' }, 'Bring in'),
+        h('a', { class: 'sf-write primary sp-divider-new', href: '#studio/new' }, 'New')));
 
     if (quickBar) quickBar.setProjects(projects);
     const quickEl = quickBar
@@ -246,95 +156,34 @@ export function mountProjects(host, route, ctx) {
         ? h('div', { class: 'sp-notice', role: 'status', 'aria-live': 'polite' }, notice)
         : null;
 
-    const colsClass = deskProjects.length === 1 ? 'cols-1' : (deskProjects.length === 2 || deskProjects.length === 4) ? 'cols-2' : 'cols-3';
+    const rows = [];
+    const list = (some, label, cls, first) => h('ul', { class: `sp-list ${cls}`, 'aria-label': label },
+      ...some.flatMap(linesOf).map((line, i) => item(line, rows, first && i === 0)));
 
-    const deskEl = h('section', { class: `sp-desk ${colsClass}` + (isMany ? ' is-compact' : ''), 'aria-label': 'Active projects' },
-      ...deskProjects.map((proj, idx) => {
-        const isFirst = idx === 0;
-        const chosenId = chosenByProj.get(proj.key) || proj.chosenWorkId || proj.works[0]?.id || proj.id;
-        const w = proj.works.find((x) => x.id === chosenId) || proj.leadWork;
-        const isThoughtOnly = proj.notesOnly || (w.words || 0) === 0;
-        const homeHref = projHomeHref(proj, w);
-        const writeHref = projWriteHref(proj, w);
-        const writeLabel = proj.notesOnly ? 'Open' : ((w.words || 0) > 0 ? 'Continue' : 'Write');
-        const Heading = isFirst ? 'h1' : 'h2';
-
-        const tabsEl = proj.works.length > 1
-          ? h('nav', { class: 'sp-work-tabs', 'aria-label': `Works in ${proj.title}` }, ...proj.works.map((wk) => {
-              const isChosen = wk.id === w.id;
-              return h('button', {
-                type: 'button', class: 'sp-work-tab' + (isChosen ? ' is-chosen' : ''), 'aria-pressed': String(isChosen),
-                'data-proj': proj.key, 'data-work': wk.id,
-                onclick: (e) => {
-                  if (isChosen) ctx.go(`#studio/${wk.id}/home`);
-                  else {
-                    const keepFocus = document.activeElement === e.currentTarget;
-                    chosenByProj.set(proj.key, wk.id);
-                    render();
-                    if (keepFocus) {
-                      root.querySelector(`.sp-work-tab[data-proj="${CSS.escape(proj.key)}"][data-work="${CSS.escape(wk.id)}"]`)?.focus({ preventScroll: true });
-                    }
-                  }
-                },
-              }, h('span', { class: 'sp-work-tab-name' }, wk.title), h('span', { class: 'sp-work-tab-meta' }, workStateLabel(wk)));
-            }))
-          : null;
-
-        const thoughtText = isThoughtOnly ? (w.lastPage?.[0] || w.gatherings?.[0]?.preview || '') : '';
-        const isEmptyLeaf = isThoughtOnly && !thoughtText;
-        const visualEl = h('a', { class: 'sp-folio-visual', href: isThoughtOnly ? homeHref : writeHref, 'aria-label': isThoughtOnly ? `Open ${proj.title}` : `Continue ${proj.title}` },
-          isThoughtOnly
-            ? (thoughtText
-                ? renderThoughtFrame(thoughtText, { compact: isMany || deskProjects.length >= 3 })
-                : h('div', { class: 'sp-leaf-stack is-empty' + (isMany || deskProjects.length >= 3 ? ' is-compact' : '') },
-                    h('div', { class: 'sp-leaf-front is-empty' },
-                      w.stoppedTitle ? h('div', { class: 'sp-leaf-head' }, w.stoppedTitle) : null)))
-            : renderLastPageLeaf(w, { compact: isMany || deskProjects.length >= 3, showCaret: isFirst })
-        );
-
-        const ledgerEl = h('div', { class: 'sp-ledger' },
-          h('div', { class: 'sp-far' },
-            renderProgressStrip(w),
-            h('span', { class: 'sp-meta' }, howFarText(proj, w))
-          ),
-          renderRecentLine(proj, w, { isEmptyLeaf }),
-          renderOpenLine(proj, w, thoughtText, { isEmptyLeaf })
-        );
-
-        return h('article', { class: 'sp-folio' + (isFirst ? ' is-last' : ''), ...(w.id ? { 'data-ms': w.id } : {}) },
-          h('div', { class: 'sp-folio-head' },
-            h(Heading, { class: 'sp-folio-heading' },
-              h('a', { class: 'sp-folio-title', href: homeHref }, proj.title || UNTITLED)
-            ),
-            h('a', { class: isFirst ? 'sp-continue-btn' : 'sp-continue-quiet', href: writeHref }, writeLabel)
-          ),
-          tabsEl,
-          visualEl,
-          ledgerEl
-        );
-      })
-    );
-
-    const heading = quietRest.every((p) => p.stage === 'finished') ? 'Finished' : quietRest.every((p) => p.stage === 'resting') ? 'Resting' : 'Resting and finished';
-    const quietEl = quietRest.length
-      ? h('section', { class: 'sp-quiet', 'aria-label': heading },
-          h('h2', { class: 'sp-quiet-head' }, heading),
-          h('ul', { class: 'sp-quiet-list' }, ...quietRest.map((proj) => {
-            const w = proj.leadWork;
-            return h('li', { class: 'sp-quiet-row' },
-              h('a', { class: 'sp-quiet-link', href: projHomeHref(proj, w) },
-                renderMicroStrip(w),
-                h('span', { class: 'sp-quiet-title' }, proj.title || UNTITLED),
-                h('span', { class: 'sp-quiet-meta' }, proj.notesOnly ? plural(proj.livingNoteCount ?? proj.noteCount, 'note', 'notes') : workStateLabel(w)),
-                h('span', { class: 'sp-quiet-stage' + (proj.stage === 'finished' ? ' is-done' : '') }, proj.stage === 'finished' ? 'Finished' : 'Resting')
-              )
-            );
-          }))
-        )
+    // The one you wrote in last comes first, and within it the piece you wrote in.
+    const ordered = active.map((p) => (p.works?.length > 1 ? { ...p, works: [...p.works].sort((a, b) => Number(b.id === p.leadWork?.id) - Number(a.id === p.leadWork?.id)) } : p));
+    const stages = new Set(quiet.map((p) => p.stage));
+    const heading = !stages.has('resting') && stages.has('finished') ? 'Finished' : !stages.has('finished') ? 'Resting' : 'Resting and finished';
+    const quietEl = quiet.length
+      ? h('details', { class: 'sp-quiet', open: unfolded ?? !active.length, ontoggle: (e) => { unfolded = e.currentTarget.open; books?.draw(); } }, h('summary', null, heading), list(quiet, heading, 'sp-resting', !active.length))
       : null;
 
-    root.replaceChildren(...[barEl, quickEl, deskEl, quietEl].filter(Boolean));
+    const had = root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
+    const scrolled = root.scrollTop;
+    books?.destroy();
+    root.replaceChildren(...[head, quickEl, active.length ? list(ordered, 'Projects', 'sp-open', true) : null, quietEl].filter(Boolean));
+    size();
+    books = bookRows({ api: (url) => ctx.api('GET', url), rows, scroller: root });
+    books.draw();
+    width = root.clientWidth;
+    root.scrollTop = scrolled;
+    if (had) root.querySelector(`.sp-row[data-key="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
   }
+
+  sized = new ResizeObserver(() => { if (!dead && !delegatedHome && root.clientWidth !== width) { width = root.clientWidth; books?.draw(); } });
+  sized.observe(root);
+  const onResize = () => { if (!dead && !delegatedHome) { size(); books?.draw(); } };
+  window.addEventListener('resize', onResize);
 
   function projectsQuery() {
     const params = new URLSearchParams();
@@ -362,8 +211,16 @@ export function mountProjects(host, route, ctx) {
     projects: true, id: null, ready,
     again() { if (delegatedHome) delegatedHome.again?.(); else render(); },
     follow() { if (delegatedHome) delegatedHome.follow?.(); else load().catch(() => {}); },
-    focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-continue-btn, .sp-folio-title')?.focus({ preventScroll: true }); },
+    focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-row')?.focus({ preventScroll: true }); },
     save() { return delegatedHome?.save?.() || null; },
-    destroy() { dead = true; if (delegatedHome) return delegatedHome.destroy?.(); root.remove(); return null; },
+    destroy() {
+      dead = true;
+      books?.destroy();
+      sized.disconnect();
+      window.removeEventListener('resize', onResize);
+      if (delegatedHome) return delegatedHome.destroy?.();
+      root.remove();
+      return null;
+    },
   };
 }

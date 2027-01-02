@@ -59,6 +59,7 @@ export function makeTypeLine(o) {
     if (leaveEnd) { el.removeEventListener('transitionend', leaveEnd); leaveEnd = null; }
     if (leaving) { const l = leaving; leaving = null; l.destroy(); }
   };
+  const fitSheet = () => { if (open && o.sheet) o.fitSheet?.(el); };
   const el = calm(h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }), { from: o.sheet ? 'right' : 'bottom' }); o.host.append(el);
   const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
@@ -113,6 +114,7 @@ export function makeTypeLine(o) {
     const keep = o.beforeClose?.() || null;
     open = false;
     el.hidden = true;
+    if (o.sheet) o.clearSheet?.(el, { immediate: prefersReducedMotion() });
     if (list) {
       const l = list, opts = sheetOpts;
       list = null; sheetOpts = null;
@@ -153,6 +155,7 @@ export function makeTypeLine(o) {
     const opts = o.sheet && o.face && facesOf();
     sheetOpts = opts || null;
     open = true; el.hidden = false;
+    if (o.sheet) o.fitSheet?.(el);
     reg.open({ from, trigger: o.trigger || by || null });
     if (opts) {
       list = faceList({ ...opts, host: el, before: beforeLetters(),
@@ -168,7 +171,7 @@ export function makeTypeLine(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
+  return { el, show, close, draw, fit: fitSheet, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); if (o.sheet) o.clearSheet?.(el, { immediate: true }); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.

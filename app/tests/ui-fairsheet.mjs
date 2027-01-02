@@ -28,7 +28,7 @@ try {
     }),
     ...[[23, 1280, 800], [26, 1920, 1080], [4, 1920, 1080]].map(([n, w, h]) => runner.check(`${n} books at ${w}: every book stands as a chart-bound volume on a graduated shelf`, async () => {
       const page = await open(full, 'library', w, h, n); await page.waitForSelector('.st-book[data-cursor=true], .st-book[aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End');
-      await page.waitForFunction(() => document.querySelectorAll('.st-book').length > 0 && document.querySelectorAll('.fs-shelf-rule').length > 0);
+      await page.waitForFunction(() => document.querySelectorAll('.st-book').length > 0 && document.querySelectorAll('.fs-scale-bar').length > 0);
       const okCount = await page.evaluate(() => [...document.querySelectorAll('.st-book')].every((b) => b.getBoundingClientRect().height > 80 && (b.textContent.trim().length > 0 || b.querySelector('img'))));
       equal(okCount, true, 'standing books with readable titles or covers');
     })),
@@ -43,18 +43,23 @@ try {
       const page = await open(full, 'library', 1280, 800); await page.waitForSelector('.st-book'); await page.keyboard.press('2'); await page.waitForSelector('.read-thread');
       equal(await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), t = box('.read-thread'), host = box('.reading-host'); return [Math.max(box('.fs-coast-l').bottom, box('.fs-coast-r').bottom) <= t.top + 1, t.left === host.left && t.right === host.right]; }), [true, true], 'above the line, and as wide as the page');
     }),
-    runner.check('where the days of a draft or a book beside it stand before a coast, nothing of that coast is left over', async () => {
+    runner.check('where History or a book beside a draft stands before a coast, nothing of that coast is left over', async () => {
       const page = await open(full, 'studio/ms-tide', 1280, 800); await page.getByText('The water went out.').first().waitFor();
-      for (let i = 0; i < 5 && !await page.locator('.desk-days').isVisible(); i++) { await page.keyboard.press('Alt+j'); await page.locator('.desk-days').waitFor({ timeout: 2000 }).catch(() => {}); }
-      equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'hidden'], 'The coasts');
+      for (let i = 0; i < 5 && !await page.locator('.desk-panel[aria-label="History"]').isVisible(); i++) { await page.keyboard.press('Alt+j'); await page.locator('.desk-panel[aria-label="History"]').waitFor({ timeout: 2000 }).catch(() => {}); }
+      equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'visible'], 'The coasts with History panel');
+      await page.keyboard.press('Alt+j'); await page.waitForSelector('.desk-panel[aria-label="History"]', { state: 'hidden' });
+      await fetch(`${full.baseUrl}/api/manuscripts/ms-tide/versions`, { method: 'POST', headers: { ...full.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Before' }) });
+      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ changes: { from: v.state.doc.length, insert: ' And returned.' }, userEvent: 'input' }); });
+      await page.keyboard.press('Alt+j'); await page.waitForSelector('.desk-then:not([hidden])');
+      equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'hidden'], 'The coasts with an older version in History');
       await page.keyboard.press('Alt+j'); await page.locator('.read-foot button:text-is("Beside")').click(); await page.waitForSelector('.desk-beside');
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');
     }),
     runner.check('primary actions use Admiralty sounding-teal by day and night, and Studio and Search carry double neatlines', async () => {
-      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.tb-write-btn.primary');
+      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.sf-write');
       const checkAct = () => page.evaluate(() => {
-        const b = document.querySelector('.tb-write-btn.primary'), cs = getComputedStyle(b);
-        const sheet = document.querySelector('.tb-open-sheet'), sc = getComputedStyle(sheet);
+        const b = document.querySelector('.sf-write'), cs = getComputedStyle(b);
+        const sheet = document.querySelector('.sf-sheet'), sc = getComputedStyle(sheet);
         return { bg: cs.backgroundColor, color: cs.color, outline: sc.outlineStyle };
       });
       const day = await checkAct();

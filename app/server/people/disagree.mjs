@@ -74,7 +74,7 @@ function spelled(p) {
 function side(raw, places) {
   const p = places.find((x) => x.i === raw?.at), words = typeof raw?.words === 'string' ? raw.words.trim().replace(/^["“”]+|["“”.,;:]+$/g, '') : ''; if (!p || !words || words.length > 200) return null;
   const { s, at } = spelled(p), said = flat(words), i = s.indexOf(said); if (i < 0 || s.indexOf(said, i + 1) >= 0) return null; const a = at[i], b = at[i + said.length - 1] + 1;
-  return p.open.slice(a, b).includes('\0') ? null : { chapter: p.n, ...anchor(p.text, a, b) };   // your note stands between them
+  return p.open.slice(a, b).includes('\0') ? null : { chapter: p.n, ...anchor(p.text, a, b, false) };   // your note stands between them
 }
 // One disagreement as it will be kept, the earlier place first, or null: both have to stand in the text exactly, each in a place of its own.
 export function pairOf(raw, places) {

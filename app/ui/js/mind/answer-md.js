@@ -566,3 +566,17 @@ export function renderAnswerInto(container, text) {
     return container;
   });
 }
+
+/** Quieter, shorter receipt label for what an agent read ("This page · 1 earlier" instead of "knows: this page, 1 earlier question"). */
+export function quietKnows(summary) {
+  const parts = String(summary || '')
+    .split(/,\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => s
+      .replace(/^(\d+)\s+earlier questions?$/i, '$1 earlier')
+      .replace(/^the story so far$/i, 'story so far'));
+  if (!parts.length) return '';
+  const joined = parts.join(' · ');
+  return joined.charAt(0).toUpperCase() + joined.slice(1);
+}
