@@ -61,7 +61,8 @@ html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
 html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar,
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .try-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
   max-width: min(calc(760 * var(--u)), calc(100vw - var(--rail-w) - 2 * var(--edge)));
 }
