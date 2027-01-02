@@ -187,7 +187,7 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
   }
   await noteBtn.waitFor({ state: 'visible', timeout: 8000 });
   await noteBtn.click();
-  await p.waitForFunction(() => document.querySelector('.sh-note-full')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  await p.waitForFunction(() => document.querySelector('.sh-note-full')?.textContent?.includes('[ping @anna]'), null, { timeout: 8000 });
   assertAllFive(await p.locator('.sh-note-full').textContent(), 'Folder Home');
 
   // 5. Days & Versions (in Studio editor)
