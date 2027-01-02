@@ -1114,9 +1114,13 @@ function showIt(x, failed) {
   const fitTitle = () => {
     const t = see.querySelector('.fi-title');
     if (!t) return;
+    const room = t.parentElement?.clientWidth || t.clientWidth;
     for (const cls of ['long', 'longer']) {
       const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
-      if (t.getBoundingClientRect().height <= lh * 2.35) break;
+      t.style.overflowWrap = 'normal';
+      const splitWord = room > 0 && t.scrollWidth > room + 1;
+      t.style.overflowWrap = '';
+      if (!splitWord && t.getBoundingClientRect().height <= lh * 2.35) break;
       t.classList.add(cls);
     }
   };
