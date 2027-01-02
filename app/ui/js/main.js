@@ -26,6 +26,8 @@ import { setLight, toggleLight, userSetTheme } from './themes.js';
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+// Trackpad pinch arrives as ctrlKey+wheel: never zoom the whole window (graphs, plates and canvases zoom themselves).
+addEventListener('wheel', (e) => { if (e.ctrlKey && !e.defaultPrevented) e.preventDefault(); }, { passive: false });
 
 // The cursor rests when you do (caret.js). Fetched when you are first in a field.
 const writing = () => { if (document.activeElement?.matches('input, textarea, [contenteditable]')) { removeEventListener('focusin', writing); import('./caret.js').catch(() => addEventListener('focusin', writing)); } }; // you left just then: next time

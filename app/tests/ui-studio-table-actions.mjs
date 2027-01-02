@@ -39,13 +39,14 @@ await check('Notes link without folder opens folder chooser leaf with New folder
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { showFirst: true });
 
   const p = await openTable(a);
+  const inRail = await nav.isRailOpen(p);
+  const notesSel = inRail ? '#rail-here.is-studio .rh-studio-notes' : '.tb-way-notes';
   // Wait for initial notes check to finish so Notes knows no folder is attached yet
   await p.waitForSelector('.tb-way-notes', { state: 'attached' });
-  const inRail = await nav.isRailOpen(p);
-  const notesBtn = inRail ? '#rail-here .rh-studio-notes' : '.tb-way-notes';
-  await p.click(notesBtn);
+  await p.waitForSelector(notesSel);
+  await p.click(notesSel);
   await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
-  equal(await p.getAttribute(notesBtn, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
+  equal(await p.getAttribute(notesSel, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
   ok((await p.locator('.tb-notes-leaf-item').first().textContent()).includes('Harbour Notes'), 'lists existing archive folder');
 
   // Create and attach a brand-new folder without inventing any note file
@@ -236,6 +237,150 @@ await check('Escape during a 409 plan conflict on a non-focal chapter keeps the 
   await p.waitForSelector('.tb-slot[data-n="2"] .tb-plan-conflict', { state: 'hidden' });
   const final2 = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   ok(final2.plan.includes('My unsaved local draft on chapter 2.'), 'Keep mine saves non-focal chapter plan');
+  await p.close();
+});
+
+await check('dashboard plan card closes and keeps changes on a press beside, while preserving drags and 409 conflicts', async () => {
+  const a = await t.archive({
+    title: 'Press Beside Plan',
+    chapters: [
+      { n: 1, title: 'Low Water', text: 'Ines stood beside the harbour mole.' },
+      { n: 2, title: 'High Water', text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Opening note.' });
+
+  const p = await openTable(a);
+  // Focal plan card: edit, press beside on empty header space -> closes and saves.
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Ines checks the outer tide mark.');
+  // Drag starting inside the textarea and releasing outside does NOT close the card.
+  const taBox = await p.locator('.tb-plan-card .tb-slip-editor').boundingBox();
+  await p.mouse.move(taBox.x + 20, taBox.y + 20);
+  await p.mouse.down();
+  await p.mouse.move(taBox.x + taBox.width + 60, taBox.y + 20);
+  await p.mouse.up();
+  equal(await p.locator('.tb-plan-card .tb-slip-editor').count(), 1, 'dragging selection out of textarea keeps plan card open');
+
+  // Press beside on the dashboard header closes and keeps the edited plan.
+  const headBox = await p.locator('.tb-head').boundingBox();
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('Ines checks the outer tide mark.'), 'focal plan card closed and displays saved words');
+  await p.waitForFunction(async (url) => {
+    const r = await fetch(url).then((x) => x.json());
+    return r?.plans?.['01']?.plan?.includes('Ines checks the outer tide mark.');
+  }, `/api/manuscripts/${t.MS}/plans`);
+
+  // Spread chapter inline plan card: open, edit, press beside -> closes and keeps.
+  await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor');
+  await p.fill('.tb-slot[data-n="2"] .tb-slip-editor', 'Hale checks the northern sluice.');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor', { state: 'detached' });
+  ok((await p.locator('.tb-slot[data-n="2"]').textContent()).includes('Hale checks the northern sluice.'), 'spread plan editor closed and shows kept text');
+
+  // When a 409 conflict is shown, pressing beside keeps the editor and conflict alert open.
+  const curPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Changed elsewhere.', rev: curPlans.rev });
+  await p.fill('.tb-plan-card .tb-slip-editor', 'My conflicting edit.');
+  await p.waitForSelector('.tb-plan-conflict');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  equal(await p.locator('.tb-plan-conflict').count(), 1, 'pressing beside does not dismiss an unresolved 409 conflict');
+  await p.close();
+});
+
+await check('Notes chooser opened from the left bar anchors beside the bar instead of floating detached over the manuscript', async () => {
+  const a = await t.archive({
+    title: 'The Salt Clock',
+    chapters: [{ n: 1, title: 'Low Water', text: 'Maren stood by the pilings.' }],
+  });
+  writeFile(a.dir, 'memory/notes/plot/Act One.md', '# Act One\nNotes.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-way-notes', { state: 'attached' });
+  await p.waitForSelector('#rail-here.is-studio .rh-studio-notes');
+  await p.click('#rail-here.is-studio .rh-studio-notes');
+  await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
+
+  const box = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const btn = document.querySelector('#rail-here.is-studio .rh-studio-notes').getBoundingClientRect();
+    const leaf = document.querySelector('.tb-notes-leaf').getBoundingClientRect();
+    return { headRight: head.right, btnTop: btn.top, leafLeft: leaf.left, leafTop: leaf.top, leafRight: leaf.right, leafBottom: leaf.bottom, vw: innerWidth, vh: innerHeight };
+  });
+  ok(Math.abs(box.leafLeft - (box.headRight + 8)) <= 4, `chooser not beside left rail: ${JSON.stringify(box)}`);
+  ok(Math.abs(box.leafTop - box.btnTop) <= 180, `chooser vertically detached from Notes button: ${JSON.stringify(box)}`);
+  ok(box.leafRight <= box.vw - 8 && box.leafBottom <= box.vh - 8 && box.leafTop >= 8, `chooser clipped outside viewport: ${JSON.stringify(box)}`);
+
+  await p.click('.tb-notes-leaf-item');
+  await p.waitForSelector('.tb-notes-leaf', { state: 'hidden' });
+  equal(await p.evaluate(() => document.querySelector('.tb-notes-leaf')?.style.position || ''), '', 'inline fixed positioning cleared on close');
+  await p.close();
+});
+
+await check('existing draft chapters offer Plan with a roomy non-overlapping editor and Done button, and Proof marks are corner ticks', async () => {
+  const chapters = Array.from({ length: 8 }, (_, i) => ({
+    n: i + 1,
+    title: `Chapter ${i + 1}`,
+    text: `Chapter ${i + 1} already has drafted prose on the page.`,
+  }));
+  const a = await t.archive({ title: 'The Salt Clock', chapters });
+
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.tb-open-sheet.can-plan .tb-open-plan-add');
+
+  // Proof's decorative mark on draft cards is a corner tick, not a pseudo-element '+' cross
+  const proofMark = await p.evaluate(() => {
+    const m = document.querySelector('.tb-sheet.form-draft .tb-reg.is-sheet');
+    if (!m) return null;
+    const cs = getComputedStyle(m);
+    const bef = getComputedStyle(m, '::before').content;
+    const aft = getComputedStyle(m, '::after').content;
+    return { pointer: cs.pointerEvents, bef, aft, bt: cs.borderTopStyle, br: cs.borderRightStyle };
+  });
+  ok(proofMark && proofMark.pointer === 'none' && proofMark.bef === 'none' && proofMark.aft === 'none' && proofMark.bt === 'solid' && proofMark.br === 'solid', `Proof mark should be a corner tick: ${JSON.stringify(proofMark)}`);
+
+  // Start a plan on the focal draft chapter that already has prose
+  await p.click('.tb-open-plan-add');
+  await p.waitForSelector('.tb-plan-card.is-editing .tb-slip-editor');
+  const focalBox = await p.evaluate(() => {
+    const card = document.querySelector('.tb-plan-card.is-editing').getBoundingClientRect();
+    const ta = document.querySelector('.tb-plan-card.is-editing .tb-slip-editor').getBoundingClientRect();
+    const sheet = document.querySelector('.tb-open-sheet').getBoundingClientRect();
+    return { cardW: card.width, taH: ta.height, overlap: sheet.right > card.left + 1 };
+  });
+  ok(focalBox.cardW >= 300 && focalBox.taH >= 140 && !focalBox.overlap, `focal plan editor geometry: ${JSON.stringify(focalBox)}`);
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Maren measures the tide against the lower brass pin.');
+  await p.click('.tb-plan-card .tb-plan-done');
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('lower brass pin'), 'Done button saved and closed focal plan');
+
+  // Start a plan on a non-focal spread draft chapter via its Plan button
+  await p.locator('.tb-sheet[data-n="3"]').hover();
+  await p.click('.tb-sheet[data-n="3"] .tb-sheet-plan-add');
+  await p.waitForSelector('.tb-slot[data-n="3"].is-editing-plan .tb-slip-editor');
+  const spreadGeo = await p.evaluate(() => {
+    const ed = document.querySelector('.tb-slot[data-n="3"] .tb-slot-plan-editor').getBoundingClientRect();
+    const ta = document.querySelector('.tb-slot[data-n="3"] .tb-slip-editor').getBoundingClientRect();
+    const others = [...document.querySelectorAll('.tb-sheets .tb-slot:not([data-n="3"])')].map((el) => el.getBoundingClientRect());
+    const overlap = others.some((r) => r.left < ed.right - 1 && r.right > ed.left + 1 && r.top < ed.bottom - 1 && r.bottom > ed.top + 1);
+    return { edW: ed.width, taH: ta.height, overlap };
+  });
+  ok(spreadGeo.edW >= 340 && spreadGeo.taH >= 140 && !spreadGeo.overlap, `spread plan editor must be roomy and never overlap other cards: ${JSON.stringify(spreadGeo)}`);
+  await p.fill('.tb-slot[data-n="3"] .tb-slip-editor', 'The council convenes while the weir gate is jammed.');
+  await p.click('.tb-slot[data-n="3"] .tb-plan-done');
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor', { state: 'detached' });
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
+  ok((await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).includes('weir gate is jammed'), 'Done button saved spread plan and attached slip');
   await p.close();
 });
 

@@ -126,6 +126,14 @@ function clickedOffsetInProse(e, proseEl, rawProse) {
   return Math.min(rawTo, rawFrom + clamped);
 }
 
+const tableCache = new Map();
+function keepTableCache(msId, patch) {
+  const next = { ...(tableCache.get(msId) || {}), ...patch };
+  tableCache.delete(msId);
+  tableCache.set(msId, next);
+  if (tableCache.size > 4) tableCache.delete(tableCache.keys().next().value);
+}
+
 export function mountTable(host, route, ctx) {
   const arg = String(route.arg || '');
   const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
@@ -137,6 +145,7 @@ export function mountTable(host, route, ctx) {
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
+  let askedLoaded = false, sugFull = null;
   let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
@@ -252,6 +261,8 @@ export function mountTable(host, route, ctx) {
 
   async function saveOrderNow(nextOrder, prevOrder, label, focusN = null) {
     if (dead || !draft) return;
+    if (draft.provisional) await freshDraftReady;
+    if (dead || !draft) return;
     const base = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, { base, orderRev: draft.orderRev, order: nextOrder, texts: {} });
@@ -259,6 +270,8 @@ export function mountTable(host, route, ctx) {
       draft.orderRev = res.orderRev;
       for (const [k, rev] of Object.entries(res.revs || {})) { if (draft.texts[k]) draft.texts[k].rev = rev; }
       ctx.kept?.(draft.manuscript);
+      ctx.onDraftMutated?.(msId);
+      keepTableCache(msId, { draft });
       if (prevOrder) {
         const myEpoch = orderEpoch;
         pushUndo({
@@ -321,6 +334,8 @@ export function mountTable(host, route, ctx) {
   function addNewChapter() {
     return inOrder(async () => {
       if (dead || !draft) return;
+      if (draft.provisional) await freshDraftReady;
+      if (dead || !draft) return;
       const chs = chapters(), wasEmpty = !chs.length;
       const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
       const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
@@ -344,6 +359,8 @@ export function mountTable(host, route, ctx) {
         if (wasEmpty) stoppedN = newN;
         planKeeper.adoptServer(msId, newN, null);
         ctx.kept?.(draft.manuscript);
+        ctx.onDraftMutated?.(msId);
+        keepTableCache(msId, { draft });
         renderHeader();
         renderManuscript();
         manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open, .tb-open-sheet[data-n="${newN}"] .tb-open-hit`)?.focus({ preventScroll: true });
@@ -436,8 +453,8 @@ export function mountTable(host, route, ctx) {
       : totalWords > 0 ? plural(totalWords, 'word', 'words') : '';
     const chCode = nn(stoppedN);
     const notesEl = bookFolders.length
-      ? h('a', { class: 'tb-way', href: `#human-memory/f/${enc(bookFolders[0])}` }, 'Notes')
-      : h('button', { type: 'button', class: 'tb-way tb-way-notes', 'aria-expanded': String(notesLeafOpen), onclick: (e) => { e.stopPropagation(); openNotesLeaf(); } }, 'Notes');
+      ? h('a', { class: 'tb-way', href: `#human-memory/f/${enc(bookFolders[0])}` }, 'Note folder')
+      : h('button', { type: 'button', class: 'tb-way tb-way-notes', 'aria-expanded': String(notesLeafOpen), onclick: (e) => { e.stopPropagation(); openNotesLeaf(); } }, 'Note folder');
 
     const focusedLeaf = notesLeafOpen && notesLeafEl.contains(document.activeElement) ? document.activeElement : null;
     const leafSel = focusedLeaf && 'selectionStart' in focusedLeaf ? [focusedLeaf.selectionStart, focusedLeaf.selectionEnd] : null;
@@ -483,7 +500,15 @@ export function mountTable(host, route, ctx) {
         entry.dirty = false;
       }
       entry.setConflict(conflict);
-      if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (entry.ta.isConnected) entry.ta.focus({ preventScroll: true }); }); }
+      if (autofocus) {
+        wantPlanFocus = false;
+        queueMicrotask(() => {
+          if (entry.ta.isConnected) {
+            entry.ta.scrollIntoView({ block: 'nearest' });
+            entry.ta.focus({ preventScroll: true });
+          }
+        });
+      }
       return entry.wrap;
     }
 
@@ -492,9 +517,16 @@ export function mountTable(host, route, ctx) {
     const conflictHost = h('div', { class: 'tb-plan-conflict-host', hidden: true });
     entry = { dirty: false, initial, onDone, wrap: null, ta: null, setConflict: null };
 
+    const finish = () => {
+      if (entry.dirty) planKeeper.flush(msId, numN, sendPlan);
+      if (planKeeper.conflictOf(msId, numN)) return;
+      liveEditors.delete(numN);
+      entry.onDone?.();
+    };
+
     const ta = h('textarea', {
       class: 'tb-slip-editor',
-      rows: '5',
+      rows: '6',
       placeholder: 'Write what happens in this chapter…',
       'aria-label': 'Chapter plan',
       oninput: () => {
@@ -506,9 +538,7 @@ export function mountTable(host, route, ctx) {
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
-          if (entry.dirty) planKeeper.flush(msId, numN, sendPlan);
-          if (!planKeeper.conflictOf(msId, numN)) liveEditors.delete(numN);
-          entry.onDone?.();
+          finish();
         }
       },
       onblur: () => {
@@ -517,9 +547,28 @@ export function mountTable(host, route, ctx) {
       },
     });
     ta.value = initial;
-    if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (ta.isConnected) ta.focus({ preventScroll: true }); }); }
+    if (autofocus) {
+      wantPlanFocus = false;
+      queueMicrotask(() => {
+        if (ta.isConnected) {
+          ta.scrollIntoView({ block: 'nearest' });
+          ta.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    const doneBtn = h('button', {
+      type: 'button',
+      class: 'tb-plan-done',
+      onclick: (e) => {
+        e.stopPropagation();
+        finish();
+      },
+    }, 'Done');
+    const foot = h('div', { class: 'tb-plan-edit-foot' }, doneBtn);
 
     const setConflict = (c) => {
+      doneBtn.hidden = Boolean(c);
       if (!c) { conflictHost.hidden = true; conflictHost.replaceChildren(); return; }
       conflictHost.hidden = false;
       conflictHost.replaceChildren(
@@ -544,7 +593,7 @@ export function mountTable(host, route, ctx) {
     };
     setConflict(conflict);
 
-    const wrap = h('div', { class: 'tb-plan-edit-wrap', 'data-plan-n': String(numN) }, conflictHost, ta);
+    const wrap = h('div', { class: 'tb-plan-edit-wrap', 'data-plan-n': String(numN) }, conflictHost, ta, foot);
     entry.wrap = wrap;
     entry.ta = ta;
     entry.setConflict = setConflict;
@@ -570,9 +619,13 @@ export function mountTable(host, route, ctx) {
         ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(planToCardText(openPlan), { maxChars: 520, open: true })))
         : h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }));
 
+    const focalEditing = editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
+    const showFocalPlan = hasPlanCardContent(openPlan) || focalEditing;
+    const canAddFocalPlan = openForm === 'draft' && !showFocalPlan;
+
     const openSheet = h(
       'div',
-      { class: `tb-open-sheet form-${openForm} ${openForm === 'draft' ? `layers-${draftLayersOf(openCh)}` : ''}`.trim(), 'data-n': String(openN) },
+      { class: `tb-open-sheet form-${openForm} ${openForm === 'draft' ? `layers-${draftLayersOf(openCh)}` : ''}${canAddFocalPlan ? ' can-plan' : ''}`.trim(), 'data-n': String(openN) },
       h('span', { class: 'tb-reg is-tl', 'aria-hidden': 'true' }),
       h('span', { class: 'tb-reg is-br', 'aria-hidden': 'true' }),
       h(
@@ -592,6 +645,14 @@ export function mountTable(host, route, ctx) {
         h('h2', { class: 'tb-open-title' }, chapterLabel(openCh, openIdx, essay)),
         openBodyEl
       ),
+      canAddFocalPlan
+        ? h('button', {
+            type: 'button',
+            class: 'tb-plan-add tb-open-plan-add',
+            'aria-label': `Plan ${chapterLabel(openCh, openIdx, essay)}`,
+            onclick: (e) => { e.stopPropagation(); editingPlanN = openN; wantPlanFocus = true; renderManuscript(); },
+          }, 'Plan')
+        : null,
       openForm === 'empty' && editingPlanN !== openN && !planKeeper.conflictOf(msId, openN)
         ? h(
             'div',
@@ -617,13 +678,12 @@ export function mountTable(host, route, ctx) {
         planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, clean));
       });
     }
-    const showFocalPlan = hasPlanCardContent(openPlan) || editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
     const planCard = showFocalPlan
       ? h(
           'aside',
-          { class: 'tb-plan-card', 'data-card-n': String(openN), 'aria-label': 'Chapter plan' },
+          { class: 'tb-plan-card' + (focalEditing ? ' is-editing' : ''), 'data-card-n': String(openN), 'aria-label': 'Chapter plan' },
           h('div', { class: 'tb-card-top' }, h('span', { class: 'tb-card-label' }, 'Plan')),
-          editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN))
+          focalEditing
             ? makePlanEditor(openN, { autofocus: wantPlanFocus && editingPlanN === openN, onDone: () => { editingPlanN = null; wantPlanFocus = false; renderManuscript(); renderLedger(); } })
             : h('button', { type: 'button', class: 'tb-card-readonly', 'aria-label': 'Edit chapter plan', onclick: () => { editingPlanN = openN; wantPlanFocus = true; renderManuscript(); } }, ...planParts)
         )
@@ -762,14 +822,21 @@ export function mountTable(host, route, ctx) {
         const isHere = n === openN, hasPlan = hasPlanCardContent(plan), title = chapterLabel(ch, idx, essay);
         const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: 2 }) : '';
         const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), 145) : '';
-        const slipEl = form === 'draft' && hasPlan
+        const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
+        const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
+          ? h(
+              'div',
+              { class: 'tb-slot-plan-editor' },
+              h('div', { class: 'tb-slot-plan-head' }, h('span', { class: 'tb-slot-plan-no' }, String(idx + 1)), h('span', { class: 'tb-slot-plan-title' }, title)),
+              makePlanEditor(n, { autofocus: wantPlanFocus && editingPlanN === n, onDone: () => { editingPlanN = null; wantPlanFocus = false; renderManuscript(); renderLedger(); } })
+            )
+          : null;
+
+        const slipEl = !inlinePlanEdit && form === 'draft' && hasPlan
           ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planToCardText(plan), 58)))
           : null;
 
-        const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
-        const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
-          ? h('div', { class: 'tb-slot-plan-editor' }, makePlanEditor(n, { autofocus: wantPlanFocus && editingPlanN === n, onDone: () => { editingPlanN = null; wantPlanFocus = false; renderManuscript(); renderLedger(); } }))
-          : null;
+        const canAddPlan = form === 'draft' && !hasPlan;
 
         const emptyPick = form === 'empty' && (chs.length <= 4 || emptyChoiceN === n) && editingPlanN !== n && !hasConflict
           ? h(
@@ -782,11 +849,12 @@ export function mountTable(host, route, ctx) {
 
         const slotEl = h(
           'div',
-          { class: `tb-slot form-${form}${hasPlan && form === 'draft' ? ' has-slip' : ''}${isHere ? ' is-here' : ''}`, 'data-n': String(n), draggable: 'true' },
+          { class: `tb-slot form-${form}${hasPlan && form === 'draft' && !inlinePlanEdit ? ' has-slip' : ''}${isHere ? ' is-here' : ''}${inlinePlanEdit ? ' is-editing-plan' : ''}`, 'data-n': String(n), draggable: inlinePlanEdit ? 'false' : 'true' },
           slipEl,
           inlinePlanEdit || h(
             'article',
-            { class: `tb-sheet form-${form} ${form === 'draft' ? `layers-${draftLayersOf(ch)}` : ''}${isHere ? ' is-here' : ''}`.trim(), 'data-n': String(n) },
+            { class: `tb-sheet form-${form} ${form === 'draft' ? `layers-${draftLayersOf(ch)}` : ''}${canAddPlan ? ' can-plan' : ''}${isHere ? ' is-here' : ''}`.trim(), 'data-n': String(n) },
+            form === 'draft' ? h('span', { class: 'tb-reg is-sheet', 'aria-hidden': 'true' }) : null,
             h(
               'button',
               {
@@ -802,10 +870,11 @@ export function mountTable(host, route, ctx) {
                   else if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); shiftChapter(n, 1); }
                 },
               },
-              h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null, form === 'draft' ? h('span', { class: 'tb-reg is-sheet', 'aria-hidden': 'true' }) : null),
+              h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
               proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: 145, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planToCardText(plan), { maxChars: 145, open: true })) : null
             ),
+            canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
             emptyPick
           )
@@ -871,24 +940,32 @@ export function mountTable(host, route, ctx) {
     }
   }
 
+  function applyNotesResult(r) {
+    if (!r) return;
+    bookFolders = r.belongs?.folders || [];
+    const { groups, recent } = planningIndex(r.notes || [], bookFolders);
+    recentNotes = recent;
+    notebook.hidden = !groups.length;
+    notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
+      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+      ...notes.slice(0, 4).map(note => {
+        const [title, date] = noteLabel(note.title);
+        return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
+      })
+    )));
+    if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
+  }
+
   function refreshNotes() {
     return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true, dashboard: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
-      bookFolders = r.belongs?.folders || [];
-      const { groups, recent } = planningIndex(r.notes || [], bookFolders);
-      recentNotes = recent;
-      notebook.hidden = !groups.length;
-      notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
-        h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
-        ...notes.slice(0, 4).map(note => {
-          const [title, date] = noteLabel(note.title);
-          return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
-        })
-      )));
-      if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
+      keepTableCache(msId, { notesRes: r });
+      applyNotesResult(r);
       if (draft) { renderHeader(); renderLedger(); fitNotes(); }
     });
   }
+
+  let freshDraftReady = Promise.resolve();
 
   async function loadAll() {
     let pendingSettled = true;
@@ -900,11 +977,69 @@ export function mountTable(host, route, ctx) {
     }
     if (dead || reads.signal.aborted) return;
     const encId = encodeURIComponent(msId);
-    // Load fast small JSONs together so first paint has final column geometry (zero layout jump when 1,000 notes arrive).
+    const cached = tableCache.get(msId) || null;
+    const warmDraft = ctx.initialDraft || cached?.draft || null;
+
+    if (warmDraft?.manuscript) {
+      projectsFooter.before(notebook);
+      draft = warmDraft;
+      if (cached?.daysData) daysData = cached.daysData;
+      if (cached?.askedList) { askedList = cached.askedList; askedLoaded = true; }
+      if (cached?.suggestionsList) { suggestionsList = cached.suggestionsList; sugFull = cached.sugFull || null; }
+      if (cached?.projectsList) { projectsList = cached.projectsList; switcher.syncProjects(); }
+      if (cached?.notesRes) applyNotesResult(cached.notesRes);
+      stoppedN = resolveStoppedChapter();
+      plansByN = new Map();
+      for (const ch of chapters()) {
+        const n = Number(ch.n);
+        plansByN.set(n, planKeeper.planOf(msId, n, null));
+      }
+      renderHeader();
+      renderProjectsFooter();
+      renderLedger();
+      renderManuscript();
+
+      // Reconcile fresh server state in the background after any parting save lands.
+      freshDraftReady = (async () => {
+        await ctx.pending?.();
+        if (dead || reads.signal.aborted) return;
+        const notesReady = refreshNotes();
+        const projectsReady = read('/api/studio/projects').catch(() => null).then((r) => {
+          if (dead || !r) return;
+          projectsList = r.projects || [];
+          keepTableCache(msId, { projectsList });
+          switcher.syncProjects();
+          if (draft) { renderProjectsFooter(); fitNotes(); }
+        });
+        const [draftRes, plansRes, daysRes, askedRes, sugRes] = await Promise.all([
+          read(`/api/manuscripts/${encId}/draft`).catch(() => null),
+          read(`/api/manuscripts/${encId}/plans`).catch(() => null),
+          read(`/api/manuscripts/${encId}/days`).catch(() => null),
+          read(`/api/manuscripts/${encId}/asked`).catch(() => null),
+          read(`/api/manuscripts/${encId}/suggestions`).catch(() => null),
+        ]);
+        if (dead || reads.signal.aborted) return;
+        if (draftRes) { draft = draftRes; keepTableCache(msId, { draft: draftRes }); }
+        if (daysRes) { daysData = daysRes; keepTableCache(msId, { daysData: daysRes }); }
+        if (askedRes) { askedList = askedRes.asked || []; askedLoaded = true; keepTableCache(msId, { askedList }); }
+        if (sugRes) { suggestionsList = sugRes.suggestions || []; sugFull = sugRes; keepTableCache(msId, { suggestionsList, sugFull }); }
+        if (plansRes) applyPlansRead(plansRes);
+        if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
+        renderHeader();
+        renderProjectsFooter();
+        renderLedger();
+        if (!document.activeElement?.classList?.contains?.('tb-slip-editor')) renderManuscript();
+        await Promise.allSettled([notesReady, projectsReady]);
+      })();
+      return;
+    }
+
+    // Cold open (no known draft yet): load fast small JSONs together so first paint has final column geometry.
     const notesReady = refreshNotes();
     const projectsReady = read('/api/studio/projects').catch(() => null).then(r => {
       if (dead || !r) return;
       projectsList = r.projects || [];
+      keepTableCache(msId, { projectsList });
       switcher.syncProjects();
       if (draft) { renderProjectsFooter(); fitNotes(); }
     });
@@ -915,14 +1050,17 @@ export function mountTable(host, route, ctx) {
       read(`/api/manuscripts/${encId}/asked`).catch(() => null),
       read(`/api/manuscripts/${encId}/suggestions`).catch(() => null),
       // A stalled index must not hold the manuscript hostage.
-      Promise.race([Promise.all([notesReady, projectsReady]), new Promise(resolve => setTimeout(resolve, 650))]),
+      Promise.race([Promise.all([notesReady, projectsReady]), new Promise(resolve => setTimeout(resolve, 120))]),
     ]);
     if (dead || reads.signal.aborted) return;
     projectsFooter.before(notebook);
     draft = draftRes;
     daysData = daysRes;
     askedList = askedRes?.asked || [];
+    if (askedRes) askedLoaded = true;
     suggestionsList = sugRes?.suggestions || [];
+    if (sugRes) sugFull = sugRes;
+    keepTableCache(msId, { draft: draftRes, daysData: daysRes, askedList, suggestionsList, sugFull });
     stoppedN = resolveStoppedChapter();
     applyPlansRead(plansRes);
     renderHeader();
@@ -964,8 +1102,8 @@ export function mountTable(host, route, ctx) {
     const prevPlans = JSON.stringify([...plansByN.entries()]);
     draft = d;
     if (days) daysData = days;
-    if (asked) askedList = asked.asked || [];
-    if (sug) suggestionsList = sug.suggestions || [];
+    if (asked) { askedList = asked.asked || []; askedLoaded = true; }
+    if (sug) { suggestionsList = sug.suggestions || []; sugFull = sug; }
     if (proj?.projects) { projectsList = proj.projects; switcher.syncProjects(); }
     if ((!litQuestion && editingPlanN == null) || !chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
     const activeTa = document.activeElement?.classList?.contains?.('tb-slip-editor') ? document.activeElement : null;
@@ -1008,10 +1146,27 @@ export function mountTable(host, route, ctx) {
     renderLedger();
   });
 
+  let planDownInside = false;
+  const onDocPointerDown = (e) => {
+    planDownInside = Boolean(e.target?.closest?.('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor'));
+  };
   const onDocClick = (e) => {
     switcher.handleDocClick(e);
     if (notesLeafOpen && !e.target?.closest?.('.tb-notes-anchor')) closeNotesLeaf();
+    if (editingPlanN != null && !planDownInside && !planKeeper.conflictOf(msId, editingPlanN)) {
+      const target = e.target;
+      if (target?.isConnected && !target.closest('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor, .tb-empty-act, .tb-plan-add, .tb-sheet-slip, .tb-card-readonly')) {
+        const closingN = editingPlanN;
+        editingPlanN = null;
+        wantPlanFocus = false;
+        planKeeper.flush(msId, closingN, sendPlan);
+        renderManuscript();
+        renderLedger();
+      }
+    }
+    planDownInside = false;
   };
+  document.addEventListener('pointerdown', onDocPointerDown, true);
   document.addEventListener('click', onDocClick);
 
   const onKey = (e) => {
@@ -1047,6 +1202,8 @@ export function mountTable(host, route, ctx) {
 
   return {
     table: true, id: msId, ready,
+    snapshotDraft: () => (draft && !draft.provisional ? draft : null),
+    snapshotDesk: () => ({ asked: askedLoaded ? askedList : null, suggestions: sugFull }),
     again() { if (draft) { renderManuscript(); renderLedger(); } },
     follow() {
       if (dead || reads.signal.aborted) return;
@@ -1073,6 +1230,7 @@ export function mountTable(host, route, ctx) {
       unsubscribeKeeper();
       clearTimeout(resizeTimer);
       clearTimeout(statusTimer);
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);

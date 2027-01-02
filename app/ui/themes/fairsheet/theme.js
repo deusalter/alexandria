@@ -135,6 +135,7 @@ kit.registerTheme({
   reading: 'The book is set in upright STIX Two Text on flat open water. Your notes stand on the right in firm graphite Alegreya with continuous pencil underlines. Agents speak on the left in Admiralty magenta behind broken rules and distinct beacons — pecked for Claude Code (IBM Plex Sans), dotted for Codex (Commit Mono), dash-dot for Antigravity (Bricolage Grotesque); a dotted danger ring marks an inference.',
 
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m.day)),

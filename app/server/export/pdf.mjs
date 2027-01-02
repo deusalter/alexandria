@@ -24,6 +24,7 @@ import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
+import { registerShutdownHook } from '../runtime-hooks.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..', '..');
@@ -2346,7 +2347,7 @@ li.cont-li {
   list-style: none;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 span.lead-in,
 span.sc {
   font-variant-caps: small-caps;
@@ -2631,6 +2632,7 @@ export async function closePdfWorkers() {
     entries.map((entry) => terminateChildProcess(entry.child, { detached: entry.detached }))
   );
 }
+registerShutdownHook('pdf', closePdfWorkers);
 
 function makePdfError(statusCode, code, message, cause) {
   const err = new Error(message);

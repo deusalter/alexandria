@@ -359,7 +359,7 @@ class Picture extends WidgetType {
   toDOM(view) { return this.draw(this.name, view); }
   ignoreEvent() { return false; }
 }
-const HIDE = Decoration.replace({}), TALL = Decoration.mark({ class: 'ed-tall' }), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), U = Decoration.mark({ class: 'ed-u' }), HL = Decoration.mark({ class: 'ed-hl' }), STRIKE = Decoration.mark({ class: 'ed-strike' }), SC = Decoration.mark({ class: 'ed-sc' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+const HIDE = Decoration.replace({}), TALL = Decoration.mark({ class: 'ed-tall' }), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), U = Decoration.mark({ class: 'ed-u' }), HL = Decoration.mark({ class: 'ed-hl' }), STRIKE = Decoration.mark({ class: 'ed-strike' }), SC = Decoration.mark({ class: 'ed-sc' }), SIGN = Decoration.mark({ class: 'ed-sign' }), SPACE = Decoration.mark({ class: 'ed-sp' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
 // The end of the last word and what closes it; one letter where a line may end between any two.
 const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S\p{M}*[\u0E33\u0EB3]?[^\s\p{L}\p{N}]{0,3})$/u, STOPS = /^[^\s\p{L}\p{N}[*_<@\\=~]{0,4}/u;
 const KEEP = Decoration.mark({ class: 'ed-keep', inclusiveStart: true, inclusiveEnd: true });
@@ -457,30 +457,32 @@ export function setting(o = {}) {
       const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off, [], { open: openPara }), raised = [...parts.filter((p) => (p.kind === 'note' && !wordAnchor(p)) || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
       for (const p of parts) if (p.a || p.b || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
+      const spaced = new Set(), markSpace = (at) => { const k = at - line.from; if (!spaced.has(at) && line.text[k] === ' ' && line.text[k + 1] !== ' ') { spaced.add(at); deco.push(SPACE.range(at, at + 1)); } };
       for (const p of parts) {
         if (wordAnchor(p)) {
           const [, side, id] = /^ax-word-(start|end) (\d+)/.exec(p.text);
           if (side === 'start') wordStarts.set(id, p.to); else wordStarts.delete(id);
-          atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue;
+          atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); markSpace(p.to); continue;
         }
         if (p.kind === 'note' && p.text.startsWith('Word')) {
           const signed = signedNote(p.text, line.text.slice(p.to - line.from));
-          if (signed?.parent != null) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue; }
+          if (signed?.parent != null) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); markSpace(p.to); continue; }
           const began = signed && wordStarts.get(signed.key);
           if (began != null && began < p.from) deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, p.from));
         }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
-        if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
-        else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
-        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
-        else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
+        if (p.kind === 'note') { deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to)); markSpace(p.to); }
+        else if (p.kind === 'ref') { deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to)); markSpace(p.to); }
+        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) { deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); markSpace(p.to); } } }
+        else if (p.kind === 'esc') { if (!placed(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else if (p.kind === 'link') {
           const on = placed(p.from, p.to), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
           deco.push(Decoration.mark({ class: 'ed-link wl', attributes: { 'data-link': p.target } }).range(a, b), sign.range(p.from, a), sign.range(b, p.to));
+          if (!on) markSpace(p.to);
           const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-sub', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
         }
         else {
-          const on = touch(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
+          const on = placed(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
           if (b > a) {
             if (p.kind === 'em' || p.kind === 'both') deco.push(EM.range(a, b));
             if (p.kind === 'strong' || p.kind === 'both') deco.push(STRONG.range(a, b));
@@ -490,7 +492,7 @@ export function setting(o = {}) {
             if (p.kind === 'sc') deco.push(SC.range(a, b));
           }
           if (p.a) deco.push(sign.range(p.from, a));
-          if (p.b) deco.push(sign.range(b, p.to));
+          if (p.b) { deco.push(sign.range(b, p.to)); if (!on) markSpace(p.to); }
         }
       }
     }
@@ -512,7 +514,7 @@ export function setting(o = {}) {
       Object.assign(this, draw(u.view, this.sel, this.live));
     }
     destroy() { for (const e of ['pointerup', 'pointercancel', 'dragend']) this.page.removeEventListener(e, this.up, true); this.page.removeEventListener('blur', this.up); }
-  }, { eventObservers: { pointerdown(e) { if (e.button === 0) this.down = true; } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
+  }, { eventObservers: { pointerdown(e) { if (e.button === 0) { this.down = true; if (!this.yours) { this.yours = true; this.waits = true; } } } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
   if (!o.follow) return drawn;
   // Alt Enter, or a press with Ctrl (⌘), opens what the link names.
   const open = (view, pos) => { const p = linkAt(view.state, pos); if (p) o.follow(p.target); return !!p; };

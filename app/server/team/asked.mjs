@@ -15,6 +15,7 @@ import { checkChapter, mendPair } from './chapter-notes.mjs';
 import { forgetBylines } from '../connections/margin.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { atomicWriteJson, copyToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
@@ -133,7 +134,7 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
 /** What asking would mean; nobody is called. guess: it is taken for a name when the words you pointed at are one. */
 export async function planAsked(archiveDir, ms, body) {
   let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
-  const { agent, agents, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
+  const { agent, agents, novel, about, reach, reads } = p, folders = reach.allFolders || foldersOf(await everyNote(archiveDir));
   const against = body?.against === true && (agents || agent) ? await planReading(archiveDir, ms, sourcesOf(reach, await textsOf(archiveDir, reach)), agents || [agent]) : null;
   return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }
@@ -252,6 +253,7 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [], meant = 
 const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }), begins: Set(ms/id) }
 const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
+export const isAskedRunning = (archiveDir, ms, id) => Boolean(ours(archiveDir, ms, id));
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
 async function gateNow(archiveDir, ms, novel, reach) {
@@ -594,3 +596,4 @@ export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(a
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }
 export const forgetAsked = (archiveDir) => { works.delete(path.resolve(archiveDir)); };
+registerArchiveHook('asked', { close: closeAsked, forget: forgetAsked });

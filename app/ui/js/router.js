@@ -237,12 +237,12 @@ export function goPlace(id) {
     return;
   }
   if (id === 'library' && r?.surface === 'library' && !r.arg) { focusPage(); return; }
-  if (id === 'reader' && r?.surface === 'reader') {
+  if (id === 'reader' && r?.surface === 'reader' && !r.trial) {
     const cur = r.arg && known(r.arg);
     const work = cur ? ((cur.workId && A.get(cur.workId)) || cur) : null;
     if (!work?.guide) { focusPage(); return; }
   }
-  if (id === 'graph' && r?.surface === 'graph' && !r.arg && !r.query.size) { focusPage(); return; }
+  if (id === 'graph' && r?.surface === 'graph' && !r.trial && !r.arg && !r.query.size) { focusPage(); return; }
   if (id === 'settings' && r?.surface === 'settings') {
     if (r.arg === 'keys') return go('#settings/about');
     focusPage();
@@ -362,10 +362,15 @@ export function goToTrail(index) {
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
 // Deduplicate cross-source triggers for the same direction within 80ms so one press moves one step.
-let lastStep = { dir: '', via: '', at: 0 }, stepping = false;
+// Trackpad swipes must never navigate Back/Forward while turning a page or mid-gesture in a graph/canvas/plate.
+let lastStep = { dir: '', via: '', at: 0 }, stepping = false, lastSwipeGuardAt = -1e4;
 const HARDWARE = new Set(['mouse', 'key', 'app-command']);
+const swipeBlocked = (now) => (now - lastSwipeGuardAt < 750)
+  || Boolean(state.page?.flow?.leafBusy)
+  || Boolean(document.querySelector('.leaf-stage.active, .near-plate.here'));
 export function step(dir, via = 'click') {
   const now = performance.now();
+  if (via === 'swipe' && swipeBlocked(now)) return;
   if (HARDWARE.has(via) && HARDWARE.has(lastStep.via) && lastStep.via !== via && lastStep.dir === dir && now - lastStep.at < 80) return;
   lastStep = { dir, via, at: now };
   stepping = true;
@@ -514,6 +519,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('mouseup', onSideButton, true);
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
+    addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
   arrive();
   // A reload ends a temporary reading. Its underlying page is already here.
@@ -533,6 +540,11 @@ function onBrowserNavKey(e) {
   if (e.key !== 'BrowserBack' && e.key !== 'BrowserForward') return;
   e.preventDefault();
   if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key');
+}
+function onSwipeGuardWheel(e) {
+  if (e.deltaX !== 0 || document.documentElement.classList.contains('book-pages')) {
+    lastSwipeGuardAt = performance.now();
+  }
 }
 
 // ---------- the text last open, and where you were in it ----------
@@ -631,7 +643,7 @@ export function openLabel(w) {
   if (through(w)) return 'Read again';
   const text = leftAt(w);
   if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
-  return (w.anchorTexts || []).length ? 'Read' : 'Open';
+  return chapterCount(w) ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */
 export function hrefFor(id) {

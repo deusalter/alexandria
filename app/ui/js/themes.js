@@ -40,6 +40,7 @@ export function turn(change) {
   // The browser asks for the change a moment later; whoever needs it before that calls waits().
   const show = waits = () => { if (waits === show) { waits = null; change(); } }; watched('light', show);
 }
+export function cancelTurn() { waits?.(); turning?.skipTransition(); }
 
 // ---------- movement ----------
 // It never makes you wait. Where the last page took long to draw, or the browser takes long to begin, a change just happens.
@@ -72,9 +73,11 @@ export function watched(name, change) {
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
     theme's sheet is here, so that it never stands bare. */
-export function wear(id, light, after) {
+export function wear(id, light, opts = {}) {
+  const after = typeof opts === 'function' ? opts : opts?.after;
+  const transient = typeof opts === 'object' && Boolean(opts?.transient);
   state.theme = id; state.light = light;
-  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); if (!transient) try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
   const wait = dress(id);
   if (wait) wait.then(() => { if (state.theme === id) { put(); after?.(); } }); else put(); // another may have been chosen meanwhile
 }
@@ -89,12 +92,19 @@ function keepTheme(id) {
   const light = yourLight();
   if (light && light !== store.get('light', null)) store.set('light', light);
   store.set('theme', id); leaveAddress('theme', 'light');
+  const prev = store.get('themes.recent', []);
+  const next = [id, ...(Array.isArray(prev) ? prev.filter(x => x !== id && themes[x]) : [])].slice(0, 6);
+  store.set('themes.recent', next);
+}
+export function recentThemes() {
+  const saved = store.get('themes.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(themes[id])) : [];
 }
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
   if (!transient) keepTheme(id);
-  wear(id, lightFor(id), () => emit('theme', { id, light: state.light, chosen: false, dressed: true }));
+  wear(id, lightFor(id), { transient: transient && !chosen, after: () => emit('theme', { id, light: state.light, chosen: false, dressed: true }) });
   emit('theme', { id, light: state.light, chosen });
   return true;
 }

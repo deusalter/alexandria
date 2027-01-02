@@ -75,4 +75,90 @@ await t.together([
     equal(wrong, []); await p.close();
   })),
 ]);
+await check('Proof opening returns pixel-identical plates from cache and redraws on light change', async () => {
+  const p = await t.page('#reader/t-moby-dick-1');
+  await p.evaluate(async () => { const { chooseLight } = await import('/ui/js/themes.js'); AX.userSetTheme('proof'); chooseLight('night'); AX.state.page.flow.setType({ turned: true }); });
+  const waitProof = () => p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates')?.width > 0);
+  await waitProof();
+  const snap = () => p.evaluate(() => {
+    const c = document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let nonZero = 0, hash = 2166136261;
+    for (let i = 0; i < d.length; i++) {
+      if (d[i]) nonZero++;
+      hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+    }
+    return { w: c.width, h: c.height, nonZero, hash };
+  });
+  const first = await snap();
+  ok(first.nonZero > 1000, 'Proof opening drew visible plates');
+  // Force a redraw of the same chapter opening (exercises the bounded LRU cache hit)
+  await p.evaluate(() => {
+    const o = document.querySelector('.book[data-text="t-moby-dick-1"] .opens');
+    o.replaceChildren(); delete o._key;
+    AX.state.page.flow.settle(AX.state.page.flow.active);
+  });
+  await waitProof();
+  const second = await snap();
+  equal(second, first, 'cached Proof opening matches first draw pixel for pixel');
+  // Switching from night to day must not serve the night plate from cache
+  await p.evaluate(async () => { const { chooseLight } = await import('/ui/js/themes.js'); chooseLight('day'); });
+  await p.waitForFunction((h) => {
+    const c = document.querySelector('.book[data-text="t-moby-dick-1"] .opens canvas.pf-plates');
+    if (!c || !c.width) return false;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let hash = 2166136261;
+    for (let i = 0; i < d.length; i++) hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+    return hash !== h;
+  }, first.hash);
+  const day = await snap();
+  ok(day.nonZero > 1000 && day.hash !== first.hash, 'day plate redrawn distinctly from night plate');
+  await p.close();
+});
+await check('long chapter opening plates stay registered after deferred composition levels the spread', async () => {
+  for (const [w, h] of [[1440, 900], [1728, 1080]]) {
+    const p = await t.page('#reader/t-moby-dick-42', { w, h, query: '?theme=proof' });
+    await p.evaluate(async () => {
+      const { chooseLight } = await import('/ui/js/themes.js');
+      chooseLight('night');
+      AX.store.set('type', { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, numbers: false });
+    });
+    await p.reload();
+    await p.waitForSelector('.book.turned .blk');
+    await p.waitForFunction(() => {
+      const head = document.querySelector('.book.turned[data-text="t-moby-dick-42"] .text-head');
+      const c = head?.querySelector('.opens canvas.pf-plates');
+      return c && c.width > 0 && Math.abs(c.getBoundingClientRect().height - head.getBoundingClientRect().height) < 2;
+    }, { timeout: 10000 });
+    await p.evaluate(() => document.fonts.ready);
+    await p.waitForTimeout(250);
+    const got = await p.evaluate(() => {
+      const head = document.querySelector('.book.turned[data-text="t-moby-dick-42"] .text-head');
+      const chap = head.querySelector('.chap');
+      const title = head.querySelector('.text-title');
+      const c = head.querySelector('.opens canvas.pf-plates');
+      const hr = head.getBoundingClientRect(), cr = chap.getBoundingClientRect(), tr = title.getBoundingClientRect(), cvr = c.getBoundingClientRect();
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      let plateTop = Infinity;
+      for (let y = Math.round(55 * dpr); y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+          if (d[(y * c.width + x) * 4 + 3] > 20) { plateTop = cvr.top - hr.top + y / dpr; break; }
+        }
+        if (plateTop < Infinity) break;
+      }
+      return {
+        headH: +hr.height.toFixed(1),
+        canvasH: +cvr.height.toFixed(1),
+        chapBot: +(cr.bottom - hr.top).toFixed(1),
+        titleTop: +(tr.top - hr.top).toFixed(1),
+        plateTop: +plateTop.toFixed(1),
+      };
+    });
+    ok(Math.abs(got.canvasH - got.headH) <= 2, `${w}x${h}: canvasH ${got.canvasH} vs headH ${got.headH}`);
+    ok(got.plateTop >= got.chapBot + 8, `${w}x${h}: plateTop ${got.plateTop} must clear chapBot ${got.chapBot}`);
+    ok(Math.abs(got.plateTop - got.titleTop) <= 16, `${w}x${h}: plateTop ${got.plateTop} stays registered with titleTop ${got.titleTop}`);
+    await p.close();
+  }
+});
 await t.finish();

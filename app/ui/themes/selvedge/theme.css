@@ -915,6 +915,7 @@ html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden
 .sv-cloth { display: none; } html[data-theme=selvedge] .sv-woven > .sv-cloth { display: block; position: absolute; z-index: 1; inset: 0 auto 0 0; width: var(--sv-cloth); overflow: hidden; pointer-events: none; box-shadow: 1px 0 0 var(--ink); }
 .sv-cloth canvas { position: absolute; top: 0; left: 0; width: 100%; }
 html[data-theme=selvedge] .sv-woven { --sv-from: var(--edge, 52px); } html[data-theme=selvedge] .sv-woven > .pp-list { margin-inline-start: calc(var(--sv-cloth) + 1px); --edge: calc(var(--sv-from) - var(--sv-cloth) - 1px); }
+html[data-theme=selvedge] .sv-woven > .pp-list .pp-n { left: 0; width: calc(var(--edge) - var(--s-2)); }
 @media print { .sv-cloth { display: none !important; } }
 
 /* How another place, or another light, comes: four broad wefts, shot in turn from the left and from the right. */
@@ -930,3 +931,35 @@ html[data-theme=selvedge] .blank-sheet .ed-opening:not([data-capitals]) > .blank
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
 html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
 html[data-theme=selvedge] .book p.drop.own-letter::first-letter { color: transparent; }
+
+/* Left navigation bar face (bar.js): woven cloth selvedge, marigold silk thread & running-stitch dividers.
+   Wordmark uses blackletter (>= 26px) where the bar has room and falls back to the text letter where it does not. */
+html[data-nav="left"][data-theme=selvedge] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--rule);
+}
+html[data-nav="left"][data-theme=selvedge] #head .wordmark {
+  font-family: var(--f-text);
+  font-size: min(var(--t-4), 6.4cqi);
+}
+@container (min-width: 280px) {
+  html[data-nav="left"][data-theme=selvedge] #head .wordmark {
+    font-family: var(--f-display);
+    font-size: clamp(26px, 8.2cqi, 32px);
+  }
+}
+html[data-nav="left"][data-rail-narrow="true"][data-theme=selvedge] #head .wordmark {
+  font-family: var(--f-text);
+  font-size: min(var(--t-2), 5.8cqi);
+}
+html[data-nav="left"][data-theme=selvedge] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=selvedge] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here::after { display: block; }
+}

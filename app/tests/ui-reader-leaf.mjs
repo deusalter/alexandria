@@ -249,6 +249,75 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 1, 'reverse horizontal trackpad swipe turns back');
 });
 
+await check('every discrete mouse-wheel notch counts (2 notches = 2 pages, 3 = 3), while trackpad inertia drift still turns one', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
+  const sheetOf = () => p.evaluate(() => AX.state.page.flow.place().sheet);
+  const settled = () => p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
+  equal(await sheetOf(), 1, 'starts at sheet 1');
+
+  // Two quick mouse-wheel notches (50 ms apart) advance two sheets.
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
+  });
+  await settled();
+  equal(await sheetOf(), 3, 'two quick wheel notches turn two pages');
+
+  // Three quick mouse-wheel notches (40 ms apart) advance three sheets.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    for (let i = 0; i < 3; i++) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+      if (i < 2) await new Promise((r) => setTimeout(r, 40));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 6, 'three quick wheel notches turn three pages');
+
+  // Two quick DOM_DELTA_LINE notches turn back two sheets.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, deltaMode: 1, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, deltaMode: 1, bubbles: true, cancelable: true }));
+  });
+  await settled();
+  equal(await sheetOf(), 4, 'two quick line-mode notches turn back two pages');
+
+  // A smooth trackpad swipe with a long inertia drift tail turns only one sheet.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    const drift = [10, 24, 40, 50, 44, 38, 32, 27, 22, 18, 15, 12, 10, 8, 6, 4, 3, 2, 1];
+    for (const dy of drift) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 5, 'trackpad swipe + long inertia drift turns only one page');
+
+  // Even a fast trackpad flick whose first frame exceeds 80 px and decays turns only one sheet.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    const flick = [92, 84, 70, 52, 36, 22, 12, 6, 2];
+    for (const dy of flick) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 6, 'fast decaying trackpad flick turns only one page');
+});
+
 await check('narrow single-page turns forward and backward, and marks appear on the turning leaf', async () => {
   // Narrow single-page window (760x800).
   const n = await t.page('#reader/t-moby-dick-42', { w: 760, h: 800, reduced: false, init: keepsNothing });
@@ -364,6 +433,79 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   ok(perf.stats.poseCount >= 1 && perf.stats.maxPoseMs < 16 && perf.stats.poseLongTasks === 0 && perf.stats.longTasks === 0, `no leaf-caused long tasks or over-budget frames (${JSON.stringify(perf.stats)})`);
   ok(turnLayouts <= 60, `20,000-word turn does not layout-thrash per frame (layouts=${turnLayouts}, poses=${perf.stats.poseCount})`);
   equal(perf.sheet, 2, '20,000-word turn landed on sheet 2');
+
+  // 3. Idle warm-up stays in short slices (< 30ms), pressing before warm never stalls on keypress, and resizing re-warms smoothly.
+  ok(perf.stats.warmSlices >= 1 && perf.stats.maxWarmSliceMs < 30, `idle leaf warm-up stays in short slices (${JSON.stringify({ warmSlices: perf.stats.warmSlices, maxWarmSliceMs: perf.stats.maxWarmSliceMs })})`);
+
+  // Pressing immediately after resize (before idle re-warm completes) switches cleanly without blocking the press, then re-warms for the next turn.
+  const beforeResize = await p.evaluate(() => AX.state.page.flow.place());
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.waitForFunction(() => AX.state.page?.flow?.geo?.W === 1440);
+  const afterResize = await p.evaluate(() => AX.state.page.flow.place());
+  ok(afterResize.textId === beforeResize.textId && afterResize.sheet >= 1, `resize preserves chapter and place (${JSON.stringify(afterResize)})`);
+  const earlyTurn = await p.evaluate(async () => {
+    const startSheet = AX.state.page.flow.place().sheet;
+    const t0 = performance.now();
+    await AX.state.page.flow.turn(1);
+    const syncMs = Math.round((performance.now() - t0) * 100) / 100;
+    const st = document.querySelector('.leaf-stage');
+    if (st?.classList.contains('active')) {
+      await new Promise((r) => {
+        const obs = new MutationObserver(() => { if (!st.classList.contains('active')) { obs.disconnect(); r(); } });
+        obs.observe(st, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
+    return { syncMs, startSheet, endSheet: AX.state.page.flow.place().sheet, stats: AX.state.page.flow.leafStats };
+  });
+  ok(earlyTurn.syncMs < 35 && earlyTurn.stats.initMs < 35, `turn right after resize never clones synchronously on press (${JSON.stringify(earlyTurn)})`);
+  equal(earlyTurn.endSheet, earlyTurn.startSheet + 1, 'turn right after resize advances one spread');
+
+  await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
+  const warmedTurn = await p.evaluate(async () => {
+    const startSheet = AX.state.page.flow.place().sheet;
+    await AX.state.page.flow.turn(1);
+    const st = document.querySelector('.leaf-stage');
+    const active = Boolean(st?.classList.contains('active'));
+    if (active) {
+      await new Promise((r) => {
+        const obs = new MutationObserver(() => { if (!st.classList.contains('active')) { obs.disconnect(); r(); } });
+        obs.observe(st, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
+    return { active, startSheet, endSheet: AX.state.page.flow.place().sheet, stats: AX.state.page.flow.leafStats };
+  });
+  ok(warmedTurn.active && warmedTurn.stats.initMs < 30 && warmedTurn.stats.longTasks === 0, `turn after resize re-warm animates cleanly (${JSON.stringify(warmedTurn)})`);
+  equal(warmedTurn.endSheet, warmedTurn.startSheet + 1, 'turn after resize re-warm advances one spread');
+});
+
+await check('laptop facing pages reclaim vertical room while keeping folios clear and 1080p unchanged', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread .blk');
+  const measure = async (w, h) => {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForFunction((ww) => AX.state.page?.flow?.geo?.W === ww, w);
+    await p.waitForTimeout(100);
+    return p.evaluate(() => {
+      const g = AX.state.page.flow.geo;
+      const cr = document.querySelector('.book.turned .column').getBoundingClientRect();
+      const fr = document.querySelector('.leaf-folio.left:not([hidden])')?.getBoundingClientRect();
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      return {
+        lines: Math.round(g.pageH / g.line),
+        padTop: g.padTop,
+        padBot: g.padBot,
+        folioClearAbove: fr ? Math.round(fr.top - cr.bottom) : null,
+        folioClearBelow: fr && foot ? Math.round(foot.top - fr.bottom) : null,
+      };
+    });
+  };
+  const m1440 = await measure(1440, 900);
+  ok(m1440.lines >= 24 && m1440.folioClearAbove >= 18 && m1440.folioClearBelow >= 6, `1440x900: ${JSON.stringify(m1440)}`);
+  const m1512 = await measure(1512, 945);
+  ok(m1512.lines >= 25 && m1512.folioClearAbove >= 18 && m1512.folioClearBelow >= 6, `1512x945: ${JSON.stringify(m1512)}`);
+  const m1920 = await measure(1920, 1080);
+  ok(m1920.padTop >= 88 && m1920.padBot >= 125, `1920x1080 desktop margins unchanged: ${JSON.stringify(m1920)}`);
 });
 
 await t.finish();

@@ -4,6 +4,8 @@ import { printed } from '../../reader/set.js';
 import { fold, meaning } from '../../reader/word.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
+import { keyed } from '../commands.js';
+import { leaveAndRemove } from '../overlay.js';
 import { nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { runs } from '../script.js';
@@ -53,14 +55,72 @@ export async function words(P, ctx) {
     for (let n = 0; n < 6; n++) { const more = [...run.querySelectorAll('.wd:not(.over)')].filter(el => el.getClientRects().length > 1); if (!more.length) return; for (const el of more) el.classList.add('over'); }
   }
 
+  /** Extracts sentence text immediately before and after the looked-up word in its saved quote. */
+  function aroundWord(w) {
+    const q = String(w.quote || ''), target = String(w.met || w.word || '');
+    if (!q || !target) return {};
+    const m = new RegExp(`(?<![\\p{L}\\p{N}])${escaped(target).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu').exec(q);
+    if (!m) return {};
+    return { before: q.slice(Math.max(0, m.index - 120), m.index), after: q.slice(m.index + m[0].length, m.index + m[0].length + 120) };
+  }
+
+  function closeOpen(el, { restoreFocus = false } = {}) {
+    if (!el || !el.classList.contains('open')) return false;
+    const b = el.querySelector('.wd-word');
+    const was = el.querySelector('.wd-means');
+    el.querySelector('.wd-ipa')?.remove();
+    el.querySelector('.wd-plain')?.remove();
+    el.querySelector('.wd-close')?.remove();
+    el.classList.remove('open');
+    b?.setAttribute('aria-expanded', 'false');
+    if (was) leaveAndRemove(was, again);
+    else again();
+    if (restoreFocus && b?.isConnected) b.focus({ preventScroll: true });
+    return true;
+  }
+
+  function closeAll({ except = null, restoreFocus = false } = {}) {
+    let closed = false;
+    for (const el of [...run.querySelectorAll('.wd.open')]) {
+      if (el === except) continue;
+      if (closeOpen(el, { restoreFocus })) closed = true;
+    }
+    return closed;
+  }
+
   async function open(w, el, b) {
-    const was = el.querySelector('.wd-means'); if (was) { was.remove(); el.querySelector('.wd-ipa')?.remove(); el.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); return again(); }
+    if (el.classList.contains('open')) { closeOpen(el, { restoreFocus: false }); return; }
     if (b.ariaBusy) return; b.ariaBusy = 'true';
+    closeAll({ except: el, restoreFocus: false });
     try {
-      const { entries } = await api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: w.met || w.word, places: '0', ...(A.get(w.workId) ? { workId: w.workId, textId: w.textId, blockId: w.target } : {}) }));
+      const ctxWords = aroundWord(w);
+      const { entries } = await api('GET', '/api/dictionary/lookup?' + new URLSearchParams({
+        word: w.met || w.word,
+        places: '0',
+        ...(ctxWords.before ? { before: ctxWords.before } : {}),
+        ...(ctxWords.after ? { after: ctxWords.after } : {}),
+        ...(A.get(w.workId) ? { workId: w.workId, textId: w.textId, blockId: w.target } : {}),
+      }));
       if (!el.isConnected) return;
-      const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
-      el.querySelector('h3').after(ipa ? h('span', { class: 'lw-ipa wd-ipa' }, `/${ipa}/`) : '', means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
+      const primary = entries[0];
+      const ipa = primary?.groups?.[0]?.ipa?.[0]?.value || '';
+      const plain = primary?.plain || '';
+      const closeBtn = h('button', {
+        type: 'button',
+        class: 'wd-close',
+        'aria-label': 'Close',
+        ...keyed('Esc', 'Close'),
+        onclick: () => closeOpen(el, { restoreFocus: true }),
+      }, '×');
+      const means = h('div', { class: 'wd-means' }, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
+      el.querySelector('h3').after(
+        ipa ? h('span', { class: 'lw-ipa wd-ipa' }, `/${ipa}/`) : '',
+        plain ? h('span', { class: 'lw-plain wd-plain' }, `· ${plain}`) : '',
+        closeBtn,
+        means,
+      );
+      el.classList.add('open');
+      b.setAttribute('aria-expanded', 'true');
       for (const one of means.querySelectorAll('.lw-entry')) fold(one, () => { whole(); to(leafOf(one)); });
       whole(); to(leafOf(b));
     } catch (e) { toast(e.message, 6000); } finally { b.ariaBusy = null; }
@@ -96,10 +156,55 @@ export async function words(P, ctx) {
   P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
   // The keyboard goes from word to word, and the leaf it comes to is turned to.
   run.addEventListener('focusin', e => { const n = leafOf(e.target); if (n !== at || run.scrollLeft % wide()) to(n); });
-  let sum = 0, late = 0; run.addEventListener('wheel', e => { if (e.ctrlKey) return; e.preventDefault(); if (e.timeStamp - late < 420) return; sum = Math.sign(sum) === Math.sign(e.deltaY || e.deltaX) ? sum + (e.deltaY || e.deltaX) : e.deltaY || e.deltaX; if (Math.abs(sum) >= 60) { to(at + Math.sign(sum)); sum = 0; late = e.timeStamp; } }, { passive: false });
+  let sum = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
+  run.addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    const unit = [1, 32, run.clientHeight || 600][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const horiz = Math.abs(dx) > Math.abs(dy);
+    const raw = horiz ? e.deltaX : e.deltaY, delta = (horiz ? dx : dy);
+    if (!delta) return;
+    const t = performance.now(), gap = t - lastWheelAt, abs = Math.abs(delta), dir = delta > 0 ? 1 : -1;
+    const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && dir !== prevDir;
+    if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) { sum = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+    const stepped = e.deltaMode !== 0 || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
+    if (reversed) { sum = 0; padLocked = false; }
+    if (stepped && !trackpad) {
+      lastWheelAt = t; lastDelta = delta; sum = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+      to(at + dir);
+      return;
+    }
+    trackpad = true;
+    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
+    if (freshPush) { padLocked = false; sum = 0; }
+    lastWheelAt = t; lastDelta = delta;
+    if (padLocked) return;
+    sum += delta;
+    if (Math.abs(sum) >= 60 && (dir !== turnedDir || t - rolledAt > 180)) {
+      to(at + (sum > 0 ? 1 : -1));
+      sum = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+    }
+  }, { passive: false });
   ctx.onKey(['ArrowRight', 'PageDown'], () => to(at + 1)); ctx.onKey(['ArrowLeft', 'PageUp'], () => to(at - 1));
+  const onEsc = (e) => {
+    if (gone || e.key !== 'Escape' || e.defaultPrevented) return;
+    const focused = document.activeElement?.closest?.('.wd.open');
+    if (focused ? closeOpen(focused, { restoreFocus: true }) : closeAll({ restoreFocus: true })) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const onOutside = (e) => {
+    if (gone || !run.querySelector('.wd.open')) return;
+    if (e.target?.closest?.('.wd-foot, .wd-word')) return;
+    const inside = e.target?.closest?.('.wd.open');
+    closeAll({ except: inside || null, restoreFocus: false });
+  };
+  document.addEventListener('keydown', onEsc, true);
+  document.addEventListener('pointerdown', onOutside, true);
   const size = new ResizeObserver(again); size.observe(run); document.fonts?.ready.then(again);
-  P.stop.push(() => { gone = true; size.disconnect(); });
+  P.stop.push(() => { gone = true; size.disconnect(); document.removeEventListener('keydown', onEsc, true); document.removeEventListener('pointerdown', onOutside, true); });
   // The word you went to its book from: Back brings its leaf.
   const left = state.route.state?.word, back = left && run.querySelector(`[data-id="${CSS.escape(left)}"] .wd-from a`); if (left) state.route.state = null; if (back) { to(leafOf(back)); back.focus({ preventScroll: true }); }
 }

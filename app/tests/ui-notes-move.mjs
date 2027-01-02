@@ -136,6 +136,218 @@ try {
     must(read('Inbox/Ref.md').endsWith('Written after moving.\n'), 'Step back erased a later edit');
   });
 
+  await runner.check('slowed server: move shows at once, rolls back visibly with reason on refusal, queues two quick moves, and Step back right after press works', async () => {
+    // Expand Archive in the tree so we can observe both Inbox and Archive rows live
+    await page.locator('.nc-branch[data-branch="Archive"] > .nc-row .nc-twisty').click();
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Archive/Old.md"]');
+
+    const drag = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+      const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
+      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, [fromId, toBranch]);
+
+    // 1. Server refusal (409: Projects/Alpha.md already exists) on a slowed server:
+    //    optimistic move appears immediately, then visibly reverts with the server's reason.
+    let releaseRefuse;
+    const holdRefuse = new Promise(r => (releaseRefuse = r));
+    await page.route('**/api/notes/move', async route => {
+      await holdRefuse;
+      await route.continue();
+    }, { times: 1 });
+    await drag('Inbox/Alpha.md', 'Projects');
+    // Immediately removed from Inbox in tree before server responds
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]').count()) === 0, 'optimistic move did not hide source row immediately');
+    releaseRefuse();
+    // Server returns 409 -> Alpha visibly returns to Inbox and error reason is shown
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]').count()) === 1, 'refused move did not visibly roll back source row');
+    await page.locator('#toast', { hasText: 'already a note called Alpha' }).waitFor({ state: 'visible' });
+    must(has('Inbox/Alpha.md'), 'Alpha missing on disk after 409');
+
+    // 2. Two quick moves one after the other on a slowed server:
+    //    Move 1: Inbox/Delta.md -> Archive; Move 2 (while Move 1 is still held): Archive/Delta.md -> Projects
+    let releaseFirst;
+    const holdFirst = new Promise(r => (releaseFirst = r));
+    let moveCalls = 0;
+    await page.route('**/api/notes/move', async route => {
+      moveCalls++;
+      if (moveCalls === 1) await holdFirst;
+      await route.continue();
+    });
+    await drag('Inbox/Delta.md', 'Archive');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 1, 'first move not shown immediately in Archive');
+    // While Move 1 is still held on server, immediately move Archive/Delta.md -> Projects!
+    await drag('Archive/Delta.md', 'Projects');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 0, 'second quick move not shown immediately');
+    releaseFirst();
+    await waitForCondition(() => has('Projects/Delta.md') && !has('Inbox/Delta.md') && !has('Archive/Delta.md'), 'two quick moves did not settle cleanly in Projects');
+    await page.unroute('**/api/notes/move');
+
+    // 3. Step back pressed RIGHT AFTER move while server is still slowed
+    let releaseSlow;
+    const holdSlow = new Promise(r => (releaseSlow = r));
+    let sawSlow = false;
+    await page.route('**/api/notes/move', async route => {
+      if (!sawSlow) { sawSlow = true; await holdSlow; }
+      await route.continue();
+    });
+    await drag('Inbox/Gamma.md', 'Archive');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Gamma.md"]').count()) === 1, 'slow move did not show immediately');
+    const stepBack = page.locator('#toast button', { hasText: 'Step back' });
+    await stepBack.waitFor({ state: 'visible' });
+    await stepBack.click();
+    // Visibly back in Inbox before server even finishes Move 1
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Gamma.md"]').count()) === 1, 'immediate Step back did not restore row in tree');
+    releaseSlow();
+    await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
+    await waitForCondition(() => has('Inbox/Gamma.md') && !has('Archive/Gamma.md'), 'immediate Step back did not restore Gamma on disk');
+    await page.unroute('**/api/notes/move');
+
+    // 4. Trash on a slowed server: refusal rolls back visibly with reason, and immediate Undo restores on disk
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Gamma.md`);
+    await page.waitForSelector('.ns-head .nc-more');
+    let releaseFailTrash;
+    const holdFailTrash = new Promise(r => (releaseFailTrash = r));
+    await page.route('**/api/notes/trash', async route => {
+      await holdFailTrash;
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Trash storage full.' }) });
+    }, { times: 1 });
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.locator('#toast', { hasText: 'In the trash.' }).waitFor({ state: 'visible' });
+    releaseFailTrash();
+    await page.locator('#toast', { hasText: 'Trash storage full.' }).waitFor({ state: 'visible' });
+    await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Inbox/Gamma.md', 'failed trash did not return to note');
+    must(has('Inbox/Gamma.md'), 'Gamma missing after refused trash');
+
+    // Immediate Undo while Trash is slowed on server
+    let releaseSlowTrash;
+    const holdSlowTrash = new Promise(r => (releaseSlowTrash = r));
+    await page.route('**/api/notes/trash', async route => {
+      await holdSlowTrash;
+      await route.continue();
+    }, { times: 1 });
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    const undoBtn = page.locator('#toast button', { hasText: 'Undo' });
+    await undoBtn.waitFor({ state: 'visible' });
+    await undoBtn.click();
+    releaseSlowTrash();
+    await waitForCondition(async () => has('Inbox/Gamma.md') && decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Inbox/Gamma.md', 'immediate Undo during slowed trash did not restore Gamma');
+    must(read('Inbox/Gamma.md') === '# Gamma\n\nThird draft.\n', 'Gamma content changed after slowed trash + Undo');
+  });
+
+  await runner.check('Move inside the left bar gives the note name its own line, keeps Cancel clear of the right edge, and never overlaps Find folder', async () => {
+    put('Inbox/Lantern Draft.md', '# Lantern Draft\n\nOil lasted six hours.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    for (const [theme, light, w, h] of [['proof', 'night', 1920, 1080], ['mordant', 'day', 1280, 800]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory/n/Inbox/Lantern%20Draft.md`);
+      await page.waitForSelector('.ns-head .nc-more');
+      await page.click('.ns-head .nc-more');
+      await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
+      await page.waitForSelector('#rail-here .nc-top-move');
+      await page.evaluate(() => document.fonts.ready);
+      const got = await page.evaluate(() => {
+        const rail = document.querySelector('#head').getBoundingClientRect();
+        const nameEl = document.querySelector('#rail-here .nc-moving');
+        const name = nameEl.getBoundingClientRect();
+        const acts = document.querySelector('#rail-here .nc-move-acts').getBoundingClientRect();
+        const dest = document.querySelector('#rail-here .nc-dest-wrap').getBoundingClientRect();
+        const cancel = [...document.querySelectorAll('#rail-here .nc-move-acts button')].find(b => b.textContent.trim() === 'Cancel').getBoundingClientRect();
+        return {
+          nameTruncated: nameEl.scrollWidth > nameEl.clientWidth + 1,
+          nameAboveActs: name.bottom <= acts.top + 1,
+          actsAboveDest: acts.bottom <= dest.top + 1,
+          cancelRightGap: Math.round(rail.right - cancel.right),
+        };
+      });
+      must(!got.nameTruncated, `${theme} ${w}x${h}: note name truncated`);
+      must(got.nameAboveActs, `${theme} ${w}x${h}: note name did not sit on its own line above buttons`);
+      must(got.actsAboveDest, `${theme} ${w}x${h}: move actions overlapped Find folder`);
+      must(got.cancelRightGap >= 12, `${theme} ${w}x${h}: Cancel too close to rail right edge (${got.cancelRightGap}px)`);
+      await page.locator('#rail-here .nc-move-acts button', { hasText: 'Cancel' }).click();
+    }
+  });
+
+  await runner.check('Move header in the left bar clears Find folder and keeps Put it here and Cancel inside the rail', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Gamma.md`);
+    await page.waitForSelector('.ns-head .nc-more');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move');
+    await page.waitForSelector('#rail-here.is-notes .nc-top-move');
+    await page.waitForSelector('#rail-here.is-notes .nc-dest');
+    const box = await page.evaluate(() => {
+      const rail = document.getElementById('rail-here').getBoundingClientRect();
+      const top = document.querySelector('#rail-here .nc-top-move').getBoundingClientRect();
+      const dest = document.querySelector('#rail-here .nc-dest-wrap').getBoundingClientRect();
+      const btns = [...document.querySelectorAll('#rail-here .nc-move-acts button')].map(b => ({
+        text: b.textContent.trim(),
+        r: b.getBoundingClientRect(),
+      }));
+      return {
+        railRight: rail.right,
+        topBottom: top.bottom,
+        destTop: dest.top,
+        btns: btns.map(({ text, r }) => ({ text, bottom: r.bottom, right: r.right, left: r.left })),
+      };
+    });
+    must(box.topBottom <= box.destTop + 1, `Move header overlaps Find folder: ${JSON.stringify(box)}`);
+    for (const b of box.btns) {
+      must(b.bottom <= box.destTop + 1, `${b.text} overlaps Find folder: ${JSON.stringify(box)}`);
+      must(b.right <= box.railRight + 1, `${b.text} clips past left rail right edge: ${JSON.stringify(box)}`);
+    }
+    await page.locator('#rail-here .nc-move-acts button', { hasText: 'Cancel' }).click();
+    await page.waitForSelector('#rail-here .nc-find');
+  });
+
+  await runner.check('moving an open note via drag or Move menu triggers no stray 404 on /api/notes/file', async () => {
+    put('Inbox/Tide Table.md', '# Tide Table\n\nSpring tide at dusk.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    const dragNote = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+      const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
+      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, [fromId, toBranch]);
+    const stray404 = [];
+    const onResp = (r) => {
+      if (r.status() === 404 && r.url().includes('/api/notes/file')) stray404.push(r.url());
+    };
+    page.on('response', onResp);
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Tide%20Table.md`);
+      await page.waitForSelector('.ns-head .nc-more');
+      await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Tide Table.md"]');
+      await page.waitForSelector('.nc-branch[data-branch="Archive"] > .nc-row');
+      // 1. Drag-move the open note to Archive
+      await dragNote('Inbox/Tide Table.md', 'Archive');
+      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Archive/Tide Table.md', 'drag move did not shift open note');
+      await page.waitForTimeout(350);
+      // 2. Move the open note via Note menu -> Move -> Find folder -> Projects
+      await page.click('.ns-head .nc-more');
+      await page.click('.mind-menu >> text=Move');
+      await page.waitForSelector('#rail-here.is-notes .nc-dest');
+      await page.fill('#rail-here.is-notes .nc-dest', 'Projects');
+      await page.waitForSelector('.nc-dest-hit[data-dest="Projects"]');
+      await page.locator('.nc-dest-hit[data-dest="Projects"]').click();
+      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Projects/Tide Table.md', 'Move menu did not shift open note');
+      await page.waitForTimeout(350);
+      must(stray404.length === 0, `stray 404 on /api/notes/file during note move: ${stray404.join(', ')}`);
+    } finally {
+      page.off('response', onResp);
+    }
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -1024,3 +1024,25 @@ html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-tr
 html[data-theme=tacet] { --title-face: .54; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
 html[data-theme=tacet] .book p.drop { --initial: 5; }
 html[data-theme=tacet] .book p.drop::first-letter { color: var(--accent); }
+html[data-theme=tacet] .mind .ns-title { line-height: 1.28; padding-block: calc(4 * var(--u, 1px)); }
+html[data-theme=tacet] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
+html[data-theme=tacet] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }
+html[data-theme=tacet] .page.library .lib-title { margin-top: calc(8 * var(--u, 1px)); line-height: 1.24; }
+
+/* Left navigation bar face (bar.js): engraved musical score system bracket, five staff lines & legato slur. */
+html[data-nav="left"][data-theme=tacet] #head {
+  background-color: var(--ground);
+  border-right: 2px solid var(--ink);
+  box-shadow: inset -4px 0 0 var(--ground), inset -5px 0 0 color-mix(in srgb, var(--ink) 50%, transparent);
+}
+html[data-nav="left"][data-theme=tacet] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=tacet] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=tacet] #rail-face .tc-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=tacet] #rail-face .tc-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=tacet] #places :is(.place, .rail-morning).here::after { display: block; }
+}

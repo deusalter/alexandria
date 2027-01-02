@@ -49,6 +49,29 @@ try {
         assert.equal(seen.shown, !seen.long, `${width}: ${JSON.stringify(seen)}`); if (seen.shown) assert.ok(!seen.meets && seen.inside, `${width}: ${JSON.stringify(seen)}`); await p.context().close();
       }
     })),
+    runner.check('night sheets carry distinct umber stock with a veil behind Contents (none behind Type or Search) and primary actions use burnished amber', async () => {
+      const p = await open('#reader/' + other, 'night', 1440);
+      await p.waitForSelector('.book .blk');
+      const act = await p.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement);
+        return { act: cs.getPropertyValue('--act').trim(), onAct: cs.getPropertyValue('--on-act').trim() };
+      });
+      assert.equal(act.act.toLowerCase(), '#9c501b', `Lucubration night --act: ${JSON.stringify(act)}`);
+      await p.keyboard.press('c');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-row');
+      const contentsState = await p.evaluate(() => {
+        const panel = document.querySelector('.page-panel'), host = document.querySelector('.reading-host');
+        return { bg: getComputedStyle(panel).backgroundColor, veil: getComputedStyle(host, '::after').backgroundColor };
+      });
+      assert.equal(contentsState.bg, 'rgb(32, 27, 22)', `Lucubration night sheet stock: ${JSON.stringify(contentsState)}`);
+      assert.ok(contentsState.veil && contentsState.veil !== 'rgba(0, 0, 0, 0)', `Lucubration night Contents veil missing: ${contentsState.veil}`);
+      await p.fill('.pp-find', 'the');
+      await p.waitForSelector('.page-panel.pp-searching');
+      const searchVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor);
+      assert.ok(searchVeil === 'rgba(0, 0, 0, 0)' || searchVeil === 'transparent', `Search must not cast a veil: ${searchVeil}`);
+      await p.keyboard.press('Escape');
+      await p.context().close();
+    }),
   ]);
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));
 } finally {

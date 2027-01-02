@@ -20,6 +20,7 @@ import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw,
 import { textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { coming, currentTheme, slot } from './themes.js';
 
 const KEY_MODE = 'nav';
 const KEY_FOLDED = 'nav.folded';
@@ -175,6 +176,7 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
     : '';
   if (!lastPath || lastPath === curNotePath) {
     setPlaceResume(bar, 'human-memory', null);
+    if (isRailOpen()) queueRailFace();
     return;
   }
   const verified = forceNotes ? null : peekLastNote();
@@ -185,9 +187,11 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
       label,
       title: verified.folder ? `${label} — ${verified.folder}` : label,
     });
+    if (isRailOpen()) queueRailFace();
     return;
   }
   setPlaceResume(bar, 'human-memory', null);
+  if (isRailOpen()) queueRailFace();
   if (verifyNotes) verifyNotesResume(forceNotes);
 }
 
@@ -211,11 +215,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -230,6 +230,7 @@ const currentZoom = () => cachedZoom;
 export function isOverlayMode() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
+  if (body.classList.contains('in-pharos')) return true;
   if (html.classList.contains('book-pages') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return true;
   const surface = state.route?.surface;
   if (surface === 'reader') return innerWidth < 900 * currentZoom();
@@ -242,6 +243,7 @@ export function isOverlayMode() {
 export function isAutoFolded() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
+  if (body.classList.contains('in-pharos')) return true;
   if (html.classList.contains('book-pages')) return true;
   if (html.classList.contains('reader-full')) return true;
   if (html.classList.contains('desktop-fullscreen') && isReaderSurface()) return true;
@@ -294,6 +296,133 @@ let deferredRailDraw = false;
 let drawingRail = false;
 let edgeGuardTimer = 0;
 let savedRailW = 0;
+let faceFrame = 0;
+let lastFaceSig = '';
+let lastFaceTheme = '';
+
+function clearRailFace(head = document.getElementById('head')) {
+  if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
+  lastFaceSig = '';
+  lastFaceTheme = '';
+  document.getElementById('rail-face')?.replaceChildren();
+  if (!head) return;
+  for (const prop of ['--rail-active-y', '--rail-active-top', '--rail-active-h', '--rail-active-end', '--rail-places-y', '--rail-tools-y']) {
+    head.style.removeProperty(prop);
+  }
+}
+
+function drawRailFace() {
+  if (!isLeft() || !isRailOpen()) return;
+  const head = document.getElementById('head');
+  if (!head) return;
+  const hr = head.getBoundingClientRect();
+  const w = Math.round(hr.width), h = Math.round(hr.height);
+  if (w <= 0 || h <= 0) return;
+  const html = document.documentElement;
+  const theme = currentTheme();
+  const themeId = state.theme || html.dataset.theme || '';
+  const light = state.light || html.dataset.light || 'day';
+  const u = parseFloat(getComputedStyle(html).getPropertyValue('--u')) || 1;
+  const placesEl = document.getElementById('places');
+  const hereEl = document.getElementById('rail-here');
+  const toolsEl = document.getElementById('tools');
+  const activeEl = placesEl?.querySelector('.place.here, .rail-morning.here') || null;
+  const pr = placesEl?.getBoundingClientRect();
+  const rr = hereEl?.getBoundingClientRect();
+  const tr = toolsEl?.getBoundingClientRect();
+  let active = null;
+  const resumeLeftOf = (placeEl) => {
+    const nxt = placeEl?.nextElementSibling;
+    if (!nxt || !nxt.classList?.contains('rail-resume') || nxt.hidden) return null;
+    const label = nxt.firstElementChild || nxt;
+    if (!label.textContent?.trim()) return null;
+    const nr = label.getBoundingClientRect();
+    if (nr.width <= 0 || nr.height <= 0) return null;
+    const rg = document.createRange();
+    rg.selectNodeContents(label);
+    const tr = rg.getBoundingClientRect();
+    const x = tr.width > 0 ? Math.max(nr.left, tr.left) : nr.left;
+    return Math.round(x - hr.left);
+  };
+  if (activeEl) {
+    const ar = activeEl.getBoundingClientRect();
+    if (ar.height > 0) {
+      const rg = document.createRange();
+      rg.selectNodeContents(activeEl);
+      const tx = rg.getBoundingClientRect();
+      const top = Math.round(ar.top - hr.top);
+      const bottom = Math.round(ar.bottom - hr.top);
+      active = {
+        top,
+        bottom,
+        mid: Math.round((top + bottom) / 2),
+        height: Math.round(ar.height),
+        textLeft: tx.width > 0 ? Math.round(tx.left - hr.left) : Math.round(ar.left - hr.left + 20),
+        textRight: tx.width > 0 ? Math.round(tx.right - hr.left) : Math.round(ar.left - hr.left + 90),
+        resumeLeft: resumeLeftOf(activeEl),
+        text: activeEl.textContent?.trim() || '',
+      };
+    }
+  }
+  const resumesSig = placesEl
+    ? [...placesEl.querySelectorAll('.place')].map((p) => resumeLeftOf(p) ?? '').join(',')
+    : '';
+  const places = { top: pr ? Math.round(pr.top - hr.top) : 56, bottom: pr ? Math.round(pr.bottom - hr.top) : 230 };
+  const here = { top: rr ? Math.round(rr.top - hr.top) : places.bottom, bottom: rr ? Math.round(rr.bottom - hr.top) : h - 56 };
+  const tools = { top: tr ? Math.round(tr.top - hr.top) : h - 56 };
+
+  if (active) {
+    head.style.setProperty('--rail-active-y', active.mid + 'px');
+    head.style.setProperty('--rail-active-top', active.top + 'px');
+    head.style.setProperty('--rail-active-h', active.height + 'px');
+    head.style.setProperty('--rail-active-end', active.textRight + 'px');
+  } else {
+    head.style.removeProperty('--rail-active-y');
+    head.style.removeProperty('--rail-active-top');
+    head.style.removeProperty('--rail-active-h');
+    head.style.removeProperty('--rail-active-end');
+  }
+  head.style.setProperty('--rail-places-y', places.bottom + 'px');
+  head.style.setProperty('--rail-tools-y', tools.top + 'px');
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const surface = state.route?.surface || '';
+  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}:${active.resumeLeft ?? ''}` : ''}|${resumesSig}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
+  if (sig === lastFaceSig) return;
+
+  let face = document.getElementById('rail-face');
+  if (!face) {
+    face = document.createElement('div');
+    face.id = 'rail-face';
+    face.setAttribute('aria-hidden', 'true');
+    head.prepend(face);
+  }
+  if (!theme?.slots?.bar) {
+    if (face.childNodes.length) face.replaceChildren();
+    lastFaceTheme = themeId;
+    lastFaceSig = sig;
+    return;
+  }
+  const wait = coming('bar');
+  if (wait) {
+    if (lastFaceTheme !== themeId && face.childNodes.length) face.replaceChildren();
+    wait.then(() => { if (isLeft() && isRailOpen() && state.theme === themeId) queueRailFace(); }, () => {});
+    return;
+  }
+  const sameTheme = lastFaceTheme === themeId;
+  if (!sameTheme && face.childNodes.length) face.replaceChildren();
+  slot('bar', face, { w, h, u, light, night: light === 'night', surface, reducedMotion, active, places, here, tools, sameTheme });
+  lastFaceTheme = themeId;
+  lastFaceSig = sig;
+}
+
+function queueRailFace() {
+  if (faceFrame || !isLeft() || !isRailOpen()) return;
+  faceFrame = requestAnimationFrame(() => {
+    faceFrame = 0;
+    drawRailFace();
+  });
+}
 
 function isRailInteractionBusy(host = document.getElementById('rail-here')) {
   if (!host) return false;
@@ -465,6 +594,7 @@ export function syncRailState() {
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
     if (head) head.inert = finderOpen;
+    clearRailFace(head);
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
@@ -558,8 +688,9 @@ export function syncRailState() {
     deferredRailDraw = false;
     drawRailContext();
   } else if (nowOpen && !wasOpen) {
-    requestAnimationFrame(() => syncRailFades());
+    requestAnimationFrame(() => revealActiveInRail());
   }
+  if (nowOpen) queueRailFace();
 }
 
 export function setNavMode(next) {
@@ -816,11 +947,12 @@ const everything = () => [...(A.works || []), ...(A.manuscripts || [])];
 const openedWhen = w => Math.max(store.when('place.' + w.id), store.when('last.' + w.id));
 const isFresh = w => !openedWhen(w) && !w.lastOpened && !w.progress && !w.timesRead && !/read/i.test(String(w.status || '').replace('unread', ''));
 
+const isReading = w => !isManuscript(w) && (w.progress || 0) < 1 && (/reading/i.test(w.status || '') || w.progress > 0);
 function libraryNarrowings() {
   const named = [...new Set((A.works || []).flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
   return [
     ['all', 'All books', () => true],
-    ['reading', 'Being read', w => /reading/i.test(w.status || '') || (w.progress > 0 && w.progress < 1)],
+    ['reading', 'Being read', isReading],
     ['marked', 'Marked', w => w.annotationCount > 0],
     ['unread', 'Not opened yet', w => !isManuscript(w) && isFresh(w)],
     ['mine', 'Manuscripts', isManuscript],
@@ -841,7 +973,12 @@ const LIBRARY_ORDERS = [
 function drawLibraryRail(host) {
   const r = state.route;
   const curShow = r.surface === 'your-reading' ? 'your-reading' : r.arg === 'waiting' ? 'waiting' : store.get('libShow', 'all');
-  const curSort = hand.layout.libraryOrder || store.get('libSort', null) || (everything().length > 6 || (A.works || []).some(w => w.progress > 0 && w.progress < 1) ? 'room' : 'opened');
+  const orders = LIBRARY_ORDERS.filter(([id]) => id !== 'opened' || everything().some(openedWhen));
+  const orderIds = orders.map(([id]) => id);
+  const usual = everything().length > 6 || (A.works || []).some(w => w.progress > 0 && w.progress < 1)
+    ? 'room'
+    : (orderIds.includes('opened') ? 'opened' : 'acquired');
+  const curSort = [hand.layout.libraryOrder, store.get('libSort', null), usual].find(k => orderIds.includes(k)) || orderIds[0];
   const shows = libraryNarrowings();
 
   const pickShow = (id) => {
@@ -875,22 +1012,24 @@ function drawLibraryRail(host) {
       class: 'rh-item' + (curShow === id ? ' on' : ''),
       'data-lib-show': id,
       'aria-current': curShow === id ? 'true' : null,
+      title: name,
       onclick: () => pickShow(id),
-    }, name)),
+    }, h('span', { class: 'rh-name' }, name))),
     (nWaiting > 0 || curShow === 'waiting') ? h('a', {
       href: '#library/waiting',
       class: 'rh-item' + (curShow === 'waiting' ? ' on' : ''),
       'data-lib-show': 'waiting',
       'aria-current': curShow === 'waiting' ? 'page' : null,
-    }, waitsFor()) : null,
+      title: waitsFor(),
+    }, h('span', { class: 'rh-name' }, waitsFor())) : null,
     h('a', {
       href: '#your-reading',
       class: 'rh-item' + (curShow === 'your-reading' ? ' on' : ''),
       'aria-current': curShow === 'your-reading' ? 'page' : null,
-    }, 'Your reading'),
+      title: 'Your reading',
+    }, h('span', { class: 'rh-name' }, 'Your reading')),
   );
 
-  const orders = LIBRARY_ORDERS.filter(([id]) => id !== 'opened' || everything().some(openedWhen));
   const orderGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Order'),
     ...orders.map(([id, name]) => h('button', {
@@ -898,8 +1037,9 @@ function drawLibraryRail(host) {
       class: 'rh-item rh-sub' + (curSort === id && r.surface === 'library' ? ' on' : ''),
       'data-lib-sort': id,
       'aria-pressed': String(curSort === id && r.surface === 'library'),
+      title: name,
       onclick: () => pickSort(id),
-    }, name)),
+    }, h('span', { class: 'rh-name' }, name))),
   );
 
   const existingFoot = r.surface === 'library'
@@ -908,7 +1048,8 @@ function drawLibraryRail(host) {
     ? host.querySelector(':scope > .rh-foot')
     : null;
   const foot = existingFoot || h('div', { class: 'rh-foot' });
-  const groups = r.surface === 'your-reading' ? [shelvesGroup] : [shelvesGroup, orderGroup];
+  const hasOrderable = everything().some(x => !x.guide);
+  const groups = (r.surface === 'your-reading' || !hasOrderable) ? [shelvesGroup] : [shelvesGroup, orderGroup];
   const scroll = h('div', { class: 'rh-scroll' }, ...groups);
   const ok = redrawRail(host, [scroll, foot], {
     after: () => {
@@ -946,6 +1087,9 @@ function activeWorkForReader() {
   return null;
 }
 
+let bookQuestionsMod = null;
+let bookQuestionsLoading = null;
+
 function drawReaderRail(host, seq) {
   const work = activeWorkForReader();
   if (!work) {
@@ -960,11 +1104,21 @@ function drawReaderRail(host, seq) {
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
+  let questionsList = [];
+  if (bookQuestionsMod) {
+    questionsList = bookQuestionsMod.bookQuestions(A, work, { chapters });
+  } else if ((A.summons || []).length) {
+    bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
+      bookQuestionsMod = m;
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
+    }).catch(() => { bookQuestionsLoading = null; });
+  }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
 
   const tabs = [['contents', 'Contents']];
   if (notesList.length) tabs.push(['notes', 'Notes']);
   if (marksList.length) tabs.push(['marks', 'Marks']);
+  if (questionsList.length) tabs.push(['questions', 'Questions']);
   if (bookmarks.length) tabs.push(['bookmarks', 'Bookmarks']);
   if (!tabs.some(([k]) => k === readerTab)) readerTab = 'contents';
 
@@ -1003,8 +1157,9 @@ function drawReaderRail(host, seq) {
           class: 'rh-item rh-ch' + (on ? ' on' : ''),
           'data-text': c.id,
           'aria-current': on ? 'location' : null,
+          title: label,
           onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (isOverlayMode()) setPeek(false); },
-        }, label));
+        }, h('span', { class: 'rh-ch-t' }, label)));
       }
     }
   } else if (readerTab === 'notes' || readerTab === 'marks') {
@@ -1020,20 +1175,42 @@ function drawReaderRail(host, seq) {
         a.quote ? h('span', { class: 'rh-note-q' }, a.quote) : null,
       ));
     }
+  } else if (readerTab === 'questions') {
+    for (const q of questionsList) {
+      const ch = A.get(q.textId);
+      const chName = ch?.title || ch?.label || '';
+      const pg = state.place?.pageLabelFor?.(q) || '';
+      const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
+      list.append(h('a', {
+        href: bookQuestionsMod.questionHref(q),
+        class: 'rh-item rh-q-row',
+        onclick: (e) => {
+          e.preventDefault();
+          import('./ask.js').then((m) => m.showQuestion(q.id));
+          if (isOverlayMode()) setPeek(false);
+        },
+      },
+        h('span', { class: 'rh-q-ask' }, q.question),
+        meta ? h('span', { class: 'rh-q-meta' }, meta) : null,
+        q.answer ? h('span', { class: 'rh-q-ans', 'data-agent': q.agent }, q.answer) : null,
+      ));
+    }
   } else if (readerTab === 'bookmarks') {
     for (const bm of bookmarks) {
       const ch = A.get(bm.textId);
       const target = `#reader/${bm.textId}${bm.block ? '?at=' + bm.block : ''}`;
+      const label = bm.label || ch?.title || ch?.label || 'Bookmark';
       list.append(h('a', {
         href: target,
         class: 'rh-item',
+        title: label,
         onclick: (e) => { e.preventDefault(); go(target); if (isOverlayMode()) setPeek(false); },
-      }, bm.label || ch?.title || ch?.label || 'Bookmark'));
+      }, h('span', { class: 'rh-name' }, label)));
     }
   }
 
   redrawRail(host, [head, tabBar, list]);
-  requestAnimationFrame(() => list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }));
+  requestAnimationFrame(() => revealActiveInPane(list, '.rh-ch.on, .rh-item.on'));
 }
 
 function activeManuscriptForStudio() {
@@ -1107,11 +1284,32 @@ function drawStudioRail(host, seq) {
       e.preventDefault();
       e.stopPropagation();
       chooserBtn.click();
+      const placeLeaf = (leaf) => {
+        if (!leaf || leaf.hidden) return;
+        const headR = document.getElementById('head')?.getBoundingClientRect();
+        const btnR = notesLink.getBoundingClientRect();
+        leaf.style.position = 'fixed';
+        leaf.style.zIndex = '42';
+        leaf.style.right = 'auto';
+        leaf.style.bottom = 'auto';
+        const w = leaf.offsetWidth || 260, h = leaf.offsetHeight || 160;
+        const left = Math.min(window.innerWidth - w - 12, Math.max(12, Math.round((headR ? headR.right : btnR.right) + 8)));
+        const top = Math.min(window.innerHeight - h - 12, Math.max(12, Math.round(btnR.top - 8)));
+        leaf.style.left = left + 'px';
+        leaf.style.top = top + 'px';
+      };
+      const clearLeafPos = (leaf) => {
+        if (!leaf) return;
+        for (const prop of ['position', 'left', 'top', 'right', 'bottom', 'zIndex']) leaf.style[prop] = '';
+      };
       const syncNotesChooser = () => {
         const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
         const open = Boolean(leaf && !leaf.hidden);
         notesLink.setAttribute('aria-expanded', String(open));
-        if (!open) {
+        if (open) {
+          placeLeaf(leaf);
+        } else {
+          clearLeafPos(leaf);
           const attached = document.querySelector('#main .page.studio-table .tb-ways a.tb-way[href*="#human-memory/f/"]');
           if (attached) {
             const href = attached.getAttribute('href');
@@ -1130,10 +1328,10 @@ function drawStudioRail(host, seq) {
           syncNotesChooser();
           if (leaf.hidden) mo.disconnect();
         });
-        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'] });
+        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
-  }, 'Notes');
+  }, 'Note folder');
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     notesLink,
@@ -1176,6 +1374,7 @@ function drawStudioRail(host, seq) {
       after: () => {
         studioDrawer.placeIn(drawerSlot);
         adoptedStudioDrawer = studioDrawer;
+        requestAnimationFrame(() => revealActiveInRail(host));
       },
     });
   } else {
@@ -1217,7 +1416,7 @@ function drawStudioRail(host, seq) {
     chaptersPane.append(chGroup);
 
     redrawRail(host, [head, chaptersPane, pinned]);
-    requestAnimationFrame(() => chaptersPane.querySelector('.rh-ch.on')?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => revealActiveInPane(chaptersPane, '.rh-ch.on'));
   }
 
   // Point the aligned "Notes" link at the project's linked folder when present (cached briefly)
@@ -1257,15 +1456,17 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
     const on = activeChN != null && Number(ch.n) === activeChN;
     const words = ch.words || (ch.rawText ? ch.rawText.trim().split(/\s+/).filter(Boolean).length : 0);
     const pct = Math.max(4, Math.min(100, Math.round((words / maxWords) * 100)));
+    const label = ch.title || `Chapter ${i + 1}`;
     container.append(h('a', {
       href,
       class: 'rh-item rh-ch' + (on ? ' on' : ''),
       'data-ch': String(ch.n),
       'aria-current': on ? 'location' : null,
+      title: label,
       onclick: (e) => { e.preventDefault(); go(href); if (isOverlayMode()) setPeek(false); },
     },
       h('span', { class: 'rh-ch-n' }, String(i + 1)),
-      h('span', { class: 'rh-ch-t' }, ch.title || `Chapter ${i + 1}`),
+      h('span', { class: 'rh-ch-t' }, label),
       words ? h('i', { class: 'rh-bar', style: `--long:${pct}%`, 'aria-hidden': 'true' }) : null,
     ));
   }
@@ -1349,6 +1550,10 @@ function drawMorningRail(host) {
 export function syncRailHighlight() {
   if (!isLeft()) return;
   syncPlaceResumes();
+  if (!isRailOpen()) {
+    deferredRailDraw = true;
+    return;
+  }
   const host = document.getElementById('rail-here');
   if (!host) return;
   const r = state.route;
@@ -1360,7 +1565,11 @@ export function syncRailHighlight() {
     for (const a of list.querySelectorAll('.rh-ch')) {
       const on = a.dataset.text === activeTextId;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   } else if (r.surface === 'studio') {
     const ms = activeManuscriptForStudio();
@@ -1374,7 +1583,11 @@ export function syncRailHighlight() {
     for (const a of scroll.querySelectorAll('.rh-ch')) {
       const on = chN !== '' && a.dataset.ch === chN;
       a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+      if (on) {
+        if (a.getAttribute('aria-current') !== 'location') a.setAttribute('aria-current', 'location');
+      } else if (a.hasAttribute('aria-current')) {
+        a.removeAttribute('aria-current');
+      }
     }
   }
 }
@@ -1388,6 +1601,30 @@ function updateFade(el) {
 function syncRailFades(host = document.getElementById('rail-here')) {
   if (!host || !isLeft() || !isRailOpen()) return;
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
+}
+function revealActiveInPane(pane, selector = '.on, .here') {
+  if (!pane || !pane.isConnected || !isRailOpen()) return;
+  if (pane.scrollHeight <= pane.clientHeight + 2) { updateFade(pane); return; }
+  const active = pane.querySelector(selector);
+  if (!active || active.offsetParent === null) { updateFade(pane); return; }
+  const pr = pane.getBoundingClientRect();
+  const ar = active.getBoundingClientRect();
+  if (pr.height <= 0 || ar.height <= 0) return;
+  if (ar.top < pr.top + 4 || ar.bottom > pr.bottom - 4) {
+    const target = pane.scrollTop + (ar.top - pr.top) - Math.max(0, (pr.height - ar.height) / 2);
+    pane.scrollTop = Math.max(0, Math.min(pane.scrollHeight - pane.clientHeight, Math.round(target)));
+  }
+  updateFade(pane);
+}
+function revealActiveInRail(host = document.getElementById('rail-here')) {
+  if (!host || !isLeft() || !isRailOpen()) return;
+  const shelfPane = host.querySelector(':scope > .rh-scroll');
+  if (shelfPane) revealActiveInPane(shelfPane, '[data-lib-show].on, .rh-ch.on, .rh-item.on');
+  const chPane = host.querySelector('.rh-chapters');
+  if (chPane) revealActiveInPane(chPane, '.rh-ch.on');
+  const ppList = host.querySelector('.pp-list');
+  if (ppList) revealActiveInPane(ppList, '.pp-row.here, .pp-row[aria-selected="true"]');
+  syncRailFades(host);
 }
 
 /** Draws the contextual middle section of the left rail for the active place. */
@@ -1442,7 +1679,10 @@ export function drawRailContext({ background = false } = {}) {
     else if (surface === 'settings') drawSettingsRail(host);
     else if (surface === 'morning') drawMorningRail(host);
     else redrawRail(host, [], { force: true });
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades(host));
+    if (isRailOpen()) {
+      requestAnimationFrame(() => revealActiveInRail(host));
+      queueRailFace();
+    }
   } finally {
     drawingRail = false;
   }
@@ -1520,6 +1760,7 @@ export function initRail() {
       resizeHandle?.setAttribute('aria-valuenow', String(clamped));
       if (save) store.set(KEY_WIDTH, clamped);
     }
+    if (isRailOpen()) queueRailFace();
     if (notify) requestAnimationFrame(() => dispatchEvent(new Event('resize')));
   }
   if (savedRailW >= RAIL_MIN_W) applyRailWidth(savedRailW);
@@ -1609,6 +1850,7 @@ export function initRail() {
   }
 
   function isBusyReading(forBookStrip = false) {
+    if (document.body.classList.contains('in-pharos')) return true;
     if (pointerDown) return true;
     const now = Date.now();
     if (now - lastReleaseAt < 300) return true;
@@ -1826,16 +2068,20 @@ export function initRail() {
     }
   }, true);
 
-  // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
+  // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen) and theme/light swaps.
   const syncSoon = () => {
     syncRailState();
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades());
+    if (isRailOpen()) {
+      requestAnimationFrame(() => syncRailFades());
+      queueRailFace();
+    }
   };
-  new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
-  on('route', refreshZoom);
-  on('theme', refreshZoom);
+  on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  on('theme', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) queueRailFace(); });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {

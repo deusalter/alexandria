@@ -165,6 +165,22 @@ try {
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
+    // Opened from the bar / shortcut with nothing chosen in facing pages:
+    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
+    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    const barAskInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+    });
+    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.dl-leaf .mdl-list.is-inline');
@@ -179,7 +195,27 @@ try {
     // Second Escape closes the leaf itself
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // At 1280x800 with facing pages on a short chapter (empty right page), unchosen Ask covers zero words.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const narrowVpInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.ok(['margin', 'clear', 'facing'].includes(narrowVpInfo.side), '1280x800 unchosen Ask must stand in margin, clear space, or facing page: ' + JSON.stringify(narrowVpInfo));
+    assert.equal(narrowVpInfo.coversLeft, false, '1280x800 unchosen Ask must never cover the left page being read: ' + JSON.stringify(narrowVpInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
   await runner.check('A press beside the question closes it, and it never lies on words that stand in several pieces', async () => {
@@ -295,8 +331,8 @@ try {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
     const tallChosen = await page.evaluate(() => {
-      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
-      const mid = host.left + host.width / 2;
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
       const probe = document.createRange();
       const leftPts = [];
       const walk = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
@@ -307,7 +343,7 @@ try {
           probe.setStart(n, i);
           probe.setEnd(n, Math.min(n.length, i + 1));
           const r = probe.getClientRects()[0];
-          if (r && r.width > 0 && r.left >= host.left && r.right <= mid - 4 && r.top >= host.top && r.bottom <= host.bottom - 48) {
+          if (r && r.width > 0 && r.left >= col.left && r.right <= mid - 4 && r.top >= col.top && r.bottom <= col.bottom - 48) {
             leftPts.push({ n, i, top: r.top, bottom: r.bottom });
           }
         }
@@ -349,7 +385,7 @@ try {
     const tallInfo = await page.evaluate(() => {
       const leafEl = document.querySelector('.dl-leaf');
       const lr = leafEl.getBoundingClientRect();
-      const body = leafEl.querySelector('.lf-body');
+      const body = leafEl.querySelector('.dl-said') || leafEl.querySelector('.lf-body');
       const br = body.getBoundingClientRect();
       const cs = getComputedStyle(body);
       const bottomFadeBeforeScroll = body.hasAttribute('data-scroll-bottom');
@@ -400,6 +436,29 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
+    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask falls back cleanly to the facing page, never covering the left page being read.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const fullSpread1280 = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.equal(fullSpread1280.side, 'facing', '1280x800 full spread with <190px margin must fall back to facing page: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.narrow, false, '1280x800 facing-page Ask must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.coversLeft, false, '1280x800 facing-page Ask must never cover the left page being read: ' + JSON.stringify(fullSpread1280));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
     // Tall choice spanning across both pages of a wide spread (1920x1080): must not cover the right-page chosen words.
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.waitForTimeout(200);
@@ -440,7 +499,7 @@ try {
     const bothInfo = await page.evaluate(() => {
       const leafEl = document.querySelector('.dl-leaf');
       const lr = leafEl.getBoundingClientRect();
-      const body = leafEl.querySelector('.lf-body');
+      const body = leafEl.querySelector('.dl-said') || leafEl.querySelector('.lf-body');
       const br = body.getBoundingClientRect();
       const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
       const mid = host.left + host.width / 2;
@@ -504,7 +563,7 @@ try {
       const narrowInfo = await page.evaluate((ancTop) => {
         const leafEl = document.querySelector('.dl-leaf');
         const lr = leafEl.getBoundingClientRect();
-        const body = leafEl.querySelector('.lf-body');
+        const body = leafEl.querySelector('.dl-said') || leafEl.querySelector('.lf-body');
         body.scrollTop = body.scrollHeight;
         return {
           side: leafEl.dataset.side,
@@ -524,6 +583,101 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     page.off('pageerror', heard);
     assert.deepEqual(thrown, []);
+  });
+
+  await runner.check('Quick question reuses an existing answer for the same question on the same words and offers Ask again', async () => {
+    const calls = [];
+    let replyNum = 0;
+    await page.route('**/api/summon', async (r) => {
+      const body = r.request().postDataJSON();
+      calls.push(body);
+      replyNum += 1;
+      const text = `Shingle reply #${replyNum}: coarse rounded beach gravel.`;
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: null, turnId: 'qk-' + replyNum, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({
+          turn: { id: 'qk-' + replyNum, by: 'claude', model: 'claude-haiku-5-5-20260401', text, status: 'done' },
+          route: { tier: 'quick', kind: 'define', strongerModel: null, strongerLabel: null },
+        })}\n\n`,
+      ].join('');
+      await r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    const selectWord = async (word) => {
+      await page.waitForFunction((w) => [...document.querySelectorAll('.book [data-block]')].some((b) => (b._text || '').replace(/\u00ad/g, '').includes(w)), word).catch(async () => {
+        const dump = await page.evaluate(() => ({ hash: location.hash, blocks: [...document.querySelectorAll('.book [data-block]')].map((b) => b._text || b.textContent).slice(0, 4) }));
+        throw new Error(`Could not find "${word}" in reader blocks: ${JSON.stringify(dump)}`);
+      });
+      await page.evaluate(async (w) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const blk = [...document.querySelectorAll('.book [data-block]')].find((b) => (b._text || '').replace(/\u00ad/g, '').includes(w));
+        const clean = blk._text.replace(/\u00ad/g, '');
+        const cleanStart = clean.indexOf(w);
+        let start = 0, end = 0, seen = 0;
+        for (let i = 0; i < blk._text.length; i++) {
+          if (blk._text[i] === '\u00ad') continue;
+          if (seen === cleanStart) start = i;
+          seen++;
+          if (seen === cleanStart + w.length) { end = i + 1; break; }
+        }
+        const r = rangeOf(blk, start, end);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      }, word);
+    };
+
+    await open(`reader/${work.id}`, 'mordant', 'day');
+    await page.waitForSelector('[data-block]');
+
+    // 1. Look up "bell", then open Quick question on the same word -> 1 agent call
+    await selectWord('bell');
+    await page.keyboard.press('w');
+    await page.waitForSelector('.word-leaf');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.word-leaf', { state: 'detached' });
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #1")');
+    assert.equal(calls.length, 1, 'first quick question fires one agent call');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // 2. Same question on the very same words -> reuses answer with ZERO second agent call, shows Ask again
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #1")');
+    assert.equal(calls.length, 1, 'same quick question on same words must make no second agent call');
+    assert.equal(await page.locator('.qk-leaf .qk-again').textContent(), 'Ask again');
+
+    // 3. Pressing Ask again fires a fresh call
+    await page.locator('.qk-leaf .qk-again').click();
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #2")');
+    assert.equal(calls.length, 2, 'Ask again triggers a fresh agent call');
+
+    // 4. Keep it, reload the page (emptying session cache), ask again -> still reuses from archive with 0 calls
+    await page.locator('.qk-leaf .qk-keep').click();
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent === 'Kept');
+    await open(`reader/${work.id}`, 'mordant', 'day');
+    await page.waitForSelector('[data-block]');
+    await selectWord('bell');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is this bell?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans:has-text("Shingle reply #2")');
+    assert.equal(calls.length, 2, 'kept quick question reuses saved answer after reload with no agent call');
+    assert.equal(await page.locator('.qk-leaf .qk-again').textContent(), 'Ask again');
+    assert.equal(await page.locator('.qk-leaf .qk-keep').textContent(), 'Kept');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/summon');
   });
 
   await runner.check('Settings -> Agents shows today usage in plain words and never uses forbidden jargon', async () => {

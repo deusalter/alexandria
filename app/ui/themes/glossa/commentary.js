@@ -1,6 +1,7 @@
 // A folder of your notes is a text with its commentary: beside each note, across the rules of the page, stand the names of the
 // notes that lead to it, gathered by a printer's brace that is as tall as they are. One name has a swelled rule, and none has nothing.
 import { api } from '../../js/archive.js';
+import { inSight, putBack } from '../../js/in-sight.js';
 import * as kit from '../../js/theme-kit.js';
 
 const FEW = 5, HOME = '#human-memory/n/', AT_ONCE = 40; // names beside one note; the note itself has all of them. Titles asked for in one go
@@ -36,12 +37,15 @@ export function commentary(main) {
       while (unknown.length) parts.push(unknown.splice(0, AT_ONCE));
       for (const { notes } of await Promise.all(parts.map((p) => api('GET', '/api/notes/list?' + p.map((path) => 'path=' + encodeURIComponent(path)).join('&'))))) for (const n of notes) titles.set(n.path, n.title);
       if (!here() || now !== list) return;
+      const place = now._pin ? null : inSight(now);
       for (const [row, from] of beside) {
         const some = named(from), more = from.length - some.length, name = row.querySelector('b').textContent;
         row.after(kit.h('ul', { class: 'gl-from', role: 'list', 'data-one': from.length === 1 || null, 'aria-label': 'Linked from, ' + name },
           some.map((path) => kit.h('li', null, kit.h('a', { href: addressOf(path) }, titles.get(path) || calledBy(path)))),
           more ? kit.h('li', null, kit.h('a', { class: 'gl-more', href: row.getAttribute('href') }, more.toLocaleString('en') + ' more')) : null));
       }
+      if (now._pin) now._pin();
+      else if (place?.seen.length) putBack(now, place);
       if (held && held.list !== now && atRest()) [...now.querySelectorAll('.gl-from a')].find((a) => a.getAttribute('href') === held.href && besideOf(a) === held.beside)?.focus({ preventScroll: true });
     } catch (e) { if (here() && now === list) to = null; } // the list is whole without it
   }

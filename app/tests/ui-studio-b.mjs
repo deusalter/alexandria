@@ -127,7 +127,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const a = await t.archive();
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
-    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden && b.textContent !== 'Listen').map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden && b.textContent !== 'Listen').map((b) => b.textContent))), [['Contents', 'Beside', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
     // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     equal(await p.evaluate(() => {
@@ -149,8 +149,8 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     equal(await p.evaluate(() => document.activeElement?.matches('.pp-row[aria-selected=true] .pp-more')), true, 'Tab reaches chosen row Edit');
     await p.keyboard.press('Enter'); await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
     await p.keyboard.press('Escape'); await p.waitForSelector('.pp-edit', { state: 'hidden' });
-    // Notes opens on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    // Beside opens on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     await p.waitForFunction(() => document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     equal(await p.evaluate(() => {
       const row = document.querySelector('.beside-book');
@@ -161,8 +161,8 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
     // After choosing a chapter in Beside and closing, clicking Notes reopens on this chapter's notes
     await p.click('.beside-kinds button:text-is("Chapters")'); await p.locator('.beside-book', { hasText: 'Toll' }).click(); await p.waitForSelector('.second .cm-line');
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
-    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
     // Insert menu offers Margin note, Footnote, Picture; Find button opens Find
@@ -242,7 +242,10 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p2.fill('.pp-edit .pp-goal', '400');
     await p2.fill('.pp-edit .pp-goal', '');
     await p2.click('.writing-page .cm-content');
+    await p2.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
     await p2.keyboard.press('Control+z');
+    await p2.click('.read-foot button:text-is("Contents")');
+    await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
     await p2.waitForFunction(() => document.querySelectorAll('.desk-panel .pp-row.chapter').length === 2);
     await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
     await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');

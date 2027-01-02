@@ -11,11 +11,23 @@ import { families, names, voices } from './typefaces.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { PAINTED, known, making, worn } from './mind/compositions.js';
-import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
+
+let deskLay = null;
+let deskPending = null;
+function layDesk(laid) {
+  deskPending = laid || null;
+  if (deskLay) return void deskLay(deskPending);
+  if (!deskPending) return;
+  import('./mind/desk.js').then(({ lay }) => {
+    deskLay = lay;
+    deskLay(deskPending);
+  }).catch(() => {});
+}
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
 import { dayOf } from './morning.js';
+import { calm, registerOverlay } from './overlay.js';
 import { announce, toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
@@ -416,7 +428,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
-  lay(hand.layout.laid.desk);
+  layDesk(hand.layout.laid.desk);
   drawStamp();
 };
 
@@ -918,21 +930,48 @@ function draw() {
   // Drawn again under your fingers: the same word has the focus, so that you can step back once more.
   if (at != null) ([...el.querySelectorAll('button:enabled')].find(b => b.textContent === at) || el.querySelector('button')).focus({ preventScroll: true });
 }
-let handFrom = null;
-hand.toggle = function (show) {
+let handFrom = null, handReg = null;
+function ensureHandReg(el) {
+  if (handReg) return handReg;
+  calm(el, { from: 'right' });
+  handReg = registerOverlay({
+    el,
+    group: 'hand',
+    coexist: true,
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(t?.closest?.('#stamp')),
+    handleFocus: false,
+    isOpen: () => !el.hidden,
+    onClose: ({ restoreFocus }) => hideHand(el, restoreFocus),
+  });
+  return handReg;
+}
+function hideHand(el, restoreFocus = true) {
+  if (el.hidden) return;
+  el.hidden = true;
+  document.body.classList.toggle('hand-open', false);
+  dispatchEvent(new Event('resize'));
+  if (restoreFocus && (el.contains(document.activeElement) || document.activeElement === document.body)) {
+    const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
+    handFrom = null;
+    back?.focus({ preventScroll: true });
+  } else {
+    handFrom = null;
+  }
+}
+hand.toggle = function (show, { restoreFocus = true } = {}) {
   const el = document.getElementById('hand');
+  const reg = ensureHandReg(el);
   show = show == null ? el.hidden : show;
   if (show) {
     if (el.hidden) handFrom = document.activeElement;
     draw();
-  }
-  el.hidden = !show; document.body.classList.toggle('hand-open', show);
-  dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
-  if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
-  else if (el.contains(document.activeElement) || document.activeElement === document.body) {
-    const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
-    handFrom = null;
-    back?.focus({ preventScroll: true });
+    el.hidden = false; document.body.classList.toggle('hand-open', true);
+    reg.open({ from: handFrom });
+    dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
+    (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
+  } else {
+    if (!reg.close({ reason: 'program', restoreFocus })) hideHand(el, restoreFocus);
   }
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */

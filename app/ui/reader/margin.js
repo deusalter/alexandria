@@ -40,7 +40,7 @@ export const fold = (it, yes) => {
   const { el } = it; el.classList.toggle('folded', yes); it._fold = yes;
   if (yes) {
     el._was ||= { role: el.getAttribute('role'), 'aria-label': el.getAttribute('aria-label') }; el.tabIndex = 0; el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : el.querySelector('.who')?.textContent || 'A note') + ', folded');
+    el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : el.querySelector('.mk-asked')?.textContent?.trim() || el.querySelector('.who')?.textContent?.trim() || 'A note') + ', folded');
   } else {
     el.tabIndex = -1; for (const [name, was] of Object.entries(el._was || {})) { if (was === null) el.removeAttribute(name); else el.setAttribute(name, was); } el._was = null;   // what it was belongs to it, and not to what stands in its place later
   }
@@ -126,8 +126,11 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
-    items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
-    const z = grown(items), shown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
+    items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
+    const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
+    // Ask stands over the left margin without pushing suggestions apart; any suggestion directly beneath it waits quietly.
+    const floating = side === 'left' && allShown.some((it) => it.over) ? allShown.filter((it) => it.over || it.under) : [];
+    const shown = floating.length ? allShown.filter((it) => !it.over && !it.under) : allShown;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // Beside its own lines a note needs no sign; signs stay where a narrow page keeps notes in a leaf, or if an item is forced across the spread.
@@ -148,12 +151,13 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
     P[side].classList.toggle('signed', hasSign);
     own += sideOwn + lent.length;
-    const measure = () => shown.forEach((it) => { it._h = tall(it); });
-    // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
-    const stack = () => {
-      let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; }
-      if (floor - gap > height) { let ceil = height; for (const it of shown.toReversed()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
+    const measureList = (list) => list.forEach((it) => { it._h = tall(it); });
+    const stackList = (list) => {
+      let floor = -Infinity; for (const it of list) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; }
+      if (floor - gap > height) { let ceil = height; for (const it of list.toReversed()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
     };
+    const measure = () => measureList(shown), stack = () => stackList(shown);
+    // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
     measure(); stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again. A footnote on a page has its
     // number: there it may stand anywhere, so that you can read all of it.
@@ -176,9 +180,17 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
     if (brim && P[side]._first !== shown[0]) P[side].scrollTop = 0; P[side]._first = shown[0];   // another page’s begin at the first of them
     if (brim) { let y = off; for (const it of shown) { it._top = y; y += it._h + gap; } }
+    if (floating.length) {
+      measureList(floating); stackList(floating);
+      for (const it of shown) {
+        const covered = floating.some((f) => it._top < f._top + f._h + gap && it._top + it._h + gap > f._top);
+        if (covered) { it._covered = true; it.el.classList.add('under-ask'); }
+      }
+      for (const it of floating) it.el.style.top = Math.round(it._top - off) / z + 'px';
+    }
     for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
     if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => P[side].classList.contains('brim') && P._drawn?.(), { passive: true }); }
-    P[side].classList.toggle('empty', !shown.length);
+    P[side].classList.toggle('empty', !allShown.length);
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
@@ -221,9 +233,9 @@ function drawTethers(P, body, col, view, z) {
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
   const number = (it, no, cls) => {
-    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
+    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, blockId = it.block || block?.dataset?.block || null, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
     const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls + (back ? ' back' : '')); t.setAttribute('x', back ? box.right - body.left + 10 : box.left - body.left - 10);   // where the paragraph begins
-    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
+    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => blockId && x._b === blockId && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = blockId; svg.append(t);
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
@@ -249,8 +261,8 @@ function drawTethers(P, body, col, view, z) {
     }
   }
   let no = 0;
-  for (const it of P.items.left) if (!it._shown) it.el.querySelector('.who-no')?.remove();
-  for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
+  for (const it of P.items.left) if (!it._shown || it._covered) it.el.querySelector('.who-no')?.remove();
+  for (const it of P.items.left.filter((x) => x._shown && !x._covered).sort((a, b) => a._y - b._y)) {
     const side = it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : null;
     if (!side) continue;
     const who = it.el.querySelector('.who'), far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));

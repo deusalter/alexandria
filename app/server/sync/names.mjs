@@ -412,6 +412,199 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
 }
 
 /**
+ * Strip one conflict suffix from `base` without requiring the stripped name to exist on disk yet.
+ * Returns `{ candidate, provider, device, timestamp, unambiguous, knownHost, detail }` or `null`.
+ */
+function stripOneConflictSuffix(base, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
+  if (!base || base.startsWith('.')) return null;
+
+  let m = SYNCTHING_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[4] || null;
+    const timestamp = formatCompactTimestamp(m[2], m[3]);
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'syncthing',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Syncthing conflict copy from ${device}` : 'Syncthing conflict copy',
+    };
+  }
+  m = DROPBOX_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[2] || null;
+    const timestamp = m[3] || null;
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'dropbox',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Dropbox conflict copy (${device}, ${timestamp})` : `Dropbox conflict copy (${timestamp})`,
+    };
+  }
+  m = ALEXANDRIA_CONFLICT_RE.exec(base);
+  if (m) {
+    const device = m[4] || null;
+    const timestamp = formatCompactTimestamp(m[2], m[3]);
+    return {
+      candidate: `${m[1]}${m[5] || ''}`,
+      provider: 'alexandria',
+      device,
+      timestamp,
+      unambiguous: true,
+      detail: device ? `Saved conflict copy (${device})` : 'Saved conflict copy',
+    };
+  }
+  m = GIT_TOOL_CONFLICT_RE.exec(base);
+  if (m) {
+    const role = m[2] || m[4];
+    return {
+      candidate: `${m[1]}${m[6] || ''}`,
+      provider: 'git',
+      device: role,
+      timestamp: null,
+      unambiguous: true,
+      detail: `Git ${role.toLowerCase()} conflict copy`,
+    };
+  }
+  m = GIT_ORIG_RE.exec(base);
+  if (m) {
+    return {
+      candidate: m[1],
+      provider: 'git',
+      device: 'orig',
+      timestamp: null,
+      unambiguous: true,
+      detail: 'Git merge backup (.orig)',
+    };
+  }
+
+  const oneDrivePatterns = [
+    [ONEDRIVE_WINDOWS_CONFLICT_RE, true],
+    ...(allowAmbiguous
+      ? [
+          [ONEDRIVE_NAMED_MAC_CONFLICT_RE, false],
+          [ONEDRIVE_HOST_CONFLICT_RE, false],
+          [ONEDRIVE_MAC_CONFLICT_RE, false],
+        ]
+      : []),
+  ];
+  for (const [re, unambiguous] of oneDrivePatterns) {
+    m = re.exec(base);
+    if (!m) continue;
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: m[2],
+      timestamp: null,
+      unambiguous,
+      detail: `OneDrive conflict copy from ${m[2]}`,
+    };
+  }
+
+  if (knownHosts && knownHosts.size > 0) {
+    const ext = path.posix.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    for (let idx = stem.lastIndexOf('-'); idx > 0; idx = stem.lastIndexOf('-', idx - 1)) {
+      const prefix = stem.slice(0, idx);
+      const suffix = stem.slice(idx + 1);
+      if (!suffix || suffix.length < 2) continue;
+      const norm = suffix.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      if (!norm || !knownHosts.has(norm)) continue;
+      return {
+        candidate: `${prefix}${ext}`,
+        provider: 'onedrive',
+        device: suffix,
+        timestamp: null,
+        unambiguous: false,
+        knownHost: true,
+        detail: `OneDrive conflict copy from ${suffix}`,
+      };
+    }
+  }
+
+  if (!allowAmbiguous) return null;
+
+  m = ONEDRIVE_COPY_CONFLICT_RE.exec(base);
+  if (m) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: 'OneDrive conflict copy',
+    };
+  }
+  m = ONEDRIVE_PAREN_CONFLICT_RE.exec(base);
+  if (m && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(m[1].trim()))) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'onedrive',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: `OneDrive duplicate copy (${m[2]})`,
+    };
+  }
+  m = ICLOUD_CONFLICT_RE.exec(base);
+  if (m && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(m[1].trim()))) {
+    return {
+      candidate: `${m[1]}${m[3] || ''}`,
+      provider: 'icloud',
+      device: null,
+      timestamp: null,
+      unambiguous: false,
+      detail: `iCloud conflict copy (${m[2]})`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Iteratively unwrap chained conflict copy suffixes (e.g. `state-Mac-Mac.json` -> `state.json`,
+ * or `exclusions-Mac-DESKTOP-PC12345.json` -> `exclusions.json`) until the root filename is reached.
+ * Requires the root filename to exist in `siblingNames` unless at least one stripped suffix was unambiguous.
+ */
+export function unwrapConflictFilename(fileName, siblingNames = null, opts = {}) {
+  const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
+  if (!base || base.startsWith('.')) return null;
+
+  let cur = base;
+  let first = null;
+  let anyUnambiguous = false;
+  const seen = new Set([canonicalPathKey(cur)]);
+
+  for (let depth = 0; depth < 12; depth += 1) {
+    const step = stripOneConflictSuffix(cur, opts);
+    if (!step || !step.candidate) break;
+    const key = canonicalPathKey(step.candidate);
+    if (seen.has(key)) break;
+    if (!first) first = step;
+    if (step.unambiguous) anyUnambiguous = true;
+    seen.add(key);
+    cur = step.candidate;
+  }
+
+  if (!first || canonicalPathKey(cur) === canonicalPathKey(base)) return null;
+  const sibMap = siblingNames ? buildSiblingLookup(siblingNames) : null;
+  const sib = sibMap ? (sibMap.get(canonicalPathKey(cur)) || null) : null;
+  if (!sib && !anyUnambiguous) return null;
+  return {
+    provider: first.provider,
+    originalName: sib || cur,
+    matchedSibling: sib,
+    device: first.device,
+    timestamp: first.timestamp,
+    unambiguous: anyUnambiguous,
+    ...(first.knownHost ? { knownHost: true } : {}),
+    detail: first.detail,
+  };
+}
+
+/**
  * Detect standard Git in-file conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`, plus optional diff3 `|||||||`),
  * ignoring markers quoted inside Markdown fenced code blocks (``` or ~~~).
  * Returns `null` when none are present, or `{ oursLabel, theirsLabel, oursText, theirsText, hunkCount }`.

@@ -115,6 +115,9 @@ export function yours(archive) {
     chosenLink = -1,
     lit = null,
     hover = -1,
+    hoverLit = -1, // hovered note whose ties are softly previewed
+    hoverTimer = null,
+    lendBooks = null,
     pointer = null,
     dim = 0,
     dirty = true;
@@ -285,12 +288,19 @@ export function yours(archive) {
         : door,
     join,
     /** For the checks: where the notes are and what stands out. */
-    state: () => ({ notes, stand, threads: threads.length, dim, hover }),
+    state: () => ({ notes, stand, threads: threads.length, dim, hover, hoverLit }),
   };
   return mine;
 
   function goal() {
     return stand ? 1 : 0;
+  }
+  function cancelHoverLit() {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    hoverLit = -1;
   }
   function pick(x, y) {
     if (!painter) return -1;
@@ -311,6 +321,29 @@ export function yours(archive) {
     if (next === hover) return;
     hover = next;
     document.documentElement.toggleAttribute('data-on-yours', hover >= 0);
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    if (chosen < 0 && chosenLink < 0 && !lit) {
+      if (hover < 0) {
+        if (hoverLit >= 0) {
+          hoverLit = -1;
+          settle();
+          lendBooks?.(null);
+        }
+      } else {
+        const delay = hoverLit >= 0 ? 40 : 140;
+        const target = hover;
+        hoverTimer = setTimeout(() => {
+          hoverTimer = null;
+          if (hover !== target || chosen >= 0 || chosenLink >= 0 || lit) return;
+          hoverLit = target;
+          settle();
+          lendBooks?.(threads.map(t => t.b));
+        }, delay);
+      }
+    }
     dirty = true;
     if (!quiet) sched.nudge();
   }
@@ -318,6 +351,24 @@ export function yours(archive) {
     const k = part.noteOf[i];
     if (k < 0) return base?.at(part.bookOf[i]) ?? null;
     return notes.seen[k] > 0.05 ? [notes.x[k], notes.y[k]] : null;
+  }
+  function tiesOf(wholeIdx) {
+    const { whole, noteOf } = part;
+    if (!ties) {
+      ties = whole.nodes.map(() => []);
+      whole.edges.forEach((e, k) => {
+        ties[e.source].push([e.target, e.weight || 0, k]);
+        ties[e.target].push([e.source, e.weight || 0, k]);
+      });
+    }
+    const near = ties[wholeIdx]
+      .filter(([i]) => noteOf[i] >= 0 || noteOf[wholeIdx] >= 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, THREADS);
+    return {
+      threads: near.map(([b, , e]) => ({ a: wholeIdx, b, e })),
+      stand: new Set([wholeIdx, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i])),
+    };
   }
   /** What stands out among your notes, and the threads that are drawn. */
   function settle() {
@@ -329,19 +380,13 @@ export function yours(archive) {
       stand = new Set([link.source, link.target].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
       if (stand.size) threads = [{ a: link.source, b: link.target, e: chosenLink }];
     } else if (chosen >= 0) {
-      if (!ties) {
-        ties = whole.nodes.map(() => []);
-        whole.edges.forEach((e, k) => {
-          ties[e.source].push([e.target, e.weight || 0, k]);
-          ties[e.target].push([e.source, e.weight || 0, k]);
-        });
-      }
-      const near = ties[chosen]
-        .filter(([i]) => noteOf[i] >= 0 || noteOf[chosen] >= 0)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, THREADS);
-      threads = near.map(([b, , e]) => ({ a: chosen, b, e }));
-      stand = new Set([chosen, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
+      const out = tiesOf(chosen);
+      threads = out.threads;
+      stand = out.stand;
+    } else if (!lit && hoverLit >= 0) {
+      const out = tiesOf(part.wholeOfNote[hoverLit]);
+      threads = out.threads;
+      stand = out.stand;
     }
     dirty = true;
     sched.nudge();
@@ -382,13 +427,16 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
+      hoverOnly = hoverLit >= 0 && chosen < 0 && chosenLink < 0 && !lit,
+      dotDim = hoverOnly ? 0.72 : 0.84,
+      folderDim = hoverOnly ? 0.58 : 0.7,
+      shade = k => (stand && !stand.has(k) ? 1 - dotDim * dim : 1) * came.there(k);
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
-    painter.under(pen, dim);
+    painter.under(pen, hoverOnly ? dim * 0.75 : dim);
     const activeThreads = threads.length ? threads : (!stand && chosen < 0 && chosenLink < 0 && ambientThreads.length ? ambientThreads : []);
     const inlineText = !threads.length && painter.world && notes.count > 0 && painter.written?.(0);
-    const threadAlpha = threads.length ? dim : (inlineText ? 0.34 : 0.72);
+    const threadAlpha = threads.length ? (hoverOnly ? dim * 0.88 : dim) : (inlineText ? 0.34 : 0.72);
     if (activeThreads.length) {
       pen.lineCap = 'round';
       for (const t of activeThreads) {
@@ -409,7 +457,7 @@ export function yours(archive) {
       pen.globalAlpha = 1;
     }
     painter.dots(pen, shade);
-    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1) * notes.begun[f]);
+    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - folderDim * dim : 1) * notes.begun[f]);
     titles();
   }
 
@@ -516,17 +564,19 @@ export function yours(archive) {
     if (!part) return (app = hosted(ops));
     const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
     const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
-    // The books tied to a chosen note are lit with it. When it is let go, what the app had lit is lit again.
+    // The books tied to a chosen or hovered note are lit with it. When it is let go, what the app had lit is lit again.
     const lend = list => {
       if (!list && !lent) return;
       lent = !!list;
       const set = list || lit;
       ops.light(set && new Set(only(set, bookOf)));
     };
+    lendBooks = lend;
     const inner = hosted({
       ...ops,
       graph: whole,
       choose(i) {
+        cancelHoverLit();
         chosen = i;
         settle();
         const note = i >= 0 && noteOf[i] >= 0;
@@ -534,6 +584,7 @@ export function yours(archive) {
         ops.choose(note || i < 0 ? -1 : bookOf[i]);
       },
       chooseLink(e) {
+        cancelHoverLit();
         chosenLink = e;
         settle();
         const note = e >= 0 && edgeOf[e] < 0;
@@ -541,6 +592,7 @@ export function yours(archive) {
         ops.chooseLink(note || e < 0 ? -1 : edgeOf[e]);
       },
       light(set) {
+        cancelHoverLit();
         lit = set;
         lent = false;
         settle();
@@ -580,6 +632,7 @@ export function yours(archive) {
     });
     app = inner;
     window.graph.written = () => ({ names, others: painter?.others?.() ?? [], folders: painter?.drawn?.() ?? null });
+    window.graph.yours = () => ({ hover, hoverLit, threads: threads.length, dim });
     return {
       pressed: (i, x, y, opts) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y, opts),
       inspect: (i, x, y) => inner.inspect(i >= 0 ? wholeOfBook[i] : -1, x, y),

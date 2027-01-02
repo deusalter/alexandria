@@ -384,3 +384,27 @@ html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color
 html[data-theme=zwischenraum] .book p.drop { --initial: 5; }
 html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3em; } html[data-theme=zwischenraum] .book p.drop.own-letter::first-letter { color: transparent; }
 /* the night on a cover without a picture (trails.js) */ html[data-theme=zwischenraum] .z-trails { position: absolute; inset: 0; width: 100%; height: 100%; } html[data-theme=zwischenraum] .st-book:has(> .z-trails) .st-author { font-weight: 500; }
+html[data-theme=zwischenraum] .book .text-head .chap { margin-bottom: var(--s-4); }
+
+/* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */
+html[data-nav="left"][data-theme=zwischenraum] #head {
+  background: #080807;
+  color: var(--head-ink);
+  border-right: 1px solid #2b2a27;
+}
+html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  font-size: var(--t-2);
+}
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here { color: #F2ECE0; background: transparent; }
+html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=zwischenraum] #rail-face .zw-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=zwischenraum] #rail-face .zw-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning).here::after { display: block; }
+}

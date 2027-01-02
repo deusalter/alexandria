@@ -26,7 +26,7 @@ import {
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
-import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
+import { parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
 import {
   classifyExtension,
@@ -45,6 +45,7 @@ import {
   removeIndexedPaths,
   settleNotes,
   getCachedLookup,
+  extractTargetLeafLower,
   resolveLinkTarget,
   asKey,
   queryBacklinks,
@@ -68,7 +69,10 @@ import {
   rulesBack,
   closeAsBefore,
   rulesIn,
+  openIfNeededForApp,
+  openIfNeededForAppLocked,
 } from './privacy.mjs';
+import { listNoteFolders, noteOwnAppFolder } from '../sync/folder-arrival.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
@@ -1344,6 +1348,8 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
+    await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+    if (relPath.includes('/')) await noteOwnAppFolder(archiveDir, path.posix.dirname(relPath)).catch(() => {});
     if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
@@ -1506,6 +1512,8 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
+    await openIfNeededForApp(archiveDir, norm, true).catch(() => false);
+    await noteOwnAppFolder(archiveDir, norm).catch(() => {});
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1536,6 +1544,10 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
       if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
     };
     await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
+    if (!existingStat) {
+      await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+      if (normPath.includes('/')) await noteOwnAppFolder(archiveDir, path.posix.dirname(normPath)).catch(() => {});
+    }
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -1707,6 +1719,7 @@ async function carry(archiveDir, plan, free) {
         }
         const along = () => rulesAlong(archiveDir, ruleMoves);
         await along().catch(along);
+        await openIfNeededForAppLocked(archiveDir, toPath, isDir).catch(() => false);
       } catch (err) {
         // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
         try {
@@ -1720,6 +1733,14 @@ async function carry(archiveDir, plan, free) {
       }
     });
     await rulesMoved();
+    if (isDir) {
+      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
+        (f) => f === toPath || f.startsWith(`${toPath}/`)
+      );
+      await noteOwnAppFolder(archiveDir, [toPath, ...subFolders]).catch(() => {});
+    } else if (toPath.includes('/')) {
+      await noteOwnAppFolder(archiveDir, path.posix.dirname(toPath)).catch(() => {});
+    }
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
     await namesChanged(archiveDir, moves, at).catch(() => {});
 }
@@ -1827,25 +1848,32 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const postLookup = buildPostMoveLookup(preLookup, movedMap);
 
-    // Collect every new target key (stem, basename, root-relative path) introduced by moved files
-    // so we catch ANY link in the archive that could silently repoint (including alias shadowing
-    // or a file moving into root with a stem matching existing subfolder notes).
-    const affectedNewKeys = new Set();
+    // Collect every new target leaf key introduced by moved files so we catch ANY link in the
+    // archive that could silently repoint (including alias shadowing or moving into root beside
+    // existing subfolder notes) via the indexed links(target_leaf_lower) lookup instead of a full scan.
+    const affectedNewLeafKeys = new Set();
     for (const newRel of movedMap.values()) {
       const name = path.posix.basename(newRel);
-      const lowerName = name.toLowerCase();
-      const lowerPath = newRel.toLowerCase();
-      affectedNewKeys.add(lowerName);
-      affectedNewKeys.add(lowerPath);
+      const leaf = extractTargetLeafLower(name);
+      if (leaf) affectedNewLeafKeys.add(leaf);
+      if (name.includes('#')) {
+        const beforeHash = extractTargetLeafLower(name.split('#')[0]);
+        if (beforeHash) affectedNewLeafKeys.add(beforeHash);
+      }
       if (isMarkdownPath(newRel)) {
-        affectedNewKeys.add(stripMarkdownExt(name).toLowerCase());
-        affectedNewKeys.add(stripMarkdownExt(newRel).toLowerCase());
+        const stripped = extractTargetLeafLower(stripMarkdownExt(name));
+        if (stripped) affectedNewLeafKeys.add(stripped);
       }
     }
 
     // Identify candidate referencing files BEFORE moving on disk
+    const isNoteRename = !isDir && isMarkdownPath(fromPath) && isMarkdownPath(toPath);
+    const fromStem = isNoteRename ? stripMarkdownExt(path.posix.basename(fromPath)) : '';
+    const toStem = isNoteRename ? stripMarkdownExt(path.posix.basename(toPath)) : '';
+    const syncHeading = isNoteRename && fromStem.normalize('NFC') !== toStem.normalize('NFC');
     const candidateSources = new Set();
     const canvasFiles = [];
+    if (syncHeading) candidateSources.add(fromPath);
     if (updateLinks) {
       const byResolvedStmt = db.prepare('SELECT DISTINCT source_path FROM links WHERE resolved_path = ?');
       for (const oldRel of movedMap.keys()) {
@@ -1853,16 +1881,13 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           candidateSources.add(row.source_path);
         }
       }
-      // Also find any link whose raw target key matches a moved file's NEW stem/name/path
-      if (affectedNewKeys.size > 0) {
-        const allLocalLinks = db.prepare(
-          "SELECT DISTINCT source_path, target_path_raw FROM links WHERE status != 'external' AND resolved_path IS NOT NULL"
-        ).all();
-        for (const row of allLocalLinks) {
-          const clean = String(row.target_path_raw || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-          const noExt = stripMarkdownExt(clean);
-          const leaf = noExt.slice(noExt.lastIndexOf('/') + 1); // of ../Garden/Plan too
-          if (affectedNewKeys.has(clean) || affectedNewKeys.has(noExt) || affectedNewKeys.has(leaf)) {
+      // Indexed lookup on links(target_leaf_lower) for any link whose leaf matches a moved file's new name
+      if (affectedNewLeafKeys.size > 0) {
+        const byLeafStmt = db.prepare(
+          "SELECT DISTINCT source_path FROM links WHERE target_leaf_lower = ? AND status != 'external' AND resolved_path IS NOT NULL"
+        );
+        for (const leafKey of affectedNewLeafKeys) {
+          for (const row of byLeafStmt.all(leafKey)) {
             candidateSources.add(row.source_path);
           }
         }
@@ -2002,8 +2027,23 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       const decoded = decodeStrictUtf8(rawBuf);
       if (!decoded.ok) return { path: newSourceRel, skipped: 'non-utf8' };
       let lost = false;
-      const { content, changes } = rewriteLinksInMarkdown(decoded.text, following(oldSourceRel, () => (lost = true)));
-      return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
+      let text = decoded.text;
+      let changes = 0;
+      if (updateLinks) {
+        const rw = rewriteLinksInMarkdown(text, following(oldSourceRel, () => (lost = true)));
+        text = rw.content;
+        changes = rw.changes;
+      }
+      let headingChanged = false;
+      if (syncHeading && oldSourceRel === fromPath) {
+        const rh = renameLeadingHeading(text, fromStem, toStem);
+        if (rh.changed) {
+          text = rh.content;
+          headingChanged = true;
+        }
+      }
+      const dirty = changes > 0 || headingChanged;
+      return { path: newSourceRel, was: contentRevision(rawBuf), text: dirty ? text : null, changes, headingChanged, dirty, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const boardOf = (oldCanvasRel, rawBuf) => {
       const newCanvasRel = movedMap.get(oldCanvasRel) || oldCanvasRel;
@@ -2029,7 +2069,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         const page = rawBuf && work(rel, rawBuf);
         const old = originals.get(rel);
         if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
-          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || 1, rel, work });
+          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work });
         } else if (page) pages.push({ ...page, rel, work });
       }
     }
@@ -2042,12 +2082,14 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       else if (planned.was === old.afterRev) planned.text = old.beforeText;
     }
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
-    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
+    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
     rekeyNotePath(archiveDir, fromPath, toPath);
     if (clientKey && !isDir) rememberClientKey(archiveDir, 'note', clientKey, { path: toPath });
 
     const updatedFiles = [];
+    const writtenPaths = new Set();
+    let headingUpdated = false;
     const skippedFiles = [];
     const snapNotes = [];
     for (const planned of pages) {
@@ -2059,13 +2101,15 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const rawBuf = await readIfThere(planned.path);
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page?.changes > 0) {
+          if (page?.dirty || page?.changes > 0) {
             const beforeText = rawBuf.toString('utf8');
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
             const afterRev = contentRevision(page.text);
             linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
-            updatedFiles.push({ path: page.path, count: page.changes });
-            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev });
+            writtenPaths.add(page.path);
+            if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
+            if (page.headingChanged) headingUpdated = true;
+            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
           }
           if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
         });
@@ -2085,7 +2129,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const nextUndoId = !undoSnap ? keepMoveSnapshot({ archiveDir, from: fromPath, to: toPath, notes: snapNotes, beyond: snapBeyond }) : null;
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    const allUpdatedNotePaths = [...new Set(updatedFiles.map((f) => f.path))];
+    const allUpdatedNotePaths = [...writtenPaths];
     if (movedMap.size + allUpdatedNotePaths.length <= 100) {
       const addedFolders = [];
       if (isDir) {
@@ -2115,6 +2159,18 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       ...allUpdatedNotePaths,
     ]);
 
+    let movedNote = null;
+    if (!isDir && isMarkdownPath(toPath)) {
+      try {
+        const destAbsNow = safeResolve(root, toPath);
+        const [rawBuf, st] = await Promise.all([fsp.readFile(destAbsNow), fsp.stat(destAbsNow)]);
+        const decoded = decodeStrictUtf8(rawBuf);
+        if (decoded.ok) {
+          movedNote = { path: toPath, content: decoded.text, mtimeMs: st.mtimeMs, rev: contentRevision(rawBuf) };
+        }
+      } catch { /* non-fatal: client falls back to GET /api/notes/file */ }
+    }
+
     return {
       moved: {
         from: fromPath,
@@ -2122,7 +2178,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         isDir,
         filesMoved: movedMap.size,
       },
+      ...(movedNote ? { note: movedNote } : {}),
       updatedFiles,
+      ...(headingUpdated ? { headingUpdated: true } : {}),
       ...(nextUndoId ? { undoId: nextUndoId } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
@@ -2327,6 +2385,17 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
+    if (!entry.rules?.closed) {
+      await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);
+    }
+    if (entry.isDir) {
+      const subFolders = (await listNoteFolders(archiveDir).catch(() => [])).filter(
+        (f) => f === destRel || f.startsWith(`${destRel}/`)
+      );
+      await noteOwnAppFolder(archiveDir, [destRel, ...subFolders]).catch(() => {});
+    } else if (destRel.includes('/')) {
+      await noteOwnAppFolder(archiveDir, path.posix.dirname(destRel)).catch(() => {});
+    }
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
 

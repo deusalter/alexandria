@@ -26,7 +26,11 @@ export function written(rows, touched = new Set()) {
 }
 const shape = (month) => { const [y, m] = month.split('-').map(Number), first = (new Date(y, m - 1, 1, 12).getDay() + 6) % 7, days = new Date(y, m, 0, 12).getDate(); return { first, last: days, weeks: Math.ceil((first + days) / 7) }; };
 
-const snug = (cell) => { const dot = Math.max(1, Math.round(cell / 14)); return { dot, cell: Math.floor(cell / dot) * dot }; };
+const snug = (cell) => {
+  const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+  const dotPx = Math.max(1, Math.round(cell * dpr / 14)), dot = dotPx / dpr, n = Math.max(1, Math.floor(cell * dpr / dotPx));
+  return { dot, cell: n * dot };
+};
 
 /** Where each month stands: the first as wide as the strip, the others in as many columns as it takes. Months there is no room for
     are gathered under their year, at the foot: { months, years: [{ year, day, x, y }] }. */
@@ -67,7 +71,7 @@ export function halftone(main) {
       (row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) })).focus({ preventScroll: true });
     } }, words);
     // While you write only the month you write in is another one: the others are not printed again.
-    const printed = (month, marks, b) => { const as = [blue, fine, b.cell, ...marks.map((d) => d.day ? `${d.you.toFixed(1)}+${d.book.toFixed(1)}` : 0)].join(), was = prints.get(month); if (was?.as === as) return was.canvas; const canvas = print(marks, { ...b, night, blue, red, fine }); prints.set(month, { as, canvas }); return canvas; };
+    const printed = (month, marks, b) => { const as = [blue, fine, b.cell, b.dot, ...marks.map((d) => d.day ? `${d.you.toFixed(1)}+${d.book.toFixed(1)}` : 0)].join(), was = prints.get(month); if (was?.as === as) return was.canvas; const canvas = print(marks, { ...b, night, blue, red, fine }); prints.set(month, { as, canvas }); return canvas; };
     sheet = kit.h('div', { class: 'p-days', style: { top: top + 'px' } }); 
     for (const y of all.years) { const b = jump('p-year', y.year, y.day.row); Object.assign(b.style, { left: y.x + 'px', top: y.y + 'px' }); sheet.append(b); }
     for (const b of all.months) {
@@ -105,8 +109,8 @@ export function halftone(main) {
 
 /** The dots of the screen, themselves made of small squares: cell is a whole number of them, so that all dots of one size are alike. */
 function print(marks, { cell, dot, weeks, night, blue, red, fine }) {
-  const n = cell / dot, W = n * 7, H = n * weeks, both = blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
-  const canvas = kit.h('canvas', { width: W, height: H, style: { width: cell * 7 + 'px', height: cell * weeks + 'px' } }), g = canvas.getContext('2d'), img = g.createImageData(W, H), lay = (d, r, ink) => {
+  const n = Math.max(1, Math.round(cell / dot)), W = n * 7, H = n * weeks, both = blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  const canvas = kit.h('canvas', { width: W, height: H, style: { width: +(W * dot).toFixed(4) + 'px', height: +(H * dot).toFixed(4) + 'px' } }), g = canvas.getContext('2d'), img = g.createImageData(W, H), lay = (d, r, ink) => {
     const x0 = d.x / dot, y0 = d.y / dot, R = r / dot; for (let y = Math.max(0, Math.floor(y0 - R)); y < Math.min(H, y0 + R); y++) for (let x = Math.max(0, Math.floor(x0 - R)); x < Math.min(W, x0 + R); x++) {
       if (Math.hypot(x + .5 - x0, y + .5 - y0) >= R) continue; const i = (y * W + x) * 4, p = !night && img.data[i + 3] && img.data[i] !== ink[0] ? both : ink; img.data.set([...p, 255], i);
     }

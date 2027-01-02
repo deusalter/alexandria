@@ -1,6 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
-import { fit } from '../../reader/type.js';
+import { fit, makeDial } from '../../reader/type.js';
 import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
@@ -21,10 +21,12 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { GRAPHS, chooseGraph, currentGraph } from './graph.js';
+import { GRAPHS, chooseGraph, currentGraph, recentGraphs, showTrialGraph } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
-import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
+import { drawGraphPlate } from '../mind/graph-plate.js';
+import { chooseLight, currentTheme, followsComputer, recentThemes, themeOrder, themes, turn, userSetTheme } from '../themes.js';
+import { startGraphTrial, startThemeTrial } from '../try-look.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
@@ -36,8 +38,12 @@ const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { clas
 const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
 
 // ---------- look ----------
+const skinCache = new Map();
 /** A theme's own inks and faces, read from its own style sheet, so that nothing is written twice. */
 function skin(id, light) {
+  const key = id + ':' + light;
+  const cached = skinCache.get(key);
+  if (cached) return cached;
   const own = {};
   const day = `html[data-theme="${id}"]`, night = `${day}[data-light="night"]`;
   const read = rules => { for (const r of rules) {
@@ -46,6 +52,7 @@ function skin(id, light) {
     if (said.includes(day) || (light !== 'day' && said.includes(night)) || said.includes(`${day}[data-light="${light}"]`)) for (const p of r.style) if (p.startsWith('--')) own[p] = r.style.getPropertyValue(p).trim();
   } };
   for (const s of document.styleSheets) if (s.href && s.href.includes('/themes/' + id + '/')) read(s.cssRules);
+  if (Object.keys(own).length) skinCache.set(key, own);
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--title-style': 'normal', '--title-weight': '400' };
@@ -73,43 +80,210 @@ async function sample() {
 }
 function look(host) {
   let list;
-  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
-    h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
-    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), h('i')))));
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const orderedIds = (all, recent) => {
+    const seen = new Set();
+    const rec = [];
+    for (const id of recent) {
+      if (all.includes(id) && !seen.has(id)) { seen.add(id); rec.push(id); }
+    }
+    const rest = all.filter(id => !seen.has(id));
+    return { ordered: [...rec, ...rest], recentCount: rec.length < all.length ? rec.length : 0 };
+  };
+
+  // Undo stack for choices made on this visit so one step back undoes a theme or graph change.
+  const undoStack = [];
+  let undoing = false;
+
+  // --- Themes: fixed open lectern (left) + adaptive 1-or-2 shelves of spines (right) ---
+  const { ordered: themeIds, recentCount: recentThemeCount } = orderedIds(themeOrder, recentThemes());
+  const tiers = themeIds.length > 15 ? 2 : 1;
+  const topCount = tiers === 2 ? Math.ceil(themeIds.length / 2) : themeIds.length;
+  const selectTheme = id => {
+    if (!themes[id] || id === state.theme) return;
+    if (!undoing) undoStack.push({ kind: 'theme', prev: state.theme });
+    userSetTheme(id, { quiet: true, show: turn });
+  };
+  const tryTheme = (id = state.theme, returnFocus = null) => startThemeTrial(id, { returnFocus });
+  const spineButtons = themeIds.map(id => h('button', {
+    type: 'button',
+    class: 'look',
+    role: 'radio',
+    'data-id': id,
+    'aria-label': themes[id].name,
+    onclick: () => selectTheme(id),
+  }, h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name)));
+
+  const buildShelf = (btns, gapAt) => {
+    const shelf = h('div', { class: 'look-shelf' });
+    btns.forEach((b, i) => {
+      if (gapAt > 0 && i === gapAt) shelf.append(h('span', { class: 'look-gap', 'aria-hidden': 'true' }));
+      shelf.append(b);
+    });
+    return shelf;
+  };
+  const lookCase = h('div', { class: 'look-case', role: 'radiogroup', 'aria-label': 'Theme', 'data-tiers': String(tiers) },
+    buildShelf(spineButtons.slice(0, topCount), recentThemeCount > 0 && recentThemeCount < topCount ? recentThemeCount : 0),
+    tiers === 2 ? buildShelf(spineButtons.slice(topCount), 0) : null,
+  );
+  // 2D arrow walking across spines, and Space tries the focused theme on your own page.
+  lookCase.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === ' ' && !e.shiftKey) {
+      const radio = e.target.closest?.('.look[role=radio]');
+      if (!radio) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tryTheme(radio.dataset.id, `.look-case .look[data-id="${CSS.escape(radio.dataset.id)}"]`);
+      return;
+    }
+    const all = [...lookCase.querySelectorAll('[role=radio]')];
+    const at = all.indexOf(document.activeElement);
+    if (at < 0) return;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (at + 1) % all.length;
+    else if (e.key === 'ArrowLeft') next = (at - 1 + all.length) % all.length;
+    else if (e.key === 'ArrowDown') {
+      if (tiers === 2) next = at < topCount ? Math.min(all.length - 1, topCount + at) : at - topCount;
+      else next = (at + 1) % all.length;
+    } else if (e.key === 'ArrowUp') {
+      if (tiers === 2) next = at >= topCount ? Math.min(topCount - 1, at - topCount) : Math.min(all.length - 1, topCount + at);
+      else next = (at - 1 + all.length) % all.length;
+    } else return;
+    e.preventDefault();
+    const target = all[next];
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    selectTheme(target.dataset.id);
+  });
+
+  const lecternTitle = h('b', null, themes[state.theme]?.name || '');
+  const lecternLine = h('i', { 'aria-hidden': 'true' });
+  const lecternIn = h('div', { class: 'look-in' }, lecternTitle, lecternLine);
+  const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryTheme(state.theme, '.look-lectern .look-try') }, 'On your page');
+  const lectern = h('div', { class: 'look-lectern' }, lecternIn, tryThemeBtn);
+  const row = h('div', { class: 'looks' }, lectern, lookCase);
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
-    .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
-  const graphIds = Object.keys(GRAPHS);
+    .then(({ words, verse }) => {
+      if (!lecternIn.isConnected) return;
+      lecternIn.querySelector('.look-words')?.remove();
+      lecternIn.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))));
+    });
+
+  // --- Graph: standing engraving plate (left) + adaptive 1-or-2-column typographic ledger (right) ---
+  const { ordered: graphIds, recentCount: recentGraphCount } = orderedIds(Object.keys(GRAPHS), recentGraphs());
+  const graphCols = graphIds.length > 7 ? 2 : 1;
+  const colRows = graphCols === 2 ? Math.ceil(graphIds.length / 2) : graphIds.length;
   const shownGraph = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+
+  const tryGraph = (id = shownGraph(), returnFocus = null) => startGraphTrial(id, { graphs: GRAPHS, chooseGraph, showTrialGraph, returnFocus });
+  const tryGraphBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryGraph(shownGraph(), '.set-graph-plate .look-try') }, 'On your graph');
+  const plateArt = h('div', { class: 'sgp-art', 'aria-hidden': 'true' });
+  const plateName = h('span', { class: 'sgp-name' });
+  const plateLine = h('i', { 'aria-hidden': 'true' });
+  const plate = h('div', { class: 'set-graph-plate' }, plateArt, h('div', { class: 'sgp-foot' }, h('div', { class: 'sgp-meta' }, plateName, plateLine), tryGraphBtn));
+  let lastGraphDrawn = null, plateRaf = 0;
+  const paintPlate = id => {
+    if (!plateArt.isConnected) return;
+    drawGraphPlate(plateArt, id);
+  };
+  const drawPlate = (id, { animate = false } = {}) => {
+    const spec = GRAPHS[id];
+    if (!spec) return;
+    plateName.textContent = spec.name;
+    handLine(plateLine, 'graph-look');
+    if (plateRaf) cancelAnimationFrame(plateRaf);
+    plateRaf = requestAnimationFrame(() => { plateRaf = 0; paintPlate(id); });
+    if (animate && lastGraphDrawn && lastGraphDrawn !== id && !reduced()) {
+      plateArt.classList.remove('turning');
+      void plateArt.offsetWidth;
+      plateArt.classList.add('turning');
+    }
+    lastGraphDrawn = id;
+  };
+  const plateSized = new ResizeObserver(() => {
+    if (plateArt.isConnected && lastGraphDrawn) paintPlate(lastGraphDrawn);
+  });
+  plateSized.observe(plateArt);
   const pickGraph = id => {
+    const cur = shownGraph();
+    if (!GRAPHS[id] || id === cur) return;
+    if (!undoing) undoStack.push({ kind: 'graph', prev: cur });
     chooseGraph(id);
     markChoice(graphRow, id);
-    handLine(graphRow.querySelector('.set-graph[aria-checked=true] i'), 'graph-look');
+    drawPlate(id, { animate: true });
   };
+  const graphButtons = graphIds.map((id, idx) => h(
+    'button',
+    {
+      type: 'button',
+      class: 'set-graph' + (recentGraphCount > 0 && idx === recentGraphCount - 1 ? ' recent-end' : ''),
+      role: 'radio',
+      'data-id': id,
+      'aria-label': GRAPHS[id].name,
+      onclick: () => pickGraph(id),
+    },
+    h('span', { class: 'sg-emb', 'aria-hidden': 'true' }, graphThumb(id)),
+    h('span', { class: 'sg-name', 'aria-hidden': 'true' }, GRAPHS[id].name),
+  ));
   const graphRow = h(
     'div',
-    { class: 'set-graphs', role: 'radiogroup', 'aria-label': 'Graph' },
-    graphIds.map(id =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'set-graph',
-          role: 'radio',
-          'data-id': id,
-          'aria-label': GRAPHS[id].name,
-          onclick: () => pickGraph(id),
-        },
-        h('span', { class: 'sg-pic', 'aria-hidden': 'true' }, graphThumb(id)),
-        h('span', { class: 'sg-foot', 'aria-hidden': 'true' }, h('span', { class: 'sg-name' }, GRAPHS[id].name), h('i')),
-      ),
-    ),
+    { class: 'set-graphs', role: 'radiogroup', 'aria-label': 'Graph', 'data-cols': String(graphCols) },
+    h('div', { class: 'sg-col' }, graphButtons.slice(0, colRows)),
+    graphCols === 2 ? h('div', { class: 'sg-col' }, graphButtons.slice(colRows)) : null,
   );
-  roam(graphRow, pickGraph);
-  const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphRow);
+  graphRow.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === ' ' && !e.shiftKey) {
+      const radio = e.target.closest?.('.set-graph[role=radio]');
+      if (!radio) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tryGraph(radio.dataset.id, `.set-graphs .set-graph[data-id="${CSS.escape(radio.dataset.id)}"]`);
+      return;
+    }
+    const all = [...graphRow.querySelectorAll('[role=radio]')];
+    const at = all.indexOf(document.activeElement);
+    if (at < 0) return;
+    let next = -1;
+    if (e.key === 'ArrowDown') next = (at + 1) % all.length;
+    else if (e.key === 'ArrowUp') next = (at - 1 + all.length) % all.length;
+    else if (e.key === 'ArrowRight') {
+      if (graphCols === 2) next = at < colRows ? Math.min(all.length - 1, colRows + at) : at - colRows;
+      else next = (at + 1) % all.length;
+    } else if (e.key === 'ArrowLeft') {
+      if (graphCols === 2) next = at >= colRows ? Math.min(colRows - 1, at - colRows) : Math.min(all.length - 1, colRows + at);
+      else next = (at - 1 + all.length) % all.length;
+    } else return;
+    e.preventDefault();
+    const target = all[next];
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    pickGraph(target.dataset.id);
+  });
+  const graphBand = h('div', { class: 'set-graph-band' }, plate, graphRow);
+  const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphBand);
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
   const type = fit(store.get('type', {}));
-  row.style.setProperty('--sample-size', type.size);
   row.style.setProperty('--sample-leading', type.leading);
+  const sizeSlot = h('span', { class: 'set-size' });
+  const drawSize = () => {
+    const focused = sizeSlot.contains(document.activeElement);
+    const cur = fit(store.get('type', {}));
+    row.style.setProperty('--sample-size', cur.size);
+    sizeSlot.replaceChildren(makeDial({
+      name: 'Type size',
+      key: 'size',
+      labeled: false,
+      get: () => fit(store.get('type', {})),
+      change: (patch) => {
+        store.set('type', fit({ ...store.get('type', {}), ...patch }));
+        drawSize();
+      },
+    }));
+    if (focused) sizeSlot.querySelector('.dial')?.focus({ preventScroll: true });
+  };
+  drawSize();
   const mode = choice('Read', [['turn', 'Pages'], ['scroll', 'Scroll']], type.turned ? 'turn' : 'scroll', id => {
     store.set('type', { ...store.get('type', {}), turned: id === 'turn' });
     markChoice(mode, id);
@@ -117,16 +291,55 @@ function look(host) {
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const nav = choice('Navigation', [['left', 'Left'], ['top', 'Top']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
-  let current;
+  let current, lineRaf = 0, lastThemeDrawn = null;
   const draw = () => {
-    row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
-    markChoice(row, state.theme); markChoice(graphRow, shownGraph()); markChoice(light, followsComputer() ? 'computer' : state.light);
-    handLine(row.querySelector('.look[aria-checked=true] i'), 'look');
-    handLine(graphRow.querySelector('.set-graph[aria-checked=true] i'), 'graph-look');
+    lookCase.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
+    markChoice(lookCase, state.theme);
+    markChoice(graphRow, shownGraph());
+    markChoice(light, followsComputer() ? 'computer' : state.light);
+    lecternTitle.textContent = themes[state.theme]?.name || '';
+    if (lastThemeDrawn && lastThemeDrawn !== state.theme && !reduced()) {
+      lecternIn.classList.remove('turning');
+      void lecternIn.offsetWidth;
+      lecternIn.classList.add('turning');
+    }
+    lastThemeDrawn = state.theme;
+    drawPlate(shownGraph());
+    if (lineRaf) cancelAnimationFrame(lineRaf);
+    lineRaf = requestAnimationFrame(() => {
+      lineRaf = 0;
+      if (lecternLine.isConnected) handLine(lecternLine, 'look');
+      if (plateLine.isConnected) handLine(plateLine, 'graph-look');
+    });
     faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
-  roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
+  const onStepBack = e => {
+    if (e.defaultPrevented || e.isComposing || !undoStack.length) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const isUndo = ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z')
+      || (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === 'Backspace' && !hand.anyActive());
+    if (!isUndo) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const step = undoStack.pop();
+    undoing = true;
+    try {
+      if (step.kind === 'theme') {
+        userSetTheme(step.prev, { quiet: true, show: turn });
+        lookCase.querySelector(`.look[data-id="${CSS.escape(step.prev)}"]`)?.focus({ preventScroll: true });
+      } else {
+        chooseGraph(step.prev);
+        markChoice(graphRow, step.prev);
+        drawPlate(step.prev, { animate: true });
+        graphRow.querySelector(`.set-graph[data-id="${CSS.escape(step.prev)}"]`)?.focus({ preventScroll: true });
+      }
+    } finally {
+      undoing = false;
+    }
+  };
+  window.addEventListener('keydown', onStepBack, true);
   const slot = h('div');
   const choices = Object.entries(voices).map(([voice, label]) => {
     const say = () => {
@@ -144,7 +357,7 @@ function look(host) {
       list?.destroy();
       row.hidden = true;
       graphBlock.hidden = true;
-      const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
+      const words = [...lecternIn.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
       list = faceList({ store, voice, host: slot, words, done() {
         list = null; row.hidden = false; graphBlock.hidden = false; say(); button.focus();
       } });
@@ -157,10 +370,10 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { list?.destroy(); stop(); };
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }
@@ -193,7 +406,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -267,7 +481,7 @@ function agents(host) {
     }
   }
 
-  fetchAgents().then(got => {
+  fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
     fresh = newlyInstalled(got);
@@ -607,7 +821,15 @@ export function mount(main, route, ctx) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
-  const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
+  let underRaf = 0;
+  const under = () => {
+    if (underRaf) cancelAnimationFrame(underRaf);
+    underRaf = requestAnimationFrame(() => {
+      underRaf = 0;
+      const target = nav.querySelector('.on');
+      if (target?.isConnected) handLine(target, id);
+    });
+  }, unlined = on('theme', under); under();
   const stop = showKeys ? keys(host) : draw(host, route.arg);
   if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; activeNavItem()?.focus(); }
@@ -615,5 +837,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => activeNavItem(), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
+  return { destroy: () => { if (underRaf) cancelAnimationFrame(underRaf); unlined(); if (stop) stop(); }, focus: () => activeNavItem(), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }

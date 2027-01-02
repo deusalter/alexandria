@@ -60,39 +60,45 @@ try {
         return {
           text: el.textContent.trim(),
           taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
-          getIt: !!el.querySelector('a[href^="https:"]'),
         };
       });
+      const rest = document.querySelector('.ph-ag-rest');
+      const restText = rest ? rest.textContent.trim() : '';
+      const restSettings = Boolean(rest?.querySelector('a[href="#settings/agents"]'));
+      const externalInstalls = document.querySelectorAll('.ph-agents a[href^="https:"]').length;
       const openBtn = document.querySelector('.ph-open-lib');
       const r = openBtn.getBoundingClientRect();
       const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       const isLeft = document.documentElement.dataset.nav === 'left';
+      const moreLook = document.querySelector('.ph-looks-more');
       return {
-        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
+        moreLookText: moreLook?.textContent?.trim() || '', moreLookHref: moreLook?.getAttribute('href') || '',
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || (check1280.isLeft ? check1280.headW < 200 || check1280.headH < 700 : check1280.headH > 70) || check1280.brandW < 40) {
       throw new Error('Navigation bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
     }
-    if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
-      throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
+    if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1') && u.includes('nav=top')) || check1280.moreLookText !== 'More' || check1280.moreLookHref !== '#settings/look') {
+      throw new Error('Expected 6 live preview windows and More link to Settings Look: ' + JSON.stringify(check1280));
     }
     if (
-      check1280.agents.length !== 3 ||
+      check1280.agents.length !== 2 ||
       check1280.agents[0].taken !== true ||
       check1280.agents[1].taken !== true ||
-      check1280.agents[2].taken !== null ||
-      !check1280.agents[2].getIt ||
-      !/Not installed/i.test(check1280.agents[2].text)
+      check1280.externalInstalls !== 0 ||
+      !check1280.restSettings ||
+      !/Antigravity/i.test(check1280.restText)
     ) {
-      throw new Error('Who may help must take found signed-in agents by default and show Not installed + Get it for missing ones: ' + JSON.stringify(check1280.agents));
+      throw new Error('Who may help must show only installed agents plus one quiet line to Settings for missing ones: ' + JSON.stringify(check1280));
     }
     if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
+    if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
 
     // Leaving all agents clears lastAgent.
     await page.locator('.ph-ag-toggle').nth(0).click();
@@ -111,10 +117,15 @@ try {
       throw new Error('1920x1080 look windows or bottom air off: ' + JSON.stringify({ check1280: check1280.winH, check1920 }));
     }
 
-    // Clicking a look changes the whole page theme immediately without remounting setup
+    // Clicking a look changes the whole page theme immediately without remounting setup; arrow keys move through radiogroup
     await page.locator('.ph-win[data-theme-id="legenda"]').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'legenda');
     if (!(await page.locator('.ph-setup').isVisible())) throw new Error('Theme click tore down Make it yours');
+    await page.locator('.ph-win[data-theme-id="legenda"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'legenda');
 
     // Switching to night turns BOTH the page and ALL six preview windows to night, with strong button contrast in Legenda night
     await page.evaluate(() => window.AX.setLight('night'));
@@ -200,9 +211,11 @@ try {
       }));
       await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
       await page.waitForSelector('.ph-more-sources');
-      if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
+      if (await page.locator('.ph-sources-list .ph-bring').count() !== 3) throw new Error('Expected 3 visible discovered sources before expanding');
+      if (await page.locator('.ph-ten-row .ph-bring').count() !== 1) throw new Error('Expected Begin with ten books alongside discovered sources');
       await page.locator('.ph-more-sources').click();
-      if (await page.locator('.ph-source-row .ph-bring').count() !== 24) throw new Error('Expected all 24 sources after Show more');
+      if (await page.locator('.ph-sources-list .ph-bring').count() !== 24) throw new Error('Expected all 24 discovered sources after Show more');
+      if (await page.locator('.ph-ten-row .ph-bring').count() !== 1) throw new Error('Expected Begin with ten books to stay visible after Show more');
       const dupText = await page.locator('.ph-sources').textContent();
       if (!dupText.includes('A / Notes / Research') || !dupText.includes('B / Notes / Research') || !dupText.includes('Documents / Books')) {
         throw new Error('Duplicate source names not disambiguated with ancestors: ' + dupText);
@@ -342,6 +355,7 @@ try {
 
       // Escape on Station 5 ("Make it yours") marks skipped (and verifies "Bring them in" label when empty)
       await resetFlags();
+      await page.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
       await page.goto(`${emptySrv.baseUrl}/ui/index.html?nohint#pharos?station=5`);
       await page.waitForSelector('.ph-setup .ph-bring');
       const fallbackBtn = (await page.locator('.ph-setup .ph-bring').first().textContent()).trim();
@@ -352,11 +366,11 @@ try {
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
-      // Skip button on arrival -> never returns automatically
+      // Leave button on arrival -> never returns automatically
       await resetFlags();
       await page.goto(desktopUrl);
-      await page.waitForSelector('.page.pharos .ph-skip');
-      await page.locator('.ph-skip').click();
+      await page.waitForSelector('.page.pharos .ph-leave');
+      await page.locator('.ph-leave').click();
       await page.waitForSelector('.page.library');
       await page.evaluate(() => window.AX.store.settled());
       await page.goto(desktopUrl);
@@ -395,6 +409,222 @@ try {
       await ctx.close();
     } finally {
       await emptySrv.stop(true).catch(() => {});
+    }
+  });
+
+  await runner.check('Welcome: Skip steps station by station, top-left arrow steps back, Setup opens in computer dark mode with painted tiles, Bring them in adds ten books in place', async () => {
+    const freshSrv = await startRealServer();
+    try {
+      const darkCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+      await authenticateContext(darkCtx, freshSrv);
+      const dp = await darkCtx.newPage();
+      dp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await dp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+
+      // Skip advances one station at a time (0 -> 1 -> 2 -> 3 -> 4 -> 5)
+      await dp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint`);
+      await dp.waitForSelector('.page.pharos .ph-skip');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s1 .ph-spread');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await dp.locator('.ph-sunrise-next').click();
+      await dp.waitForSelector('.ph-setup .ph-looks.is-ready');
+
+      // Setup opened in computer's dark mode with all 6 tiles painted
+      const darkState = await dp.evaluate(() => ({
+        light: document.documentElement.dataset.light,
+        srcs: [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || ''),
+        painted: [...document.querySelectorAll('.ph-win-view')].every((v) => !v.classList.contains('is-painting')),
+        tilesWithBooks: [...document.querySelectorAll('.ph-win-frame')].map((f) => {
+          const doc = f.contentDocument;
+          return doc ? doc.querySelectorAll('.page.library .shelf [role="option"], .page.library .shelf [id^="book-"], .page.library .shelf .ten > *').length : 0;
+        }),
+      }));
+      if (darkState.light !== 'night' || !darkState.srcs.every((u) => u.includes('light=night'))) {
+        throw new Error('Setup must open in dark light when computer is dark: ' + JSON.stringify(darkState));
+      }
+      if (!darkState.painted || darkState.tilesWithBooks.some((n) => n === 0)) {
+        throw new Error('Every look tile must paint its books before reveal: ' + JSON.stringify(darkState));
+      }
+
+      // Top-left Back arrow steps back one station (5 -> 4 -> 3 -> 2 -> 1)
+      await dp.locator('.ph-back-setup').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-back').click();
+      await dp.waitForSelector('.ph-s1 .ph-spread');
+      if (await dp.locator('.ph-back').isVisible()) throw new Error('Back arrow should hide on Station 1');
+
+      // Return to Setup with a found vault too, and press Bring them in: brings the ten books in place alongside the vault
+      await dp.route('**/api/import/found', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ obsidian: [{ kind: 'obsidian', name: 'Field Notes Vault', path: '/tmp/field-notes' }], calibre: [], zotero: [], books: [] }),
+      }));
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s2 .ph-sky');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-s3 .ph-editor');
+      await dp.locator('.ph-skip').click();
+      await dp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await dp.locator('.ph-sunrise-next').click();
+      await dp.waitForSelector('.ph-setup .ph-ten-row .ph-bring');
+      await dp.locator('.ph-ten-row .ph-bring', { hasText: 'Bring them in' }).click();
+      await dp.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
+      const tenText = await dp.locator('.ph-ten-shown').textContent();
+      const srcWithVault = await dp.locator('.ph-sources').textContent();
+      if (!tenText?.includes('Moby-Dick') || !tenText?.includes('Phaedrus')) throw new Error('Ten books not shown after Bring them in: ' + tenText);
+      if (!srcWithVault?.includes('Field Notes Vault')) throw new Error('Found vault disappeared after Bring them in: ' + srcWithVault);
+      const afterTen = await dp.evaluate(() => ({
+        done: window.AX?.store?.get('pharos.done', false),
+        hash: location.hash,
+        srcs: [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || ''),
+      }));
+      if (!afterTen.done || !afterTen.hash.startsWith('#pharos') || !afterTen.srcs.every((u) => u.endsWith('#library'))) {
+        throw new Error('Bring them in should stay on Setup, mark pharos.done, and update preview shelves to #library: ' + JSON.stringify(afterTen));
+      }
+      await darkCtx.close();
+
+      // Left-bar navigation mode (?nav=left): stations stay full-bleed with left rail hidden, Setup & Library land cleanly beside the left rail
+      const leftCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+      await authenticateContext(leftCtx, freshSrv);
+      const lp = await leftCtx.newPage();
+      lp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await lp.route('**/api/agents', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'claude', name: 'Claude Code', installed: true, signedIn: true },
+          { id: 'codex', name: 'Codex', installed: false, signedIn: false },
+        ]),
+      }));
+      await lp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?fresh&nohint&nav=left#pharos?station=1`);
+      await lp.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+      const leftNight = await lp.evaluate(() => {
+        const mr = document.getElementById('main').getBoundingClientRect();
+        const head = getComputedStyle(document.getElementById('head')).display;
+        return { left: Math.round(mr.left), w: Math.round(mr.width), vw: window.innerWidth, head };
+      });
+      if (leftNight.left !== 0 || leftNight.w !== leftNight.vw || leftNight.head !== 'none') {
+        throw new Error('Left bar leaked into Pharos night station: ' + JSON.stringify(leftNight));
+      }
+      await lp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left#pharos?station=4`);
+      await lp.waitForSelector('.ph-sunrise .ph-sunrise-next');
+      await lp.locator('.ph-sunrise-next').click();
+      await lp.waitForSelector('.ph-setup .ph-ag-toggle');
+      const leftSetup = await lp.evaluate(() => {
+        const headEl = document.getElementById('head');
+        const hr = headEl.getBoundingClientRect();
+        const mr = document.getElementById('main').getBoundingClientRect();
+        const or = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        const br = document.querySelector('.ph-back-setup')?.getBoundingClientRect();
+        const dawnOnBar = getComputedStyle(headEl, '::after').backgroundImage || '';
+        return {
+          headW: Math.round(hr.width),
+          mainLeft: Math.round(mr.left),
+          openInView: or.bottom <= window.innerHeight + 1,
+          backInFoot: Boolean(br && br.top > window.innerHeight * 0.5),
+          dawnOnBar: dawnOnBar.includes('radial-gradient'),
+        };
+      });
+      if (leftSetup.headW < 200 || leftSetup.mainLeft < 200 || !leftSetup.openInView || !leftSetup.backInFoot || !leftSetup.dawnOnBar) {
+        throw new Error('Left bar Setup landing broken at 1920x1080: ' + JSON.stringify(leftSetup));
+      }
+      // Leaving Setup via the left bar's Library link commits agent defaults and marks Welcome done
+      await lp.locator('#places a[href="#library"]').click();
+      await lp.waitForSelector('.page.library', { timeout: 10000 });
+      const leftLib = await lp.evaluate(() => ({
+        nav: document.documentElement.dataset.nav,
+        headW: Math.round(document.getElementById('head').getBoundingClientRect().width),
+        inPharos: document.body.classList.contains('in-pharos') || document.body.classList.contains('in-pharos-setup'),
+        done: window.AX?.store?.get('pharos.done', false),
+        yours: window.AX?.store?.get('agents.yours', null),
+      }));
+      if (leftLib.nav !== 'left' || leftLib.headW < 200 || leftLib.inPharos || !leftLib.done || JSON.stringify(leftLib.yours) !== '["claude"]') {
+        throw new Error('Library arrival via left bar broken: ' + JSON.stringify(leftLib));
+      }
+      await leftCtx.close();
+
+      // macOS desktop layout at 1440x900 & 1512x945 scale 2, zero agents installed:
+      // .ph-back and folded Setup clear traffic lights (x: 20..72, y: 26..38), Option+Q types instead of quoting,
+      // Meta+Enter continues, trackpad overscroll is contained, and tooltips show ⌘ (never Ctrl).
+      const macCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+      await macCtx.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+        window.alexandriaDesktop = { ...(window.alexandriaDesktop || {}), platform: 'darwin' };
+        const mark = () => document.documentElement?.classList.add('desktop-mac');
+        mark();
+        document.addEventListener('DOMContentLoaded', mark);
+      });
+      await authenticateContext(macCtx, freshSrv);
+      const mp = await macCtx.newPage();
+      mp.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await mp.route('**/api/agents', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'claude', name: 'Claude Code', installed: false, signedIn: false },
+          { id: 'codex', name: 'Codex', installed: false, signedIn: false },
+          { id: 'antigravity', name: 'Antigravity', installed: false, signedIn: false },
+        ]),
+      }));
+      await mp.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+      await mp.goto(`${freshSrv.baseUrl}/ui/index.html?fresh&nohint&nav=left&theme=proof&light=night#pharos?station=2`);
+      await mp.waitForSelector('.ph-s2 .ph-sky');
+      const macS2 = await mp.evaluate(() => {
+        const b = document.querySelector('.ph-back').getBoundingClientRect();
+        const over = getComputedStyle(document.querySelector('.page.pharos')).overscrollBehavior;
+        return { left: Math.round(b.left), top: Math.round(b.top), clearOfTL: b.left >= 84 || b.top >= 46, over };
+      });
+      if (!macS2.clearOfTL || macS2.over !== 'none') {
+        throw new Error('Mac Station 2 back arrow hit traffic lights or overscroll not none: ' + JSON.stringify(macS2));
+      }
+      await mp.goto(`${freshSrv.baseUrl}/ui/index.html?nohint&nav=left&theme=proof&light=night#pharos?station=3`);
+      await mp.waitForSelector('.ph-s3 .ph-editor');
+      const cdp = await macCtx.newCDPSession(mp);
+      await mp.locator('.ph-editor').focus();
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 1, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81, text: 'œ', unmodifiedText: 'q' });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 1, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
+      const optQ = await mp.evaluate(() => ({
+        val: document.querySelector('.ph-editor')?.value || '',
+        quoted: !document.querySelector('.ph-sheet-quote')?.hidden,
+      }));
+      if (optQ.val !== 'œ' || optQ.quoted) {
+        throw new Error('Mac Option+Q must type into editor and not hijack Quote: ' + JSON.stringify(optQ));
+      }
+      await mp.keyboard.press('Meta+Enter');
+      await mp.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+      await mp.locator('.ph-sunrise-next').click();
+      await mp.waitForSelector('.ph-setup .ph-ag-rest');
+      await mp.setViewportSize({ width: 1512, height: 945 });
+      await mp.keyboard.press('Meta+\\'); // fold left bar to verify Make it yours stays clear of traffic lights
+      await mp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      const macSetup = await mp.evaluate(() => {
+        const h1 = document.querySelector('.ph-setup h1').getBoundingClientRect();
+        const open = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        const ag = document.querySelector('.ph-agents')?.textContent?.trim() || '';
+        const foldTitle = document.getElementById('rail-fold')?.getAttribute('title') || '';
+        const searchTitle = document.getElementById('to-search')?.getAttribute('title') || '';
+        const ctrlLeaks = [...document.querySelectorAll('[title]')].filter((el) => /\bCtrl\b/i.test(el.getAttribute('title') || '')).length;
+        return {
+          h1Top: Math.round(h1.top),
+          clearOfTL: h1.top >= 44,
+          openInView: open.bottom <= window.innerHeight + 1,
+          ag, foldTitle, searchTitle, ctrlLeaks,
+        };
+      });
+      if (!macSetup.clearOfTL || !macSetup.openInView || !/No agents installed yet/i.test(macSetup.ag) || !macSetup.foldTitle.includes('⌘') || !macSetup.searchTitle.includes('⌘') || macSetup.ctrlLeaks !== 0) {
+        throw new Error('Mac Setup layout, empty agents copy, or ⌘ key labels wrong: ' + JSON.stringify(macSetup));
+      }
+      await macCtx.close();
+    } finally {
+      await freshSrv.stop(true).catch(() => {});
     }
   });
 } finally {

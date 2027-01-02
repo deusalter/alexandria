@@ -510,6 +510,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 
 /* A folder: the text, the rules, and across them its commentary (commentary.js). The text stands where it stood; the page goes on to the window's edge. */
 @media (min-width: 860px) {
+  html[data-theme=glossa] .nts .fp > .fp-row { content-visibility: visible; }
   html[data-theme=glossa] .nts.gl-noted {
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
@@ -585,3 +586,17 @@ html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; 
 html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }
 html[data-theme=glossa] .book p.drop { --initial: 5; }
 html[data-theme=glossa] .book p.drop::first-letter { color: var(--accent); font-weight: 300; }
+
+/* Left navigation bar face (bar.js): nested Talmudic double hairlines & printer's swelled rules. */
+html[data-nav="left"][data-theme=glossa] #head {
+  background-color: var(--ground);
+  border-right: none;
+  padding-right: calc(6 * var(--u));
+}
+html[data-nav="left"][data-theme=glossa] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=glossa] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here { color: var(--accent); font-style: italic; background: transparent; }
+html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: none; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: block; }
+}

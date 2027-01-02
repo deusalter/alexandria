@@ -21,7 +21,7 @@ import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
-import { clearTableTyping } from '../../studio/table-plan.js';
+import { clearTableTyping, hasTableTyping } from '../../studio/table-plan.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
@@ -33,6 +33,8 @@ import { asset, remember, stuck, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
+let parked = null; // { id, host, studio, page, desk, mutated } — kept alive while the same manuscript's dashboard stands
+let warmTimer = 0;
 let deskNow = null;
 let wrote = false;
 let syncedDoc = null, syncedTitle = null;
@@ -40,7 +42,10 @@ let syncedDoc = null, syncedTitle = null;
 /** What you wrote last is in a manuscript, and no longer in a note (mind/folders.js). */
 const here = () => { if (store.get('last.note', null)) store.set('last.note', null); };
 /** The manuscript as it stands in the Studio now, or null. */
-const standing = () => (now?.studio.view && now.studio.id ? { id: now.studio.id, st: now.studio.view.state, title: now.studio.draft?.meta?.title } : null);
+const standing = () => {
+  const s = now?.studio.view && now.studio.id ? now.studio : parked?.studio.view && parked.studio.id ? parked.studio : null;
+  return s ? { id: s.id, st: s.view.state, title: s.draft?.meta?.title } : null;
+};
 let left = null; // the one you have just left, until the archive was read with its last words
 function syncLive(force = false) {
   const it = standing();
@@ -85,6 +90,9 @@ on('elsewhere', ({ changes, own }) => {
   if (id && (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file' || (c.kind === 'manuscript' && c.id === id)))) {
     now.studio.drawer?.refreshNotes?.();
     if (now?.studio.table && changes?.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) now.studio.followNotes?.();
+  }
+  if (parked && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === parked.id))) {
+    parked.studio.draft?.follow(own);
   }
 });
 
@@ -150,6 +158,65 @@ function isHomeRoute(route, manuscripts) {
 
 const homeManuscriptId = () => studioTarget()?.ms?.id || '';
 
+const targetMsId = (route) => {
+  const arg = String(route.arg || '');
+  if (!arg) return String(store.get('last.studio', '') || '').split('/')[0] || (A.manuscripts || [])[0]?.id || '';
+  if (arg.endsWith('/table')) return arg.slice(0, -6);
+  if (arg.endsWith('/home')) return arg.slice(0, -5);
+  return arg.split('/')[0];
+};
+
+function cancelWarm() {
+  if (!warmTimer) return;
+  if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(warmTimer);
+  else clearTimeout(warmTimer);
+  warmTimer = 0;
+}
+
+function dropParked() {
+  cancelWarm();
+  if (!parked) return;
+  const old = parked;
+  parked = null;
+  const saved = old.studio.destroy(), p = Promise.resolve(saved).finally(() => partings.delete(p));
+  partings.add(p);
+  old.host.remove();
+}
+
+function scheduleWarm(it, msId, shell) {
+  cancelWarm();
+  if (!msId || parked) return;
+  const run = () => {
+    warmTimer = 0;
+    if (parked || now !== it || !it.studio?.table || it.studio.id !== msId) return;
+    const snap = it.studio.snapshotDraft?.();
+    if (!snap?.manuscript?.chapters?.length) return;
+    const offHost = h('div', { class: 'reader-place' });
+    let warmPage = null, warmDesk = null;
+    const warmCtx = {
+      ...context(shell),
+      initialDraft: snap,
+      startParked: true,
+      desk: room => (warmDesk = makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+      opened(P) {
+        warmPage = P;
+        P.lay = () => now?.studio.sides?.place();
+        Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true });
+      },
+    };
+    const warmStudio = openStudio(offHost, { arg: msId, query: new URLSearchParams() }, warmCtx);
+    const entry = { id: msId, host: offHost, studio: warmStudio, page: null, desk: null, mutated: false };
+    parked = entry;
+    warmStudio.ready.then(() => {
+      if (parked !== entry) return;
+      entry.page = warmPage;
+      entry.desk = warmDesk;
+    }).catch(() => { if (parked === entry) dropParked(); });
+  };
+  warmTimer = typeof window.requestIdleCallback === 'function'
+    ? window.requestIdleCallback(run, { timeout: 600 })
+    : setTimeout(run, 200);
+}
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
   const wantProjects = isProjectsRoute(route);
@@ -167,27 +234,81 @@ export function mount(main, route, shell) {
     }
   }
   const wantOther = wantHome || wantProjects || wantFolder || wantTable;
+  const wantDash = wantTable || wantHome;
+  const wantId = targetMsId(route);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');
   const restoringAt = Boolean(route.restored && route.state && typeof route.state.at === 'number');
   if (wantOther) clearTableTyping();
   if (!wantOther && now && now.studio.view && !at && !restoringAt && (now.arg === route.arg || (!route.arg && now.studio.id))) { now.studio.again(); if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
   else if (!wantOther && now && now.studio.view && now.studio.show(route)) { now.arg = route.arg; if (now.studio.drawer) emit('studio:drawer', now.studio.drawer); }
-  else {
-    if (now) close();
+  else if (!wantOther && parked && !parked.mutated && !hasTableTyping() && parked.id === wantId && parked.studio.view) {
+    // Returning from Dashboard to Write for the same manuscript: unpark the living editor immediately.
+    const coming = parked;
+    const deskSeed = now?.studio?.snapshotDesk?.() || null;
+    parked = null;
+    if (now) close({ keepParked: true });
+    now = { host: coming.host, arg: route.arg, studio: coming.studio, page: coming.page, leaving: 0 };
+    deskNow = coming.desk;
+    main.append(now.host);
+    now.studio.park(false, deskSeed);
+    now.studio.show(route, { fromTable: true });
+    now.studio.again();
+    if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
+    now.studio.draft?.check?.(true);
+    const from = shell.from || document.activeElement;
+    const gone = (e) => e && e !== from && !e.contains(now.host);
+    if (!searching() && !askOpen() && !gone(document.activeElement)) now.studio.focus();
+  } else {
+    let initialDraft = null;
+    let pendingSave = null;
+    if (wantDash && now && now.studio.view && now.studio.id === wantId) {
+      // Leaving Write for the same manuscript's Dashboard: save as today, snapshot live text, and park the editor.
+      dropParked();
+      const leaving = now;
+      clearTimeout(leaving.leaving);
+      initialDraft = leaving.studio.snapshotDraft?.() || null;
+      leaving.studio.park(true);
+      const saved = leaving.studio.save?.();
+      if (saved) {
+        const p = Promise.resolve(saved).finally(() => partings.delete(p));
+        partings.add(p);
+        pendingSave = p;
+      }
+      leaving.host.remove();
+      emit('studio:drawer', null);
+      parked = { id: leaving.studio.id, host: leaving.host, studio: leaving.studio, page: leaving.page, desk: deskNow, mutated: false };
+      now = null;
+      deskNow = null;
+      syncedDoc = null;
+      syncedTitle = null;
+    } else {
+      if (!wantOther && !hasTableTyping() && now?.studio?.table && now.studio.id === wantId) {
+        initialDraft = now.studio.snapshotDraft?.() || null;
+      }
+      dropParked();
+      if (now) close();
+    }
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
     const from = shell.from || document.activeElement;
+    const baseCtx = context(shell);
+    if (initialDraft) baseCtx.initialDraft = initialDraft;
+    if (pendingSave) baseCtx.pending = () => pendingSave;
+    if (wantDash) baseCtx.onDraftMutated = (id) => { if (parked && parked.id === id) parked.mutated = true; };
     it.studio = wantProjects
-      ? mountProjects(it.host, route, context(shell))
+      ? mountProjects(it.host, route, baseCtx)
       : wantFolder
-        ? mountFolderHome(it.host, route, context(shell))
-        : wantTable || wantHome
-          ? mountTable(it.host, route, context(shell))
-          : openStudio(it.host, route, context(shell));
+        ? mountFolderHome(it.host, route, baseCtx)
+        : wantDash
+          ? mountTable(it.host, route, baseCtx)
+          : openStudio(it.host, route, baseCtx);
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
-    settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
+    settling = it.studio.ready.then(() => {
+      if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus();
+      if (now === it && wantDash && !parked) scheduleWarm(it, it.studio.id, shell);
+    });
   }
   const it = now;
   // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
@@ -216,11 +337,12 @@ export function mount(main, route, shell) {
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { if (!it.studio.table) clearTableTyping(); it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { if (!it.studio.table) clearTableTyping(); it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
-function close() {
+function close({ keepParked = false } = {}) {
   emit('studio:drawer', null);
+  if (!keepParked) dropParked();
   deskNow = null;
   const id = now.studio.id;
   const it = left = standing(), over = () => { if (left === it) left = null; };
@@ -234,7 +356,7 @@ function close() {
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
    localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 const partings = new Set(); // all in-flight parting saves from manuscripts you have left
-const lastWords = () => [...partings, now?.studio.save?.()].filter(Boolean);
+const lastWords = () => [...partings, now?.studio.save?.(), parked?.studio.save?.()].filter(Boolean);
 on('studio:words', list => list.push(...lastWords())); // Export waits for them
 addEventListener('ax:save', async () => {
   const words = lastWords(), root = document.documentElement;

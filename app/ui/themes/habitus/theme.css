@@ -1030,3 +1030,24 @@ html[data-theme=habitus] .book p.drop::first-letter { color: var(--accent); }
 .hb-stem .hb-sp { width: auto; height: auto; } .hb-stem .hb-p, .hb-stem .hb-sp :is(.hb-p, .hb-o) { fill: var(--ground); } .hb-stem .is-at { color: var(--accent); }
 .hb-stem .hb-bark { fill: none; stroke: currentColor; stroke-width: calc(.8 * var(--u)); stroke-linecap: round; opacity: .8; } .hb-stem .hb-open { fill: none; stroke: currentColor; stroke-width: calc(1.2 * var(--u)); stroke-dasharray: .01 calc(2.6 * var(--u)); stroke-linecap: round; }
 .hb-stem .years { fill: var(--ground-soft); font: 400 var(--t-2)/1 var(--f-label); font-variant-numeric: lining-nums; } .hb-stem .years path { fill: none; stroke: var(--ground-soft); }
+html[data-theme=habitus] .mind .ns-title { line-height: 1.28; padding-block: calc(4 * var(--u, 1px)); }
+html[data-theme=habitus] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
+html[data-theme=habitus] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }
+html[data-theme=habitus] .page.library .lib-title { margin-top: calc(8 * var(--u, 1px)); line-height: 1.24; }
+
+/* Left navigation bar face (bar.js): lithographic stone double margin & pinned determination slip. */
+html[data-nav="left"][data-theme=habitus] #head {
+  background-color: var(--ground);
+  border-right: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
+  box-shadow: inset -5px 0 0 var(--ground), inset -6px 0 0 color-mix(in srgb, var(--ink) 16%, transparent);
+  padding-right: calc(6 * var(--u));
+}
+html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here::after { display: block; }
+}

@@ -1,7 +1,5 @@
 import { notifyArchiveChanged } from '../archive.mjs';
-import { invalidateFallbackSourcesCache } from '../export/scholar-citations.mjs';
-import { bringLeftOut } from '../check/index.mjs';
-import { askAgain, leaveOut, takeLeftOut } from '../import/left-out.mjs';
+import { notifyFallbackSourcesChanged } from '../runtime-hooks.mjs';
 import {
   updateWorkMeta,
   listCollectionsAndTags,
@@ -9,9 +7,6 @@ import {
   listTrash,
   restoreWork,
 } from '../import/works.mjs';
-import { marksBack, placeMarksIn } from '../import/place-marks.mjs';
-import { passageNow } from '../import/same-words.mjs';
-import { shelfOf } from '../scholar/quotations.mjs';
 
 export const routes = [
   {
@@ -21,7 +16,7 @@ export const routes = [
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const result = await updateWorkMeta(archiveDir, params.id, body);
-      invalidateFallbackSourcesCache(archiveDir, params.id);
+      notifyFallbackSourcesChanged(archiveDir, params.id);
       await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
       sendJson(res, 200, result);
     },
@@ -32,7 +27,7 @@ export const routes = [
     paramLabels: { id: 'work id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await trashWork(archiveDir, params.id);
-      invalidateFallbackSourcesCache(archiveDir);
+      notifyFallbackSourcesChanged(archiveDir);
       await notifyArchiveChanged(archiveDir, [`books/${result.workId}`]).catch(() => {});
       sendJson(res, 200, result);
     },
@@ -44,8 +39,20 @@ export const routes = [
     paramLabels: { id: 'work id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
       const { go } = (await readJsonBody(req)) || {}; if (go !== 'back' && go !== 'on') throw httpError(400, 'go must be "back" or "on".');
+      const { marksBack, placeMarksIn } = await import('../import/place-marks.mjs');
       const result = go === 'back' ? { moved: await marksBack(archiveDir, params.id) } : await placeMarksIn(archiveDir, params.id, { again: true });
       await notifyArchiveChanged(archiveDir, ['notes']).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    // Step back an automatic scan-hyphen mend on a book, restoring its exact prior text, marks, and places.
+    method: 'POST',
+    path: '/api/works/:id/mend/back',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const { restoreBookAsItWas } = await import('../import/mend-existing.mjs');
+      const result = await restoreBookAsItWas(archiveDir, params.id);
       sendJson(res, 200, result);
     },
   },
@@ -56,6 +63,7 @@ export const routes = [
     paramLabels: { id: 'work id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
       const { block, start, quote } = (await readJsonBody(req)) || {}; if (typeof block !== 'string' || typeof quote !== 'string' || !quote.trim() || quote.length > 20000) throw httpError(400, 'block and quote are needed.');
+      const [{ passageNow }, { shelfOf }] = await Promise.all([import('../import/same-words.mjs'), import('../scholar/quotations.mjs')]);
       const p = passageNow({ block, start: Number.isInteger(start) ? start : null, quote }, await shelfOf(archiveDir)(params.id));
       sendJson(res, 200, { passage: p && { textId: p.textId, block: p.target, start: p.start, end: p.end, ...(p.apart ? { to: p.to, until: p.until } : {}), ...(p.mended ? { mended: true } : {}) } });
     },
@@ -65,6 +73,7 @@ export const routes = [
     path: '/api/works/:id/added',
     paramLabels: { id: 'work id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
+      const { takeLeftOut } = await import('../import/left-out.mjs');
       const result = await takeLeftOut(archiveDir, params.id);
       await notifyArchiveChanged(archiveDir, [`books/${params.id}`]).catch(() => {});
       sendJson(res, 200, result);
@@ -75,6 +84,7 @@ export const routes = [
     path: '/api/works/:id/added',
     paramLabels: { id: 'work id' },
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
+      const [{ askAgain, leaveOut }, { bringLeftOut }] = await Promise.all([import('../import/left-out.mjs'), import('../check/index.mjs')]);
       await askAgain(archiveDir, params.id);
       const [given] = await bringLeftOut(archiveDir, { dirs: [`books/${params.id}`] });
       if (!given) {
@@ -107,7 +117,7 @@ export const routes = [
     paramLabels: { id: 'trash id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await restoreWork(archiveDir, params.id);
-      invalidateFallbackSourcesCache(archiveDir);
+      notifyFallbackSourcesChanged(archiveDir);
       await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
       sendJson(res, 200, result);
     },

@@ -7,16 +7,17 @@
 //     clicking one changes the whole page immediately, and at night both the page and all six windows are night.
 //   - One door: "Open your library", always visible at 1280x800 and 1920x1080.
 import { goOnAdding } from '../adding.js';
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
-import { comingBack, getIt } from '../no-agent.js';
+import { comingBack } from '../no-agent.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { themes, turn, userSetTheme } from '../themes.js';
 import { commitDefaultTaken, fetchAgents, setAgentTaken, takenIds } from '../yours.js';
+import { applyPendingPharosMark } from './mark.js';
 
 const SIX_LOOKS = [
   { id: 'mordant', dayLight: 'day' },
@@ -32,7 +33,7 @@ const KIND_LABELS = { obsidian: 'Obsidian', calibre: 'Calibre', zotero: 'Zotero'
 function previewUrl(look, isNight, hasBooks) {
   const light = isNight ? 'night' : look.dayLight;
   const route = hasBooks ? '#library' : '#library/classics';
-  return `index.html?preview=1&nohint&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
+  return `index.html?preview=1&nohint&nav=top&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
 }
 
 let stopPendingBring = null;
@@ -53,7 +54,7 @@ function distinctLabels(list) {
   return out;
 }
 
-export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
+export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, onBringIn } = {}) {
   const hasBooks = () => (A.works || []).some((w) => !w.guide) || (A.manuscripts || []).length > 0;
   const sourcesBox = h('div', { class: 'ph-sources' });
   const agentsBox = h('div', { class: 'ph-agents' });
@@ -64,31 +65,99 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   const looksGrid = h('div', { class: 'ph-looks', role: 'radiogroup', 'aria-label': 'The look' });
 
   let agentList = null;
+  let leavingForImport = false;
   const openBtn = h('button', {
     type: 'button', class: 'primary ph-open-lib',
     onclick: () => { commitDefaultTaken(agentList); if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
   }, 'Open your library');
 
-  const page = h('section', { class: 'ph-setup', 'aria-label': 'Make it yours' },
+  const head = h('div', { class: 'ph-setup-head' },
     h('h1', null, 'Make it yours'),
+  );
+  const foot = h('div', { class: 'ph-setup-foot' },
+    onBack ? h('button', { type: 'button', class: 'ph-back-setup', 'aria-label': 'Back to sunrise', onclick: onBack }, '← Sunrise') : null,
+    openBtn,
+  );
+  const page = h('section', { class: 'ph-setup', 'aria-label': 'Make it yours' },
+    head,
     h('div', { class: 'ph-band' }, h('div', { class: 'ph-band-label' }, 'On this computer'), sourcesBox),
     agentsBand,
-    h('div', { class: 'ph-band ph-band-looks' }, h('div', { class: 'ph-band-label' }, 'The look'), looksGrid),
-    h('div', { class: 'ph-setup-foot' }, openBtn),
+    h('div', { class: 'ph-band ph-band-looks' },
+      h('div', { class: 'ph-band-label ph-looks-label' },
+        h('span', null, 'The look'),
+        h('a', { class: 'ph-looks-more', href: '#settings/look', onclick: () => { leavingForImport = true; } }, 'More'),
+      ),
+      looksGrid,
+    ),
+    foot,
   );
+  if (warm) {
+    page.inert = true;
+    page.setAttribute('aria-hidden', 'true');
+  }
   host.append(page);
 
-  // ---- Band 1: On this computer (real discovered sources only) ----
+  // ---- Band 1: On this computer (real discovered sources + always-offered ten starter books) ----
   let discovered = [];
   let showAllSources = false;
+  let broughtTen = null;
+  let bringingTen = false;
+  let allStartersHere = false;
+  let tenBtnEl = null;
+  let tenProgress = '';
+
+  const bringTenBooks = async (btn) => {
+    if (bringingTen || !btn || btn.disabled) return;
+    bringingTen = true;
+    tenProgress = 'Bringing them in\u2026';
+    if (tenBtnEl) { tenBtnEl.disabled = true; tenBtnEl.textContent = tenProgress; }
+    try {
+      const res = await api('GET', '/api/starters');
+      const books = Array.isArray(res?.books) ? res.books : [];
+      const wanted = books.filter((b) => !b.workId);
+      let done = books.length - wanted.length;
+      let mobyWorkId = books.find((b) => b.name === 'moby-dick')?.workId || null;
+      for (const b of wanted) {
+        if (!page.isConnected) return;
+        const addedRes = await api('POST', '/api/starters/' + encodeURIComponent(b.name));
+        if (b.name === 'moby-dick' && addedRes?.work?.id) mobyWorkId = addedRes.work.id;
+        done++;
+        tenProgress = `${done} of ${books.length}\u2026`;
+        if (page.isConnected && tenBtnEl) tenBtnEl.textContent = tenProgress;
+      }
+      await refresh();
+      if (mobyWorkId) await applyPendingPharosMark(mobyWorkId).catch(() => {});
+      if (!page.isConnected) return;
+      allStartersHere = true;
+      broughtTen = books.map((b) => b.short || b.title).filter(Boolean);
+      emit('import:kept');
+      if (onBringIn) onBringIn();
+      renderSources(discovered);
+      syncWindows();
+      const active = document.activeElement;
+      if (!active || active === document.body || active.tagName === 'IFRAME' || !page.contains(active)) {
+        openBtn.focus({ preventScroll: true });
+      }
+    } catch (e) {
+      if (page.isConnected) {
+        tenProgress = '';
+        if (tenBtnEl) { tenBtnEl.disabled = false; tenBtnEl.textContent = 'Bring them in'; }
+        toast(e?.message || 'Could not bring in the ten books.', 6000);
+      }
+    } finally {
+      bringingTen = false;
+    }
+  };
   const bringSource = async (src, btn) => {
     if (src.kind === 'obsidian') {
+      leavingForImport = true;
       store.set('movein.path', src.path);
       try { sessionStorage.setItem('movein.auto', src.path); } catch {}
       go('#human-memory/movein');
       return;
     }
     if (src.kind === 'calibre') {
+      leavingForImport = true;
       store.set('calibre.folder', src.path);
       go('#library/calibre');
       return;
@@ -114,6 +183,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
       }
       if (queuedIds.size) goOnAdding();
       if (!page.isConnected) return;
+      leavingForImport = true;
       go(queuedIds.size ? '#library' : '#sources', { replace: true });
     } catch (e) {
       if (page.isConnected) {
@@ -128,6 +198,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
     discovered = Array.isArray(list) ? list.filter((s) => s && s.name && s.path) : [];
     const labels = distinctLabels(discovered);
     sourcesBox.replaceChildren();
+    tenBtnEl = null;
     const visible = showAllSources ? discovered : discovered.slice(0, 3);
     if (visible.length) {
       const listEl = h('div', { class: showAllSources ? 'ph-sources-list is-open' : 'ph-sources-list' });
@@ -143,10 +214,21 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
         ));
       });
       sourcesBox.append(listEl);
-    } else {
-      sourcesBox.append(h('div', { class: 'ph-source-row' },
+    }
+    if (broughtTen?.length) {
+      sourcesBox.append(h('div', { class: 'ph-source-row ph-ten-done' },
+        h('div', { class: 'ph-source-meta' },
+          h('span', { class: 'ph-source-name' }, `${broughtTen.length} books in your library`),
+          h('span', { class: 'ph-ten-shown' }, broughtTen.join(' \u00b7 ')),
+        ),
+      ));
+    } else if (!allStartersHere) {
+      const tenBtn = h('button', { type: 'button', class: 'ph-bring', disabled: bringingTen }, bringingTen ? (tenProgress || 'Bringing them in\u2026') : 'Bring them in');
+      tenBtn.onclick = () => bringTenBooks(tenBtn);
+      tenBtnEl = tenBtn;
+      sourcesBox.append(h('div', { class: 'ph-source-row ph-ten-row' },
         h('div', { class: 'ph-source-meta' }, h('span', { class: 'ph-source-name' }, 'Begin with ten books')),
-        h('button', { type: 'button', class: 'ph-bring', onclick: () => go('#library/classics') }, 'Bring them in'),
+        tenBtn,
       ));
     }
     const extra = discovered.length - 3;
@@ -155,11 +237,19 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
         type: 'button', class: 'ph-other ph-more-sources',
         onclick: () => { showAllSources = !showAllSources; renderSources(discovered); },
       }, showAllSources ? 'Show fewer' : `Show ${extra} more`) : null,
-      h('button', { type: 'button', class: 'ph-other', onclick: () => go('#human-memory/movein') }, 'Another folder'),
+      h('button', { type: 'button', class: 'ph-other', onclick: () => { leavingForImport = true; go('#human-memory/movein'); } }, 'Another folder'),
     ));
   };
 
   renderSources([]);
+  api('GET', '/api/starters').then((res) => {
+    if (!page.isConnected) return;
+    const books = Array.isArray(res?.books) ? res.books : [];
+    if (books.length && books.every((b) => b.workId)) {
+      allStartersHere = true;
+      renderSources(discovered);
+    }
+  }).catch(() => {});
   const flattenFound = (res) => {
     if (!res) return [];
     if (Array.isArray(res)) return res;
@@ -185,20 +275,20 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
     }).catch(() => {});
   });
 
-  // ---- Band 2: Who may help (found & signed-in taken already; one press to take or leave; missing says so with Get it) ----
+  // ---- Band 2: Who may help (installed agents only, taken by default; one quiet line for the rest) ----
   const drawAgents = (list) => {
     agentList = list;
     agentsBand.hidden = false;
     const taken = new Set(takenIds(list));
-    agentsBox.replaceChildren(...AGENTS.map((id) => {
+    const installed = [];
+    const missing = [];
+    for (const id of AGENTS) {
       const a = list.find((x) => x.id === id) || { id, installed: false, signedIn: false };
-      if (!a.installed) {
-        return h('span', { class: 'ph-agent ph-ag-missing', 'data-agent': id },
-          h('span', { class: 'ph-ag-name', 'data-agent': id }, agentName(id)),
-          h('span', { class: 'ph-ag-state' }, '· Not installed'),
-          getIt(id),
-        );
-      }
+      if (a.installed) installed.push(a);
+      else missing.push(id);
+    }
+    const items = installed.map((a) => {
+      const id = a.id;
       const onNow = taken.has(id);
       const btn = h('button', {
         type: 'button',
@@ -215,7 +305,18 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
         btn,
         a.signedIn === false ? h('span', { class: 'ph-ag-state' }, 'Not signed in') : null,
       );
-    }));
+    });
+    if (missing.length) {
+      const names = missing.map(agentName).join(', ');
+      const restText = installed.length
+        ? `${names} not installed \u00b7 `
+        : 'No agents installed yet \u00b7 ';
+      items.push(h('span', { class: 'ph-ag-rest' },
+        restText,
+        h('a', { href: '#settings/agents', onclick: () => { leavingForImport = true; } }, 'Settings'),
+      ));
+    }
+    agentsBox.replaceChildren(...items);
   };
   const loadAgents = (force = false) => fetchAgents({ force }).then((list) => {
     if (page.isConnected) drawAgents(list);
@@ -227,40 +328,125 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
 
   // ---- Band 3: Six real live windows into the person's shelf or the ten classics ----
   const frames = [];
+  let paintGen = 0;
+  let revealTimer = 0;
   const syncWindowScale = () => {
     for (const { view, frame } of frames) {
       const w = view.clientWidth;
       if (w > 0) frame.style.transform = `scale(${(w / 1280).toFixed(4)})`;
     }
   };
+  const checkAllPainted = (gen) => {
+    if (gen !== paintGen || !page.isConnected) return;
+    if (frames.every((f) => f.painted)) {
+      clearTimeout(revealTimer);
+      looksGrid.classList.add('is-ready');
+    }
+  };
+  const watchTilePaint = (item, url, gen) => {
+    const finish = () => {
+      if (gen !== paintGen || item.frame.dataset.src !== url || !page.isConnected) return;
+      item.painted = true;
+      item.view.classList.remove('is-painting');
+      checkAllPainted(gen);
+    };
+    const inspect = () => {
+      if (gen !== paintGen || item.frame.dataset.src !== url || !page.isConnected) return;
+      try {
+        const doc = item.frame.contentDocument;
+        const win = item.frame.contentWindow;
+        if (!doc || doc.readyState !== 'complete') { requestAnimationFrame(inspect); return; }
+        const themeReady = doc.documentElement?.dataset?.theme === item.look.id;
+        const shelf = doc.querySelector('.page.library .shelf');
+        const books = shelf ? [...shelf.querySelectorAll('[role="option"], [id^="book-"], .ten > *')] : [];
+        const hasVisibleBook = books.some((el) => el.getBoundingClientRect().width > 0);
+        const canvases = shelf ? [...shelf.querySelectorAll('canvas')] : [];
+        const canvasesReady = canvases.every((c) => c.width > 0 && c.height > 0);
+        if (themeReady && hasVisibleBook && canvasesReady) {
+          Promise.resolve(doc.fonts?.ready).catch(() => {}).then(() => {
+            if (!win || gen !== paintGen) return;
+            win.requestAnimationFrame(() => win.requestAnimationFrame(finish));
+          });
+          return;
+        }
+      } catch {
+        finish();
+        return;
+      }
+      requestAnimationFrame(inspect);
+    };
+    item.frame.onload = () => inspect();
+    inspect();
+  };
   const syncWindows = () => {
     const isNight = state.light === 'night';
     const own = hasBooks();
+    let changed = false;
+    let anySelected = false;
     for (const item of frames) {
       const onNow = state.theme === item.look.id;
+      if (onNow) anySelected = true;
       item.btn.setAttribute('aria-checked', String(onNow));
       item.btn.classList.toggle('is-on', onNow);
+      item.btn.tabIndex = onNow ? 0 : -1;
+      item.view.dataset.light = isNight ? 'night' : item.look.dayLight;
       const url = previewUrl(item.look, isNight, own);
-      if (item.frame.dataset.src !== url) {
-        item.frame.dataset.src = url;
-        item.frame.src = url;
+      if (item.frame.dataset.src !== url) changed = true;
+    }
+    if (!anySelected && frames[0]) frames[0].btn.tabIndex = 0;
+    if (changed) {
+      const gen = ++paintGen;
+      clearTimeout(revealTimer);
+      looksGrid.classList.remove('is-ready');
+      for (const item of frames) {
+        const url = previewUrl(item.look, isNight, own);
+        if (item.frame.dataset.src !== url) {
+          item.painted = false;
+          item.view.classList.add('is-painting');
+          item.frame.dataset.src = url;
+          item.frame.src = url;
+          watchTilePaint(item, url, gen);
+        }
       }
+      revealTimer = setTimeout(() => {
+        if (gen !== paintGen || !page.isConnected) return;
+        for (const item of frames) { item.painted = true; item.view.classList.remove('is-painting'); }
+        looksGrid.classList.add('is-ready');
+      }, 4000);
     }
     syncWindowScale();
   };
 
-  SIX_LOOKS.forEach((look) => {
+  SIX_LOOKS.forEach((look, idx) => {
     const name = themes[look.id]?.name || look.id;
     const frame = h('iframe', {
       class: 'ph-win-frame', title: name, tabindex: '-1', 'aria-hidden': 'true', loading: 'eager',
     });
-    const view = h('div', { class: 'ph-win-view' }, frame);
+    const view = h('div', { class: 'ph-win-view is-painting', 'data-look': look.id, 'data-light': look.dayLight }, frame);
     const btn = h('button', {
-      type: 'button', class: 'ph-win', role: 'radio', 'aria-checked': 'false', 'data-theme-id': look.id,
+      type: 'button', class: 'ph-win', role: 'radio', 'aria-checked': 'false', tabindex: idx === 0 ? '0' : '-1', 'data-theme-id': look.id,
       onclick: () => userSetTheme(look.id, { quiet: true, show: turn }),
     }, view, h('span', { class: 'ph-win-name' }, name));
     looksGrid.append(btn);
-    frames.push({ look, btn, view, frame });
+    frames.push({ look, btn, view, frame, painted: false });
+  });
+
+  looksGrid.addEventListener('keydown', (e) => {
+    const cur = frames.findIndex((f) => f.btn === e.target);
+    if (cur < 0) return;
+    const cols = window.innerWidth <= 760 ? 2 : 3;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (cur + 1) % frames.length;
+    else if (e.key === 'ArrowLeft') next = (cur - 1 + frames.length) % frames.length;
+    else if (e.key === 'ArrowDown') next = (cur + cols) % frames.length;
+    else if (e.key === 'ArrowUp') next = (cur - cols + frames.length) % frames.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = frames.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    const picked = frames[next];
+    userSetTheme(picked.look.id, { quiet: true, show: turn });
+    picked.btn.focus({ preventScroll: true });
   });
 
   syncWindows();
@@ -268,9 +454,21 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   ro?.observe(looksGrid);
   const offTheme = on('theme', syncWindows);
 
+  const initialFocus = () => page.querySelector('.ph-bring, .ph-other, .ph-ag-toggle, .ph-win[tabindex="0"], .ph-open-lib') || openBtn;
+
   return {
-    focus: () => openBtn,
+    focus: initialFocus,
+    activate() {
+      page.inert = false;
+      page.removeAttribute('aria-hidden');
+      syncWindows();
+      requestAnimationFrame(() => syncWindowScale());
+    },
+    commitDefaults: () => commitDefaultTaken(agentList),
+    get leavingForImport() { return leavingForImport; },
     destroy() {
+      paintGen++;
+      clearTimeout(revealTimer);
       offBack();
       offTheme();
       ro?.disconnect();

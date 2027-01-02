@@ -22,12 +22,11 @@ import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
-import { sourceFileChanged } from './scholar/sources.mjs';
+import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
@@ -448,7 +447,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     'cover', 'binding', 'guide', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
@@ -2809,16 +2808,16 @@ export class ArchiveIndex extends EventEmitter {
       }
       return this._doTargetedSync(dirtySet, t0, clientId);
     }
-    if (this._coldIndexing.active && !opts.force) {
-      // While the cold-index worker owns `books/`, never walk `books/` a second time on the main thread.
-      return this._doTargetedSync(
-        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold]),
-        t0,
-        clientId
-      );
+    if (this._coldIndexing.active) {
+      // While the cold-index worker owns `books/`, never walk pre-existing unindexed books on the main thread.
+      // Forced syncs still check `books:meta` so newly added, modified, or removed books sync immediately
+      // while `_doTargetedSync` skips untouched books in `_coldBookDirs`.
+      const scopes = ['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold];
+      if (opts.force) scopes.unshift('books:meta');
+      return this._doTargetedSync(new Set(scopes), t0, clientId);
     }
     // Nobody can say which files the watcher missed: a window reads again what it shows of these.
-    if (missed) await sourceFileChanged(this.archiveDir);
+    if (missed) await notifySourceFileChanged(this.archiveDir);
     const news = missed ? [...TOLD_OF.map(([kind]) => kind), 'note-file'].map((kind) => ({ kind, action: 'updated', id: '' })) : await this._newsBeside(untold);
     if (second) {
       news.push(...(await this._secondVersions([], true)).changes);
@@ -3341,7 +3340,7 @@ export class ArchiveIndex extends EventEmitter {
       if (this._told.get(rel) === now) continue;
       this._told.set(rel, now);
       this._foundBy.add(takeWriter(file, now ?? undefined));
-      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
+      if (rel.startsWith(SOURCES)) await notifySourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
       news.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
     }
     return news;
@@ -5076,6 +5075,7 @@ export class ArchiveIndex extends EventEmitter {
           ...(typeof anchorRaw.textId === 'string' && { textId: anchorRaw.textId }),
           ...(typeof anchorRaw.block === 'string' && { block: anchorRaw.block }),
           ...(Number.isInteger(anchorRaw.start) && anchorRaw.start >= 0 && { start: anchorRaw.start }),
+          ...(Number.isInteger(anchorRaw.end) && anchorRaw.end >= 0 && { end: anchorRaw.end }),
           ...(Array.isArray(anchorRaw.blockRefs) && { blockRefs: anchorRaw.blockRefs }),
           ...(anchorRaw.chosen === true && { chosen: true }),
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
@@ -5822,10 +5822,20 @@ export class ArchiveIndex extends EventEmitter {
     // Chapters already present in the contents tree with matching length are referenced
     // by index rather than duplicated; headings for chapters outside the contents load
     // on demand when the book's own page is opened.
-    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    const chaptersByDir = new Map();
+    if (totalTextCount > 0) {
+      const allChapterRows = db
+        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .all();
+      for (const r of allChapterRows) {
+        let arr = chaptersByDir.get(r.dir_name);
+        if (!arr) { arr = []; chaptersByDir.set(r.dir_name, arr); }
+        arr.push(r);
+      }
+    }
     for (const [dir, w] of workByDir) {
       if (!w.chapterCount) continue;
-      const rows = pageChapters.all(dir);
+      const rows = chaptersByDir.get(dir) || [];
       const flatToc = [];
       const tocIdx = new Map();
       const walk = (list) => {

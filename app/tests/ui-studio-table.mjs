@@ -68,7 +68,7 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
 
   // 1. Head links all present with real routes
   const ways = await p.locator('.tb-ways .tb-way').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('href')]));
-  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
+  equal(ways.map(([w]) => w), ['People', 'Note folder', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
   ok(ways[0][1].includes('?panel=people'), 'People opens panel=people');
   ok(ways[1][1].includes('#human-memory/f/Salt%20Notes'), 'Notes opens book folder');
   ok(ways[2][1].includes('?panel=sources'), 'Sources opens panel=sources');
@@ -346,7 +346,7 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     base: Object.fromEntries(Object.entries(otherDraft.texts || {}).map(([k, v]) => [k, v.rev])),
     orderRev: otherDraft.orderRev,
     order: [{ n: 1, title: '' }],
-    texts: { '01': 'A *distant* bell across the harbour.' },
+    texts: { '01': 'A *distant* **iron** ~~rusty~~ bell across the harbour.' },
   });
 
   const p = t.watch(await (await t.context()).newPage());
@@ -372,6 +372,9 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
       longEllipsis: longEx ? getComputedStyle(longEx).textOverflow : '',
       longWrap: longEx ? getComputedStyle(longEx).overflowWrap : '',
       projText: proj?.textContent || '',
+      projEm: proj?.querySelector('em')?.textContent || '',
+      projStrong: proj?.querySelector('strong')?.textContent || '',
+      projStrike: proj?.querySelector('s')?.textContent || '',
     };
   });
   equal(pileFormat.em, ['salt'], 'chapter pile renders italic only outside inline code');
@@ -383,7 +386,10 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
   ok(!/==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides raw signs (${pileFormat.text})`);
   ok(pileFormat.longText.endsWith('…'), `very long word cut at pile edge ends in ellipsis (${pileFormat.longText})`);
   equal([pileFormat.longEllipsis, pileFormat.longWrap], ['ellipsis', 'anywhere'], 'pile excerpt clamps long words with ellipsis');
-  ok(pileFormat.projText.includes('distant') && !pileFormat.projText.includes('*'), 'Other projects line hides raw signs');
+  ok(pileFormat.projText.includes('distant') && !/[*~]/.test(pileFormat.projText), 'Other projects line hides raw signs');
+  equal(pileFormat.projEm, 'distant', 'Other projects line renders italic');
+  equal(pileFormat.projStrong, 'iron', 'Other projects line renders bold');
+  equal(pileFormat.projStrike, 'rusty', 'Other projects line renders strike');
 
   // Open chapter 2 from the dashboard, type an 8-word sentence (28 -> 36 words), press Ctrl+I on a word
   const statsBefore = await p.locator('.tb-stats').textContent();
@@ -414,10 +420,12 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     }
     await r.continue();
   });
+  const saveDone = p.waitForResponse((res) => res.url().includes(`/api/manuscripts/${t.MS}/draft`) && res.request().method() === 'PUT' && res.ok(), { timeout: 15000 });
   await nav.clickHead(p, '#back');
   // Even while the 1s save is still in flight, the dashboard must show the book rather than a heading over nothing
   await p.waitForSelector('.page.studio-table .tb-open-sheet', { timeout: 900 });
   ok(putSeen && !putDone, 'dashboard painted immediately while slow save was still in flight');
+  await saveDone;
   await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
 

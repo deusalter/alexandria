@@ -14,7 +14,7 @@ export const places = {
   // evidence picker and chapter notes even before the first idle callback.
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
     'agents-see', 'errands', 'two', 'edge', 'questions'),
-  'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
+  'your-reading': opening(() => import('./your-reading.js'), 'your-reading'),
   // Start the editor and its command tree alongside the place. Otherwise the browser
   // discovers these imports one request at a time, down through studio/index.js.
   studio: whenOpened(() => Promise.all([

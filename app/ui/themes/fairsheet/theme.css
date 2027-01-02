@@ -823,3 +823,23 @@ html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]:
 html[data-theme=fairsheet] { --title-face: .5; --title-most: calc(138 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=fairsheet] .book .text-head { padding-bottom: 0; margin-bottom: calc(var(--line) * 3); }
 html[data-theme=fairsheet] .book p.drop { --initial: 5; }
+
+/* Left navigation bar face (bar.js): Admiralty latitude neat-line, shoal contour & magenta beacon. */
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]) #main {
+  left: var(--rail-w);
+}
+html[data-nav="left"][data-theme=fairsheet] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--ink);
+}
+html[data-nav="left"][data-theme=fairsheet] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=fairsheet] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=fairsheet] #rail-face .fs-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=fairsheet] #rail-face .fs-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here::after { display: block; }
+}

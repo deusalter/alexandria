@@ -7,7 +7,7 @@
   --ink-you: #3a2a1c; --p-you: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
   --p-claude: #2b4a6b; --p-codex: #2c5a45; --p-antigravity: #7e2a40;
   --g-claude: #2b4a6b; --g-codex: #2c5a45; --g-antigravity: #7e2a40; --on-agent: #f2ece0;
-  --hl: rgba(224, 169, 46, .35); --mark-bg: rgba(224, 169, 46, .28); --head-bg: var(--ground); --head-ink: var(--ink); --ground-ink: var(--ink); --ground-soft: var(--ink-soft);
+  --hl: rgba(224, 169, 46, .35); --mark-bg: rgba(224, 169, 46, .28); --head-bg: var(--ground); --head-ink: var(--ink); --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --leaf-ink: var(--ink);
   /* type roles */
   --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;
@@ -32,7 +32,7 @@
 /* A word that may be misspelt: a row of points in the ink of the theme, not the red wave of the system. Only where words are written: asked of every element, a long chapter is styled again for each small thing. */
 :is(input, textarea, [contenteditable], [contenteditable] *)::spelling-error { text-decoration: underline dotted 2px var(--accent); text-underline-offset: .18em; }
 :is(input, textarea, [contenteditable], [contenteditable] *)::grammar-error { text-decoration: underline dotted 2px var(--p-correspondent); text-underline-offset: .18em; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior-x: none; }
 body { background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); font-family: var(--f-text); font-kerning: normal; font-variant-ligatures: common-ligatures; -webkit-font-smoothing: antialiased; }
 a { color: inherit; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* ---------- main ---------- */
 #main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
-.scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
+.scroller { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; }
 .where { padding: 30px 56px 0; display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
 .place-title { margin: 0; font-family: var(--f-display); font-size: var(--title-size); font-weight: var(--title-weight); font-style: var(--title-style); line-height: 1; letter-spacing: -.01em; }
 .place-title .ep { font-family: var(--f-label); font-size: 13px; font-style: normal; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--ink-soft); margin-left: 16px; vertical-align: middle; }
@@ -139,6 +139,8 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .glosses-folded .gloss .gt, .glosses-folded .gloss .gx, .glosses-folded .gloss .gloss-toggle, .glosses-folded .gloss .gf { display: none; }
 .glosses-folded .gloss { padding: 4px 10px; cursor: pointer; }
 .glosses-folded .gloss:hover .gx { display: block; }
+.glosses-folded .gloss:has(.gf .mk-asked) .who { display: none; }
+.glosses-folded .gloss:has(.gf .mk-asked) .gf { display: block; margin: 0; text-transform: none; letter-spacing: normal; color: inherit; }
 .summon.composer { background: var(--leaf); color: var(--ink); border: 1px solid var(--ink); font-family: var(--f-label); }
 .ask-agents { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 8px; }
 .ask-a { font: 13px var(--f-label); padding: 2px 0; border-bottom: 2px solid transparent; }
@@ -152,6 +154,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .summon.dismissed .ans-body { text-decoration: line-through; color: var(--ink-soft); }
 .contest { margin-top: 10px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-family: var(--f-you); }
 .selbar { position: absolute; z-index: 25; --ov-base: translateX(-50%); display: flex; background: var(--ink); color: var(--leaf); font: 13px var(--f-label); }
+.selbar.dl-selbar { position: fixed; z-index: 43; }
 .selbar:not(.ov) { transform: translateX(-50%); }
 .selbar button { padding: 7px 12px; color: inherit; } .selbar .k { color: inherit; }
 .selbar button:hover { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
@@ -238,7 +241,7 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 @media (min-width: 75em) { body.hand-open .rt-strip { left: calc((100vw - var(--hand-w)) / 2); max-width: calc(100vw - var(--hand-w) - 2 * var(--s-3)); } }
 body.hand-open #two { right: calc(var(--hand-w) + var(--s-3)); }
 body { --hand-w: min(calc(340 * var(--u)), 60vw); }
-#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
+#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; contain: layout style; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
 :where(#hand) :is(p, ol, h2, h3) { margin: 0; padding: 0; }
 .hand-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
 .hand-head h2 { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; }
@@ -398,6 +401,6 @@ html[data-first] :is(#head, #main, #ornament) { opacity: 0; transition: none; an
 .unseen { opacity: 0; }
 
 /* Miniature theme windows inside The Pharos "Make it yours" show pure shelf artwork only. */
-body.in-preview #head, body.in-preview .lib-lead, body.in-preview .lib-hand { display: none !important; }
-body.in-preview #main { top: 0 !important; overflow: hidden !important; }
+body.in-preview #head, body.in-preview #rail-edge, body.in-preview #win-drag, body.in-preview .lib-lead, body.in-preview .lib-hand { display: none !important; }
+body.in-preview #main { top: 0 !important; left: 0 !important; overflow: hidden !important; }
 body.in-preview .page.library { padding-top: 12px !important; }
