@@ -122,7 +122,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -313,9 +313,27 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
+html[data-nav="left"].reader-full #rail-edge svg,
 html[data-nav="left"] body.only-page #rail-edge svg,
-html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
+html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden])) #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden]), #main .nts > .nt-col) #rail-edge svg {   /* panels, beside-book, and folded Notes column occupy the top-left corner */
   display: none;
+}
+@media (max-width: 700px) {
+  html[data-nav="left"] #rail-edge svg {
+    display: none;
+  }
+}
+@media (min-width: 701px) and (max-width: 1199px) {
+  html[data-nav="left"][data-rail-folded="true"] #rail-edge svg {
+    left: calc(8 * var(--u));
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+    padding: calc(6 * var(--u));
+  }
+  html[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page)) {
+    --edge: max(var(--s-5), calc(46 * var(--u)));
+  }
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
   opacity: 0;
@@ -585,12 +603,17 @@ html[data-nav="left"] .rh-link:hover { color: inherit; text-decoration-color: va
 html[data-nav="left"] .rh-tabs {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--s-3);
+  flex-wrap: nowrap;
+  gap: 0 clamp(6px, 4cqi, 14px);
   padding: 0 var(--rail-pad) var(--s-2);
   border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+html[data-nav="left"] .rh-tabs::-webkit-scrollbar { display: none; }
 html[data-nav="left"] .rh-tabs button {
+  flex: none;
+  white-space: nowrap;
   font: var(--t-1)/calc(28 * var(--u)) var(--f-label);
   color: var(--soft);
   min-height: calc(28 * var(--u));
@@ -863,6 +886,15 @@ html[data-nav="left"] .rh-ch-t {
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
+}
+html[data-nav="left"] .rh-ch-p {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--s-2);
+  font: var(--t-1)/1.35 var(--f-label);
+  color: var(--soft);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  white-space: nowrap;
 }
 html[data-nav="left"] .rh-bar {
   position: absolute;
