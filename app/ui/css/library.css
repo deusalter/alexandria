@@ -256,9 +256,7 @@ html[data-light=night] .lib-flap-cover {
 }
 .lib-flap-excerpt {
   display: block;
-  padding: calc(4 * var(--u)) calc(6 * var(--u)) calc(4 * var(--u)) var(--s-4);
-  margin-block: calc(-4 * var(--u));
-  margin-inline-end: calc(-6 * var(--u));
+  padding-inline-start: var(--s-4);
   border-inline-start: calc(2 * var(--u)) solid var(--rule);
   color: var(--ground-ink);
   text-decoration: none;
@@ -345,43 +343,64 @@ html[data-light=night] .lib-flap-cover {
 
 .lib-flap[data-dir=rtl] { direction: rtl; }
 
-/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover; stacks cleanly when narrow. */
+/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover;
+   in low medium windows (e.g. 700x500, 600x480) stays side by side so the chosen book stays in view;
+   stacks only in tall narrow windows (<= 780px & >= 620px tall) or very narrow windows (<= 560px). */
 @container lib (max-width: 1120px) {
   .lib-flap { flex-basis: clamp(calc(320 * var(--u)), 40%, calc(430 * var(--u))); padding: var(--s-4) var(--edge) var(--s-5) var(--s-5); }
   .lib-flap-cover { width: clamp(calc(86 * var(--u)), 8.2vw, calc(112 * var(--u))); }
   .lib-flap-head { gap: var(--s-4); }
 }
-@container lib (max-width: 780px) {
+@media (max-height: 619px) {
+  @container lib (max-width: 780px) and (min-width: 561px) {
+    .lib-flap { flex-basis: clamp(calc(250 * var(--u)), 48%, calc(340 * var(--u))); padding: var(--s-3) var(--s-4); }
+    .lib-flap-cover { width: calc(64 * var(--u)); }
+    .lib-flap-head { gap: var(--s-3); }
+    .lib-flap-inner { gap: var(--s-3); }
+  }
+}
+@media (min-height: 620px) {
+  @container lib (max-width: 780px) {
+    .lib-body.has-flap { flex-direction: column; }
+    .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
+    .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
+    .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
+    .lib-flap {
+      flex: 1 1 52%;
+      max-height: 56%;
+      min-height: 0;
+      border-inline-start: 0;
+      border-top: 1px solid var(--rule);
+      padding: var(--s-4) var(--edge) var(--s-5);
+    }
+    .lib-flap-cover { width: calc(78 * var(--u)); }
+  }
+}
+@container lib (max-width: 560px) {
   .lib-body.has-flap { flex-direction: column; }
-  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 44%; min-height: min(calc(120 * var(--u)), 40%); }
+  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
   .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
   .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
   .lib-flap {
-    flex: 1 1 56%;
-    max-height: 60%;
+    flex: 1 1 52%;
+    max-height: 56%;
     min-height: 0;
     border-inline-start: 0;
     border-top: 1px solid var(--rule);
-    padding: var(--s-3) var(--edge) var(--s-4);
+    padding: var(--s-4) var(--edge) var(--s-5);
   }
-  .lib-flap-inner { gap: var(--s-3); max-width: none; }
-  .lib-flap-head { gap: var(--s-3); }
-  .lib-flap-cover { width: calc(64 * var(--u)); }
-  .lib-flap-go { margin-top: 0; }
+  .lib-flap-cover { width: calc(78 * var(--u)); }
 }
-@container lib (max-width: 520px) {
-  .lib-flap { padding: var(--s-2) var(--s-3) var(--s-3); }
-  .lib-flap-head { gap: var(--s-3); padding-inline-end: calc(28 * var(--u)); }
+@media (max-height: 460px) {
+  .lib-flap { padding: var(--s-3) var(--edge); }
+  .lib-flap-inner { gap: var(--s-3); }
+  .lib-flap-cover { width: calc(56 * var(--u)); }
+}
+@container lib (max-width: 380px) {
+  .lib-flap { padding: var(--s-3); }
+  .lib-flap-close { top: 0; inset-inline-end: 0; width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
+  .lib-flap-head { gap: var(--s-3); padding-inline-end: calc(26 * var(--u)); }
   .lib-flap-cover { width: calc(52 * var(--u)); }
-  .lib-flap .lib-flap-title { font-size: clamp(calc(18 * var(--u)), 5.4cqi, calc(24 * var(--u))); line-height: 1.15; }
-}
-@media (max-height: 380px) {
-  @container lib (max-width: 780px) {
-    .lib-body.has-flap .lib-shelf-pane { flex: 1 1 28%; min-height: calc(44 * var(--u)); }
-    .lib-body.has-flap .lib-flap { flex: 1 1 72%; max-height: 72%; padding: var(--s-2) var(--s-3); }
-    .lib-body.has-flap .lib-flap-inner { gap: var(--s-2); }
-    .lib-body.has-flap .lib-flap-cover { width: calc(44 * var(--u)); }
-  }
 }
 
 /* Theme-specific dressings for the single book-details build across all eleven themes. */
