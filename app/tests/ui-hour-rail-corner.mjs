@@ -116,11 +116,6 @@ try {
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
 
       // The pointer rests on the sign for a moment first, and the bar has come out by itself: the press is still the first one.
-      await page.evaluate(() => {
-        let out = 0;
-        new MutationObserver(() => { out = document.documentElement.dataset.railPeek === 'true' ? out || performance.now() : 0; }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-rail-peek'] });
-        document.addEventListener('click', () => { window.pressedAfter = performance.now() - out; }, true);
-      });
       const rests = async (ms) => {
         await page.mouse.move(prof.width - 140, Math.round(prof.height / 2), { steps: 4 });
         await page.waitForFunction(() => !document.documentElement.dataset.railPeek);
@@ -130,14 +125,8 @@ try {
         await page.waitForTimeout(ms);
         await page.mouse.down();
         await page.mouse.up();
-        return page.evaluate(() => window.pressedAfter);
       };
-      // The sign tells the two apart after 800 ms. A machine that brings the press later than that has not tried it: again.
-      for (let turn = 1; await rests(250) >= 780; turn++) {
-        assert.ok(turn < 6, 'this machine never pressed within 800 ms');
-        if (await page.evaluate(() => !document.documentElement.dataset.railFolded)) await moveClick(page, page.locator('#rail-fold'));
-        await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-      }
+      await rests(250);
       await page.waitForTimeout(150);
       assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.railFolded, document.documentElement.dataset.railPeek]), ['true', 'true'], 'a press right after the bar came out must not dock it');
       // Long after, the sign says "keep", and does.
