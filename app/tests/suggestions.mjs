@@ -120,7 +120,7 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
   const sug = proposal({ words: '- Eyes: grey', instead: '- Eyes: green' }, miraTobit, 0, miraTobit.length);
-  ok(sug && sug.tr && typeof sug.tr.map === 'string' && sug.tr.map.length === 16, 'suggestion records line-hash trace');
+  ok(sug && sug.tr && typeof sug.tr.s === 'string' && sug.tr.s.length === 12 && Array.isArray(sug.tr.lh), 'suggestion records salted trace');
   const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
   equal(locate(caseA, sug), caseA.indexOf('grey'), 'Case A suggestion stays on Mira when Hair is edited and Sal is added');
   const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;

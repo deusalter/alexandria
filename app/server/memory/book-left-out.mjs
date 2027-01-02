@@ -72,8 +72,13 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
   if (leaveOut !== false && isMs) {
     const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
     if (cleanRef === 'kind:notes') await purgeNoteTracesInAsked(resolvedArchiveDir, { all: true, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef === 'kind:chapters') await purgeNoteTracesInAsked(resolvedArchiveDir, { allChapters: true, msId: cleanWorkId }).catch(() => {});
     else if (cleanRef.startsWith('note-folder:')) await purgeNoteTracesInAsked(resolvedArchiveDir, { path: cleanRef.slice('note-folder:'.length), isFolder: true, msId: cleanWorkId }).catch(() => {});
     else if (cleanRef.startsWith('note:')) await purgeNoteTracesInAsked(resolvedArchiveDir, { path: cleanRef.slice('note:'.length), isFolder: false, msId: cleanWorkId }).catch(() => {});
+    else if (cleanRef.startsWith(cleanWorkId + '/')) {
+      const n = Number(cleanRef.slice(cleanWorkId.length + 1));
+      if (Number.isInteger(n) && n > 0) await purgeNoteTracesInAsked(resolvedArchiveDir, { msId: cleanWorkId, chapterN: n }).catch(() => {});
+    }
   }
   return next;
 }

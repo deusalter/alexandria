@@ -7,7 +7,8 @@ import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/nove
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
-import { createNote, trashPath } from '../server/notes/store.mjs';
+import { forgetHistoryPaths } from '../server/history/engine.mjs';
+import { createNote, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
@@ -981,11 +982,81 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
   }
 });
 
-await check('no whole copies of notes or chapters are kept on disk; traces are pruned when settled, closed, left out, trashed, and legacy snap files are removed on start', async () => {
+await check('swapped look-alike blocks in five scripts and varied shapes never rewrite the other block; heading and same-line edits still step back', async () => {
+  // 1. Through the server routes: Chinese look-alike blocks swapped after the change (Tobit already holds the new value).
+  {
+    const base = '米拉\n她的头发是黑色的。\n\n托比特\n她的头发是红色的。\n';
+    const a = await open({ texts: ['Opening.', base] });
+    says({ ref: `${MS}/02`, words: '米拉\n她的头发是黑色的。', instead: '米拉\n她的头发是红色的。' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Change Mira hair.' });
+    const swapped = '托比特\n她的头发是红色的。\n\n米拉\n她的头发是红色的。\n';
+    await a.save(2, swapped);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], ['托比特\n她的头发是红色的。\n\n米拉\n她的头发是黑色的。\n', undefined], 'Chinese swap through routes restores Mira and leaves Tobit red');
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [swapped, undefined], 'Chinese Put it in restores Mira on swapped text');
+    // Cutting Mira leaves Tobit untouched and reports stayed.
+    const onlyTobit = '托比特\n她的头发是红色的。\n';
+    await a.save(2, onlyTobit);
+    const cut = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), cut.stayed], [onlyTobit, ['c1']], 'cutting Mira leaves Tobit untouched and reports stayed');
+  }
+
+  // 2. All seven reviewer swap shapes: Chinese, Arabic, accented labels, Mira:, sentence-headed + ---, bare name + blank line + prose, one word per line.
+  const swaps = [
+    ['Arabic', 'ميرا\nالشعر: أسود\n\nتوبيت\nالشعر: أحمر\n', 'الشعر: أسود', 'الشعر: أحمر', 'توبيت\nالشعر: أحمر\n\nميرا\nالشعر: أحمر\n', 'توبيت\nالشعر: أحمر\n\nميرا\nالشعر: أسود\n'],
+    ['Accented labels', 'Élodie\nCheveux préférés: noirs\n\nCédric\nCheveux préférés: rouges\n', 'Cheveux préférés: noirs', 'Cheveux préférés: rouges', 'Cédric\nCheveux préférés: rouges\n\nÉlodie\nCheveux préférés: rouges\n', 'Cédric\nCheveux préférés: rouges\n\nÉlodie\nCheveux préférés: noirs\n'],
+    ['Mira: blocks', 'Mira:\nHair: black\n\nTobit:\nHair: red\n', 'Hair: black', 'Hair: red', 'Tobit:\nHair: red\n\nMira:\nHair: red\n', 'Tobit:\nHair: red\n\nMira:\nHair: black\n'],
+    ['Sentence-headed + ---', 'Mira Vane, the ferrywoman.\nHair: black\n\n---\n\nTobit Hale, the clerk.\nHair: red\n', 'Hair: black', 'Hair: red', 'Tobit Hale, the clerk.\nHair: red\n\n---\n\nMira Vane, the ferrywoman.\nHair: red\n', 'Tobit Hale, the clerk.\nHair: red\n\n---\n\nMira Vane, the ferrywoman.\nHair: black\n'],
+    ['Bare name + blank line + prose', 'Mira\n\nHer hair is black.\n\nTobit\n\nHer hair is red.\n', 'Her hair is black.', 'Her hair is red.', 'Tobit\n\nHer hair is red.\n\nMira\n\nHer hair is red.\n', 'Tobit\n\nHer hair is red.\n\nMira\n\nHer hair is black.\n'],
+    ['One word per line', 'Mira\nblack\n\nTobit\nred\n', 'Mira\nblack', 'Mira\nred', 'Tobit\nred\n\nMira\nred\n', 'Tobit\nred\n\nMira\nblack\n'],
+  ];
+  for (const [label, base, words, instead, swapped, expectBack] of swaps) {
+    const raw = changeIn(base, { words, instead }, { note: true });
+    const laid = layIn(base, [{ id: 'c1', ...raw }]);
+    const c = { ...laid.done[0], state: 'made' };
+    const r = takeOut(swapped, [c]);
+    equal([r.text, r.done], [expectBack, ['c1']], `${label}: swapped Step back hits Mira, not Tobit`);
+    const onlyTobit = swapped.split(/\n\n(?:---\n\n)?/).slice(0, label.includes('blank line') ? 2 : 1).join('\n\n') + '\n';
+    const cut = takeOut(onlyTobit, [c]);
+    equal([cut.text, cut.done], [onlyTobit, []], `${label}: cutting Mira leaves Tobit untouched`);
+  }
+
+  // 3. Heading renamed/added above an untouched line, typo/word removed in same line, and Chinese/Arabic same-line edits.
+  {
+    const base = '## Mira\n- Eyes: grey\n- Hair: black\n\n## Tobit\n- Eyes: brown\n- Hair: red\n';
+    const laid = layIn(base, [{ id: 'c1', ...changeIn(base, { words: '## Mira\n- Eyes: grey', instead: '## Mira\n- Eyes: green' }, { note: true }) }]);
+    const c = { ...laid.done[0], state: 'made' };
+    const renamed = laid.text.replace('## Mira', '## Mira Vane');
+    equal(takeOut(renamed, [c]).text, renamed.replace('- Eyes: green', '- Eyes: grey'), 'renamed heading still steps back');
+    const addedHead = '## Cast\n\n' + laid.text;
+    equal(takeOut(addedHead, [c]).text, addedHead.replace('- Eyes: green', '- Eyes: grey'), 'added heading still steps back');
+
+    const prose = 'Opening line.\n\nThe ferry came in lat, and she quickly reached the harbour before dark.\n\nClosing line.\n';
+    const pLaid = layIn(prose, [{ id: 'c1', ...changeIn(prose, { words: 'before dark.', instead: 'before nightfall.' }) }]);
+    const pc = { ...pLaid.done[0], state: 'made' };
+    const typo = pLaid.text.replace('came in lat,', 'came in late,');
+    equal(takeOut(typo, [pc]).text, typo.replace('before nightfall.', 'before dark.'), 'typo fixed elsewhere in same line steps back');
+    const cutWord = pLaid.text.replace('she quickly reached', 'she reached');
+    equal(takeOut(cutWord, [pc]).text, cutWord.replace('before nightfall.', 'before dark.'), 'word removed elsewhere in same line steps back');
+
+    const zhBase = '第一章\n\n昨天米拉说她的头发是黑色的。\n\n尾声\n';
+    const zhLaid = layIn(zhBase, [{ id: 'c1', ...changeIn(zhBase, { words: '黑色的', instead: '红色的' }) }]);
+    const zhEdit = zhLaid.text.replace('昨天', '今天');
+    equal(takeOut(zhEdit, [{ ...zhLaid.done[0], state: 'made' }]).text, zhEdit.replace('红色的', '黑色的'), 'Chinese edit elsewhere in same line steps back');
+
+    const arBase = 'الفصل الأول\n\nفي الصباح كان شعر ميرا أسود.\n\nالنهاية\n';
+    const arLaid = layIn(arBase, [{ id: 'c1', ...changeIn(arBase, { words: 'أسود', instead: 'أحمر' }) }]);
+    const arEdit = arLaid.text.replace('الصباح', 'المساء');
+    equal(takeOut(arEdit, [{ ...arLaid.done[0], state: 'made' }]).text, arEdit.replace('أحمر', 'أسود'), 'Arabic edit elsewhere in same line steps back');
+  }
+});
+
+await check('no whole copies or whole paragraphs are kept on disk; salted neighbourhood hashes are stripped when settled, closed, moved, trashed, or forgotten', async () => {
   const REL = 'The Salt Assize/People/Ledger.md';
   const SECRET_LINE = 'Unrelated private paragraph never touched by any change.';
-  const HIDDEN_NOTE = '<!-- private note to self -->';
-  const NOTE = `## Mira\n- Eyes: grey ${HIDDEN_NOTE}\n- Hair: black\n\n${SECRET_LINE}\n`;
+  const LONG_TAIL = 'extra sentence far beyond the forty eight character context window of the same paragraph.';
+  const NOTE = `## Mira\n- Eyes: grey %% inline hidden %% ${LONG_TAIL}\n<!-- multi-line\nhidden comment -->\n- Hair: black\n\n${SECRET_LINE}\n`;
   const a = await open({ notes: { [REL]: NOTE } });
   says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: grey', instead: '## Mira\n- Eyes: green' });
   const r = await a.ask({ about: { path: REL }, ask: 'Give Mira green eyes.' });
@@ -995,47 +1066,63 @@ await check('no whole copies of notes or chapters are kept on disk; traces are p
   const vFiles = fs.existsSync(vTextDir) ? fs.readdirSync(vTextDir) : [];
   equal(vFiles.filter((f) => /^snap-/.test(f)), [], 'no snap-*.md whole copies on disk');
 
-  // 2. The asked JSON holds neither untouched note lines nor hidden comments in any trace or elsewhere, only one-way line hashes.
+  // 2. The asked JSON holds no lineMaps, no tr.own, no untouched lines, no long paragraph tail, and no hidden text (<!-- or %%).
   const askedFile = path.join(a.at, 'asked', r.id + '.json');
   const rawBefore = fs.readFileSync(askedFile, 'utf8');
   const parsedBefore = JSON.parse(rawBefore);
+  equal(parsedBefore.lineMaps, undefined, 'no full-file lineMaps stored');
+  equal(parsedBefore.changes[0].tr?.own, undefined, 'no whole paragraph stored in tr');
+  equal(parsedBefore.changes[0].now?.tr?.own, undefined, 'no whole paragraph stored in now.tr');
   ok(!rawBefore.includes(SECRET_LINE), 'untouched lines are never stored in asked record');
-  ok(!JSON.stringify(parsedBefore.changes.map((c) => [c.tr, c.now?.tr])).includes('private note to self'), 'hidden comments are never stored in trace');
-  ok(parsedBefore.lineMaps && Object.keys(parsedBefore.lineMaps).length > 0, 'active change keeps its line-hash map');
+  ok(!rawBefore.includes(LONG_TAIL), 'rest of paragraph beyond 48 chars is never stored in asked record');
+  const trBlob = JSON.stringify(parsedBefore.changes.map((c) => [c.tr, c.now?.tr]));
+  ok(!trBlob.includes('inline hidden') && !trBlob.includes('multi-line') && !trBlob.includes('Mira'), 'traces hold only salted hashes, no hidden or plain text');
+  ok(parsedBefore.changes[0].tr?.s && parsedBefore.changes[0].now?.tr?.s, 'active change keeps salted traces');
 
-  // 3. Closing the note's folder removes its trace and lineMaps immediately.
+  // 3. Closing the note's folder removes its trace immediately.
   await setFolderAgentAccess(a.dir, 'The Salt Assize/People', false);
   const afterClose = JSON.parse(fs.readFileSync(askedFile, 'utf8'));
-  equal([afterClose.changes[0].tr, afterClose.changes[0].now?.tr, afterClose.lineMaps], [undefined, undefined, undefined], 'closing folder purges note trace and lineMaps');
+  equal([afterClose.changes[0].tr, afterClose.changes[0].now?.tr], [undefined, undefined], 'closing folder purges note trace');
 
-  // 4. Leaving a note out or trashing it also purges its trace and lineMaps.
+  // 4. Leaving a note out or trashing it (even after renaming the note!) also purges its trace.
   await setFolderAgentAccess(a.dir, 'The Salt Assize/People', true);
   says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: green', instead: '## Mira\n- Eyes: hazel' });
   const r2 = await a.ask({ about: { path: REL }, ask: 'Hazel eyes.' });
   const f2 = path.join(a.at, 'asked', r2.id + '.json');
-  ok(JSON.parse(fs.readFileSync(f2, 'utf8')).lineMaps, 'r2 has lineMaps while active');
+  ok(JSON.parse(fs.readFileSync(f2, 'utf8')).changes[0].tr, 'r2 has trace while active');
   await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: true });
   const afterLeftOut = JSON.parse(fs.readFileSync(f2, 'utf8'));
-  equal([afterLeftOut.changes[0].tr, afterLeftOut.changes[0].now?.tr, afterLeftOut.lineMaps], [undefined, undefined, undefined], 'leaving note out purges trace and lineMaps');
+  equal([afterLeftOut.changes[0].tr, afterLeftOut.changes[0].now?.tr], [undefined, undefined], 'leaving note out purges trace');
   await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: false });
 
   says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: hazel', instead: '## Mira\n- Eyes: amber' });
   const r3 = await a.ask({ about: { path: REL }, ask: 'Amber eyes.' });
   const f3 = path.join(a.at, 'asked', r3.id + '.json');
-  ok(JSON.parse(fs.readFileSync(f3, 'utf8')).lineMaps, 'r3 has lineMaps while active');
-  await trashPath(a.dir, REL);
+  ok(JSON.parse(fs.readFileSync(f3, 'utf8')).changes[0].tr, 'r3 has trace while active');
+  const RENAMED = 'The Salt Assize/People/Ledger Renamed.md';
+  await moveNoteOrFolder(a.dir, REL, RENAMED);
+  await trashPath(a.dir, RENAMED);
   const afterTrash = JSON.parse(fs.readFileSync(f3, 'utf8'));
-  equal([afterTrash.changes[0].tr, afterTrash.changes[0].now?.tr, afterTrash.lineMaps], [undefined, undefined, undefined], 'trashing note purges trace and lineMaps');
+  equal([afterTrash.changes[0].tr, afterTrash.changes[0].now?.tr], [undefined, undefined], 'trashing a renamed note purges trace');
 
-  // 5. Leaving a waiting change strips its trace and lineMaps when settled for good.
+  // 5. Leaving a waiting change and forgetting a chapter's history both purge traces.
   await a.call('PUT', '/belongs', { showFirst: true });
   says({ ref: `${MS}/02`, words: 'The horse ate a hat.', instead: 'The horse ate a cap.' });
   const r4 = await a.ask({ about: { n: 2 }, ask: 'Cap.' });
   const f4 = path.join(a.at, 'asked', r4.id + '.json');
-  ok(JSON.parse(fs.readFileSync(f4, 'utf8')).lineMaps, 'waiting change has lineMaps');
+  ok(JSON.parse(fs.readFileSync(f4, 'utf8')).changes[0].tr, 'waiting change has trace');
   await a.call('POST', `/asked/${r4.id}/leave`, { only: ['c1'] });
   const afterLeave = JSON.parse(fs.readFileSync(f4, 'utf8'));
-  equal([afterLeave.changes[0].tr, afterLeave.lineMaps], [undefined, undefined], 'leaving change strips trace and lineMaps');
+  equal(afterLeave.changes[0].tr, undefined, 'leaving change strips trace');
+
+  await a.call('PUT', '/belongs', { showFirst: false });
+  says({ ref: `${MS}/02`, words: 'The horse ate a hat.', instead: 'The horse ate a cap.' });
+  const r5 = await a.ask({ about: { n: 2 }, ask: 'Cap in chapter 2.' });
+  const f5 = path.join(a.at, 'asked', r5.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f5, 'utf8')).changes[0].tr, 'chapter change has trace');
+  await forgetHistoryPaths(a.dir, { relPath: `manuscripts/${MS}/02-c2.md` });
+  const afterForget = JSON.parse(fs.readFileSync(f5, 'utf8'));
+  equal([afterForget.changes[0].tr, afterForget.changes[0].now?.tr], [undefined, undefined], 'forgetting chapter history purges chapter trace');
 
   // 6. Legacy snap-*.md files left by an earlier trial copy are removed on server start.
   fs.mkdirSync(vTextDir, { recursive: true });

@@ -1,20 +1,19 @@
 // Finding a passage again in a text that goes on being written, and telling which of its words another wording changes.
 // Used by the page and by the server.
-import { buildTrace, carryTrace, readLineMap, traceWords } from './carry.js';
+import { buildTrace, carryTrace, isTrace, traceMatchesWords } from './carry.js';
 
 export const NEAR = 48;
 const same = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a[n] === b[n]) n++; return n; };
 const sameEnd = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a.at(-1 - n) === b.at(-1 - n)) n++; return n; };
 
-// p: { words, before, after, at, tr? }. Where its words stand, or -1. When a line-hash trace is kept, compare
-// line hashes against today's text (and verify all other words of an edited line); otherwise fall back to what
-// stood beside them for older records, identical to trial/next.
-export function locate(text, p, maps = null, cache = null) {
+// p: { words, before, after, at, tr? }. Where its words stand, or -1. When a salted neighbourhood trace is kept,
+// match by neighbourhood hashes (and same-line check when other words changed); otherwise fall back to what stood
+// beside them for older records, identical to trial/next.
+export function locate(text, p) {
   if (!p?.words) return -1;
   const tr = p.tr;
-  if (tr && typeof tr.map === 'string' && traceWords(tr) === p.words) {
-    const lines = readLineMap(tr.map, maps);
-    if (lines) return carryTrace(tr, lines, text, p.instead ?? null, cache);
+  if (isTrace(tr) && traceMatchesWords(tr, p.words)) {
+    return carryTrace(tr, p.words, text, p.instead ?? null);
   }
   const before = p.before || '', after = (p.after || '').replace(/\s+$/, ''), need = p.words.length >= 40 ? 0 : Math.min(20, before.length + after.length); let best = -1, most = -1;
   for (let i = text.indexOf(p.words); i >= 0; i = text.indexOf(p.words, i + 1)) {
@@ -25,11 +24,11 @@ export function locate(text, p, maps = null, cache = null) {
 }
 // The same, but not where a letter or a hyphen has come to an end of it that was none before: twenty is not in twenty-one.
 const GOES_ON = /[\p{L}\p{M}\p{N}-]/u;
-export function stands(text, p, maps = null, cache = null) {
-  const i = locate(text, p, maps, cache), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
+export function stands(text, p) {
+  const i = locate(text, p), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
 }
-export function anchor(text, from, to, mapId = null) {
-  const tr = mapId === false ? null : buildTrace(text, from, to, mapId);
+export function anchor(text, from, to, traceOpt = null) {
+  const tr = traceOpt === false ? null : buildTrace(text, from, to, typeof traceOpt === 'string' ? traceOpt : null);
   return {
     before: text.slice(Math.max(0, from - NEAR), from),
     words: text.slice(from, to),

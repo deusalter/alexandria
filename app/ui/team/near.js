@@ -1,7 +1,7 @@
-// How a change is known again. When a compact line-hash trace is kept, compare line hashes against today's text
-// (and require all other words of an edited line to still stand in order); otherwise fall back to what stood on
-// both sides of it (for changes kept by earlier versions).
-import { carryTrace, readLineMap, traceWords } from '../desk/carry.js';
+// How a change is known again. When a salted neighbourhood trace is kept, match candidates by neighbourhood
+// hashes (never by position or line diffs); otherwise fall back to what stood on both sides of it (for changes
+// kept by earlier versions).
+import { carryTrace, isTrace, traceMatchesWords } from '../desk/carry.js';
 import { NEAR, stands } from '../desk/passage.js';
 
 /** Whether it stands in the text: also while the rest of the work is still being put in, so that words you save in that moment meet it. */
@@ -26,20 +26,14 @@ export function stayedNote(asked, what) {
   return `${ids.length} change${ids.length === 1 ? '' : 's'} stayed${shown}: you have written there since.`;
 }
 
-/** Finds the line-hash trace `{ tr, lines }` for `words` on change `c`, or null when no trace is kept. */
-export function traceAnchorFor(c, words, maps = null) {
-  const other = (words === c.instead ? c.words : c.instead) || '';
+/** Finds the salted neighbourhood trace `tr` for `words` on change `c`, or null when no trace is kept. */
+export function traceAnchorFor(c, words) {
   const order = words === c.instead ? [c.now, c] : [c, c.now];
   for (const k of order) {
     const tr = k?.tr;
-    if (!tr || typeof tr.map !== 'string') continue;
-    const lines = readLineMap(tr.map, maps);
-    if (!lines) continue;
-    const tw = traceWords(tr);
-    if (tw !== words) continue;
-    const oc0 = tr.oc0 ?? tr.c0;
-    if (words && other.length > words.length && tr.own?.length === 1 && tr.own[0].startsWith(other, oc0)) continue;
-    return { tr, lines };
+    if (!isTrace(tr)) continue;
+    if (!traceMatchesWords(tr, words)) continue;
+    return tr;
   }
   return null;
 }
@@ -57,19 +51,22 @@ export function sentenceOf(c) {
   return [DONE.test(before) && (/\s$/.test(before) || /^\s/.test(own)) ? '' : l.replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, ''), DONE.test(own) || (!own.trim() && !l) ? '' : r];
 }
 /** Where these words (its own, or those it took the place of) stand; -1 when they do not. Where no word is left, the place is known by what stands on both sides of it, or on one side by enough of it: but not when the other words, those of before or those it put there, are there already. */
-export function placeOf(text, c, words, cache = null, maps = null) {
+export function placeOf(text, c, words) {
   const other = (words === c.instead ? c.words : c.instead) || '';
-  const hit = traceAnchorFor(c, words, maps);
-  if (hit) {
+  const tr = traceAnchorFor(c, words);
+  if (tr) {
     if (!words && other) {
-      const otherHit = traceAnchorFor(c, other, maps);
-      if (otherHit && carryTrace(otherHit.tr, otherHit.lines, text, words, cache) >= 0) return -1;
+      const otherTr = traceAnchorFor(c, other);
+      if (otherTr && carryTrace(otherTr, other, text, words) >= 0) return -1;
     }
-    const pos = carryTrace(hit.tr, hit.lines, text, other, cache);
+    const pos = carryTrace(tr, words, text, other);
     if (pos >= 0 && words && other.length > words.length) {
-      const own0 = hit.tr.own?.[0] || '', oc0 = hit.tr.oc0 ?? hit.tr.c0;
+      // Guard against re-applying an insertion when `other` (the expanded text) is already standing around `pos`.
+      const src = words === c.instead ? (c.now || c) : c;
+      const srcBefore = src.before || '', srcAfter = src.after || '';
       for (let k = other.indexOf(words); k >= 0; k = other.indexOf(words, k + 1)) {
-        const wasAlready = hit.tr.own?.length === 1 && oc0 >= k && own0.startsWith(other, oc0 - k);
+        const pre = other.slice(0, k), suf = other.slice(k + words.length);
+        const wasAlready = (!pre || srcBefore.endsWith(pre)) && (!suf || srcAfter.startsWith(suf));
         if (pos >= k && text.startsWith(other, pos - k) && !wasAlready) return -1;
       }
     }

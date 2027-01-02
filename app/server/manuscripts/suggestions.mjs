@@ -6,7 +6,7 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { namedSkills, projectRules } from '../agents/project-rules.mjs';
 import { bookAllowance } from '../memory/book-left-out.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
-import { loadLineMaps, readLineMap } from '../../ui/desk/carry.js';
+import { isTrace } from '../../ui/desk/carry.js';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { closed, given, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
@@ -17,9 +17,6 @@ import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, m
 const PIECE = 7000, AT_ONCE = 2, PATIENCE = 240_000, LONGEST = 1500, STATES = new Set(['open', 'taken', 'left']), PASSING = new Set(['empty', 'broke_off']), IN_A_ROW = 5;
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'suggestions.json');
-const mapsFilePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'suggestions-maps.json');
-const isLineMap = (v) => Array.isArray(v) && v.every((h) => typeof h === 'string' && /^[0-9a-f]{12}$/.test(h));
-const isTrace = (tr) => Boolean(tr && typeof tr === 'object' && !Array.isArray(tr) && typeof tr.map === 'string' && /^[0-9a-f]{16}$/.test(tr.map) && Number.isInteger(tr.l0) && tr.l0 >= 0 && Number.isInteger(tr.c0) && tr.c0 >= 0 && Number.isInteger(tr.c1) && tr.c1 >= 0 && Array.isArray(tr.own) && tr.own.every((x) => typeof x === 'string'));
 
 // ---- the file ----
 async function read(archiveDir, id) {
@@ -27,51 +24,13 @@ async function read(archiveDir, id) {
   try { const list = JSON.parse(raw); if (Array.isArray(list)) return { list: list.filter((s) => s && typeof s === 'object' && typeof s.words === 'string' && typeof s.instead === 'string') }; } catch { /* broken: see below */ }
   return { list: [], broken: true };
 }
-async function readMaps(archiveDir, id) {
-  try {
-    const raw = JSON.parse(await fs.readFile(mapsFilePath(archiveDir, id), 'utf8'));
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      const clean = {};
-      for (const [k, v] of Object.entries(raw)) if (/^[0-9a-f]{16}$/.test(k) && isLineMap(v)) clean[k] = v;
-      loadLineMaps(clean);
-      return clean;
-    }
-  } catch {}
-  return {};
-}
-async function syncMaps(archiveDir, id, list, extra = null) {
-  const prev = await readMaps(archiveDir, id);
-  const next = {};
-  const need = new Set(list.filter((s) => s.state === 'open' && s.tr?.map).map((s) => s.tr.map));
-  for (const k of need) {
-    const hit = (extra && Object.hasOwn(extra, k) ? extra[k] : null) || prev[k] || readLineMap(k);
-    if (isLineMap(hit)) next[k] = hit;
-  }
-  if (Object.keys(next).length) await atomicWriteJson(mapsFilePath(archiveDir, id), next);
-  else await fs.unlink(mapsFilePath(archiveDir, id)).catch(() => {});
-  return next;
-}
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw fail(404, `Manuscript "${id}" not found.`); } };
 export async function listSuggestions(archiveDir, id, { all = false } = {}) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => all || s.state === 'open'); }
-/** Line-hash arrays referenced by open suggestions in `list` (`{ [mapId]: string[] }`), holding no chapter words. */
-export async function suggestionLineMaps(archiveDir, id, list) {
-  const stored = await readMaps(archiveDir, id);
-  const out = {};
-  for (const s of list || []) {
-    const k = s?.tr?.map;
-    if (!k || out[k]) continue;
-    const hit = stored[k] || readLineMap(k);
-    if (isLineMap(hit)) out[k] = hit;
-  }
-  return out;
-}
-function change(archiveDir, id, fn, extraMaps = null) {
+function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list);
     if (broken) await moveToTrash(archiveDir, filePath(archiveDir, id));   // somebody's hand was in it: it is not written over
-    await atomicWriteJson(filePath(archiveDir, id), list);
-    await syncMaps(archiveDir, id, list, extraMaps);
-    return out;
+    await atomicWriteJson(filePath(archiveDir, id), list); return out;
   });
 }
 const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), idOf = (n) => 's-' + String(n).padStart(4, '0');
@@ -97,14 +56,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
       if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
       if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
       if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
-      if (p.tr !== undefined && !isTrace(p.tr)) throw fail(400, 'place.tr must be a valid trace.');
-      if (p.lineMap !== undefined && !isLineMap(p.lineMap)) throw fail(400, 'place.lineMap must be a line-hash array.');
-    }
-  }
-  const extraMaps = {};
-  if (hasPlaces) {
-    for (const p of Object.values(places)) {
-      if (p.tr?.map && isLineMap(p.lineMap)) extraMaps[p.tr.map] = p.lineMap;
+      if (p.tr !== undefined && p.tr !== null && !isTrace(p.tr)) throw fail(400, 'place.tr must be a valid trace.');
     }
   }
   return change(archiveDir, id, (list) => {
@@ -123,12 +75,12 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
         if (p.before !== undefined) s.before = p.before;
         if (p.after !== undefined) s.after = p.after;
         if (p.at !== undefined) s.at = p.at;
-        if (p.tr !== undefined && s.state === 'open') s.tr = p.tr;
+        if (p.tr !== undefined) { if (p.tr) s.tr = p.tr; else delete s.tr; }
         moved++;
       }
     }
     return hasPlaces ? { settled, moved } : { settled };
-  }, extraMaps);
+  });
 }
 /** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
 export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }
@@ -228,11 +180,10 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
-      const lineMap = p.tr?.map ? readLineMap(p.tr.map) : null;
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; delete o.tr; }
         const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.tr && { tr: p.tr }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
-      }); added++; tell('suggestion', { suggestion: s, gone, ...(lineMap && { lineMap }) });
+      }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {
       // It may read for minutes: what you have closed or left out since it began does not go out.
