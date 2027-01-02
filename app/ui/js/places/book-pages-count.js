@@ -182,7 +182,7 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
     const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
   }
-  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0] = shape;
+  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0, fixedLines = 0] = shape;
   const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
   const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.995) * closeFactor);
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
@@ -210,12 +210,15 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   const picFullLines = picPct > 0
     ? (picPct / 100) * linesPerPage
     : pictures * Math.max(4, Math.round(linesPerPage * 0.72));
-  // flow.js pictures() shrinks tall plates up to 45% to tuck under prose on the same page.
-  const picLines = picFullLines - Math.min(proseLines * 0.65, picFullLines * 0.30);
+  // flow.js pictures() shrinks tall plates to tuck under prose on the same page; small/wide pictures stay full height.
+  const avgPicPct = pictures > 0 && picPct > 0 ? picPct / pictures : 0;
+  const shrinkable = avgPicPct >= 75 ? Math.min(proseLines * 0.35, picFullLines * 0.12) : 0;
+  const picLines = picFullLines - shrinkable;
   const extraLines = headings * 3.1
     + picLines
     + breaks * 2
-    + (tableRows ? tableRows * 1.5 + 2 : 0);
+    + (tableRows ? tableRows * 1.05 : 0)
+    + fixedLines;
   return { headLines, proseLines, verseLines, extraLines };
 }
 
@@ -493,15 +496,17 @@ export function createBookPageModel(w) {
     const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
     const savedPages = Array.isArray(cached.pages) && cached.pages.length === chapters.length ? cached.pages : [];
     exactCounts = exact;
-    const est = exact.every(n => Number.isInteger(n) && n >= 1) ? null : estimateWorkChapters(w, { exact });
+    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
+    const est = complete ? null : estimateWorkChapters(w, { exact });
     counts = chapters.map((_, i) => {
-      const n = exact[i];
-      if (Number.isInteger(n) && n >= 1) return n;
+      if (complete) return exact[i];
+      // While counting is incomplete, prefer the Reader's displayed per-chapter counts so Library and Reader agree.
       const p = savedPages[i];
       if (Number.isInteger(p) && p >= 1) return p;
+      const n = exact[i];
+      if (Number.isInteger(n) && n >= 1) return n;
       return est ? est[i] : 1;
     });
-    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
   } else if (scanOnly || !chapters.length || !hasChapterChars) {
     // Picture-only scan or metadata-only work: respect the work's own page count.
     const totalFallback = Math.max(1, Math.round(rawPages || 1));
@@ -759,7 +764,10 @@ export function createBookPageModel(w) {
 createBookPageModel.keyOf = (w) => {
   if (!w || typeof w !== 'object') return '';
   const key = countKey(w);
-  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id && r.key === key);
-  return `${key}|${c ? `${c.pages.length}:${c.exact?.filter(Boolean).length || 0}` : ''}`;
+  const rows = globalThis.ALEXANDRIA_PAGE_COUNTS;
+  const c = Array.isArray(rows) ? (rows.find(r => r.id === w.id && r.key === key) || rows.find(r => r.id === w.id)) : null;
+  const sum = c?.pages ? c.pages.reduce((s, n) => s + (n || 0), 0) : 0;
+  const br = c?.breaks ? Object.keys(c.breaks).length : 0;
+  return `${key}|${c ? `${c.layout}:${c.pages.length}:${sum}:${c.exact?.filter(Boolean).length || 0}:${br}` : ''}`;
 };
 createBookPageModel.globalKey = () => JSON.stringify([settings(''), globalThis.ALEXANDRIA_PAGE_COUNTS?.length || 0]);

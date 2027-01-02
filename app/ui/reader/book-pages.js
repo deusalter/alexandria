@@ -7,7 +7,7 @@ import { fitOf } from '../js/script.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
-const IDLE_DELAY = 1800;
+const IDLE_DELAY = 2200;
 const RESIZE_IDLE_DELAY = 350;
 const SLICE_BUDGET_MS = 10;
 const MAX_DOM_BLOCKS = 420;
@@ -174,12 +174,8 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
         if (shown[i] !== eff) { shown[i] = eff; rebuildPrefix(); return true; }
         return false;
       }
-      // Chapters after currentIdx: update shown[i] (does not move current page; refines total).
-      if (shown[i] !== n) {
-        shown[i] = n;
-        rebuildPrefix();
-        return true;
-      }
+      // Chapters after currentIdx: record exact without mutating shown mid-sweep;
+      // commitAfter() applies them once when counting finishes so totals never jitter while counting.
       return false;
     }
 
@@ -466,7 +462,7 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
  * Browser controller wiring createPageModel to flow, archive cache, idle offscreen measurement,
  * and printed-page lookup (EPUB page-list / PDF pages).
  */
-export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
+export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpdate }) {
   const chapters = book.chapters;
   const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
   let contextKey, lastSaved;
@@ -483,6 +479,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let measuredTimer = 0;
   let measureBox = null;
   let refining = false;
+  let refineGen = 0;
   let measuredSinceSave = 0;
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
@@ -492,7 +489,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let displayFloor = 0;
   let displayCeil = Infinity;
   let lastShown = null;
-  let pendingResizeReconcile = false;
+  let pendingLayoutReconcile = false;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -517,13 +514,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const r = Math.round(sp.read * 10);
     const l = Math.round(sp.line * 10);
     const face = (faceId?.() || '').replace(/[:\s]+/g, '_');
-    return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${chapters.length}:${totalChars}`;
+    const theme = typeof document !== 'undefined' ? (document.documentElement.dataset.theme || '').replace(/[:\s]+/g, '_') : '';
+    return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${theme}:${chapters.length}:${totalChars}`;
   }
 
   function writeCache(layout, { flushing = false } = {}) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
-    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const pages = (model.complete && (model.certain || flushing)) ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
     const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
     const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
@@ -615,7 +613,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function capture(P = flow.active) {
-    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked || P._scrollLazy) return;
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked || P._scrollLazy || isPreviewing?.()) return;
     ensureLayout();
     if (!currentKey) return;
     const mode = flow.type.turned ? 't' : 's';
@@ -632,6 +630,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function cancelIdle(deferCleanup = false) {
+    refineGen++;
     clearTimeout(idleTimer);
     idleTimer = 0;
     if (idleHandle) {
@@ -655,6 +654,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       measureBox.remove();
       measureBox = null;
     }
+    flow.removeIdleMeasureBox?.();
   }
 
   function ensureMeasureBox() {
@@ -1068,15 +1068,28 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return true;
   }
 
-  // On facing pages the chapters are counted by setting them as they will stand (reader/facing.js), not by this quicker box.
+  // On facing pages, chapters counted on demand by reader/facing.js feed back here.
   function measured(textId, count) {
-    if (dead || !scrollerReady()) return;
+    if (dead || !scrollerReady() || isPreviewing?.()) return;
     ensureLayout();
     const idx = model.indexOf(textId);
     if (idx < 0 || model.exactOf(idx) === count) return;
     model.record(idx, count, idx === model.currentIdx ? 'active' : 'idle');
     // The opening chapter may have been guessed at while scrolled: what is set is what shows, before you as well.
-    if (model.complete) { if (idx === 0) model.reconcileNow(); else model.commitAfter(); }
+    if (model.complete) {
+      if (pendingLayoutReconcile || idx === 0) {
+        pendingLayoutReconcile = false;
+        displayFloor = 0;
+        displayCeil = Infinity;
+        model.reconcileNow();
+      } else {
+        model.commitAfter();
+      }
+      clearTimeout(measuredTimer); measuredTimer = 0;
+      writeCache(currentKey);
+      onUpdate?.();
+      return;
+    }
     clearTimeout(measuredTimer); measuredTimer = setTimeout(() => { if (!dead) { writeCache(currentKey); onUpdate?.(); } }, 300);
   }
 
@@ -1088,7 +1101,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function hasIdleWork() {
-    if (flow.type.turned && flow.geo?.spread) return false;
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
@@ -1120,18 +1132,32 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const runKey = currentKey;
     const sc = flow.scroller;
     if (!runKey || dead || refining || model.complete || isBusy?.() || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
+    const myGen = ++refineGen;
     refining = true;
     measuredSinceSave = 0;
     try {
       await book.words();
+      if (myGen !== refineGen || dead) return;
+      if (flow.readyForMeasure) {
+        const langs = [book.lang, ...chapters.map((c) => c.lang)];
+        await flow.readyForMeasure(langs);
+      }
     } catch {
-      refining = false;
+      if (myGen === refineGen) refining = false;
       return;
     }
-    if (dead || runKey !== currentKey) { refining = false; return; }
-    if (isBusy?.()) { refining = false; scheduleIdle(false); return; }
+    if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey()) {
+      if (myGen === refineGen) refining = false;
+      return;
+    }
+    if (isBusy?.()) {
+      refining = false;
+      scheduleIdle(false);
+      return;
+    }
     const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
+    let longJob = null;
     let activeJob = null;
 
     const scheduleStep = (fn) => {
@@ -1144,7 +1170,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       }
     };
 
-    const recordResult = (idx, res) => {
+    const recordIdleResult = (idx, res) => {
       if (res == null) return;
       const hold = idx === model.currentIdx && !flow.type.turned
         && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
@@ -1160,10 +1186,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey || !scrollerReady()) { activeJob = null; refining = false; removeMeasureBox(); return; }
+      if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) {
+        if (myGen === refineGen) { activeJob = null; longJob = null; refining = false; removeMeasureBox(); }
+        return;
+      }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or the person is interacting.
         activeJob = null;
+        longJob = null;
         refining = false;
         removeMeasureBox();
         scheduleIdle(false);
@@ -1171,48 +1201,115 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       }
       const sliceStart = performance.now();
       let didAny = false;
-      while (activeJob || queue.length) {
+      while (longJob || activeJob || queue.length) {
         if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 2)) break;
-        if (!activeJob) {
-          const idx = queue.shift();
-          const ch = chapters[idx];
-          const blocks = book.blocksOf?.(ch.id);
-          if (!blocks) continue;
-          const mounted = flow.pageOf(ch.id);
-          if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
-          if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) {
-            recordResult(idx, { count: mounted.wordPages, exact: true });
-            didAny = true;
-            continue;
+        if (longJob) {
+          const stepRes = longJob.stepper.step(sliceStart, SLICE_BUDGET_MS);
+          didAny = true;
+          if (stepRes?.done) {
+            if (stepRes.breaks && !breaks.has(longJob.chId)) {
+              breaks.set(longJob.chId, stepRes.breaks);
+              breaksMode.set(longJob.chId, 'i');
+            }
+            if (stepRes.exact && stepRes.count >= 1) recordIdleResult(longJob.idx, { count: stepRes.count, exact: true });
+            longJob = null;
           }
-          activeJob = createMeasureJob(idx, blocks);
-          if (!activeJob) continue;
-          if (activeJob.done) {
-            recordResult(activeJob.idx, activeJob.res);
+          if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
+          continue;
+        }
+        if (activeJob) {
+          const finished = stepMeasureJob(activeJob, sliceStart);
+          didAny = true;
+          if (finished) {
+            recordIdleResult(activeJob.idx, activeJob.res);
             activeJob = null;
-            didAny = true;
-            continue;
+          }
+          if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
+          continue;
+        }
+        const idx = queue.shift();
+        const ch = chapters[idx];
+        const blocks = book.blocksOf?.(ch.id);
+        if (!blocks) continue;
+        // Prefer exact count if flow already has this chapter mounted/measured.
+        // While a chunked turned chapter is still measuring its slices in flow.js, leave its held estimate untouched.
+        const mounted = flow.pageOf(ch.id);
+        if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
+        let res = null;
+        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) {
+          res = { count: mounted.wordPages, exact: true };
+        } else if (flow.measureChapter && book.shapedOf) {
+          const shaped = book.shapedOf(ch.id);
+          if (shaped) {
+            for (const b of shaped.blocks) {
+              if (b.page || b.pageLabel || b.pageBreaks?.length) { seenPrintPages = true; break; }
+            }
+            const wantBreaks = !breaks.has(ch.id) && Boolean(shaped.marks?.length);
+            if (flow.startMeasureChapter) {
+              const job = flow.startMeasureChapter(shaped, { wantBreaks });
+              if (job) {
+                if (job.done) {
+                  if (job.breaks && !breaks.has(ch.id)) { breaks.set(ch.id, job.breaks); breaksMode.set(ch.id, 'i'); }
+                  res = { count: job.count, exact: job.exact };
+                } else {
+                  longJob = { idx, chId: ch.id, stepper: job };
+                  didAny = true;
+                  continue;
+                }
+              }
+            }
+            if (res == null && !longJob) {
+              res = flow.measureChapter(shaped, { wantBreaks });
+              if (res && res.breaks && !breaks.has(ch.id)) {
+                breaks.set(ch.id, res.breaks);
+                breaksMode.set(ch.id, 'i');
+              }
+            }
+            if (res == null && !longJob && flow.startMeasureLong) {
+              const job = flow.startMeasureLong(shaped);
+              if (job) {
+                if (job.done) {
+                  res = { count: job.count, exact: job.exact };
+                } else {
+                  longJob = { idx, chId: ch.id, stepper: job };
+                  didAny = true;
+                  continue;
+                }
+              }
+            }
           }
         }
-        const finished = stepMeasureJob(activeJob, sliceStart);
-        didAny = true;
-        if (finished) {
-          recordResult(activeJob.idx, activeJob.res);
-          activeJob = null;
+        if (res != null) {
+          recordIdleResult(idx, res);
+          didAny = true;
+        } else {
+          activeJob = createMeasureJob(idx, blocks);
+          if (activeJob?.done) {
+            recordIdleResult(activeJob.idx, activeJob.res);
+            activeJob = null;
+            didAny = true;
+          } else if (activeJob) {
+            const finished = stepMeasureJob(activeJob, sliceStart);
+            didAny = true;
+            if (finished) {
+              recordIdleResult(activeJob.idx, activeJob.res);
+              activeJob = null;
+            }
+          }
         }
         if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
       }
-      if ((activeJob || queue.length) && measuredSinceSave >= 12) {
+      if ((longJob || activeJob || queue.length) && measuredSinceSave >= 12) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
-      if (activeJob || queue.length) {
+      if (longJob || activeJob || queue.length) {
         scheduleStep(runSlice);
       } else {
         refining = false;
         removeMeasureBox();
-        if (pendingResizeReconcile && model.complete) {
-          pendingResizeReconcile = false;
+        if (pendingLayoutReconcile && model.complete) {
+          pendingLayoutReconcile = false;
           displayFloor = 0;
           displayCeil = Infinity;
           model.reconcileNow();
@@ -1228,12 +1325,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function ensureLayout() {
+    if (isPreviewing?.()) return false;
     const sig = layoutKey();
     if (!sig || sig === currentKey) return false;
     const hadKey = Boolean(currentKey);
     cancelIdle();
     currentKey = sig;
-    pendingResizeReconcile = hadKey;
+    pendingLayoutReconcile = hadKey;
     estimatedInIdle = new Set();
     displayFloor = 0;
     displayCeil = Infinity;
@@ -1242,7 +1340,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     contextKey = countKey(book.work);
     const row = cachedCount(book.work, chapters.length, sig);
-    const fallback = row ? null : lastCount(book.work, chapters.length);
+    // On a cold open at an uncounted viewport, keep the last-seen count Library showed so frame 0 matches Library.
+    // On a live layout change (type size, theme, reading face, window resize while reading), start from the new layout's estimate.
+    const fallback = (row || hadKey) ? null : lastCount(book.work, chapters.length);
     breaks = new Map(Object.entries(row?.breaks || {}));
     breaksSig = new Map();
     breaksMode = new Map();
@@ -1280,7 +1380,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   // Called when a chapter becomes active or is measured/settled.
   // reason: 'open' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'settle' | 'reflow'
   function sync(P = flow.active, reason = 'settle') {
-    if (dead || !P || !flow.geo || !scrollerReady()) return;
+    if (dead || !P || !flow.geo || !scrollerReady() || isPreviewing?.()) return;
     detectPrintInPage(P);
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
@@ -1288,7 +1388,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
@@ -1321,8 +1421,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if ((kind === 'jump' || kind === 'open' || pendingResizeReconcile) && model.complete) {
-      pendingResizeReconcile = false;
+    if ((kind === 'jump' || kind === 'open' || pendingLayoutReconcile) && model.complete) {
+      pendingLayoutReconcile = false;
       displayFloor = 0;
       displayCeil = Infinity;
       model.reconcileNow();
@@ -1335,7 +1435,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
-    if (!model.complete) scheduleIdle(layoutChanged && pendingResizeReconcile);
+    if (!model.complete) scheduleIdle(layoutChanged && pendingLayoutReconcile);
   }
 
   function rawTruePage(P) {
@@ -1362,35 +1462,27 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return Math.min(tTotal, tStart + clamp(1 + Math.round(prog * (tPages - 1)), 1, tPages));
   }
 
-  // Once every chapter is counted, move cleanly to the true count without ever going against reading direction.
+  // Once every chapter is counted, move cleanly to the true count without ever going against reading direction or repeating.
   function noteMove(P = flow.active, dir = 0) {
     if (dead || !P || !flow.geo || !model.complete || (model.certain && displayFloor === 0 && displayCeil === Infinity)) return;
     if (!dir || !lastShown) return;
     const prevPage = lastShown.page;
     const tPage = rawTruePage(P);
     if (dir > 0) {
-      const floor = Math.max(displayFloor, prevPage);
-      if (tPage >= floor) {
+      if (tPage > prevPage) {
         displayFloor = 0;
         displayCeil = Infinity;
         model.reconcileNow();
         writeCache(currentKey);
         onUpdate?.();
-      } else {
-        displayFloor = floor;
-        displayCeil = Infinity;
       }
     } else if (dir < 0) {
-      const ceil = Math.min(displayCeil, prevPage);
-      if (tPage <= ceil) {
+      if (tPage < prevPage) {
         displayFloor = 0;
         displayCeil = Infinity;
         model.reconcileNow();
         writeCache(currentKey);
         onUpdate?.();
-      } else {
-        displayCeil = ceil;
-        displayFloor = 0;
       }
     }
   }
@@ -1713,7 +1805,20 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function pause(userActive = false) {
     const hadWork = Boolean(refining || idleHandle || idleTimer);
     cancelIdle(true);
-    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle(!userActive && pendingResizeReconcile);
+    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle(!userActive && pendingLayoutReconcile);
+  }
+
+  function reconcileOnLeave() {
+    if (dead) return;
+    if (flow.active && !flow.active._chunked && (flow.active.chapter?.blocks?.length || 0) <= MAX_DOM_BLOCKS) capture(flow.active);
+    model.releaseHold();
+    if (model.complete) {
+      pendingLayoutReconcile = false;
+      displayFloor = 0;
+      displayCeil = Infinity;
+      model.reconcileNow();
+    }
+    writeCache(currentKey, { flushing: true });
   }
 
   return {
@@ -1743,10 +1848,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     get certain() { return model.certain && displayFloor === 0 && displayCeil === Infinity; },
     get exactCount() { return model.exactCount; },
     pause,
+    reconcileOnLeave,
     destroy() {
-      if (flow.active && !flow.active._chunked && (flow.active.chapter?.blocks?.length || 0) <= MAX_DOM_BLOCKS) capture(flow.active);
-      model.releaseHold();
-      writeCache(currentKey, { flushing: true });
+      reconcileOnLeave();
       dead = true;
       cancelIdle(false);
     },

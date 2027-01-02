@@ -300,7 +300,8 @@ export function mount(host, route, ctx) {
   document.addEventListener('selectionchange', noteActivity, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId,
-    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < USER_QUIET_MS) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isPreviewing: () => specimen !== undefined,
+    isBusy: () => specimen !== undefined || flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < USER_QUIET_MS) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => {
       if (!dead && !suspended) {
         tellPlace(null, { counted: true });
@@ -2338,6 +2339,7 @@ export function mount(host, route, ctx) {
     snapEnv = envKey();
     const curPlace = flow.place?.();
     if (curPlace) at = curPlace;
+    bookPages?.reconcileOnLeave?.();
     if (at) keep();
     if (!visit.on) trail = [];
     ctx.closeExplain?.({ silent: true });

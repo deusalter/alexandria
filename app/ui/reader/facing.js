@@ -185,6 +185,7 @@ export function makeFacing(c) {
     }
   }
   async function walk() {
+    if (o.counted) return;
     if (walking || gone || !paired()) return;
     walking = true;
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
