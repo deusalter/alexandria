@@ -236,8 +236,18 @@ const inPlace = (x, loose) => {
   return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose);
 };
 
-/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
-const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
+/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, June 2nd, 2nd of June, 2024-06-02. A year or a month by itself is a word like any other. */
+const onDay = (x, terms, typed) => {
+  if (!x.day || !/\d/.test(typed)) return false;
+  if (onlyDate(typed, x.date)) return true;
+  const dayTerms = terms
+    .filter(t => t.s !== 'of' && t.s !== 'the')
+    .map(t => {
+      const ord = /^0?([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(t.s);
+      return ord ? { ...t, s: ord[1], whole: true } : { ...t, whole: /^\d+$/.test(t.s) };
+    });
+  return (dayTerms.length > 1 || (dayTerms.length === 1 && /\d\D+\d/.test(dayTerms[0].s))) && holds(x.day, dayTerms);
+};
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
