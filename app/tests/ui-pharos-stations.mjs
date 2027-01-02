@@ -85,9 +85,14 @@ try {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Quote moves passage into sheet, hides right card and cue; Undo brings card back cleanly
+    // Continue into Station 3: Tab from editor lands on Quote before Continue; Quote moves passage into sheet, hides right card and cue; Undo brings card back cleanly
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-editor').focus();
+    await page.keyboard.press('Tab');
+    if (!(await page.evaluate(() => document.activeElement?.classList?.contains('ph-quote-btn')))) {
+      throw new Error('Tab from Station 3 editor should land on Quote before Continue');
+    }
     await page.locator('.ph-quote-btn').click();
     if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true && document.querySelector('.ph-s3 .ph-cue')?.hidden === true))) {
       throw new Error('Right quote card and Station 3 cue should hide once quoted into the sheet');
@@ -300,6 +305,53 @@ try {
     await ctx.close();
   });
 
+  await runner.check('Compact desktop (1024x677) keeps Station 2 stars & Continue visible, and Station 3 draft survives app quit/reopen', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 677 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=2&opened=1`);
+    await page.waitForSelector('.ph-stone-card .ph-card-next');
+    const s2Compact = await page.evaluate(() => {
+      const card = document.querySelector('.ph-stone-card')?.getBoundingClientRect();
+      const foot = document.querySelector('.ph-stone-foot')?.getBoundingClientRect();
+      const moby = document.querySelector('.ph-stone.is-lit .ph-gem')?.getBoundingClientRect();
+      const dante = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].find((el) => /Divine Comedy/i.test(el.textContent || ''))?.getBoundingClientRect();
+      const overlapDante = Boolean(moby && dante && !(moby.right < dante.left || moby.left > dante.right || moby.bottom < dante.top || moby.top > dante.bottom));
+      return {
+        footInsideCard: Boolean(card && foot && foot.top >= card.top && foot.bottom <= card.bottom + 1),
+        footInView: Boolean(foot && foot.bottom <= window.innerHeight + 1),
+        overlapDante,
+      };
+    });
+    if (!s2Compact.footInsideCard || !s2Compact.footInView || s2Compact.overlapDante) {
+      throw new Error('Compact 1024x677 Station 2 check failed: ' + JSON.stringify(s2Compact));
+    }
+
+    // Station 3: editor marks itself kept for clean quit and stores draft + quoted flag across fresh sessionStorage (quit & reopen)
+    await page.locator('.ph-card-next').click();
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-quote-btn').click();
+    const half = 'Ishmael goes to sea whenever November';
+    await page.locator('.ph-editor').fill(half);
+    const keptAttr = await page.locator('.ph-editor').getAttribute('data-kept');
+    if (keptAttr !== '1') throw new Error('Station 3 editor missing data-kept="1": ' + JSON.stringify(keptAttr));
+
+    const tab2 = await ctx.newPage();
+    await tab2.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+    await tab2.waitForSelector('.ph-s3 .ph-editor');
+    const restored = await tab2.evaluate(() => ({
+      val: document.querySelector('.ph-s3 .ph-editor')?.value || '',
+      quoted: !document.querySelector('.ph-sheet-quote')?.hidden,
+      carryHidden: Boolean(document.querySelector('.ph-carry')?.hidden),
+    }));
+    if (restored.val !== half || !restored.quoted || !restored.carryHidden) {
+      throw new Error('Station 3 draft/quote did not survive fresh session reopen: ' + JSON.stringify(restored));
+    }
+    await ctx.close();
+  });
+
   await runner.check('Empty archive: deferred mark lands in Moby-Dick Loomings when ten books arrive later, opens at Loomings, and quote-only note avoids Untitled', async () => {
     const emptySrv = await startRealServer();
     try {
@@ -333,18 +385,26 @@ try {
       await page.locator('.ph-bring', { hasText: 'Bring them in' }).click();
       await page.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
 
-      // Quote-only note must never be titled Untitled or the quotation itself
+      // Quote-only note must never be titled Untitled or the quotation itself, and Moby-Dick becomes the opening book for Reader and Library
       const noteInfo = await page.evaluate(async () => {
         const { api } = await import('/ui/js/archive.js');
         const list = await api('GET', '/api/notes/list');
         const first = (list.notes || [])[0];
         const moby = (window.ALEXANDRIA?.works || []).find((w) => /moby[- ]dick/i.test(w.title || ''));
-        return { title: first?.title || null, mobyId: moby?.id || null };
+        return {
+          title: first?.title || null,
+          mobyId: moby?.id || null,
+          lastReader: window.AX?.store?.get('last.reader', null),
+          libSel: window.AX?.store?.get('libSel', null),
+        };
       });
       if (!noteInfo.title || /^untitled/i.test(noteInfo.title) || /Some years ago/i.test(noteInfo.title)) {
         throw new Error('Quote-only note had bad title: ' + JSON.stringify(noteInfo));
       }
       if (!noteInfo.mobyId) throw new Error('Moby-Dick missing after Bring them in');
+      if (noteInfo.libSel !== noteInfo.mobyId || !String(noteInfo.lastReader || '').includes(noteInfo.mobyId.slice(2))) {
+        throw new Error('Moby-Dick should be selected for Library and Reader after Pharos Bring them in: ' + JSON.stringify(noteInfo));
+      }
 
       // Opening Moby-Dick by workId (not chapter id) lands directly on Loomings with the marked sentence highlighted
       await page.evaluate((id) => window.AX.go('#reader/' + id), noteInfo.mobyId);

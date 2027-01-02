@@ -1025,7 +1025,8 @@ hand.start = function () {
       drawStamp();
     }
   }
-  on('theme', ({ id, light, chosen }) => {
+  on('theme', ({ id, light, chosen, dressed }) => {
+    if (dressed) return;
     if (chosen) hand.userChangedTheme(id);
     else if (hand.base && light) {
       // Light toggled (D / Settings / OS appearance): the agent's theme stays, in your light. What the agent asked for

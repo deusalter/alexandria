@@ -27,17 +27,32 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await waitForCondition(async () => (await queue()).length === 0, 'the queue keeps what is done');
   });
   await check('what you have already, and what cannot be read, is asked about; the rest goes on', async () => {
-    await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('Third.md', words('Third'))]);
-    await reads(/^2 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
-    let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]); }, 'the list does not say so'); // the shelf may be drawn again while it is read
+    await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('broken.pdf', 'not a pdf either'), put('Third.md', words('Third'))]);
+    await reads(/^3 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
+    let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 3 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it$/s.test(said[1]) && !/Try again/.test(said[1]) && /broken\.pdf\s+\S.*\s+Leave it$/s.test(said[2]) && !/Try again/.test(said[2]); }, 'the list does not say so: ' + JSON.stringify(said)); // the shelf may be drawn again while it is read
     let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
+    await rows.filter({ hasText: 'broken.pdf' }).getByRole('button', { name: 'Leave it' }).click(); await reads(/^2 not added/, 'two are left');
   });
   await check('an answer that comes late does not stand over what has happened since', async () => {
     const row = (name) => rows.filter({ hasText: name }), idOf = async (name) => (await queue()).find((x) => x.filename === name).id, later = async (name, how) => page.route('**/api/import/' + await idOf(name), how);
-    const broken = await idOf('broken.epub'); // tried again, it has failed once more before the page hears that it is tried
-    await later('broken.epub', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === broken)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
-    let heard = page.waitForResponse((r) => r.url().endsWith(broken)); await row('broken').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + broken);
-    await reads(/^2 not added/, 'it is tried without end');
+    // A missing local file (404) is retryable, unlike a corrupt file.
+    const slowFile = path.join(srv.archiveDir, 'Slow Hold.md'), goneFile = path.join(srv.archiveDir, 'gone.md');
+    fs.writeFileSync(slowFile, words('Slow Hold') + Array.from({ length: 30000 }, (_, i) => `Line ${i} of Slow Hold.\n`).join('\n'));
+    fs.writeFileSync(goneFile, words('Gone'));
+    const enq = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ paths: ['Slow Hold.md', 'gone.md'] }) });
+    ok(enq.status === 202, 'enqueue paths: ' + enq.status);
+    fs.unlinkSync(goneFile);
+    await waitForCondition(async () => (await queue()).find((x) => x.filename === 'gone.md')?.state === 'failed', 'gone.md did not fail', 20000);
+    await page.evaluate(async () => (await import('/ui/js/adding.js')).goOnAdding());
+    await waitForCondition(async () => await row('gone.md').getByRole('button', { name: 'Try again' }).isVisible(), 'missing file offers Try again');
+    const goneId = await idOf('gone.md'); // tried again, it has failed once more before the page hears that it is tried
+    await later('gone.md', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === goneId)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
+    let heard = page.waitForResponse((r) => r.url().endsWith(goneId)); await row('gone.md').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + goneId);
+    await reads(/^3 not added/, 'it is tried without end');
+    await row('gone.md').getByRole('button', { name: 'Leave it' }).click(); await reads(/^2 not added/, 'gone.md dismissed');
+    const slowWork = (await works()).find((w) => w.title === 'Slow Hold');
+    if (slowWork) { await fetch(srv.baseUrl + '/api/works/' + slowWork.id, { method: 'DELETE', headers: srv.headers }); await waitForCondition(async () => !(await works()).some((w) => w.id === slowWork.id), 'slow work removed'); }
+    fs.rmSync(slowFile, { force: true });
     await files.setInputFiles(path.join(dir, 'Third.md')); await reads(/^3 not added/, 'the third is not asked about'); await page.waitForTimeout(500); // nobody listens to the queue any more
     const third = await idOf('Third.md'); let go; const held = new Promise((r) => { go = r; }); // you say Replace, it takes long, and you let it go
     await later('Third.md', async (route) => { if (route.request().postDataJSON().action === 'replace') await held; await route.continue(); });

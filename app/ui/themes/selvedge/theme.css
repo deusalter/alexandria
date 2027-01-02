@@ -930,3 +930,35 @@ html[data-theme=selvedge] .blank-sheet .ed-opening:not([data-capitals]) > .blank
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
 html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
 html[data-theme=selvedge] .book p.drop.own-letter::first-letter { color: transparent; }
+
+/* Left navigation bar face (bar.js): woven cloth selvedge, marigold silk thread & running-stitch dividers.
+   Wordmark uses blackletter (>= 26px) where the bar has room and falls back to the text letter where it does not. */
+html[data-nav="left"][data-theme=selvedge] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--rule);
+}
+html[data-nav="left"][data-theme=selvedge] #head .wordmark {
+  font-family: var(--f-text);
+  font-size: min(var(--t-4), 6.4cqi);
+}
+@container (min-width: 280px) {
+  html[data-nav="left"][data-theme=selvedge] #head .wordmark {
+    font-family: var(--f-display);
+    font-size: clamp(26px, 8.2cqi, 32px);
+  }
+}
+html[data-nav="left"][data-rail-narrow="true"][data-theme=selvedge] #head .wordmark {
+  font-family: var(--f-text);
+  font-size: min(var(--t-2), 5.8cqi);
+}
+html[data-nav="left"][data-theme=selvedge] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=selvedge] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=selvedge] #places .place.here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=selvedge] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=selvedge] #places .place.here::after { display: block; }
+}

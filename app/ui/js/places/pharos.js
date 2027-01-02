@@ -10,7 +10,7 @@ import { createPharosSunrise } from '../pharos/sunrise.js';
 import { behind, leftOff } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { lightFor, wear } from '../themes.js';
+import { cancelTurn, lightFor, wear } from '../themes.js';
 
 const STILL_TIMES = [0.9, 4.2, 9.5]; // 0: dark + spark, 1: fire + light on sea, 2: light + Alexandria
 
@@ -38,6 +38,8 @@ export function mount(main, route, ctx) {
   };
 
   let arrivalTimer = 0;
+  let handoffTimer = 0;
+  let sunriseFadeTimer = 0;
   const softArrival = () => {
     if (reduced) return;
     clearTimeout(arrivalTimer);
@@ -46,14 +48,47 @@ export function mount(main, route, ctx) {
     document.body.classList.add('pharos-arriving');
     arrivalTimer = setTimeout(() => { document.body.classList.remove('pharos-arriving'); }, 520);
   };
+  const softRailIn = () => {
+    if (reduced) return;
+    clearTimeout(arrivalTimer);
+    document.body.classList.remove('pharos-rail-in');
+    void document.body.offsetWidth;
+    document.body.classList.add('pharos-rail-in');
+    arrivalTimer = setTimeout(() => { document.body.classList.remove('pharos-rail-in'); }, 520);
+  };
+  const handoffToLibrary = () => {
+    if (reduced) return;
+    clearTimeout(handoffTimer);
+    document.querySelectorAll('.ph-handoff').forEach((el) => el.remove());
+    const mr = main.getBoundingClientRect();
+    const veil = h('div', {
+      class: 'ph-handoff', 'aria-hidden': 'true',
+      style: { left: `${Math.round(mr.left)}px`, top: `${Math.round(mr.top)}px`, width: `${Math.round(mr.width)}px`, height: `${Math.round(mr.height)}px` },
+    });
+    document.body.append(veil);
+    document.body.classList.remove('pharos-into-library');
+    void document.body.offsetWidth;
+    document.body.classList.add('pharos-into-library');
+    requestAnimationFrame(() => requestAnimationFrame(() => { veil.classList.add('is-lifting'); }));
+    handoffTimer = setTimeout(() => {
+      veil.remove();
+      document.body.classList.remove('pharos-into-library');
+    }, 600);
+  };
 
   const leave = ({ skipped = false, toLibrary = false } = {}) => {
     if (stations?.saving) return;
+    cancelTurn();
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
+      store.set('pharos.draft', null);
+      store.set('pharos.quoted', null);
+      try { sessionStorage.removeItem('pharos.draft'); sessionStorage.removeItem('pharos.quoted'); } catch {}
     }
-    softArrival();
+    const fromSetup = phase === 'setup' || root.classList.contains('is-setup');
+    if (fromSetup && toLibrary) handoffToLibrary();
+    else if (!fromSetup) softArrival();
     if (toLibrary) { ctx.go('#library', { replace: true }); return; }
     if (behind()) ctx.back();
     else ctx.go(leftOff() || '#library', { replace: true });
@@ -79,6 +114,7 @@ export function mount(main, route, ctx) {
   let phase = 'night'; // 'night' | 'sunrise' | 'setup'
   let sunrise = null;
   let sunriseWrap = null;
+  let fadingSunrise = null;
   let setup = null;
   let lastKey = false;
   const onAnyKey = () => { lastKey = true; };
@@ -92,7 +128,7 @@ export function mount(main, route, ctx) {
       const inArrival = phase === 'night' && stations.active === 0;
       title.style.opacity = inArrival ? String(info.nameAlpha.toFixed(3)) : '0';
       title.toggleAttribute('aria-hidden', !inArrival || info.nameAlpha < 0.05);
-      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 11.4) {
+      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 7.2) {
         autoEntered = true;
         stations.enter(1);
       }
@@ -133,6 +169,8 @@ export function mount(main, route, ctx) {
       return;
     }
     if (phase === 'sunrise') {
+      clearTimeout(sunriseFadeTimer);
+      setup?.destroy(); setup = null;
       sunrise?.destroy(); sunrise = null;
       sunriseWrap?.remove(); sunriseWrap = null;
       phase = 'night';
@@ -148,17 +186,7 @@ export function mount(main, route, ctx) {
     else if (phase === 'night' && stations.active === 2) stations.enter(1);
   };
 
-  const enterSetup = () => {
-    phase = 'setup';
-    clearTimeout(stepTimer);
-    scene.pause();
-    sunrise?.destroy(); sunrise = null;
-    sunriseWrap?.remove(); sunriseWrap = null;
-    stations.enter(0);
-    canvas.hidden = true;
-    title.hidden = true;
-    syncChrome();
-    // On a fresh first run with no chosen light, open Setup in the light of the computer without remounting Pharos.
+  const applyComputerLightOnce = () => {
     const urlHasLight = new URLSearchParams(location.search).has('light');
     if (!fromSettings && !urlHasLight && store.get('light', null) === null && store.get('light.computer', null) === null) {
       if (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
@@ -166,28 +194,60 @@ export function mount(main, route, ctx) {
         wear(state.theme, lightFor(state.theme));
       }
     }
+  };
+
+  const enterSetup = () => {
+    phase = 'setup';
+    clearTimeout(stepTimer);
+    clearTimeout(sunriseFadeTimer);
+    scene.pause();
+    const prevSunrise = sunrise;
+    const prevWrap = sunriseWrap;
+    sunrise = null;
+    sunriseWrap = null;
+    fadingSunrise?.(); fadingSunrise = null;
+    if (prevWrap && !reduced && pinnedStation !== 5) {
+      prevSunrise?.pause();
+      prevWrap.classList.add('is-fading');
+      const finishFade = () => { clearTimeout(sunriseFadeTimer); prevSunrise?.destroy(); prevWrap.remove(); if (fadingSunrise === finishFade) fadingSunrise = null; };
+      fadingSunrise = finishFade;
+      sunriseFadeTimer = setTimeout(finishFade, 500);
+    } else {
+      prevSunrise?.destroy();
+      prevWrap?.remove();
+    }
+    stations.enter(0);
+    canvas.hidden = true;
+    title.hidden = true;
+    syncChrome();
+    applyComputerLightOnce();
     const wasNight = document.body.classList.contains('in-pharos');
     document.body.classList.remove('in-pharos');
     document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
-    if (wasNight && pinnedStation !== 5) softArrival();
+    if (wasNight && pinnedStation !== 5) softRailIn();
     // Top bar or left bar was hidden while in-pharos, so re-measure it now that it is visible again.
     window.dispatchEvent(new Event('resize'));
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
     noteProgress(5);
     if (pinnedStation !== 5) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
-    setup = mountPharosSetup(root, {
-      onBack: () => stepBack(),
-      onBringIn: () => markDone(),
-      onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
-    });
+    if (setup) {
+      setup.activate();
+    } else {
+      setup = mountPharosSetup(root, {
+        onBack: () => stepBack(),
+        onBringIn: () => markDone(),
+        onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
+      });
+    }
     requestAnimationFrame(() => setup?.focus()?.focus({ preventScroll: true }));
   };
 
   const enterSunrise = () => {
     phase = 'sunrise';
     clearTimeout(stepTimer);
+    clearTimeout(sunriseFadeTimer);
     scene.pause();
     stations.enter(0);
     title.style.opacity = '0';
@@ -195,6 +255,17 @@ export function mount(main, route, ctx) {
     root.dataset.station = '4';
     noteProgress(4);
     syncChrome();
+
+    // Pre-warm Setup's six live miniature libraries behind the sunrise so Make it yours opens painted.
+    applyComputerLightOnce();
+    if (!setup) {
+      setup = mountPharosSetup(root, {
+        warm: true,
+        onBack: () => stepBack(),
+        onBringIn: () => markDone(),
+        onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
+      });
+    }
 
     const sCanvas = h('canvas', { class: 'ph-sunrise-canvas', 'aria-hidden': 'true' });
     const goSetup = h('button', { type: 'button', class: 'ph-sunrise-next', onclick: () => enterSetup() }, 'Continue');
@@ -308,6 +379,7 @@ export function mount(main, route, ctx) {
     focus: () => (setup ? setup.focus() : skip),
     destroy() {
       clearTimeout(stepTimer);
+      clearTimeout(sunriseFadeTimer);
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('keydown', onAnyKey, true);
       document.removeEventListener('pointerdown', onAnyPtr, true);
@@ -322,6 +394,7 @@ export function mount(main, route, ctx) {
         }
       }
       setup?.destroy();
+      fadingSunrise?.(); fadingSunrise = null;
       sunrise?.destroy();
       stations.destroy();
       scene.destroy();

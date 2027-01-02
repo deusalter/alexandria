@@ -57,7 +57,7 @@ export function bar(host, ctx) {
     g.fillRect(0, active.top + 4, 3, Math.max(8, active.height - 8));
 
     const x0 = Math.ceil(active.textRight + Math.max(10, 10 * u));
-    const x1 = stripX - 4;
+    const x1 = Math.min(stripX - 4, active.resumeLeft != null ? active.resumeLeft - 8 : stripX - 4);
     if (x1 > x0 + 8) {
       const cell = Math.max(2, Math.round(2 * Math.min(1.25, u)));
       g.fillStyle = blue;

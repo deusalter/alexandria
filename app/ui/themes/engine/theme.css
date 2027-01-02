@@ -937,3 +937,22 @@ html[data-theme=engine] { --title-face: .525; --title-most: calc(140 * var(--u, 
 html[data-theme=engine] .book p.drop { --initial: 5; }
 html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }
 html[data-theme=engine] .book .text-head .chap { margin-bottom: var(--s-4); }
+
+/* Left navigation bar face (bar.js): engraved vernier graduation scale, wheel arc & gules pointer. */
+html[data-nav="left"][data-theme=engine] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--ink);
+  box-shadow: inset -3px 0 0 var(--ground), inset -4px 0 0 var(--rule);
+  padding-right: calc(8 * var(--u));
+}
+html[data-nav="left"][data-theme=engine] #places { border-bottom-color: transparent; }
+html[data-nav="left"][data-theme=engine] #tools { border-top-color: transparent; }
+html[data-nav="left"][data-theme=engine] #places .place.here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=engine] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=engine] #rail-face .en-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=engine] #rail-face .en-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=engine] #places .place.here::after { display: block; }
+}
