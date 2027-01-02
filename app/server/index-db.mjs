@@ -23,10 +23,9 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -1296,6 +1295,7 @@ export class ArchiveIndex extends EventEmitter {
     this._bringing = false; // files that a request brings are being taken in
     this._gone = new Map(); // files the scan at work does not find any more -> as they were
     this._foundBy = new Set(); // who wrote the files it found changed
+    this._noteLinkCache = null;
     this._stmts = null;
   }
 
@@ -1333,6 +1333,7 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _recoverFromCorruption() {
+    this._noteLinkCache = null;
     if (this.db) {
       try { this.db.close(); } catch {}
       this.db = null;
@@ -1625,6 +1626,7 @@ export class ArchiveIndex extends EventEmitter {
       noteLinkById: db.prepare('SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE id = ?'),
       allNonExternalNoteLinks: db.prepare("SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE status != 'external'"),
       updateNoteLinkResolution: db.prepare('UPDATE note_links SET target_id = ?, status = ? WHERE id = ?'),
+      dataVersion: db.prepare('PRAGMA data_version'),
     };
 
     // Files are written down through these alone, so that a scan knows which it found changed.
@@ -5179,38 +5181,126 @@ export class ArchiveIndex extends EventEmitter {
    * `{ id, rel_path, file_name, ext, title, aliases_json }` as it was or as it is now. Then only their own links are looked
    * at, and those that end in one of their names.
    */
-  _resolveAllNoteLinks(changed = null) {
-    const allNotes = this._stmts.allLinkedNoteTargets.all();
-    const byRelLower = new Map();
-    const byStemLower = new Map();
-    const byAliasLower = new Map();
-
+  _addNoteToLinkCache(cache, n) {
     const addToBucket = (map, key, id) => {
       if (!key) return;
       let arr = map.get(key);
       if (!arr) { arr = []; map.set(key, arr); }
       if (!arr.includes(id)) arr.push(id);
     };
+    const relKeys = [];
+    const stemKeys = [];
+    const aliasKeys = [];
 
-    for (const n of allNotes) {
-      const relLower = n.rel_path.toLowerCase();
-      byRelLower.set(relLower, n.id);
-      if (n.ext && relLower.endsWith(n.ext)) {
-        byRelLower.set(relLower.slice(0, -n.ext.length), n.id);
-      }
-      const stem = (n.ext && n.file_name.toLowerCase().endsWith(n.ext))
-        ? n.file_name.slice(0, -n.ext.length).toLowerCase()
-        : n.file_name.toLowerCase();
-      addToBucket(byStemLower, stem, n.id);
-      addToBucket(byStemLower, n.file_name.toLowerCase(), n.id);
-      if (n.title) addToBucket(byAliasLower, n.title.toLowerCase(), n.id);
-      try {
-        const aliases = JSON.parse(n.aliases_json || '[]');
-        for (const a of aliases) {
-          if (a) addToBucket(byAliasLower, String(a).toLowerCase(), n.id);
-        }
-      } catch {}
+    const relLower = n.rel_path.toLowerCase();
+    addToBucket(cache.byRelLower, relLower, n.id);
+    relKeys.push(relLower);
+    if (n.ext && relLower.endsWith(n.ext)) {
+      const noExt = relLower.slice(0, -n.ext.length);
+      addToBucket(cache.byRelLower, noExt, n.id);
+      relKeys.push(noExt);
     }
+    const stem = (n.ext && n.file_name.toLowerCase().endsWith(n.ext))
+      ? n.file_name.slice(0, -n.ext.length).toLowerCase()
+      : n.file_name.toLowerCase();
+    if (stem) { addToBucket(cache.byStemLower, stem, n.id); stemKeys.push(stem); }
+    const fileLower = n.file_name.toLowerCase();
+    if (fileLower) { addToBucket(cache.byStemLower, fileLower, n.id); if (fileLower !== stem) stemKeys.push(fileLower); }
+    if (n.title) {
+      const t = n.title.toLowerCase();
+      addToBucket(cache.byAliasLower, t, n.id);
+      aliasKeys.push(t);
+    }
+    try {
+      const aliases = JSON.parse(n.aliases_json || '[]');
+      for (const a of aliases) {
+        if (a) {
+          const al = String(a).toLowerCase();
+          addToBucket(cache.byAliasLower, al, n.id);
+          aliasKeys.push(al);
+        }
+      }
+    } catch {}
+    cache.noteKeysById.set(n.id, { relKeys, stemKeys, aliasKeys });
+  }
+
+  _removeNoteFromLinkCache(cache, id) {
+    const entry = cache.noteKeysById.get(id);
+    if (!entry) return;
+    const removeFromBucket = (map, key) => {
+      const arr = map.get(key);
+      if (!arr) return;
+      const idx = arr.indexOf(id);
+      if (idx >= 0) arr.splice(idx, 1);
+      if (arr.length === 0) map.delete(key);
+    };
+    for (const k of entry.relKeys) removeFromBucket(cache.byRelLower, k);
+    for (const k of entry.stemKeys) removeFromBucket(cache.byStemLower, k);
+    for (const k of entry.aliasKeys) removeFromBucket(cache.byAliasLower, k);
+    cache.noteKeysById.delete(id);
+  }
+
+  _addLinkToCache(cache, id, srcId, targetRaw) {
+    const raw = String(targetRaw || '');
+    const n1 = lastName(raw);
+    const n2 = lastName(safePath(raw));
+    const names = n1 === n2 ? [n1] : [n1, n2];
+    for (const name of names) {
+      let set = cache.linksByLastName.get(name);
+      if (!set) { set = new Set(); cache.linksByLastName.set(name, set); }
+      set.add(id);
+    }
+    cache.linkNamesById.set(id, names);
+    let bySrc = cache.linkIdsBySrc.get(srcId);
+    if (!bySrc) { bySrc = new Set(); cache.linkIdsBySrc.set(srcId, bySrc); }
+    bySrc.add(id);
+  }
+
+  _removeSrcLinksFromCache(cache, srcId) {
+    const bySrc = cache.linkIdsBySrc.get(srcId);
+    if (!bySrc) return;
+    for (const id of bySrc) {
+      const names = cache.linkNamesById.get(id);
+      if (names) {
+        for (const name of names) {
+          const set = cache.linksByLastName.get(name);
+          if (set) {
+            set.delete(id);
+            if (set.size === 0) cache.linksByLastName.delete(name);
+          }
+        }
+        cache.linkNamesById.delete(id);
+      }
+    }
+    cache.linkIdsBySrc.delete(srcId);
+  }
+
+  _ensureNoteLinkCache() {
+    const dv = this._stmts.dataVersion.get().data_version;
+    if (this._noteLinkCache && this._noteLinkCache.dataVersion === dv) return this._noteLinkCache;
+    const cache = {
+      dataVersion: dv,
+      byRelLower: new Map(),
+      byStemLower: new Map(),
+      byAliasLower: new Map(),
+      noteKeysById: new Map(),
+      linksByLastName: new Map(),
+      linkNamesById: new Map(),
+      linkIdsBySrc: new Map(),
+    };
+    for (const n of this._stmts.allLinkedNoteTargets.all()) {
+      this._addNoteToLinkCache(cache, n);
+    }
+    for (const lnk of this._stmts.allNonExternalNoteLinks.all()) {
+      this._addLinkToCache(cache, lnk.id, lnk.src_id, lnk.target_raw);
+    }
+    this._noteLinkCache = cache;
+    return cache;
+  }
+
+  _resolveAllNoteLinks(changed = null) {
+    const cache = this._ensureNoteLinkCache();
+    const { byRelLower, byStemLower, byAliasLower } = cache;
 
     const resolveTarget = (srcId, targetRaw, kind) => {
       const raw = String(targetRaw || '').trim();
@@ -5222,11 +5312,13 @@ export class ArchiveIndex extends EventEmitter {
 
       if (kind === 'markdown' || normRaw.startsWith('./') || normRaw.startsWith('../')) {
         const joined = path.posix.normalize(srcDir ? `${srcDir}/${normRaw}` : normRaw).toLowerCase();
-        if (byRelLower.has(joined)) return { targetId: byRelLower.get(joined), status: 'resolved' };
+        const relHits = byRelLower.get(joined);
+        if (relHits && relHits.length > 0) return { targetId: relHits[relHits.length - 1], status: 'resolved' };
       }
 
       const lower = normRaw.toLowerCase();
-      if (byRelLower.has(lower)) return { targetId: byRelLower.get(lower), status: 'resolved' };
+      const lowerHits = byRelLower.get(lower);
+      if (lowerHits && lowerHits.length > 0) return { targetId: lowerHits[lowerHits.length - 1], status: 'resolved' };
 
       const stemHits = byStemLower.get(lower);
       if (stemHits && stemHits.length === 1) return { targetId: stemHits[0], status: 'resolved' };
@@ -5248,11 +5340,20 @@ export class ArchiveIndex extends EventEmitter {
         const file = n.file_name.toLowerCase();
         for (const name of [file, n.ext && file.endsWith(n.ext) ? file.slice(0, -n.ext.length) : file, n.title, ...aliases]) names.add(lastName(name));
       }
-      const { ids, targets } = this._stmts.noteLinkTargets.get();
-      const idList = JSON.parse(ids), wanted = new Set();
-      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target)) || names.has(lastName(safePath(String(target || ''))))) wanted.add(idList[i]); });
-      for (const { id } of changed) for (const l of this._stmts.noteLinkIdsBySrc.all(id)) wanted.add(l.id);
-      links = [...wanted].map((id) => this._stmts.noteLinkById.get(id));
+      const wanted = new Set();
+      for (const name of names) {
+        const ids = cache.linksByLastName.get(name);
+        if (ids) for (const id of ids) wanted.add(id);
+      }
+      for (const { id } of changed) {
+        const ids = cache.linkIdsBySrc.get(id);
+        if (ids) for (const lid of ids) wanted.add(lid);
+      }
+      links = [];
+      for (const id of wanted) {
+        const row = this._stmts.noteLinkById.get(id);
+        if (row) links.push(row);
+      }
     } else links = this._stmts.allNonExternalNoteLinks.all();
     for (const lnk of links) {
       let res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
@@ -5351,21 +5452,31 @@ export class ArchiveIndex extends EventEmitter {
       return before?.mtime_ms !== now?.mtime_ms || before?.size !== now?.size;
     };
     if (toRemove.length > 0) {
-      this._runTx(() => {
-        for (const item of toRemove) {
-          if (changedSince(item)) continue;
-          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
-          const id = old ? old.id : `note:${item.rel}`;
-          if (old) renamed.push(old);
-          this._stmts.deleteNoteLinksBySrc.run(id);
-          this._stmts.deleteSearchByKey.run(`note-doc:${item.rel}`);
-          this._stmts.deleteLinkedNoteByRel.run(item.rel);
-          this._stmts.deleteFile.run(item.fileRel);
-          changes.push({ kind: 'note-doc', action: 'removed', id, relPath: item.rel });
-          removed++;
-          noteSetChanged = true;
-        }
-      });
+      const liveCache = this._noteLinkCache && this._noteLinkCache.dataVersion === this._stmts.dataVersion.get().data_version ? this._noteLinkCache : null;
+      try {
+        this._runTx(() => {
+          for (const item of toRemove) {
+            if (changedSince(item)) continue;
+            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const id = old ? old.id : `note:${item.rel}`;
+            if (old) renamed.push(old);
+            this._stmts.deleteNoteLinksBySrc.run(id);
+            this._stmts.deleteSearchByKey.run(`note-doc:${item.rel}`);
+            this._stmts.deleteLinkedNoteByRel.run(item.rel);
+            this._stmts.deleteFile.run(item.fileRel);
+            if (liveCache) {
+              this._removeSrcLinksFromCache(liveCache, id);
+              this._removeNoteFromLinkCache(liveCache, id);
+            }
+            changes.push({ kind: 'note-doc', action: 'removed', id, relPath: item.rel });
+            removed++;
+            noteSetChanged = true;
+          }
+        });
+      } catch (err) {
+        this._noteLinkCache = null;
+        throw err;
+      }
     }
 
     const NOTE_BATCH = 12;
@@ -5379,79 +5490,94 @@ export class ArchiveIndex extends EventEmitter {
       });
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
 
-      this._runTx(() => {
-        for (const { item, parsed } of parsedBatch) {
-          if (changedSince(item)) continue;
-          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
-          const existed = Boolean(old);
-          if (!existed) noteSetChanged = true;
-          else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
-          if (old) renamed.push(old);
-          renamed.push({ id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) });
-          const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
+      const liveCache = this._noteLinkCache && this._noteLinkCache.dataVersion === this._stmts.dataVersion.get().data_version ? this._noteLinkCache : null;
+      try {
+        this._runTx(() => {
+          for (const { item, parsed } of parsedBatch) {
+            if (changedSince(item)) continue;
+            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const existed = Boolean(old);
+            if (!existed) noteSetChanged = true;
+            else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
+            if (old) renamed.push(old);
+            const nextMeta = { id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) };
+            renamed.push(nextMeta);
+            const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
 
-          this._stmts.upsertLinkedNote.run(
-            sqlStr(parsed.id),
-            sqlStr(parsed.relPath),
-            sqlStr(parsed.folder),
-            sqlStr(parsed.fileName),
-            sqlStr(parsed.ext),
-            sqlStr(parsed.title),
-            sqlStr(parsed.created),
-            sqlStr(parsed.updated),
-            sqlReal(item.st.mtimeMs),
-            sqlInt(item.st.size),
-            sqlInt(parsed.words),
-            JSON.stringify(parsed.tags),
-            JSON.stringify(parsed.aliases),
-            JSON.stringify(parsed.headings),
-            JSON.stringify(parsed.blocks),
-            JSON.stringify(parsed.tasks),
-            JSON.stringify(parsed.features),
-            JSON.stringify(parsed.meta)
-          );
-
-          this._stmts.deleteNoteLinksBySrc.run(parsed.id);
-          for (const lnk of parsed.rawLinks) {
-            const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
-            if (!lnk.external && !before) resolveLinks = true;
-            this._stmts.insertNoteLink.run(
+            this._stmts.upsertLinkedNote.run(
               sqlStr(parsed.id),
-              sqlStr(lnk.targetRaw),
-              before?.target_id ?? null,
-              sqlNullableStr(lnk.heading),
-              sqlNullableStr(lnk.blockId),
-              sqlNullableStr(lnk.alias),
-              sqlStr(lnk.kind),
-              sqlInt(lnk.line, 1),
-              lnk.external ? 'external' : before?.status ?? 'unresolved'
+              sqlStr(parsed.relPath),
+              sqlStr(parsed.folder),
+              sqlStr(parsed.fileName),
+              sqlStr(parsed.ext),
+              sqlStr(parsed.title),
+              sqlStr(parsed.created),
+              sqlStr(parsed.updated),
+              sqlReal(item.st.mtimeMs),
+              sqlInt(item.st.size),
+              sqlInt(parsed.words),
+              JSON.stringify(parsed.tags),
+              JSON.stringify(parsed.aliases),
+              JSON.stringify(parsed.headings),
+              JSON.stringify(parsed.blocks),
+              JSON.stringify(parsed.tasks),
+              JSON.stringify(parsed.features),
+              JSON.stringify(parsed.meta)
             );
+            if (liveCache) {
+              if (old) this._removeNoteFromLinkCache(liveCache, old.id);
+              this._addNoteToLinkCache(liveCache, nextMeta);
+              this._removeSrcLinksFromCache(liveCache, parsed.id);
+            }
+
+            this._stmts.deleteNoteLinksBySrc.run(parsed.id);
+            for (const lnk of parsed.rawLinks) {
+              const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
+              if (!lnk.external && !before) resolveLinks = true;
+              const ins = this._stmts.insertNoteLink.run(
+                sqlStr(parsed.id),
+                sqlStr(lnk.targetRaw),
+                before?.target_id ?? null,
+                sqlNullableStr(lnk.heading),
+                sqlNullableStr(lnk.blockId),
+                sqlNullableStr(lnk.alias),
+                sqlStr(lnk.kind),
+                sqlInt(lnk.line, 1),
+                lnk.external ? 'external' : before?.status ?? 'unresolved'
+              );
+              if (liveCache && !lnk.external) {
+                this._addLinkToCache(liveCache, Number(ins.lastInsertRowid), parsed.id, lnk.targetRaw);
+              }
+            }
+
+            this._stmts.upsertSearch.run(
+              `note-doc:${parsed.relPath}`,
+              'note-doc',
+              sqlStr(parsed.id),
+              null,
+              null,
+              null,
+              '',
+              sqlStr(parsed.title),
+              sqlStr(parsed.folder),
+              sqlStr(parsed.updated),
+              sqlStr(parsed.plainText)
+            );
+
+            this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
+            changes.push({
+              kind: 'note-doc',
+              action: existed ? 'updated' : 'added',
+              id: parsed.id,
+              relPath: parsed.relPath,
+            });
+            updated++;
           }
-
-          this._stmts.upsertSearch.run(
-            `note-doc:${parsed.relPath}`,
-            'note-doc',
-            sqlStr(parsed.id),
-            null,
-            null,
-            null,
-            '',
-            sqlStr(parsed.title),
-            sqlStr(parsed.folder),
-            sqlStr(parsed.updated),
-            sqlStr(parsed.plainText)
-          );
-
-          this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
-          changes.push({
-            kind: 'note-doc',
-            action: existed ? 'updated' : 'added',
-            id: parsed.id,
-            relPath: parsed.relPath,
-          });
-          updated++;
-        }
-      });
+        });
+      } catch (err) {
+        this._noteLinkCache = null;
+        throw err;
+      }
       progress?.(total - toUpdate.length + i + batch.length, total);
       await yieldEventLoop();
     }
@@ -6356,6 +6482,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {
       clearTimeout(this._warmBgTimer);
