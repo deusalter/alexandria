@@ -555,6 +555,29 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
   return { text: nextText, edits, count: edits.length, mapOffset };
 }
 
+function acrossPages(left, right) {
+  const end = left.pages?.[1] ?? left.page, start = right.pages?.[0] ?? right.page;
+  return (end != null && start != null && start !== end) ||
+    right.pageBreaks?.some(p => p.offset === 0) || left.pageBreaks?.some(p => p.offset === left.text?.length);
+}
+
+// A writer may regularly break a thought across paragraphs. Count before
+// changing any chapter, including short lines that would not be joined alone.
+function rareBreaks(chapters) {
+  let pairs = 0, cuts = 0;
+  for (const ch of chapters) {
+    if (ch.form === 'verse') continue;
+    const blocks = ch.blocks || [];
+    for (let i = 1; i < blocks.length; i++) {
+      const a = blocks[i - 1], b = blocks[i];
+      if (a.kind !== 'p' || b.kind !== 'p' || acrossPages(a, b)) continue;
+      pairs++;
+      if (shouldMergeCutParagraphs(a, b, { alreadyChained: true }) && ++cuts > 2) return false;
+    }
+  }
+  return cuts > 0 && pairs >= 200 * cuts;
+}
+
 function shouldMergeCutParagraphs(prev, next, { alreadyChained = false } = {}) {
   if (!prev || !next || prev.kind !== next.kind) return false;
   if (prev.kind !== 'p' && prev.kind !== 'quote') return false;
@@ -693,6 +716,7 @@ function stripTempCodeRanges(builtTexts) {
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
 export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
+  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
   if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
     stripTempCodeRanges(builtTexts);
     return { changed: false, count: 0 };
@@ -702,6 +726,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
   const confirmedHeads = detectRunningHeadCores(workMeta, chapters);
   const hasConfirmedHeads = confirmedHeads.list.length > 0;
   const pageNumBlocks = findStandalonePageNumberBlocks(chapters, confirmedHeads);
+  const rare = rareBreaks(chapters);
 
   // Lazy shared vocab + dictionary only if needed for `^` carets or unknown-language fallback.
   let vocab = options.vocab || null;
@@ -726,12 +751,19 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
 
     // Pass 1: Remove confirmed repeating running heads & page numbers, and strip prepended running heads.
     const kept = [];
+    const pageStarts = new Set();
+    let afterMarker = false;
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
       const isOpening = bi === 0 || (bi === 1 && blocks[0]?.kind === 'h');
       const hasNotes = Boolean((b.fn && b.fn.length) || (b.refs && b.refs.length));
 
-      if (!hasNotes && pageNumBlocks.has(b)) {
+      if (!hasNotes && pageNumBlocks.has(b) && (!canRemoveBlock || canRemoveBlock(b))) {
+        afterMarker = true;
+        if (report) {
+          report.removed.add(b.id);
+          report.ops.push({ type: 'remove', chId: ch.id, blockId: b.id });
+        }
         totalMends++;
         chapChanged = true;
         structureChanged = true;
@@ -740,7 +772,12 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
 
       if (!hasNotes && !isOpening && PROSE_KINDS.has(b.kind) && hasConfirmedHeads) {
         const standalone = parseStandaloneHead(b.text);
-        if (standalone && matchesConfirmedCore(standalone.core, confirmedHeads)) {
+        if (standalone && matchesConfirmedCore(standalone.core, confirmedHeads) && (!canRemoveBlock || canRemoveBlock(b))) {
+          afterMarker = true;
+          if (report) {
+            report.removed.add(b.id);
+            report.ops.push({ type: 'remove', chId: ch.id, blockId: b.id });
+          }
           totalMends++;
           chapChanged = true;
           structureChanged = true;
@@ -751,14 +788,19 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       if (b.kind === 'p' && b.text && hasConfirmedHeads) {
         const prep = parsePrependedHead(b.text);
         if (prep && matchesConfirmedCore(prep.core, confirmedHeads)) {
-          const { text, mapOffset } = applyEdits(b.text, [{ start: 0, end: prep.prefixLen, replace: '' }]);
+          afterMarker = true;
+          const editList = [{ start: 0, end: prep.prefixLen, replace: '' }];
+          const { text, mapOffset } = applyEdits(b.text, editList);
           b.text = text;
           remapBlockRanges(b, mapOffset, b.text.length);
+          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: editList });
           totalMends++;
           chapChanged = true;
         }
       }
 
+      if (afterMarker) pageStarts.add(b);
+      afterMarker = false;
       kept.push(b);
       oldIdToNewBlock.set(b.id, b);
     }
@@ -768,11 +810,19 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
     for (let i = 0; i < kept.length; i++) {
       const first = kept[i];
       const chain = [first];
+      let chainLength = first.text?.length || 0;
       while (
         i + 1 < kept.length &&
+        (pageStarts.has(kept[i + 1]) || acrossPages(kept[i], kept[i + 1]) ||
+          (rare && kept[i].kind === 'p' && kept[i].text?.length >= 80 && kept[i + 1].text?.length >= 80)) &&
+        (!canMergeBlocks || canMergeBlocks(first, kept[i + 1])) &&
         shouldMergeCutParagraphs(chain[chain.length - 1], kept[i + 1], { alreadyChained: chain.length > 1 })
       ) {
         const next = kept[++i];
+        if (report) {
+          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: first.id, offset: chainLength + 1, clampPrev: chainLength });
+          chainLength += 1 + next.text.length;
+        }
         chain.push(next);
         oldIdToNewBlock.set(next.id, first);
         totalMends++;
@@ -811,6 +861,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       if (res.count > 0) {
         b.text = res.text;
         remapBlockRanges(b, res.mapOffset, b.text.length);
+        if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits });
         totalMends += res.count;
         chapChanged = true;
       }
@@ -850,7 +901,7 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       const idRemap = new Map();
       for (let bi = 0; bi < merged.length; bi++) {
         const b = merged[bi];
-        const newId = `${ch.id}:${bi + 1}`;
+        const newId = preserveBlockIds ? b.id : `${ch.id}:${bi + 1}`;
         idRemap.set(b.id, newId);
         b.n = bi + 1;
         b.id = newId;

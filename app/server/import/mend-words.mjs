@@ -672,6 +672,7 @@ function updateTocChars(nodes, charsById) {
  * and `workMeta.toc` char counts in place). Never touches poetry, plays, verse, tables, or code.
  */
 export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
+  const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
   if (!Array.isArray(builtTexts) || !builtTexts.length) return { changed: false, count: 0 };
   if (shouldSkipBook(workMeta) || !hasAnyCandidate(builtTexts)) {
     stripTempFlags(builtTexts);
@@ -721,6 +722,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         if (res.count > 0) {
           b.text = res.text;
           remapBlockRanges(b, res.mapOffset, b.text.length);
+          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits });
           totalMends += res.count;
           chapChanged = true;
         }
@@ -781,6 +783,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
 
       if (cur.kind !== 'p' && cur.kind !== 'quote') continue;
 
+      let chainLength = cur.text?.length || 0;
       const chain = [{ block: cur, action: null, sepLen: 0 }];
       let tailText = cur.text || '';
       let tailTruncated = tailText.length > 128;
@@ -875,7 +878,19 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           inOpenQuote,
         });
         if (action === 'leave') break;
+        if (skippedPageNum && canRemoveBlock && !canRemoveBlock(skippedPageNum)) break;
+        if (canMergeBlocks && !canMergeBlocks(cur, next)) break;
 
+        if (report) {
+          const clampPrev = chainLength - sepLen;
+          const baseLen = clampPrev + (action === 'join' ? 0 : 1);
+          chainLength = baseLen + next.text.length;
+          if (skippedPageNum) {
+            report.removed.add(skippedPageNum.id);
+            report.ops.push({ type: 'remove', chId: ch.id, blockId: skippedPageNum.id });
+          }
+          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: cur.id, offset: baseLen, clampPrev, joinedWord: action === 'join' });
+        }
         chain.push({ block: next, action, sepLen });
         oldIdToNewBlock.set(next.id, cur);
         if (skippedPageNum) oldIdToNewBlock.set(skippedPageNum.id, cur);
@@ -912,7 +927,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
       const idRemap = new Map();
       for (let bi = 0; bi < mergedBlocks.length; bi++) {
         const b = mergedBlocks[bi];
-        const newId = `${ch.id}:${bi + 1}`;
+        const newId = preserveBlockIds ? b.id : `${ch.id}:${bi + 1}`;
         idRemap.set(b.id, newId);
         b.n = bi + 1;
         b.id = newId;
