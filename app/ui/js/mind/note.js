@@ -825,6 +825,12 @@ export async function note(P, at) {
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  const isNarrowBack = () => !P.beside && !P.side.offsetWidth;
+  let marginIncomingOnly = false;
+  const syncBackPressed = () => {
+    if (P.beside) return;
+    backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
+  };
   const backCount = h('button', {
     type: 'button',
     class: 'ns-back-count',
@@ -832,7 +838,10 @@ export async function note(P, at) {
     'aria-pressed': P.beside ? null : 'false',
     onclick: () => {
       if (P.beside || !P.side.offsetWidth) {
-        if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
+        if (!P.beside) {
+          inlineBacklinks.hidden = !inlineBacklinks.hidden;
+          syncBackPressed();
+        }
         if (!inlineBacklinks.hidden) {
           inlineBacklinks.scrollIntoView({ block: 'nearest' });
           inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
@@ -843,9 +852,9 @@ export async function note(P, at) {
     },
   });
   P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+    marginIncomingOnly = !!incomingOnly;
     backCount.hidden = !count;
     backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
-    if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
     if (count) {
       inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
       if (P.beside) inlineBacklinks.hidden = false;
@@ -853,6 +862,7 @@ export async function note(P, at) {
       inlineBacklinks.replaceChildren();
       inlineBacklinks.hidden = true;
     }
+    syncBackPressed();
   };
   const scroll = h(
     'div',
@@ -912,6 +922,14 @@ export async function note(P, at) {
   const sized = new ResizeObserver(() => title.clientWidth !== broad && ((broad = title.clientWidth), fit()));
   sized.observe(title);
   P.stop.push(() => sized.disconnect());
+  if (!P.beside) {
+    const watchWidth = new ResizeObserver(() => {
+      if (P.side.offsetWidth && !inlineBacklinks.hidden) inlineBacklinks.hidden = true;
+      syncBackPressed();
+    });
+    watchWidth.observe(P.page);
+    P.stop.push(() => watchWidth.disconnect());
+  }
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
