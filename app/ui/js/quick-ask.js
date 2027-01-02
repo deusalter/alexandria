@@ -10,7 +10,7 @@ import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, sign
 import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { addressedAgent, agentListNow, fetchAgents, isAgentSignedOut, knownAgentList, readyAgents, signedOutNotice, toAgentsSettings, unresolvedHandleNotice, usableAgents } from './yours.js';
+import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
@@ -183,7 +183,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, failedDraft = null, draftKept = false, oneShotAgent = null, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, onAskAnyway = null, onReady = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, failedDraft = null, draftKept = false, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -220,17 +220,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   if (!agent && !restored) {
     offerDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
-    const onFocus = async () => {
-      if (!leaf?.open) return;
-      const list = await fetchAgents({ force: true }).catch(() => null);
-      if (!leaf?.open || !list) return;
-      const ready = readyAgents(list);
-      if (ready.length && (onReady || onAskAnyway)) {
-        leaf.close({ reason: 'api' });
-        (onReady || onAskAnyway)(ready[0]);
-      }
-    };
-    addEventListener('focus', onFocus);
     leaf = openLeaf({
       anchor,
       bounds,
@@ -240,12 +229,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       label: 'Quick question',
       className: 'qk-leaf',
       width: 340,
-      body: h('p', { class: 'qk-none' }, toAgentsSettings(() => leaf.close({ reason: 'api' }), agentListNow(), {
-        onAskAnyway: onAskAnyway ? (id) => { leaf.close({ reason: 'api' }); onAskAnyway(id); } : null,
-      })),
+      body: h('p', { class: 'qk-none' }, toAgentsSettings(() => leaf.close({ reason: 'api' }))),
       from,
       onClose: () => {
-        removeEventListener('focus', onFocus);
         if (active?.leaf === leaf) active = null;
         onClose?.({ kept: false });
       },
@@ -268,7 +254,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     answer: '',
     model: null,
     route: null,
-    outboundId: null,
     kept: false,
     keptId: null,
     hasMoreTurns: false,
@@ -289,9 +274,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   if (onReopen) session.reopen = onReopen;
   let removing = false;
   let closed = false;
-  let signedOutAgent = null;
-  let handleNotice = false;
-  let resolvingList = false;
 
   const line = h('textarea', {
     rows: '1',
@@ -320,16 +302,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       type: 'button',
       class: 'mbt qk-retry-draft',
       onclick: () => {
-        const fail = activeFailedDraft;
-        const q = fail?.question || line.value;
-        const have = usableAgents(knownAgentList() || []);
-        const named = addressee(q, have);
-        const retryAgent = !named && fail?.agent && have.includes(fail.agent) ? fail.agent : null;
-        if (retryAgent) {
-          session.agent = retryAgent;
-          answerEl.dataset.agent = retryAgent;
-          leaf.setAgent(retryAgent);
-        }
+        const q = activeFailedDraft?.question || line.value;
         activeFailedDraft = null;
         errorEl.hidden = true;
         retryRow.hidden = true;
@@ -338,39 +311,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     }, 'Retry'));
     retryRow.hidden = false;
   };
-  let allowOnce = oneShotAgent || null;
-  const showSignedOut = (id, retryOpts = null) => {
-    signedOutAgent = id;
-    errorEl.replaceChildren(signedOutNotice(id, {
-      onLeave: () => leaf.close({ reason: 'api' }),
-      onAskAnyway: (chosenId) => {
-        signedOutAgent = null;
-        errorEl.hidden = true;
-        errorEl.textContent = '';
-        ask(line.value, { ...(retryOpts || {}), allowAgent: chosenId });
-      },
-    }));
-    errorEl.hidden = false;
-    leaf.place();
-  };
-  const onFocusSignedOut = async () => {
-    if (!signedOutAgent || !leaf?.open) return;
-    const list = await fetchAgents({ force: true }).catch(() => null);
-    if (!leaf?.open || !list || !signedOutAgent) return;
-    const addr = addressedAgent(line.value, list);
-    if (!addr.signedOut) {
-      signedOutAgent = null;
-      errorEl.hidden = true;
-      errorEl.textContent = '';
-      if (addr.agent) {
-        session.agent = addr.agent;
-        answerEl.dataset.agent = addr.agent;
-        leaf.setAgent(addr.agent);
-      }
-      leaf.place();
-    }
-  };
-  addEventListener('focus', onFocusSignedOut);
   line.addEventListener('input', () => {
     fitLine();
     if (activeFailedDraft && !hasDraftLine(line.value, activeFailedDraft.question)) {
@@ -380,30 +320,12 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       retryRow.replaceChildren();
     }
     syncBoxDraft(line.value);
-    const listNow = agentListNow();
-    const addr = listNow ? addressedAgent(line.value, listNow) : { agent: null, signedOut: false, unresolved: false, text: line.value.trim() };
-    if (addr.signedOut) {
-      handleNotice = false;
-      showSignedOut(addr.agent);
-    } else if (addr.unresolved) {
-      signedOutAgent = null;
-      handleNotice = true;
-      errorEl.textContent = unresolvedHandleNotice(addr);
-      errorEl.hidden = false;
-      leaf.place();
-    } else {
-      if (signedOutAgent || handleNotice) {
-        signedOutAgent = null;
-        handleNotice = false;
-        errorEl.hidden = true;
-        errorEl.textContent = '';
-        leaf.place();
-      }
-      if (addr.agent && addr.agent !== session.agent) {
-        session.agent = addr.agent;
-        answerEl.dataset.agent = addr.agent;
-        leaf.setAgent(addr.agent);
-      }
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(line.value, have);
+    if (named && named !== session.agent) {
+      session.agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
     }
   });
   line.addEventListener('keydown', (e) => {
@@ -437,7 +359,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     from,
     onClose({ reason } = {}) {
       closed = true;
-      removeEventListener('focus', onFocusSignedOut);
       if (session.view === view) session.view = null;
       if (session.status !== 'running') {
         if (!session.question) syncBoxDraft(line.value, { immediate: true });
@@ -613,7 +534,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         class: 'mbt',
         onclick: () => ask(q, { trigger, quick, modelOverride }),
       }, 'Try again'));
-      const others = readyAgents(agentListNow() || []).filter((id) => id !== session.agent);
+      const others = usableAgents(knownAgentList() || []).filter((id) => id !== session.agent);
       for (const otherId of others) {
         buttons.push(h('button', {
           type: 'button',
@@ -684,12 +605,12 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
               response: session.answer,
               anchor: session.anchorPayload,
               place: session.place,
-              ...(session.outboundId ? { outboundId: session.outboundId } : {}),
+              ...(session.sent && { outboundId: session.sent }),
             });
             const saved = res.conversation || res.summon;
             session.kept = true;
             session.keptId = saved?.id || null;
-            rememberQuick(session.anchorPayload, session.question, { id: session.keptId, agent: session.agent, model: session.model, answer: session.answer, route: session.route, kept: true, escalated: session.escalated });
+            rememberQuick(session.anchorPayload, session.question, { id: session.keptId, agent: session.agent, model: session.model, answer: session.answer, route: session.route, sent: session.sent, kept: true, escalated: session.escalated });
             keepBtn.textContent = 'Kept';
             onKeep?.(saved);
             drawFoot();
@@ -734,10 +655,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       retryRow.replaceChildren();
       answerEl.hidden = false;
       if (session.answer) renderAnswerInto(answerEl, session.answer);
-      else {
-        const waitTitle = (session.anchorPayload?.textId && A.get(session.anchorPayload.textId)?.title) || (session.anchorPayload?.ref?.startsWith('note:') ? shutName(session.anchorPayload.ref) : '');
-        answerEl.replaceChildren(h('span', { class: 'dl-wait ans-pulse', role: 'status' }, waitTitle ? ['Reads ', h('i', null, waitTitle)] : 'Reads this passage'));
-      }
+      else answerEl.replaceChildren(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
       drawFoot();
       return;
     }
@@ -783,9 +701,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       if (closed) return;
       renderFailure();
       if (!session.answer && !unloading) {
-        const keptQ = session.rawQuestion || session.question;
-        offerDraft(keptQ, {
-          question: keptQ,
+        offerDraft(session.rawQuestion || session.question, {
+          question: session.question,
           agent: session.agent,
           error: session.error || '',
           errorCode: session.failSaid?.code || null,
@@ -801,9 +718,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       if (!session.answer) {
         renderFailure();
         if (!unloading) {
-          const keptQ = session.rawQuestion || session.question;
-          offerDraft(keptQ, {
-            question: keptQ,
+          offerDraft(session.rawQuestion || session.question, {
+            question: session.question,
             agent: session.agent,
             error: session.error || 'No answer came.',
             at: new Date().toISOString(),
@@ -825,51 +741,16 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     syncFailedDraftRow();
   }
 
-  async function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false, allowAgent = null } = {}) {
-    if (session.run || resolvingList) return;
+  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
     const raw = cleanDraft(prompt);
-    if (!raw) { line.focus(); return; }
-    let list = agentListNow();
-    if (!list) {
-      resolvingList = true;
-      try { list = await fetchAgents(); } catch { list = null; }
-      resolvingList = false;
-      if (closed || !leaf?.open || session.run) return;
-      if (!form.hidden && cleanDraft(line.value) !== raw) return;
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(raw, have);
+    if (named) {
+      session.agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
     }
-    const allow = allowAgent || allowOnce;
-    const addr = addressedAgent(raw, list);
-    if (addr.signedOut && addr.agent !== allow) {
-      handleNotice = false;
-      showSignedOut(addr.agent, { trigger, quick, modelOverride, fresh });
-      line.focus();
-      return;
-    }
-    if (addr.unresolved) {
-      signedOutAgent = null;
-      handleNotice = true;
-      errorEl.textContent = unresolvedHandleNotice(addr);
-      errorEl.hidden = false;
-      leaf.place();
-      line.focus();
-      return;
-    }
-    const targetAgent = addr.agent || session.agent;
-    if (list && isAgentSignedOut(targetAgent, list) && targetAgent !== allow) {
-      handleNotice = false;
-      showSignedOut(targetAgent, { trigger, quick, modelOverride, fresh });
-      line.focus();
-      return;
-    }
-    allowOnce = null;
-    signedOutAgent = null;
-    handleNotice = false;
-    if (addr.agent) {
-      session.agent = addr.agent;
-      answerEl.dataset.agent = addr.agent;
-      leaf.setAgent(addr.agent);
-    }
-    const q = addr.text;
+    const q = withoutHandle(raw, have).trim();
     if (!q) { line.focus(); return; }
     savedDraft = '';
     session.rawQuestion = raw;
@@ -891,6 +772,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         session.answer = hit.answer;
         session.model = hit.model || null;
         session.route = hit.route || null;
+        session.sent = hit.sent || null;
         session.kept = Boolean(hit.kept);
         session.keptId = hit.id || null;
         session.hasMoreTurns = Boolean(hit.hasMoreTurns);
@@ -909,7 +791,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     }
     session.answer = '';
     session.model = null;
-    session.outboundId = null;
+    session.sent = null;
     session.kept = false;
     session.keptId = null;
     session.hasMoreTurns = false;
@@ -961,9 +843,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           curSession.seen = false;
           rememberPending(curSession);
           if (!curSession.answer && !unloading) {
-            const keptQ = curSession.rawQuestion || curSession.question;
-            curSession.onSaveDraft?.(keptQ, {
-              question: keptQ,
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
               agent: curSession.agent,
               error: curSession.error || '',
               errorCode: curSession.failSaid?.code || null,
@@ -993,9 +874,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           curSession.seen = false;
           rememberPending(curSession);
           if (!curSession.answer && !unloading) {
-            const keptQ = curSession.rawQuestion || curSession.question;
-            curSession.onSaveDraft?.(keptQ, {
-              question: keptQ,
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
               agent: curSession.agent,
               error: curSession.error || '',
               errorCode: curSession.failSaid?.code || null,
@@ -1008,10 +888,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       },
       onEvent(kind, data) {
         if (curSession.run?.name !== name) return true;
-        if (kind === 'started') {
-          if (data?.outboundId) curSession.outboundId = data.outboundId;
-          return false;
-        }
+        if (kind === 'started' && data?.outboundId) curSession.sent = data.outboundId;   // also for one that you stop and keep
         if (kind === 'delta') {
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
@@ -1027,10 +904,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           if (turn.text) curSession.answer = turn.text;
           if (turn.model) curSession.model = turn.model;
           if (data?.route) curSession.route = data.route;
-          if (data?.outbound?.id) curSession.outboundId = data.outbound.id;
-          else if (data?.outboundId) curSession.outboundId = data.outboundId;
+          if (data?.outbound?.id) curSession.sent = data.outbound.id;
           if (curSession.answer) {
-            rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, kept: curSession.kept, escalated: curSession.escalated });
+            rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, sent: curSession.sent, kept: curSession.kept, escalated: curSession.escalated });
           }
           if (curSession.view) {
             curSession.seen = true;

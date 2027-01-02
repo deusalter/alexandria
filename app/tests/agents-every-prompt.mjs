@@ -66,6 +66,12 @@ const seen = [];
 const ANSWERS = [ // the first whose words stand in the prompt
   ['what to search', '{"idea":true,"same":["A man who owns his crossing never waits upon another for his bread.","Whoever owns the rope waits upon nobody."],"against":["The toll keeper grew rich by standing still."],"recalled":[]}'],
   ['{"claims":[{"text"', JSON.stringify({ claims: [{ text: 'The ferryman keeps rope.', evidence: [{ ref: 't-ferry-1:1', quote: 'keeps his savings in rope and timber' }] }] })],
+  ['You are reading something for the first time', JSON.stringify({ going_on: 'Somebody keeps rope.', who: 'Mara.', moments: [{ p: 1, quote: 'rope and timber', state: 'held', says: 'I saw it.' }], expect: 'The river.', stays: 'The rope.', about: 'Owning.' })],
+  ['Somebody has read these pages', JSON.stringify({ remarks: [{ id: 1, rule: 'Say less.', verdict: 'stands', why: 'It is so.' }], bet: null, possibility: { verdict: 'stands', why: 'It is theirs.' }, kin: null, standing: null, missed: null })],
+  ['Here are some pages, and a letter', '{"places":[]}'],
+  ['You have read somebody', 'You let Mara keep her savings in rope and timber, and that is the whole of her before anybody has said a word about her. I would stay there longer than you do, because the river comes before we have seen her hands on it, and the hands are what the chapter is about. What does the rope weigh when it is wet?'],
+  ['You wrote to somebody', '{"brought":"question","new":null,"words":"","stand":"none","says":"It weighs twice as much.","meant":null,"remark":null}'],
+  ['reading unpublished pages', JSON.stringify({ seen: [{ quote: 'rope and timber', what: 'Two things.' }], bet: 'It gives up haste.', laws: [{ law: 'Things come first.', quote: 'rope and timber' }], standing: 'Won.', remarks: [{ p: 1, quote: 'rope and timber', kind: 'works', says: 'Both can be held.', rests_on: 'page' }], chief: 'The hands.', possibility: null, kin: null, question: 'What does it weigh?' })],
   ['"findings"', JSON.stringify({ findings: [{ text: 'He keeps rope.', ref: 't-ferry-1:1', quote: 'keeps his savings in rope and timber' }] })],
 ];
 const stand = async ({ prompt, onDelta }) => { seen.push(prompt); const said = ANSWERS.find(([words]) => prompt.includes(words))?.[1] || '{"none":true}'; onDelta?.(said); return said; };
@@ -140,6 +146,12 @@ try {
       await until(() => call('GET', `/api/manuscripts/${MS}/asked/${after}`), (x) => x.asked.state !== 'running');
     }
   }, 4);
+  await asks('your pages read: by a stranger, an editor and a doubter, the letter, and the talk about it', ['The Salt Year', 'Two ropes', 'Mara kept her savings', 'Mara stays.', 'It is about owning.', 'Is it slow?', 'What does wet rope weigh?'], async () => {
+    await call('POST', `/api/manuscripts/${MS}/poetics`, { says: `It is about owning. ${both('meant')}` });
+    const at = `/api/manuscripts/${MS}/letters`, over = async (id) => (await until(() => call('GET', `${at}/${id}`), (x) => x.letter.state !== 'running')).letter;
+    const { letter } = await call('POST', at, { agent: 'claude', about: { chapters: [1] }, ask: `Is it slow?` }), got = await over(letter.id); assert.equal(got.state, 'done', JSON.stringify(got).slice(0, 600));
+    await call('POST', `${at}/${letter.id}/say`, { text: `What does wet rope weigh?` }); await until(() => call('GET', `${at}/${letter.id}`), (x) => x.letter.talk.every((t) => t.state !== 'running'));
+  }, 6);
   await asks('the morning page', ['Mara kept her savings', 'owning the tools', 'Owning the rope'], () => composeMorning(dir, { day: '2026-12-24' }));
   await asks('a cell of a reading table', ['Who keeps rope?', 'It is the ferryman.', 'keeps his savings'], async () => {
     const project = await createProject(dir, { title: `Ropes ${both('project')}` }), q = await createResearchNote(dir, project.id, { kind: 'question', title: `Who keeps rope? ${both('question')}` });
@@ -197,7 +209,7 @@ try {
     // Asked for above, once at least. A new one is added both here and there.
     assert.deepEqual(calls, {
       'agents/errands.mjs': 1, 'agents/read-me.mjs': 1, 'agents/threads.mjs': 3, 'agents/two.mjs': 1, 'arrange.mjs': 1, 'compositions.mjs': 1, 'connections/judge.mjs': 5, 'connections/look.mjs': 1,
-      'connections/while-writing.mjs': 1, 'manuscripts/suggestions.mjs': 1, 'morning.mjs': 1, 'people/disagree.mjs': 1, 'scholar/table.mjs': 1, 'team/asked.mjs': 1,
+      'connections/while-writing.mjs': 1, 'manuscripts/suggestions.mjs': 1, 'morning.mjs': 1, 'people/disagree.mjs': 1, 'readers/letters.mjs': 1, 'scholar/table.mjs': 1, 'team/asked.mjs': 1,
     });
     const sent = new Set(ledger().map((l) => l.purpose)); assert.deepEqual([...purposes].filter((p) => !sent.has(p) && !['judge', 'contest-answer'].includes(p)), [], 'never sent here'); // these two: how the day's calls are counted
   });
