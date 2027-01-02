@@ -503,7 +503,7 @@ await notesSuite(({ check, open, kept }) => [
     }
 
     // 2. Facing pages at 1280x800 and 1920x1080: long note near top, middle, and bottom never moves the spread or text.
-    for (const [w, h, ch] of [[1280, 800, 15], [1920, 1080, 16]]) {
+    for (const [w, h, ch] of [[1280, 800, 3], [1920, 1080, 4]]) {
       const pf = await open(ch, { w, h, theme: 'mordant', light: 'day' });
       await pf.evaluate(() => AX.state.page.flow.setType({ turned: true }));
       await pf.waitForSelector('.book.turned.spread .blk');
@@ -512,7 +512,7 @@ await notesSuite(({ check, open, kept }) => [
 
       // Pick three visible blocks on the current spread (top, middle, bottom).
       const targets = await pf.evaluate(() => {
-        const P = AX.state.page;
+        const P = AX.state.page.flow.active;
         const col = P.col.getBoundingClientRect();
         const list = [...P.col.querySelectorAll('p.blk')].map((el) => {
           const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.left >= col.left - 2 && r.right <= col.right + 2 && r.top >= col.top + 4 && r.bottom <= col.bottom - 4);
@@ -546,7 +546,7 @@ await notesSuite(({ check, open, kept }) => [
 
       for (const bid of targets) {
         const before = await pf.evaluate((id) => {
-          const P = AX.state.page;
+          const P = AX.state.page.flow.active;
           const el = P.col.querySelector(`[data-block="${id}"]`);
           const mks = [...el.querySelectorAll('mark.hl')];
           const er = el.getBoundingClientRect();
@@ -564,7 +564,7 @@ await notesSuite(({ check, open, kept }) => [
         await pf.mouse.click(before.clickX, before.clickY);
         await pf.waitForTimeout(80);
         const after = await pf.evaluate((id) => {
-          const P = AX.state.page;
+          const P = AX.state.page.flow.active;
           const el = P.col.querySelector(`[data-block="${id}"]`);
           const er = el.getBoundingClientRect();
           const leaf = document.querySelector('.reference-leaf:not([hidden])');
