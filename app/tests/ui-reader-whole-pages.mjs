@@ -817,37 +817,37 @@ await check('opening chapter count matches live pages across themes in single-pa
   ];
   for (const [theme, light, w, h, wantSpread] of cases) {
     const label = `${theme}/${light} ${w}x${h} (${wantSpread ? 'facing' : 'single'})`;
-    const p = await t.page('#reader/t-moby-dick-pre-2', { w, h, query: `?theme=${theme}&light=${light}&fresh=1` });
+    const p = await t.page('#reader/t-moby-dick-5', { w, h, query: `?theme=${theme}&light=${light}&fresh=1` });
     await ensurePages(p, true, { spread: wantSpread });
-    await p.waitForFunction(() => AX.state.page?.bookPages?.countedPages?.('t-moby-dick-pre-1') != null, null, { timeout: 20000 });
+    await p.waitForFunction(() => {
+      const fl = AX.state.page?.flow, bp = AX.state.page?.bookPages;
+      return Boolean(fl?.order?.length >= 3 && bp?.countedPages?.(fl.order[0]) != null && bp?.countedPages?.(fl.order[1]) != null);
+    }, null, { timeout: 25000 });
     const before = await p.evaluate(() => {
       const fl = AX.state.page.flow, bp = AX.state.page.bookPages;
+      const [id0, id1, id2] = fl.order;
       return {
         spread: Boolean(fl.geo?.spread),
-        counted0: bp.countedPages('t-moby-dick-pre-1'),
+        id0, id1, id2,
+        counted0: bp.countedPages(id0),
+        counted1: bp.countedPages(id1),
       };
     });
     equal(before.spread, wantSpread, `${label}: layout spread mode`);
     ok(before.counted0 >= 1, `${label}: opening chapter counted (${before.counted0})`);
 
-    // In facing pages, jumping to chapter 2 (pre-2 -> ch 1) must already know chapter 1's side from the counted opening chapter.
+    // In facing pages, jumping from mid-book to order[2] must already know its side from the counted chapters before it.
     if (wantSpread) {
-      await p.evaluate(() => { location.hash = '#reader/t-moby-dick-1'; });
-      await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-1' && !AX.state.page.flow.leafBusy, null, { timeout: 15000 });
-      const sideCheck = await p.evaluate(() => {
-        const fl = AX.state.page.flow, bp = AX.state.page.bookPages;
-        const c0 = bp.countedPages('t-moby-dick-pre-1');
-        const c1 = bp.countedPages('t-moby-dick-pre-2');
-        return { c0, c1, lead: fl.leadOf(fl.active) };
-      });
-      if (sideCheck.c1 != null) {
-        equal(sideCheck.lead, (sideCheck.c0 + sideCheck.c1) & 1, `${label}: chapter 1 side matches counted chapters before it (${JSON.stringify(sideCheck)})`);
-      }
+      await p.evaluate((id) => { location.hash = `#reader/${id}`; }, before.id2);
+      await p.waitForFunction((id) => AX.state.page?.id === id && !AX.state.page.flow.leafBusy, before.id2, { timeout: 15000 });
+      const lead = await p.evaluate(() => AX.state.page.flow.leadOf(AX.state.page.flow.active));
+      equal(lead, (before.counted0 + before.counted1) & 1,
+        `${label}: ${before.id2} side matches counted chapters before it (${JSON.stringify({ ...before, lead })})`);
     }
 
     // Open the opening chapter itself and verify the live wordPages equals the background counter's exact count.
-    await p.evaluate(() => { location.hash = '#reader/t-moby-dick-pre-1'; });
-    await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-pre-1' && AX.state.page.flow.active?.wordPages >= 1 && !AX.state.page.flow.leafBusy, null, { timeout: 15000 });
+    await p.evaluate((id) => { location.hash = `#reader/${id}`; }, before.id0);
+    await p.waitForFunction((id) => AX.state.page?.id === id && AX.state.page.flow.active?.wordPages >= 1 && !AX.state.page.flow.leafBusy, before.id0, { timeout: 15000 });
     const live0 = await p.evaluate(() => AX.state.page.flow.active.wordPages);
     equal(live0, before.counted0, `${label}: opening chapter live pages (${live0}) must equal counted pages (${before.counted0})`);
     await p.close();
