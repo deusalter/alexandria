@@ -261,7 +261,7 @@ html[data-theme] .summon.composer.summon-bar {
   color: inherit;
 }
 
-:is(.summon.answer, .duo) .ans-pulse {
+:is(.summon.answer, .duo) .ans-pulse:not(.dl-wait, .du-wait) {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -269,6 +269,39 @@ html[data-theme] .summon.composer.summon-bar {
   border-radius: 0;
   animation: live-summon-pulse 1.2s ease-in-out infinite;
 }
+
+:is(.summon.answer, .duo, .qk-ans, .ex-turn) :is(.dl-wait, .du-wait) {
+  display: inline;
+  width: auto;
+  height: auto;
+  background: none;
+  animation: none;
+  font-family: var(--f-label);
+  font-size: var(--t-2);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+:is(.summon.answer, .duo, .qk-ans, .ex-turn) .dl-wait i { font-style: italic; }
+.summon.answer .dl-elapsed {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, currentColor 68%, transparent);
+}
+.summon.answer .dl-elapsed[hidden] { display: none; }
+.dl-a.is-waiting > .who { justify-content: flex-start; gap: 2px .4em; flex-wrap: wrap; }
+.dl-a.is-waiting > .ans-body:empty { display: none; }
+.dl-stopped {
+  margin: var(--s-1) 0 0;
+  font: var(--t-2)/1.4 var(--f-label);
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+.dl-a .ans-body > .dl-stopped:first-child { margin-top: 0; }
 
 @keyframes live-summon-pulse {
   0%, 100% { opacity: .25; }

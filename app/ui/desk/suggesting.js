@@ -8,7 +8,7 @@ import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.j
 import { altKey, keyLabel, keyed } from '../js/commands.js';
 import { h, quoted } from '../js/dom.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
-import { yourAgents } from '../js/yours.js';
+import { agentListNow, pickAgent, yourAgents } from '../js/yours.js';
 import { announce } from '../js/pieces.js';
 import { newRun, stopRun } from '../js/stream.js';
 import { indexAt, section, sectionOf, sections } from '../studio/text.js';
@@ -183,7 +183,7 @@ export function makeSuggesting(room) {
       rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length > 1 ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).filter((x) => !x.beyond).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
-    async function who(force = true) { try { const have = await yourAgents({ force }); agents = room.agents.filter((id) => have.includes(id)); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = NO_AGENT; else if (trouble === NO_AGENT) trouble = ''; draw(); }
+    async function who(force = true) { try { const have = await yourAgents({ force }); agents = room.agents.filter((id) => have.includes(id)); } catch { agents = []; } agent = pickAgent(agents, agentListNow(), agent); if (!agents.length) trouble = NO_AGENT; else if (trouble === NO_AGENT) trouble = ''; draw(); }
     const back = comingBack(() => { if (isOpen && !agents?.length) who(true); });
     function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; const sel = getSelection(); if (scope === 'words' && sel.rangeCount && room.view().contentDOM.contains(sel.anchorNode)) CSS.highlights?.set('edited', new Highlight(sel.getRangeAt(0).cloneRange())); /* still seen while you write in the field */ el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
     function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; CSS.highlights?.delete('edited'); room.closed(quiet === true ? null : by, 'suggest'); }

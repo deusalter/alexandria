@@ -1,7 +1,7 @@
 // Asking an agent to look: you choose cells, see what is sent, and ask; the answers come one by one, each to its own cell.
 // An asking goes on when you open a book meanwhile, until it is done or you stop it.
 import { h } from '../js/dom.js';
-import { toAgentsSettings, yourAgents } from '../js/yours.js';
+import { agentListNow, pickAgent, toAgentsSettings, yourAgents } from '../js/yours.js';
 
 const runs = new Map(); // by the address of the piece's questions
 const noop = () => {};
@@ -44,7 +44,7 @@ export function makeAsking(o) {
   }
   async function start(r, q) {
     if (running() || on || !o.rows().some((x) => x.readable)) return; on = true; o.table()?.querySelector('.rt-whole')?.remove(); all = false; chosen = new Set(); if (r || q) press(r, q); paint();
-    try { const have = await yourAgents(); agents = o.agents.filter((id) => have.includes(id)); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(last) ? last : agents[0] || null; look(); if (!agent) { trouble = 'none'; show(); }
+    try { const have = await yourAgents(); agents = o.agents.filter((id) => have.includes(id)); } catch { agents = []; } if (dead) return; agent = pickAgent(agents, agentListNow()); look(); if (!agent) { trouble = 'none'; show(); }
   }
   function stop() { if (!on) return false; on = false; clearTimeout(timer); turn++; chosen.clear(); paint(); o.closed(); return true; }
 

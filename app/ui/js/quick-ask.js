@@ -10,7 +10,7 @@ import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, sign
 import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
+import { addressedAgent, agentListNow, fetchAgents, isAgentSignedOut, readyAgents, signedOutNotice, toAgentsSettings, unresolvedHandleNotice } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
@@ -138,7 +138,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, oneShotAgent = null, onDraftChange = null, onSent = null, onSaveDraft = null, onAskAnyway = null, onReady = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -158,6 +158,17 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   if (!agent) {
     persistDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
+    const onFocus = async () => {
+      if (!leaf?.open) return;
+      const list = await fetchAgents({ force: true }).catch(() => null);
+      if (!leaf?.open || !list) return;
+      const ready = readyAgents(list);
+      if (ready.length && (onReady || onAskAnyway)) {
+        leaf.close({ reason: 'api' });
+        (onReady || onAskAnyway)(ready[0]);
+      }
+    };
+    addEventListener('focus', onFocus);
     leaf = openLeaf({
       anchor,
       bounds,
@@ -167,9 +178,12 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       label: 'Quick question',
       className: 'qk-leaf',
       width: 340,
-      body: h('p', { class: 'qk-none' }, toAgentsSettings(() => leaf.close({ reason: 'api' }))),
+      body: h('p', { class: 'qk-none' }, toAgentsSettings(() => leaf.close({ reason: 'api' }), agentListNow(), {
+        onAskAnyway: onAskAnyway ? (id) => { leaf.close({ reason: 'api' }); onAskAnyway(id); } : null,
+      })),
       from,
       onClose: () => {
+        removeEventListener('focus', onFocus);
         if (active?.leaf === leaf) active = null;
         onClose?.({ kept: false });
       },
@@ -191,6 +205,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   let reused = false;
   let removing = false;
   let failed = false;
+  let signedOutAgent = null;
+  let handleNotice = false;
+  let resolvingList = false;
 
   const line = h('textarea', {
     rows: '1',
@@ -206,6 +223,39 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
+  let allowOnce = oneShotAgent || null;
+  const showSignedOut = (id, retryOpts = null) => {
+    signedOutAgent = id;
+    errorEl.replaceChildren(signedOutNotice(id, {
+      onLeave: () => leaf.close({ reason: 'api' }),
+      onAskAnyway: (chosenId) => {
+        signedOutAgent = null;
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        ask(line.value, { ...(retryOpts || {}), allowAgent: chosenId });
+      },
+    }));
+    errorEl.hidden = false;
+    leaf.place();
+  };
+  const onFocusSignedOut = async () => {
+    if (!signedOutAgent || !leaf?.open) return;
+    const list = await fetchAgents({ force: true }).catch(() => null);
+    if (!leaf?.open || !list || !signedOutAgent) return;
+    const addr = addressedAgent(line.value, list);
+    if (!addr.signedOut) {
+      signedOutAgent = null;
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+      if (addr.agent) {
+        agent = addr.agent;
+        answerEl.dataset.agent = addr.agent;
+        leaf.setAgent(addr.agent);
+      }
+      leaf.place();
+    }
+  };
+  addEventListener('focus', onFocusSignedOut);
   line.addEventListener('input', () => {
     fitLine();
     if (cleanDraft(line.value)) {
@@ -215,12 +265,30 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       hadDraft = false;
       onDraftChange?.('');
     }
-    const have = usableAgents(knownAgentList() || []);
-    const named = addressee(line.value, have);
-    if (named && named !== agent) {
-      agent = named;
-      answerEl.dataset.agent = named;
-      leaf.setAgent(named);
+    const listNow = agentListNow();
+    const addr = listNow ? addressedAgent(line.value, listNow) : { agent: null, signedOut: false, unresolved: false, text: line.value.trim() };
+    if (addr.signedOut) {
+      handleNotice = false;
+      showSignedOut(addr.agent);
+    } else if (addr.unresolved) {
+      signedOutAgent = null;
+      handleNotice = true;
+      errorEl.textContent = unresolvedHandleNotice(addr);
+      errorEl.hidden = false;
+      leaf.place();
+    } else {
+      if (signedOutAgent || handleNotice) {
+        signedOutAgent = null;
+        handleNotice = false;
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        leaf.place();
+      }
+      if (addr.agent && addr.agent !== agent) {
+        agent = addr.agent;
+        answerEl.dataset.agent = addr.agent;
+        leaf.setAgent(addr.agent);
+      }
     }
   });
   line.addEventListener('keydown', (e) => {
@@ -261,6 +329,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       return false;
     },
     onClose() {
+      removeEventListener('focus', onFocusSignedOut);
       if (run) stopActive();
       if (!lastQuestion) persistDraft(line.value);
       else if (failed && !lastAnswer) persistDraft(lastRawQuestion || lastQuestion);
@@ -421,16 +490,51 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     leaf.place({ refit: true });
   }
 
-  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
+  async function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false, allowAgent = null } = {}) {
+    if (run || resolvingList) return;
     const raw = cleanDraft(prompt);
-    const have = usableAgents(knownAgentList() || []);
-    const named = addressee(raw, have);
-    if (named) {
-      agent = named;
-      answerEl.dataset.agent = named;
-      leaf.setAgent(named);
+    if (!raw) { line.focus(); return; }
+    let list = agentListNow();
+    if (!list) {
+      resolvingList = true;
+      try { list = await fetchAgents(); } catch { list = null; }
+      resolvingList = false;
+      if (!leaf?.open || run) return;
+      if (!form.hidden && cleanDraft(line.value) !== raw) return;
     }
-    const q = withoutHandle(raw, have).trim();
+    const allow = allowAgent || allowOnce;
+    const addr = addressedAgent(raw, list);
+    if (addr.signedOut && addr.agent !== allow) {
+      handleNotice = false;
+      showSignedOut(addr.agent, { trigger, quick, modelOverride, fresh });
+      line.focus();
+      return;
+    }
+    if (addr.unresolved) {
+      signedOutAgent = null;
+      handleNotice = true;
+      errorEl.textContent = unresolvedHandleNotice(addr);
+      errorEl.hidden = false;
+      leaf.place();
+      line.focus();
+      return;
+    }
+    const targetAgent = addr.agent || agent;
+    if (list && isAgentSignedOut(targetAgent, list) && targetAgent !== allow) {
+      handleNotice = false;
+      showSignedOut(targetAgent, { trigger, quick, modelOverride, fresh });
+      line.focus();
+      return;
+    }
+    allowOnce = null;
+    signedOutAgent = null;
+    handleNotice = false;
+    if (addr.agent) {
+      agent = addr.agent;
+      answerEl.dataset.agent = addr.agent;
+      leaf.setAgent(addr.agent);
+    }
+    const q = addr.text;
     if (!q) { line.focus(); return; }
     savedDraft = '';
     lastRawQuestion = raw;
@@ -480,7 +584,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     retryRow.hidden = true;
     retryRow.replaceChildren();
     answerEl.hidden = false;
-    answerEl.replaceChildren(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    const waitTitle = (anchorPayload?.textId && A.get(anchorPayload.textId)?.title) || (anchorPayload?.ref?.startsWith('note:') ? shutName(anchorPayload.ref) : '');
+    answerEl.replaceChildren(h('span', { class: 'dl-wait ans-pulse', role: 'status' }, waitTitle ? ['Reads ', h('i', null, waitTitle)] : 'Reads this passage'));
 
     const name = newRun();
     const ctrl = new AbortController();
@@ -586,7 +691,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             class: 'mbt',
             onclick: () => ask(q, { trigger, quick, modelOverride }),
           }, 'Try again'));
-          const others = usableAgents(knownAgentList() || []).filter((id) => id !== agent);
+          const others = readyAgents(agentListNow() || []).filter((id) => id !== agent);
           for (const otherId of others) {
             buttons.push(h('button', {
               type: 'button',
