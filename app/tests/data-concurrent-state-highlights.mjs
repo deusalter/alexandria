@@ -68,7 +68,7 @@ function startChildServer(archiveDir, appDataDir) {
               ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
             });
             const json = await res.json().catch(() => ({}));
-            return { status: res.status, ok: res.ok, ...json };
+            return { ...json, status: res.status, ok: res.ok };
           },
           async close() {
             await new Promise((done) => {
