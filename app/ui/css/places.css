@@ -58,7 +58,7 @@
   width: 100%;
   min-height: 220px;
   padding: 12px 14px;
-  font-size: var(--text-size, 19px);
+  font-size: var(--text-size, calc(19 * 0.0625rem));
   line-height: var(--leading, 1.6);
   background: var(--leaf);
   color: var(--ink-you, var(--ink));

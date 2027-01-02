@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage, nav } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart, waitForCondition, waitInPage, nav } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -13,8 +13,7 @@ const must = (ok, what) => {
 };
 
 try {
-  srv = await startRealServer();
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]);
   const ctx = await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -24,7 +23,7 @@ try {
   const ready = () => page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
   // Letters pressed soon after another are taken for typing by the app: a person's next key comes later.
   const key = async k => {
-    await page.waitForTimeout(760);
+    await lettersApart(page);
     await page.keyboard.press(k);
   };
   const card = page.locator('.gc');

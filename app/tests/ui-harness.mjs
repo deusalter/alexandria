@@ -1,8 +1,9 @@
 // Shared Playwright harness and minimal EPUB fixture generator for app/tests/ui-*.mjs.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -276,48 +277,105 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
         },
       };
     }
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 25));
   }
   proc.kill();
   throw new Error(`Timed out waiting for server at ${baseUrl}. stderr: ${stderr}`);
+}
+
+let starterCacheDir = null;
+/** Populates `dir` with the ten starter books from scripts/seed.mjs, caching one clean copy per
+    day+inputs signature (starter-library, server, ui, and scripts) in os.tmpdir()
+    so suites do not re-parse ten EPUBs every time. */
+export function seedStarterArchive(dir) {
+  const appDir = path.join(REPO_ROOT, 'app');
+  const runFresh = (target) => {
+    const res = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', target], { cwd: appDir, encoding: 'utf8' });
+    if (res.status !== 0) throw new Error(`seed failed: ${res.stderr || res.stdout}`);
+  };
+  if (!starterCacheDir) {
+    try {
+      const h = crypto.createHash('sha1').update(new Date().toISOString().slice(0, 10));
+      const hashPath = (p) => {
+        const st = fs.statSync(p);
+        if (st.isDirectory()) {
+          for (const name of fs.readdirSync(p).sort()) hashPath(path.join(p, name));
+        } else {
+          h.update(`${path.relative(appDir, p)}:${st.size}:${Math.trunc(st.mtimeMs)};`);
+        }
+      };
+      for (const rel of ['starter-library', 'server', 'ui', 'scripts']) {
+        hashPath(path.join(appDir, rel));
+      }
+      starterCacheDir = path.join(os.tmpdir(), `alex-starters-${h.digest('hex').slice(0, 12)}`);
+    } catch {
+      runFresh(dir);
+      return;
+    }
+  }
+  if (!fs.existsSync(path.join(starterCacheDir, 'books'))) {
+    const tmp = `${starterCacheDir}.tmp-${process.pid}-${Date.now()}`;
+    fs.mkdirSync(tmp, { recursive: true });
+    try {
+      runFresh(tmp);
+      try {
+        fs.renameSync(tmp, starterCacheDir);
+      } catch {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    } catch (err) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw err;
+    }
+  }
+  if (fs.existsSync(path.join(starterCacheDir, 'books'))) {
+    fs.cpSync(starterCacheDir, dir, { recursive: true });
+  } else {
+    runFresh(dir);
+  }
 }
 
 // GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
 // there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
 const PATIENCE = 20000;
 export const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
-async function bePatient(browser) {
-  const page = await browser.newPage();
-  for (const thing of [page, page.mainFrame(), page.locator('html')]) {
-    const kind = Object.getPrototypeOf(thing); if (kind.patient) continue; kind.patient = true;
-    for (const name of Object.getOwnPropertyNames(kind)) {
-      if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof kind[name] !== 'function') continue;
-      const plain = kind[name];
-      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: patient(a.timeout) } : a))); };
-    }
-  }
-  await page.close();
-  return browser;
-}
 
 // A refusal set up while a page is open is in force only when the page's own process has heard of it, and a busy page hears
 // late: what it asks for at once still goes to the server, and the check then waits for something that never comes. So
 // page.route() returns when a question of ours no longer reaches the server.
 const inForce = new WeakSet(), PROBE = '/ui/index.html?is-it-in-force';
-async function routeInForce(browser) {
-  const page = await browser.newPage(), kind = Object.getPrototypeOf(page), plain = kind.route, all = kind.unrouteAll;
-  await page.close();
-  if (plain.inForce) return browser;
-  kind.route = async function (...args) {
-    const done = await plain.apply(this, args);
-    if (inForce.has(this) || !/^http/.test(this.url())) return done;
-    inForce.add(this);
-    await plain.call(this, (u) => u.href.endsWith(PROBE), (r) => r.fulfill({ status: 204 }));
-    await this.evaluate(async (probe) => { while ((await fetch(probe)).status !== 204) await new Promise((r) => setTimeout(r, 10)); }, PROBE);
-    return done;
-  };
-  kind.route.inForce = true;
-  kind.unrouteAll = function (...args) { inForce.delete(this); return all.apply(this, args); };   // ours goes with the rest
+let browserProtosPatched = false;
+async function patchBrowserPrototypes(browser) {
+  if (browserProtosPatched) return browser;
+  const page = await browser.newPage();
+  try {
+    const kind = Object.getPrototypeOf(page), plain = kind.route, all = kind.unrouteAll;
+    if (!plain.inForce) {
+      kind.route = async function (...args) {
+        const done = await plain.apply(this, args);
+        if (inForce.has(this) || !/^http/.test(this.url())) return done;
+        inForce.add(this);
+        await plain.call(this, (u) => u.href.endsWith(PROBE), (r) => r.fulfill({ status: 204 }));
+        await this.evaluate(async (probe) => { while ((await fetch(probe)).status !== 204) await new Promise((r) => setTimeout(r, 10)); }, PROBE);
+        return done;
+      };
+      kind.route.inForce = true;
+      kind.unrouteAll = function (...args) { inForce.delete(this); return all.apply(this, args); };   // ours goes with the rest
+    }
+    if (process.env.CI) {
+      for (const thing of [page, page.mainFrame(), page.locator('html')]) {
+        const proto = Object.getPrototypeOf(thing); if (proto.patient) continue; proto.patient = true;
+        for (const name of Object.getOwnPropertyNames(proto)) {
+          if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof proto[name] !== 'function') continue;
+          const orig = proto[name];
+          proto[name] = function (...args) { return orig.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: patient(a.timeout) } : a))); };
+        }
+      }
+    }
+    browserProtosPatched = true;
+  } finally {
+    await page.close();
+  }
   return browser;
 }
 
@@ -346,8 +404,7 @@ export async function launchBrowser({ args = [] } = {}) {
     console.error('FAIL browser closed from outside');
     process.exit(1);
   });
-  await routeInForce(browser);
-  return process.env.CI ? bePatient(browser) : browser;
+  return patchBrowserPrototypes(browser);
 }
 
 /** The same thing for each of these, in two browsers side by side. Where the processor draws, a browser draws all its pages
@@ -500,9 +557,9 @@ export async function within(page, ms, fn, arg) {
 
 // Wait for a condition with a clear error message on timeout.
 /** As page.waitForFunction, for a function that has to wait itself: that one takes the promise of an async function for a yes. */
-export const waitInPage = (page, fn, arg, what = 'it does not come about in the page') => waitForCondition(() => page.evaluate(fn, arg), what, 15000);
+export const waitInPage = (page, fn, arg, what = 'it does not come about in the page', timeoutMs = 15000) => waitForCondition(() => page.evaluate(fn, arg), what, timeoutMs);
 
-export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
+export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 25) {
   const deadline = Date.now() + patient(timeoutMs);
   let lastErr = null;
   while (Date.now() < deadline) {
@@ -589,7 +646,7 @@ export const nav = {
       await page.evaluate(() => {
         if (document.getElementById('head')?.contains(document.activeElement)) document.activeElement.blur();
       });
-      await page.waitForTimeout(120);
+      await within(page, 120, () => document.documentElement.dataset.railPeek !== 'true');
     }
     if (await nav.isRailOpen(page)) {
       await page.evaluate(() => {

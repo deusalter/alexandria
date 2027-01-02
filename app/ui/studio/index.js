@@ -1,3 +1,4 @@
+import { chapterId } from '../js/address.js';
 import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
@@ -208,7 +209,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -1033,11 +1034,11 @@ export function mount(host, route, ctx) {
       },
       provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
     });
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => ({ ...draft.meta, id: ms.id }))] }); view = ed.view;
     aChapter();
     selection = selectionBar({ root, view, say, enabled: () => !only && store.get('studio.selectionBar', true), ask: desk ? () => { shut(null); wake(); onPage(() => desk.asked.beginSelection()); } : null, note: () => onPage(() => sides.note()) });
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), id: ms.id, opens: (what) => ctx.opens?.({ page }, what), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
-    sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
+    sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? chapterId(ms.id, s.n) : ms.id }; };
     view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
     const room = { ways: ctx.ways?.(ms.id) || [], everywhere: ctx.everywhere, host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({
@@ -1214,7 +1215,7 @@ export function mount(host, route, ctx) {
       if (id !== ms.id) return false;
       if (r.arg && view) {
         const s = now();
-        if (fromTable || `${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) {
+        if (fromTable || chapterId(ms.id, s?.n ?? 0) !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) {
           landing({ ...r, fresh: true });
           if (fromTable && !mine) { left = st().selection.main.head; tellFoot(); }
         }

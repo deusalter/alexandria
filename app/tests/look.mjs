@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // What a line for scripts/look-on-github.mjs asks for, and that the full archive it can look at is taken in whole.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { files, sent } from '../scripts/look-full.mjs';
 import { planOf, takeOver } from '../scripts/look-on-github.mjs';
-import { ALL_THEMES, createRunner, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, createRunner, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), runner = createRunner();
 const plan = (line) => planOf(line.split(' '), APP), shots = (p) => p.sheets.flatMap((s) => s.shots), names = (p) => shots(p).map((s) => s.file);
@@ -37,7 +37,7 @@ await runner.check('two machines share the sheets: each is made once, none is to
 await runner.check('the full archive: everything in it is taken by the app', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-look-')); let srv;
   try {
-    const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: APP, encoding: 'utf8' }); assert.equal(seed.status, 0, seed.stderr);
+    seedStarterArchive(dir);
     await files(dir, APP); srv = await startRealServer({ archiveDir: dir, keepArchive: true });
     assert.deepEqual(await sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
     const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json(), { counts } = await get('/api/health');

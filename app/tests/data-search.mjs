@@ -74,6 +74,16 @@ async function run() {
       assert.deepEqual(done, ['a', 'c', 'd']);
       await assert.rejects(inTurn({}, async () => { throw new Error('no'); }), /no/);
       assert.equal(await ask('after a failure'), 'after a failure');
+      // A slow search in one lane (e.g. notes reading in) must not block a book search in another lane.
+      let releaseNotes;
+      const slowNotes = inTurn({}, () => new Promise((r) => { releaseNotes = () => r('notes'); }), 'notes');
+      const t0 = performance.now();
+      const fastBook = await inTurn({}, async () => 'book', 'search');
+      const dt = performance.now() - t0;
+      releaseNotes();
+      assert.equal(fastBook, 'book');
+      assert.equal(await slowNotes, 'notes');
+      assert.ok(dt < 300, `book search waited ${Math.round(dt)} ms behind slow notes lane`);
     });
 
     // 2. Build a multi-kind archive (books, notes, manuscripts, memories, linked notes, agent memory, summons)

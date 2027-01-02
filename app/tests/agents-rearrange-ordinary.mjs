@@ -496,6 +496,229 @@ try {
     }
   });
 
+  await check('50 fresh hurried/out-of-order/misspelt requests and 18 review cases reach rearrange, while 80 fresh tricky book questions and 2 false positives stay off rearrange', () => {
+    const ownHurriedRequests = [
+      'letters larger', 'margins wider', 'type a bit smaller', 'lines further apart',
+      'column a little narrower', 'screen dimmer', 'spacing bigger', 'text slightly larger',
+      'page too dark', 'lines too close', 'column too wide', 'margins too cramped',
+      'smaler font', 'widre margins', 'ngiht mode', 'lgiht mode',
+      'leters bigger', 'sidebr off', 'less cluter', 'more spcing',
+      'warme light', 'colurs softer', 'dimer please', 'centr on ahab',
+      'fulscreen', 'narower column',
+      'no sidebar', 'no bars', 'lose the sidebar', 'ditch the bar',
+      'zen mode', 'distraction free', 'only the words', 'just the book',
+      'lights out', 'softer light', 'less glare', 'hurting my eyes',
+      'barely readable', 'darker background',
+      'quiet the rest', 'dim the rest', 'hide the rest', 'only the blue ones',
+      'only my highlights', 'exit full screen', 'reset the view', 'back to default',
+      'more contrast', 'looser lines',
+    ];
+    const reviewHurriedRequests = [
+      'text bigger', 'biger text', 'font too smal', 'too brigt', 'drak mode pls',
+      'cant read this', 'more space betwen lines', 'narrower colum', 'get rid of the bar',
+      'full screen', 'just the text', 'lights off', 'less clutter', 'calmer',
+      'warmer colours', 'fade the rest', 'only the red ones', 'centre on faulkner',
+    ];
+    const ownTrickyQuestions = [
+      'Why does the night feel so long in this chapter?',
+      'Is the dark wood a symbol of sin here?',
+      'When do the lights go out in the hall?',
+      'Why did her anger fade so suddenly?',
+      'Does the glare of the sun blind him on the road?',
+      'How does the bright morning change her mood?',
+      'Why is his memory of the war so dim?',
+      'Is he calmer after the letter arrives?',
+      'Why does she speak in a softer voice now?',
+      'Does the warm wind from the south mean rain?',
+      'Why does the text mention the red coat twice?',
+      'Is the print of the hand in the mud his?',
+      'Why is the bar of the harbour so dangerous at low tide?',
+      'Who stands behind the screen in the parlour?',
+      'Is the full moon a bad omen for the voyage?',
+      'Why can he barely read the faded inscription?',
+      'Is he just testing her patience here?',
+      'Why is she the only witness left in town?',
+      'What happens to the rest of the regiment after the river?',
+      'Why does he keep only the red letters in the box?',
+      'Who wears the blue ribbon at the fair?',
+      'Does the plot center on the inheritance?',
+      'What is at the centre of his quarrel with his brother?',
+      'Focus on the third line: why does she hesitate?',
+      'Focus on the last paragraph, what shifts in tone?',
+      'Can they undo the marriage after the scandal?',
+      'Could the council undo the decree before winter?',
+      'Did the truce reset the border between the two kingdoms?',
+      'Why did the estate fall into default after the harvest?',
+      'Why does he lose his temper at the inn?',
+      'How does she get rid of the unwanted suitor?',
+      'Why does the narrator ditch his old companion in Paris?',
+      'Why is the cottage too small for both families?',
+      'Is the river too wide to cross on foot here?',
+      'Why are the streets of the old quarter so narrow?',
+      'How close are the two sisters by the end of Book II?',
+      'Why is there so much space between the soldiers in line?',
+      'What do the two lines of Latin mean here?',
+      'Is the font in the chapel broken?',
+      'What type of boat do the fishermen use?',
+      'Why are his letters from Rome so brief?',
+      'What is written in the margins of the old Bible?',
+      'Why does the column of smoke rise over the hill?',
+      'Whose sidebar remark interrupts the trial?',
+      'Why is the room full of clutter after the auction?',
+      'Does the contrast between them soften later?',
+      'Why is the mode of address so formal here?',
+      'What does she mean by her background in Vienna?',
+      'Why can she not read his expression at dinner?',
+      'Cant he see that his uncle is deceiving him?',
+      'Why do her eyes fill with tears at the station?',
+      'Did his remark hurt her pride more than her hopes?',
+      'Who is the young page carrying the king’s cloak?',
+      'What is her view of the marriage settlement?',
+      'Why does he turn back at the crossroads?',
+      'Who sits on the left of the magistrate?',
+      'Does she have the right to refuse the offer?',
+      'Why does he hide the silver under the floorboards?',
+      'What does the portrait show about his grandfather?',
+      'Why did the family move north after the fire?',
+      'Does the quiet in the house frighten the children?',
+      'Why are the colours of the tapestry faded?',
+      'What does the clutter on his desk say about him?',
+      'Why is the scene calmer than the chapter before?',
+      'Why did he leave the rest of the letter unread?',
+      'Is it just the words of the oath that bind him?',
+      'What does the red light on the pier signify?',
+      'Why does the speaker turn off the lamp before speaking?',
+      'Could she really get rid of the debt so easily?',
+      'Why does he say the law is blinding them?',
+      'Is the prose intentionally cramped in this scene?',
+      'Why does the soldier look at the dark sky before dawn?',
+      'How does the narrator focus on the child’s fear?',
+      'Why does the bishop object to the new translation?',
+      'What happens when the troops zoom past the ridge?',
+      'Why is his handwriting so tiny in the postscript?',
+      'Who sits in the calm centre of the storm?',
+      'Why does she want less noise in the parlour?',
+      'What makes the winter sky look so harsh here?',
+      'Does he ever go back to how it was before the war?',
+    ];
+
+    const reviewUndoBlocking = [
+      'undo what you did', 'undo those changes', 'undo all that', 'undo your changes', 'undo again',
+      'undo the dark mode', 'undo the sidebar', 'revert the font', 'revert the page',
+      'undo taht', 'undo twice', 'undo the sorting', 'undo the grouping', 'undo the highlighting',
+      'revert it back', 'revert to before', 'fade out the other books', 'dim out the old notes',
+      'take back that change', 'put back the sidebar',
+    ];
+    const reviewNewHurried = [
+      'txt biger', 'bigr letters', 'font up', 'smaller txt plz', 'text to big', 'bit larger',
+      'increse font size', 'serif font pls', 'its glaring', 'screen too white', 'dim it', 'nite mode',
+      'back to light', 'sepia', 'colors too harsh', 'hdie sidebar', 'collapse left panel', 'fullscren',
+      'too busy', 'shwo notes', 'notes on the right', 'two pages side by side', 'one column',
+      'justify text', 'spred the dots', 'bigger dots', 'only books', 'colour by author', 'wider editor',
+    ];
+    const reviewPoliteUndoQuestions = [
+      'can you undo that?',
+      'could you undo that?',
+      'can you undo that for me?',
+      'undo that?',
+      'could you revert the font?',
+      'can you undo the dark mode?',
+      'can you undo that please?',
+      'can you take that back?',
+      'can you dim it?',
+      'please, can you undo that?',
+      'ok, could you please put the sidebar back?',
+      'hey, can we undo that?',
+      'and will you revert that?',
+      'could we undo that?',
+      'can you just undo that?',
+      'can you go ahead and undo that?',
+      'sorry, can you undo that?',
+      'Claude, can you undo that?',
+      'now can you undo it?',
+      'so can you undo that?',
+      'actually can you undo that?',
+      'can i undo that?',
+      'Claude, could you please just revert that?',
+      'sorry, would you take that back?',
+      'actually, undo that',
+      'could you, please, undo that?',
+      'can you, Claude, undo that?',
+    ];
+    const reviewAndQuestions = [
+      'Why did he gamble and lose everything?',
+      'Did they sail away and lose the rest?',
+      'Did the ship turn and drop all its sails?',
+      'Why does she get up and switch off the light?',
+      'Why does he want to undo the past?',
+      'Can the curse be undone?',
+      'Is the light meant to dim there?',
+      'Would he fade the rest of them out if he could?',
+      'did she undo it?',
+    ];
+
+    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests, ...reviewUndoBlocking, ...reviewNewHurried, ...reviewPoliteUndoQuestions]) {
+      assert.equal(asksForRearrange(q, { place: 'reader' }), true, `Hurried/undo request missed asksForRearrange: "${q}"`);
+      const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      assert.notEqual(r.tier, 'quick', `Hurried/undo request downgraded to quick (${r.reason}): "${q}"`);
+    }
+
+    const leaked = [];
+    for (const q of [...ownTrickyQuestions, ...reviewAndQuestions]) {
+      if (asksForRearrange(q, { place: 'reader' })) leaked.push(`asksForRearrange: ${q}`);
+      const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      if (r.reason === 'rearrange') leaked.push(`route=rearrange: ${q}`);
+    }
+    assert.deepEqual(leaked, [], `Plain book questions leaked to rearrange: ${leaked.join(' | ')}`);
+
+    for (const fp of ['Focus on the second sentence: what is it saying?', 'Undo the treaty, could they?', 'did she undo it?']) {
+      assert.equal(asksForRearrange(fp, { place: 'reader' }), false, `Must stay off asksForRearrange: "${fp}"`);
+      const r = routeQuestion({ prompt: fp, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      assert.equal(r.tier, 'quick', `Must stay quick (${r.tier}/${r.reason}): "${fp}"`);
+    }
+  });
+
+  await check('Long comma-separated word lists stay linear (well under 100 ms for 25 and 200 words)', () => {
+    const names25 = 'Anna, Boris, Clara, Denis, Elena, Fedor, Galina, Hugo, Irina, Jonas, Katya, Lev, Maria, Nikolai, Olga, Pavel, Rosa, Sergei, Tanya, Ulrich, Vera, Wanda, Yuri, Zoya, Arkady — which of them never speaks?';
+    const words200 = Array.from({ length: 200 }, (_, i) => (i % 5 === 0 ? 'please' : `word${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 7) % 26))}`)).join(', ') + ' — which one never speaks?';
+    const repeatedKeywords200 = Array.from({ length: 200 }, (_, i) => ['please', 'so', 'now', 'just', 'sorry', 'and', 'actually', 'ok'][i % 8]).join(', ') + ' — what does this mean?';
+    const spacedKeywords200 = Array.from({ length: 200 }, (_, i) => ['please', 'so', 'now', 'just', 'sorry', 'and', 'actually', 'ok'][i % 8]).join(' ') + ' what does this mean?';
+
+    for (const sample of [names25, words200, repeatedKeywords200, spacedKeywords200]) {
+      const t0 = performance.now();
+      const matched = asksForRearrange(sample, { place: 'reader' });
+      const routed = routeQuestion({ prompt: sample, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      const elapsed = performance.now() - t0;
+      assert.equal(matched, false, `List question should not match asksForRearrange: ${sample.slice(0, 60)}`);
+      assert.notEqual(routed.reason, 'rearrange', `List question should not route as rearrange: ${sample.slice(0, 60)}`);
+      assert.ok(elapsed < 100, `List question took ${elapsed.toFixed(1)} ms (expected < 100 ms): ${sample.slice(0, 60)}`);
+    }
+  });
+
+  await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt and undo requests under auto', async () => {
+    for (const q of [
+      'text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest',
+      'centre on faulkner', 'undo what you did', 'revert the font', 'dim it', 'txt biger', 'two pages side by side',
+      'can you undo that?', 'could you undo that?', 'can you undo that for me?', 'undo that?',
+      'could you revert the font?', 'can you undo the dark mode?', 'can you undo that please?',
+      'can you dim it?', 'can you take that back?', 'could we undo that?', 'can you just undo that?',
+      'can you go ahead and undo that?', 'sorry, can you undo that?', 'Claude, can you undo that?', 'can i undo that?',
+      'could you, please, undo that?', 'can you, Claude, undo that?',
+    ]) {
+      const idx = seen.length;
+      await post('/api/conversations', {
+        agent: 'claude',
+        model: 'auto',
+        place: 'reader',
+        allowRearrange: true,
+        state: STATE('reader'),
+        prompt: q,
+        anchor: ANCHOR('reader'),
+      });
+      assert.ok(seen[idx].prompt.includes('Shell vocabulary'), `Hurried request missed Shell vocabulary under auto: "${q}"`);
+    }
+  });
+
   await check('Plain Reader Ask gets compact one-line rearrange verbs (no 18 KB JSON) and retries with full vocab on invalid action', async () => {
     mode = 'reader-invalid-then-valid';
     const start = seen.length;
