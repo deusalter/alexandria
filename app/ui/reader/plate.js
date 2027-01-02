@@ -55,14 +55,16 @@ export function makePlate(o) {
   const drop = () => { hand = null; stage.classList.remove('held'); }; stage.addEventListener('pointercancel', drop);
   stage.addEventListener('pointerup', (e) => { if (!hand) return; const { far } = hand; drop(); if (far > 5) return; const px = e.clientX - room.left, py = e.clientY - room.top; if (px >= x && px <= x + w * k && py >= y && py <= y + tall * k) look(px, py); else close(); });
   const wheelKind = makeWheelKind();
-  stage.addEventListener('wheel', (e) => {
+  el.addEventListener('wheel', (e) => {
     if (!own) return;
     e.preventDefault();
     const unit = [1, 16, 120][e.deltaMode] || 1;
     const dx = e.deltaX * unit, dy = e.deltaY * unit;
     const kind = wheelKind(e);
-    if (kind === 'pinch') return to(k * Math.exp(-dy * .01), e.clientX - room.left, e.clientY - room.top, true);
-    if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), e.clientX - room.left, e.clientY - room.top, true);
+    const px = clamp(e.clientX - room.left, 0, room.w);
+    const py = clamp(e.clientY - room.top, 0, room.h);
+    if (kind === 'pinch') return to(k * Math.exp(-dy * .01), px, py, true);
+    if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), px, py, true);
     if (k > 1.01) { x -= dx; y -= dy; put(true); }
   }, { passive: false });
   const ro = new ResizeObserver(() => { if (own && el.classList.contains('here')) { measure(); put(true); } }); ro.observe(stage);
