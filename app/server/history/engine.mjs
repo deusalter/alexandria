@@ -20,7 +20,7 @@ import { numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { computeLineDiff } from '../line-diff.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, chapterFilesOf, formatChapterKey, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, formatChapterId, formatChapterKey, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { livesOf, nameThen } from './lives.mjs';
 import { forgetRenames, isNote, leftSince, readLines, under, wasRenamed } from './renamed.mjs';
@@ -2624,8 +2624,10 @@ async function closeChapterBeside(archiveDir, manifests, relPath, page, versionI
   const then = page.chapter && (await numberThen(archiveDir, manifests, page.chapter, versionId));
   if (!(shown && (await isChapterClosed(archiveDir, msId, shown.n))) && !(then && (await wasChapterClosed(archiveDir, msId, then.numbering, then.was)))) return null;
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null).catch(() => null);
-  const nn = formatChapterKey(await computeNextN(archiveDir, msId, meta || {}));
-  await setEntityAgentAccess(archiveDir, [{ ref: `${msId}/${nn}`, kind: 'chapter', label: title || `${msId}/${nn}`, allowAgents: false }]);
+  const nextN = await computeNextN(archiveDir, msId, meta || {});
+  const nn = formatChapterKey(nextN);
+  const chRef = formatChapterId(msId, nextN);
+  await setEntityAgentAccess(archiveDir, [{ ref: chRef, kind: 'chapter', label: title || chRef, allowAgents: false }]);
   return nn;
 }
 
