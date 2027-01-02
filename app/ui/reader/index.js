@@ -1284,16 +1284,17 @@ export function mount(host, route, ctx) {
     let layout = 'cover';
 
     if (col && hostW > 0) {
+      const liveShift = scroller.getBoundingClientRect().left - hostRect.left;
       const colR = col.getBoundingClientRect();
-      // Subtract any active shift so re-measuring while open is idempotent.
-      let rawL = colR.left - typeShiftPx;
-      let rawR = colR.right - typeShiftPx;
+      // Subtract the live transform shift so re-measuring mid-glide or while open is exact.
+      let rawL = colR.left - liveShift;
+      let rawR = colR.right - liveShift;
       const headEl = col.querySelector('.text-head');
       if (headEl) {
         const hr = headEl.getBoundingClientRect();
         if (hr.width > 0 && hr.bottom > hostRect.top && hr.top < hostRect.bottom) {
-          rawL = Math.min(rawL, hr.left - typeShiftPx);
-          rawR = Math.max(rawR, hr.right - typeShiftPx);
+          rawL = Math.min(rawL, hr.left - liveShift);
+          rawR = Math.max(rawR, hr.right - liveShift);
         }
       }
       rawL = Math.max(hostRect.left, rawL);
@@ -1324,7 +1325,7 @@ export function mount(host, route, ctx) {
             const selRange = getSelection?.()?.rangeCount ? getSelection().getRangeAt(0) : null;
             const selRect = selRange && col.contains(selRange.commonAncestorContainer) ? selRange.getBoundingClientRect() : null;
             const probeRect = (selRect && selRect.width > 0) ? selRect : anchorEl?.getBoundingClientRect();
-            const onRightPage = Boolean(probeRect && (probeRect.left - typeShiftPx) >= midX - 8);
+            const onRightPage = Boolean(probeRect && (probeRect.left - liveShift) >= midX - 8);
             const targetRight = hostRect.right - sheetW - gap;
             if (onRightPage) {
               nextShift = -Math.max(0, Math.round(rawR - targetRight));

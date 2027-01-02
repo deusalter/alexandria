@@ -218,6 +218,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 
 /* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
 .reading-host.turning { --leaf-paper: var(--leaf); overflow: clip; }
+.reading-host.turning:has(> .leaf-bed.leaf-bleed) { background: var(--leaf-paper); }
 html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
 html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
 html[data-theme][data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]).book-pages #main { left: var(--rail-w); }
@@ -404,8 +405,10 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
-.reading-host.type-shifted > .page-run { transform: translateX(var(--type-shift, 0px)); transition: transform var(--m-2, 240ms) var(--ease), --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
-@media (prefers-reduced-motion: reduce) { .reading-host.type-shifted > .page-run { transition: none; } }
+.reading-host.type-shifted > :is(.page-run, .leaf-bed, .leaf-stage) { transform: translateX(var(--type-shift, 0px)); transition: transform var(--m-2, 240ms) var(--ease); }
+.reading-host.type-shifted > .page-run { transition: transform var(--m-2, 240ms) var(--ease), --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
+.reading-host.type-shifted > .ribbon { translate: var(--type-shift, 0px) 0; transition: translate var(--m-2, 240ms) var(--ease); }
+@media (prefers-reduced-motion: reduce) { .reading-host.type-shifted > :is(.page-run, .leaf-bed, .leaf-stage, .ribbon) { transition: none; } }
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .reading-host.telling > .page-run { --fade-end: calc(26 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }   /* SOFT in ui/studio/index.js keeps the line you write clear of it */
