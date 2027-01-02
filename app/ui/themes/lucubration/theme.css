@@ -17,6 +17,12 @@ html[data-theme=lucubration][data-light=night] {
   --ink-soft: #A39B8A;
   --rule: rgba(211, 202, 183, .16);
   --accent: #E9A95B;
+  --act: #9C501B;
+  --on-act: #F6EFE2;
+  --luc-sheet: #201B16;
+  --luc-edge: rgba(233, 169, 91, .28);
+  --luc-shadow: rgba(5, 5, 12, .68);
+  --luc-veil: rgba(7, 8, 18, .48);
   --ground-ink: #D3CAB7;
   --ground-soft: #ADA594;
 
@@ -100,6 +106,12 @@ html[data-theme=lucubration][data-light=day] {
   --ink-soft: #5A5446;
   --rule: rgba(31, 29, 26, .16);
   --accent: #7C3D10;
+  --act: #7C3D10;
+  --on-act: #F5F1E8;
+  --luc-sheet: #F7F4EC;
+  --luc-edge: rgba(31, 29, 26, .22);
+  --luc-shadow: rgba(31, 29, 26, .16);
+  --luc-veil: rgba(31, 29, 26, .14);
   --ground-ink: #1F1D1A;
   --ground-soft: #544E41;
 
@@ -1088,6 +1100,60 @@ html[data-theme=lucubration] .book p.drop { --initial: 5; }
 html[data-theme=lucubration] .book p.drop::first-letter { color: var(--accent); }
 /* the light in which your sources stand (shadows.js) ends nowhere with an edge */
 html[data-theme=lucubration] .src-drawn[data-under=true] { mask: linear-gradient(transparent, #000 12%); } html[data-theme=lucubration] .src-drawn .at { position: absolute; inset: 0; }
+
+/* Sheets laid over the page: a warm dark-umber mezzotint stock with a quiet lamplight edge; the page behind steps back. */
+html[data-theme=lucubration] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--luc-sheet);
+  background: var(--luc-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--luc-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--luc-edge) 55%, transparent);
+  border-right: 1px solid var(--luc-edge);
+  box-shadow: 18px 0 44px var(--luc-shadow), 3px 0 10px var(--luc-shadow);
+}
+html[data-theme=lucubration] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
+  --leaf: var(--luc-sheet);
+  background: var(--luc-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--luc-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--luc-edge) 55%, transparent);
+  border-left: 1px solid var(--luc-edge);
+  box-shadow: -18px 0 44px var(--luc-shadow), -3px 0 10px var(--luc-shadow);
+}
+html[data-theme=lucubration] :is(.type-line:not(.type-sheet), .desk-dock) {
+  --leaf: var(--luc-sheet);
+  background: var(--luc-sheet);
+  border-color: var(--luc-edge);
+  box-shadow: 0 -10px 30px var(--luc-shadow);
+}
+html[data-theme=lucubration] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer) {
+  --leaf: var(--luc-sheet);
+  background: var(--luc-sheet);
+  border-color: var(--luc-edge);
+  box-shadow: 0 10px 30px var(--luc-shadow);
+}
+html[data-theme=lucubration][data-light=night] .selbar {
+  --leaf: var(--luc-sheet);
+  background: var(--luc-sheet);
+  border-color: var(--luc-edge);
+  box-shadow: 0 10px 30px var(--luc-shadow), 0 2px 8px var(--luc-shadow);
+}
+html[data-theme=lucubration] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
+html[data-theme=lucubration] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--luc-veil);
+}
+@media (max-width: 87.5em) {
+  html[data-theme=lucubration] { --luc-veil: rgba(7, 8, 18, .24); }
+  html[data-theme=lucubration][data-light=day] { --luc-veil: rgba(31, 29, 26, .07); }
+}
+html[data-theme=lucubration][data-light=night] .leaf-stack {
+  background: repeating-linear-gradient(90deg, #1E1A14 0 1px, #0F0D0A 1px 2px);
+  border-color: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+html[data-theme=lucubration][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
 
 /* Left navigation bar face (bar.js): indigo mezzotint plate & warm study-lamp glow at the right seam. */
 html[data-nav="left"][data-theme=lucubration] #head {
