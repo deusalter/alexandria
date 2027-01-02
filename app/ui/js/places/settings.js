@@ -21,11 +21,12 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { GRAPHS, chooseGraph, currentGraph, recentGraphs } from './graph.js';
+import { GRAPHS, chooseGraph, currentGraph, recentGraphs, showTrialGraph } from './graph.js';
 import { hand } from '../hand.js';
 import { graphThumb } from '../mind/graph-thumbs.js';
 import { drawGraphPlate } from '../mind/graph-plate.js';
 import { chooseLight, currentTheme, followsComputer, recentThemes, themeOrder, themes, turn, userSetTheme } from '../themes.js';
+import { startGraphTrial, startThemeTrial } from '../try-look.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
@@ -103,6 +104,7 @@ function look(host) {
     if (!undoing) undoStack.push({ kind: 'theme', prev: state.theme });
     userSetTheme(id, { quiet: true, show: turn });
   };
+  const tryTheme = (id = state.theme, returnFocus = null) => startThemeTrial(id, { returnFocus });
   const spineButtons = themeIds.map(id => h('button', {
     type: 'button',
     class: 'look',
@@ -124,9 +126,17 @@ function look(host) {
     buildShelf(spineButtons.slice(0, topCount), recentThemeCount > 0 && recentThemeCount < topCount ? recentThemeCount : 0),
     tiers === 2 ? buildShelf(spineButtons.slice(topCount), 0) : null,
   );
-  // 2D arrow walking across spines: Left/Right walk along shelves, Up/Down step between tiers when two shelves exist.
+  // 2D arrow walking across spines, and Space tries the focused theme on your own page.
   lookCase.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === ' ' && !e.shiftKey) {
+      const radio = e.target.closest?.('.look[role=radio]');
+      if (!radio) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tryTheme(radio.dataset.id, `.look-case .look[data-id="${CSS.escape(radio.dataset.id)}"]`);
+      return;
+    }
     const all = [...lookCase.querySelectorAll('[role=radio]')];
     const at = all.indexOf(document.activeElement);
     if (at < 0) return;
@@ -150,9 +160,9 @@ function look(host) {
   const lecternTitle = h('b', null, themes[state.theme]?.name || '');
   const lecternLine = h('i', { 'aria-hidden': 'true' });
   const lecternIn = h('div', { class: 'look-in' }, lecternTitle, lecternLine);
-  const lectern = h('div', { class: 'look-lectern' }, lecternIn);
+  const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryTheme(state.theme, '.look-lectern .look-try') }, 'On your page');
+  const lectern = h('div', { class: 'look-lectern' }, lecternIn, tryThemeBtn);
   const row = h('div', { class: 'looks' }, lectern, lookCase);
-
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
     .then(({ words, verse }) => {
       if (!lecternIn.isConnected) return;
@@ -166,10 +176,12 @@ function look(host) {
   const colRows = graphCols === 2 ? Math.ceil(graphIds.length / 2) : graphIds.length;
   const shownGraph = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 
+  const tryGraph = (id = shownGraph(), returnFocus = null) => startGraphTrial(id, { graphs: GRAPHS, chooseGraph, showTrialGraph, returnFocus });
+  const tryGraphBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryGraph(shownGraph(), '.set-graph-plate .look-try') }, 'On your graph');
   const plateArt = h('div', { class: 'sgp-art', 'aria-hidden': 'true' });
   const plateName = h('span', { class: 'sgp-name' });
   const plateLine = h('i', { 'aria-hidden': 'true' });
-  const plate = h('div', { class: 'set-graph-plate' }, plateArt, h('div', { class: 'sgp-foot' }, plateName, plateLine));
+  const plate = h('div', { class: 'set-graph-plate' }, plateArt, h('div', { class: 'sgp-foot' }, h('div', { class: 'sgp-meta' }, plateName, plateLine), tryGraphBtn));
   let lastGraphDrawn = null, plateRaf = 0;
   const paintPlate = id => {
     if (!plateArt.isConnected) return;
@@ -222,6 +234,14 @@ function look(host) {
   );
   graphRow.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === ' ' && !e.shiftKey) {
+      const radio = e.target.closest?.('.set-graph[role=radio]');
+      if (!radio) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tryGraph(radio.dataset.id, `.set-graphs .set-graph[data-id="${CSS.escape(radio.dataset.id)}"]`);
+      return;
+    }
     const all = [...graphRow.querySelectorAll('[role=radio]')];
     const at = all.indexOf(document.activeElement);
     if (at < 0) return;
@@ -386,7 +406,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -405,7 +426,6 @@ function agents(host) {
           'data-agent': id,
           'aria-pressed': String(onNow),
           onclick: () => {
-            if (!onNow && !usable.length) showAll = true;
             touched.add(id);
             setAgentTaken(id, !onNow, found);
             drawRows();
@@ -461,22 +481,24 @@ function agents(host) {
     }
   }
 
-  away = comingBack(async () => {
-    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
-    try {
-      const now = await fetchAgents({ force: true });
-      if (!list.isConnected) return;
-      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
-      const next = now.filter(x => x.installed).map(x => x.id).join();
-      if (prev !== next) redraw();
-    } catch {}
-  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
     fresh = newlyInstalled(got);
     if (fresh.length) markInstalledSeen(got); // offered here once, never in the way
     drawRows();
+    const installedCount = got.filter(x => x.installed).length;
+    if (installedCount < AGENTS.length) {
+      away = comingBack(async () => {
+        try {
+          const now = await fetchAgents({ force: true });
+          if (!list.isConnected) return;
+          const prev = found.filter(x => x.installed).map(x => x.id).join();
+          const next = now.filter(x => x.installed).map(x => x.id).join();
+          if (prev !== next) redraw();
+        } catch {}
+      });
+    }
   }).catch(e => rows.forEach(r => { r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
