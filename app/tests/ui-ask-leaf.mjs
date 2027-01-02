@@ -727,7 +727,7 @@ try {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.evaluate(() => window.AX.userSetTheme('mordant', { quiet: true }));
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant');
-    await page.keyboard.press('t');
+    await page.locator('.read-foot button', { hasText: 'Type' }).click();
     await page.waitForSelector('.type-line:not([hidden]) [data-k="size"]');
     const dial = page.locator('.type-line [data-k="size"]');
     await dial.focus();
