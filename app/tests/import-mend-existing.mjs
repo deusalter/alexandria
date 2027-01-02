@@ -410,6 +410,206 @@ try {
     assert.equal(metaA.scanMended.at, undefined, 'no wall-clock timestamp in meta.json');
   });
 
+  await check('Looked-up words, proposed notes, scholar quotations, and book story move along line by line while other books stay byte-for-byte identical, and Step back restores them', async () => {
+    const dir = path.join(root, 'refs-move');
+    const b1 = 'Wait\u00AC ing, fanning themselves by the harbour wall while waiting on the steps.';
+    const b2 = 'Before sunset the lantern was lit along the long stone quay and noticed';
+    const b3 = 'that the boatman kept his quiet watch until the evening bell.';
+    const b4 = 'Later they heard the evening bell across the water.';
+    await seedBook(dir, 'w-refs', {
+      meta: { title: 'Harbour Notes' },
+      chapters: [{
+        id: 't-refs-1', title: 'Ch 1', form: 'prose',
+        blocks: [
+          { id: 't-refs-1:1', n: 1, kind: 'p', page: '1', text: b1 },
+          { id: 't-refs-1:2', n: 2, kind: 'p', page: '1', text: b2 },
+          { id: 't-refs-1:3', n: 3, kind: 'p', page: '2', text: b3 },
+          { id: 't-refs-1:4', n: 4, kind: 'p', page: '2', text: b4 },
+        ],
+      }],
+    });
+    // Mark whose quote is literally "Wait¬ ing"
+    const markOrig = {
+      id: 'm-wait', workId: 'w-refs', textId: 't-refs-1', target: 't-refs-1:1',
+      start: 0, end: 9, quote: 'Wait\u00AC ing', note: 'My own note stays verbatim.',
+    };
+    await fs.writeFile(path.join(dir, 'notes', 'w-refs.jsonl'), JSON.stringify(markOrig) + '\n', 'utf8');
+
+    // Looked-up words: one for another book (must stay byte-for-byte!), one for this book after "Wait¬ ing"
+    const otherWordLine = '{"id":"word-other","word":"sea","met":"sea","quote":"By the sea.","workId":"w-other","textId":"t-other-1","target":"t-other-1:1","start":7,"end":10,"date":"2026-04-01T00:00:00.000Z"}';
+    const fanStart = b1.indexOf('fanning');
+    const thisWordObj = {
+      id: 'word-this', word: 'fan', met: 'fanning', quote: b1,
+      workId: 'w-refs', textId: 't-refs-1', target: 't-refs-1:1',
+      start: fanStart, end: fanStart + 7, date: '2026-04-01T00:00:00.000Z',
+    };
+    await fs.mkdir(path.join(dir, 'memory', 'yours'), { recursive: true });
+    const wordsPath = path.join(dir, 'memory', 'yours', 'words.jsonl');
+    await fs.writeFile(wordsPath, `${otherWordLine}\n${JSON.stringify(thisWordObj)}\n`, 'utf8');
+
+    // Proposed notes: one for another book (must stay byte-for-byte!), one for this book with broken quote
+    const otherPropLine = '{"id":"pn-001","agent":"claude","status":"pending","target":"t-other-1:2","textId":"t-other-1","workId":"w-other","quote":"Other quote","kind":"note","note":"Untouched."}';
+    const thisPropObj = {
+      id: 'pn-002', agent: 'claude', status: 'pending', target: 't-refs-1:1',
+      textId: 't-refs-1', workId: 'w-refs', quote: 'Wait\u00AC ing, fanning',
+      kind: 'note', note: 'Agent suggestion stays intact.',
+    };
+    await fs.mkdir(path.join(dir, 'proposals'), { recursive: true });
+    const proposalsPath = path.join(dir, 'proposals', 'notes.jsonl');
+    await fs.writeFile(proposalsPath, `${otherPropLine}\n${JSON.stringify(thisPropObj)}\n`, 'utf8');
+
+    // Scholar quotations: one for this book, one for another book
+    await fs.mkdir(path.join(dir, 'scholar', 'quotations'), { recursive: true });
+    const q1Path = path.join(dir, 'scholar', 'quotations', 'q-001.json');
+    const q2Path = path.join(dir, 'scholar', 'quotations', 'q-002.json');
+    const q1Orig = {
+      id: 'q-001', workId: 'w-refs', textId: 't-refs-1', blockId: 't-refs-1:1',
+      start: 0, end: 18, quote: b1.slice(0, 18), route: '#reader/t-refs-1?at=t-refs-1:1',
+    };
+    const q2Raw = '{"id":"q-002","workId":"w-other","textId":"t-other-1","blockId":"t-other-1:1","start":0,"end":5,"quote":"Hello"}\n';
+    await fs.writeFile(q1Path, JSON.stringify(q1Orig, null, 2) + '\n', 'utf8');
+    await fs.writeFile(q2Path, q2Raw, 'utf8');
+
+    // Per-book story.json: block 3 gets merged into block 2, shifting block 4's blockIdx from 3 to 2!
+    const storyPath = path.join(dir, 'books', 'w-refs', 'story.json');
+    const storyOrig = {
+      version: 1, workId: 'w-refs',
+      entries: [{
+        horizon: { textId: 't-refs-1', chapterIdx: 0, blockId: 't-refs-1:4', blockIdx: 3 },
+        summary: 'The evening bell sounded.',
+        agent: 'claude',
+        threadId: 's-story-1',
+        updatedAt: '2026-04-01T00:00:00.000Z',
+      }],
+    };
+    await fs.writeFile(storyPath, JSON.stringify(storyOrig, null, 2) + '\n', 'utf8');
+
+    const res = await mendExistingBook(dir, 'w-refs');
+    assert.equal(res.status, 'mended', 'chapter with words/proposals/quotations/story must be mended');
+    assert.equal(res.chaptersMended, 1);
+
+    // Mark quote updated from "Wait¬ ing" -> "Waiting"
+    const mendedMark = JSON.parse((await fs.readFile(path.join(dir, 'notes', 'w-refs.jsonl'), 'utf8')).trim());
+    assert.equal(mendedMark.quote, 'Waiting');
+    assert.equal(mendedMark.start, 0);
+    assert.equal(mendedMark.end, 7);
+    assert.equal(mendedMark.note, 'My own note stays verbatim.');
+
+    // Looked-up words: other book byte-for-byte identical, this book shifted & sentence clean
+    const wordsLines = (await fs.readFile(wordsPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(wordsLines[0], otherWordLine, 'other book word line must stay byte-for-byte identical');
+    const mendedWord = JSON.parse(wordsLines[1]);
+    assert.equal(mendedWord.start, 9);
+    assert.equal(mendedWord.end, 16);
+    assert.equal(mendedWord.met, 'fanning');
+    assert.ok(mendedWord.quote.startsWith('Waiting, fanning'), mendedWord.quote);
+
+    // Proposed notes: other book byte-for-byte identical, this book quote updated & note untouched
+    const propLines = (await fs.readFile(proposalsPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(propLines[0], otherPropLine, 'other book proposal line must stay byte-for-byte identical');
+    const mendedProp = JSON.parse(propLines[1]);
+    assert.equal(mendedProp.quote, 'Waiting, fanning');
+    assert.equal(mendedProp.note, 'Agent suggestion stays intact.');
+
+    // Scholar quotations: q-001 moved, q-002 untouched
+    const mendedQ1 = JSON.parse(await fs.readFile(q1Path, 'utf8'));
+    assert.equal(mendedQ1.quote, 'Waiting, fanning');
+    assert.equal(mendedQ1.start, 0);
+    assert.equal(mendedQ1.end, 16);
+    assert.equal(await fs.readFile(q2Path, 'utf8'), q2Raw);
+
+    // story.json: blockIdx moved from 3 to 2 after cut paragraph joined
+    const mendedStory = JSON.parse(await fs.readFile(storyPath, 'utf8'));
+    assert.equal(mendedStory.entries[0].horizon.blockId, 't-refs-1:4');
+    assert.equal(mendedStory.entries[0].horizon.blockIdx, 2);
+
+    // Prior copies saved to .trash/
+    const trash = await fs.readdir(path.join(dir, '.trash'));
+    assert.ok(trash.some((n) => n.includes('words.jsonl')), 'words.jsonl backed up to .trash');
+    assert.ok(trash.some((n) => n.includes('proposals__notes.jsonl') || n.includes('notes.jsonl')), 'proposals backed up to .trash');
+    assert.ok(trash.some((n) => n.includes('q-001.json')), 'quotation backed up to .trash');
+    assert.ok(trash.some((n) => n.includes('story.json')), 'story.json backed up to .trash');
+
+    // Append another book's word before Step back to verify Step back keeps it byte-for-byte intact
+    const addedOtherWord = '{"id":"word-new","word":"bell","met":"bell","quote":"The bell.","workId":"w-other","textId":"t-other-1","target":"t-other-1:2","start":4,"end":8,"date":"2026-04-02T00:00:00.000Z"}';
+    await fs.appendFile(wordsPath, addedOtherWord + '\n', 'utf8');
+
+    await restoreBookAsItWas(dir, 'w-refs');
+    const wordsRestored = (await fs.readFile(wordsPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(wordsRestored[0], otherWordLine);
+    assert.equal(wordsRestored[1], JSON.stringify(thisWordObj));
+    assert.equal(wordsRestored[2], addedOtherWord, 'concurrently added word survived Step back');
+    const propRestored = (await fs.readFile(proposalsPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(propRestored[0], otherPropLine);
+    assert.equal(propRestored[1], JSON.stringify(thisPropObj));
+    assert.equal(JSON.parse(await fs.readFile(q1Path, 'utf8')).quote, q1Orig.quote);
+    assert.equal(JSON.parse(await fs.readFile(storyPath, 'utf8')).entries[0].horizon.blockIdx, 3);
+  });
+
+  await check('Concurrent lines added to words.jsonl and proposals/notes.jsonl during an interrupted mend survive recovery; truly unplaceable pointer skips only its chapter', async () => {
+    const dir = path.join(root, 'refs-conc');
+    const b1 = 'Wait\u00AC ing, fanning themselves while waiting on the quay.';
+    const b2 = 'Warm\u00AC ing fires burned along the stone wall while warming hands.';
+    await seedBook(dir, 'w-rconc', {
+      meta: { title: 'Quay Fires' },
+      chapters: [
+        { id: 't-rconc-1', title: 'Ch 1', form: 'prose', blocks: [{ id: 't-rconc-1:1', n: 1, kind: 'p', text: b1 }] },
+        { id: 't-rconc-2', title: 'Ch 2', form: 'prose', blocks: [{ id: 't-rconc-2:1', n: 1, kind: 'p', text: b2 }] },
+      ],
+    });
+    await fs.mkdir(path.join(dir, 'memory', 'yours'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'proposals'), { recursive: true });
+    const wordsPath = path.join(dir, 'memory', 'yours', 'words.jsonl');
+    const propPath = path.join(dir, 'proposals', 'notes.jsonl');
+    const fanStart = b1.indexOf('fanning');
+    await fs.writeFile(wordsPath, [
+      JSON.stringify({ id: 'w-1', word: 'fan', met: 'fanning', quote: b1, workId: 'w-rconc', textId: 't-rconc-1', target: 't-rconc-1:1', start: fanStart, end: fanStart + 7 }),
+      // Unplaceable pointer on ch 2 (text at 0..6 is not "ghosts") -> leaves ONLY ch 2 out!
+      JSON.stringify({ id: 'w-bad', word: 'ghost', met: 'ghosts', quote: 'ghosts', workId: 'w-rconc', textId: 't-rconc-2', target: 't-rconc-2:1', start: 0, end: 6 }),
+    ].join('\n') + '\n', 'utf8');
+    await fs.writeFile(propPath, JSON.stringify({
+      id: 'pn-10', agent: 'claude', status: 'pending', target: 't-rconc-1:1', textId: 't-rconc-1', workId: 'w-rconc', quote: 'Wait\u00AC ing, fanning', kind: 'note', note: 'Keep me.',
+    }) + '\n', 'utf8');
+
+    // Stop right before writing words.jsonl
+    let stopped = false;
+    try {
+      await mendExistingBook(dir, 'w-rconc', {
+        onBeforeStep: (step) => {
+          if (step === 'words') { stopped = true; throw new Error('STOP_WORDS'); }
+        },
+      });
+    } catch (e) {
+      if (e.message !== 'STOP_WORDS') throw e;
+    }
+    assert.equal(stopped, true);
+
+    // Meanwhile another word and another proposal are appended!
+    const concurrentWord = '{"id":"w-live","word":"quay","met":"quay","quote":"On the quay.","workId":"w-other","textId":"t-other-9","target":"t-other-9:1","start":7,"end":11}';
+    const concurrentProp = '{"id":"pn-live","agent":"codex","status":"pending","target":"t-other-9:1","textId":"t-other-9","workId":"w-other","quote":"On the quay","kind":"note","note":"Added meanwhile."}';
+    await fs.appendFile(wordsPath, concurrentWord + '\n', 'utf8');
+    await fs.appendFile(propPath, concurrentProp + '\n', 'utf8');
+
+    const recovered = await recoverPendingMends(dir);
+    assert.equal(recovered, 1);
+
+    // Chapter 1 mended, chapter 2 left alone because of w-bad
+    const ch1 = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-rconc', 'text', '001.json'), 'utf8'));
+    const ch2 = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-rconc', 'text', '002.json'), 'utf8'));
+    assert.ok(ch1.blocks[0].text.startsWith('Waiting, fanning'));
+    assert.equal(ch2.blocks[0].text, b2, 'chapter 2 left out due to truly unplaceable word pointer');
+
+    // Both moved lines AND concurrently added lines survived
+    const finalWords = (await fs.readFile(wordsPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(finalWords.length, 3);
+    assert.equal(JSON.parse(finalWords[0]).start, 9);
+    assert.equal(finalWords[2], concurrentWord, 'concurrently added word survived recovery');
+    const finalProps = (await fs.readFile(propPath, 'utf8')).trimEnd().split('\n');
+    assert.equal(finalProps.length, 2);
+    assert.equal(JSON.parse(finalProps[0]).quote, 'Waiting, fanning');
+    assert.equal(finalProps[1], concurrentProp, 'concurrently added proposal survived recovery');
+  });
+
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

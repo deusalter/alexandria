@@ -25,6 +25,14 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
+let openBookSent = null;
+const tellBookOpen = (book) => {
+  const next = book || null;
+  if (next === openBookSent) return;
+  openBookSent = next;
+  api('POST', '/api/reading/open', { book: next }, { keepalive: true }).catch(() => {});
+};
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => tellBookOpen(null));
 
 // What agents said about this chapter: the answers you asked for here.
 /** A note you took: one that was proposed, or a claim from an errand or from two agents, signed by who made it. Where the other one disputes it, that
@@ -170,7 +178,7 @@ const context = shell => ({
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
-  opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
+  opened(P) { if (now) { now.page = P; now.here?.(); tellBookOpen(now.reader?.work || null); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
@@ -193,6 +201,8 @@ const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.
 function open(it, route, shell) {
   if (it.wordless = wordless(route.arg)) { it.host.append(h('div', { class: 'page reading reader' }, nothing('“' + A.get(route.arg).title + '” has no chapters to read', choose()))); return; }
   const id = toOpen(route.arg);
+  const openingWork = id ? (A.get(id)?.workId || (A.typeOf(id) === 'work' ? id : null)) : null;
+  if (openingWork) tellBookOpen(openingWork);
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
@@ -295,5 +305,6 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
+  tellBookOpen(null);
   closeExplain({ silent: true }); evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }
