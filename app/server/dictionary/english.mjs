@@ -703,7 +703,12 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
       const runObj = /^of\s+(?:(?:the|a|an|this|that|my|his|her|our|their)\s+)?(?:[a-z]+\s+)?(?:business|farm|house|household|inn|shop|store|office|company|companies|estate|mill|factory|government|affairs|establishment|school|college|hotel|bank|railway|railroad|enterprise|kitchen|tavern|mine|works)(?=$|[\s,.;:!?\u2014\u2013)])(?:\s+([a-z]+))?/i.exec(cleanAfter.trimStart());
       if (runObj) {
         const tail = (runObj[1] || '').toLowerCase();
-        const isNounCompoundTail = Boolean(tail) && !/^(?:wore|took|fell|kept|cost|costs|left|gave|made|requires|required|demands|demanded|seemed|proved|was|were|is|are|has|had|have|will|would|can|could|must|shall|should|may|might|in|at|on|for|with|by|from|to|and|or|but|that|which|alone|itself)$/.test(tail)
+        const nonCompoundTail = !tail
+          || STOP.has(tail)
+          || NON_CONTENT_CONTEXT.has(tail)
+          || (tail.length > 4 && (tail.endsWith('ly') || tail.endsWith('ed')))
+          || /^(?:as|while|when|where|now|then|better|best|worse|worst|well|soon|still|yet|already|always|never|often|daily|today|alone|itself|himself|herself|themselves|myself|yourself|ourselves|wore|took|fell|kept|cost|costs|left|gave|made|requires|required|demands|demanded|seemed|proved|became|grew|grows|went|goes|came|comes|began|begins|ended|ends|remained|remains|continued|continues|needed|needs|meant|means|brought|brings|wears|takes|falls|keeps|leaves|gives|makes|was|were|is|are|has|had|have|will|would|can|could|must|shall|should|may|might|in|at|on|for|with|by|from|to|and|or|but|that|which|before|after|since|until|till|during|without|within|through|throughout|across|around|under|over|about|between|among|against|towards?|beyond|despite|except)$/.test(tail);
+        const isNounCompoundTail = !nonCompoundTail
           && Boolean(hasPos && (hasPos(tail, 'n') || (tail.endsWith('s') && hasPos(tail.slice(0, -1), 'n'))));
         if (!isNounCompoundTail && promoteMatching(/administering or being in charge/i)) return true;
       }
