@@ -51,22 +51,35 @@ export function makeNotes(o) {
     const syncEmpty = () => words.toggleAttribute('data-empty', !words.textContent.replace(/\u200B/g, '').length);
     syncEmpty();
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
-    const noteRise = (top) => {
-      if (!it.open || flow().type.turned || el.classList.contains('under')) return top;
+    const noteBounds = () => {
       const s = o.scroller.getBoundingClientRect();
       const foot = host.querySelector('.read-foot');
       const fr = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
-      const minTop = Math.max(s.top, headSpace().top) + 12;
-      const maxBot = Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16;
+      return {
+        minTop: Math.max(s.top, headSpace().top) + 12,
+        maxBot: Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16,
+      };
+    };
+    const noteRise = (top) => {
+      if (!it.open || flow().type.turned || el.classList.contains('under')) return top;
+      const { minTop, maxBot } = noteBounds();
       const hNow = Math.max(el.getBoundingClientRect().height || 0, 56);
-      if (hNow > maxBot - minTop) return top;
-      if (top < minTop && top + hNow > minTop) return top;
+      // While editing or clicking inside a note taller than the viewport that already spans into view,
+      // keep it where it currently stands so typing never teleports the caret or jumps the page.
+      if (document.activeElement === words && hNow > maxBot - minTop) {
+        const er = el.getBoundingClientRect();
+        if (er.top < minTop && er.bottom > minTop + 40) return er.top;
+      }
       if (top + hNow <= maxBot && top >= minTop) return top;
-      if (top >= minTop && top <= maxBot) return Math.max(minTop, maxBot - hNow);
-      return top;
+      return Math.max(minTop, Math.min(top, Math.max(minTop, maxBot - hNow)));
     };
     const it = { el, find, marks, anchor: find() || own() || page.blocks.get(m.block)?.el || null, last: () => sign() || lastMark(), block: m.block, kind: 'yours', id: m.id };
-    const setOpen = (yes) => { it.open = yes; it.rise = yes ? noteRise : undefined; };
+    const setOpen = (yes) => {
+      it.open = yes;
+      it.rise = yes ? noteRise : undefined;
+      it.riseMax = yes ? () => noteBounds().maxBot : undefined;
+      it.riseMin = yes ? () => noteBounds().minTop : undefined;
+    };
     it._setOpen = setOpen;
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     // Escape leaves you on the sentence the note is written at. A note left empty goes, so then the paragraph keeps the keys.
@@ -734,7 +747,7 @@ export function makeNotes(o) {
   }
 
   // In scrolled reading a note in the right margin rises into sight without moving the book's text;
-  // only when stacking pushes it below the foot, or for an inline note or caret typing, does the page scroll by the minimum needed.
+  // an inline note under its paragraph or a long note being typed into still keeps the caret visible.
   function toSight(page, el, { caret = false } = {}) {
     if (flow().type.turned) {
       if (!el.classList.contains('under')) return;
@@ -742,6 +755,7 @@ export function makeNotes(o) {
       if (r.left < c.left || r.left >= c.right) flow().reveal(page, el);
       return;
     }
+    if (!caret && !el.classList.contains('under')) return;
     const s = o.scroller.getBoundingClientRect();
     const r = (caret && caretRect(el)) || el.getBoundingClientRect();
     if (!r.height) return;
@@ -759,7 +773,7 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a], .mark-sign[data-sign]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = (el.dataset.a || el.dataset.sign || '').split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true, { allowUnder: true })) return; it._opening = false; it._setOpen?.(true); it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (leaf.show(page, it, el, true, { allowUnder: true })) return; it._opening = false; it._setOpen?.(true); it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m; shownKey = null;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));

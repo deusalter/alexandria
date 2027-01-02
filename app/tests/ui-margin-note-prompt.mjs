@@ -368,4 +368,205 @@ await notesSuite(({ check, open, kept }) => [
     ok(Math.abs(after.caretY - before.caretY) <= 40, `caret jumped from ${before.caretY} to ${after.caretY}`);
     await p.close();
   }),
+
+  () => check('pressing your own highlight never moves the text (short note above edge; long note at top, middle, bottom, and above edge; scrolled and facing; 1280 and 1920)', async () => {
+    const longNote = Array.from({ length: 45 }, (_, i) => `Line ${i + 1}: steady water along the margin keeps the prose still.`).join('\n');
+
+    // 1. Scrolled reading at 1280x800 and 1920x1080
+    for (const [w, h, chShort, chLong] of [[1280, 800, 8, 9], [1920, 1080, 10, 11]]) {
+      // 1a. One-line note on a long paragraph whose highlight starts above the top edge.
+      const ps = await open(chShort, { w, h, theme: 'mordant', light: 'day' });
+      await ps.waitForSelector('.book.scrolled .blk');
+      const longPara = await ps.evaluate(() => {
+        const ps = [...document.querySelectorAll('.book.scrolled p.blk')].filter((el) => (el._text || '').length > 400);
+        const target = ps[0] || document.querySelector('.book.scrolled p.blk');
+        const r = document.createRange();
+        r.selectNodeContents(target);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        document.dispatchEvent(new Event('selectionchange'));
+        return target.dataset.block;
+      });
+      await ps.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+      await ps.locator('.selbar button', { hasText: /^Note$/ }).click();
+      await ps.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+      await ps.keyboard.type('One-line note.');
+      await ps.keyboard.press('Escape');
+      await ps.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+
+      const shortClick = await ps.evaluate((bid) => {
+        const sc = document.querySelector('.page-run');
+        const mk = document.querySelector(`[data-block="${bid}"] mark.hl`);
+        const r0 = mk.getBoundingClientRect();
+        // Scroll so the highlight begins above the top edge while its lower lines stay visible.
+        sc.scrollTop += r0.top + Math.min(r0.height * 0.55, 110);
+        const r1 = mk.getBoundingClientRect();
+        const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 40 && q.bottom <= innerHeight - 80);
+        const hit = rects[0];
+        return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(r1.top) } : null;
+      }, longPara);
+      ok(shortClick && shortClick.markTop < 0, `scrolled ${w}x${h} short note: highlight starts above top edge (${JSON.stringify(shortClick)})`);
+      await ps.mouse.click(shortClick.x, shortClick.y);
+      await ps.waitForTimeout(80);
+      const shortAfter = await ps.evaluate(() => {
+        const sc = document.querySelector('.page-run');
+        const note = document.querySelector('.book .margin .note');
+        const nr = note?.getBoundingClientRect();
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        return {
+          scrollAfter: sc.scrollTop,
+          noteTop: nr ? Math.round(nr.top) : null,
+          noteBot: nr ? Math.round(nr.bottom) : null,
+          footTop: foot && foot.height > 0 ? Math.round(foot.top) : innerHeight,
+        };
+      });
+      ok(Math.abs(shortAfter.scrollAfter - shortClick.scrollBefore) <= 0.5, `scrolled ${w}x${h} short note above edge moved text ${shortClick.scrollBefore} -> ${shortAfter.scrollAfter}`);
+      ok(shortAfter.noteTop >= 0 && shortAfter.noteBot <= shortAfter.footTop + 2, `scrolled ${w}x${h} short note opened in sight: ${JSON.stringify(shortAfter)}`);
+      await ps.close();
+
+      // 1b. Note longer than the window: press highlight at top, middle, bottom, and starting above top edge.
+      const pl = await open(chLong, { w, h, theme: 'mordant', light: 'day' });
+      await pl.waitForSelector('.book.scrolled .blk');
+      const tallPara = await pl.evaluate(() => {
+        const ps = [...document.querySelectorAll('.book.scrolled p.blk')].filter((el) => (el._text || '').length > 400);
+        const target = ps[Math.min(1, ps.length - 1)] || ps[0] || document.querySelector('.book.scrolled p.blk');
+        const r = document.createRange();
+        r.selectNodeContents(target);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        document.dispatchEvent(new Event('selectionchange'));
+        return target.dataset.block;
+      });
+      await pl.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+      await pl.locator('.selbar button', { hasText: /^Note$/ }).click();
+      await pl.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+      await pl.evaluate((txt) => {
+        const nt = document.activeElement;
+        nt.textContent = txt;
+        nt.dispatchEvent(new Event('input', { bubbles: true }));
+      }, longNote);
+      await pl.keyboard.press('Escape');
+      await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+
+      for (const [posName, targetY] of [
+        ['top', 110],
+        ['middle', Math.round(h * 0.45)],
+        ['bottom', h - 180],
+        ['above-edge', -70],
+      ]) {
+        // Reset note to closed before each position so every press opens it fresh.
+        await pl.evaluate(() => {
+          const nt = document.querySelector('.book .margin .note .nt');
+          nt?.focus({ preventScroll: true });
+        });
+        await pl.keyboard.press('Escape');
+        await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+        const clickInfo = await pl.evaluate(([bid, wantY]) => {
+          const sc = document.querySelector('.page-run');
+          const mk = document.querySelector(`[data-block="${bid}"] mark.hl`);
+          const r0 = mk.getBoundingClientRect();
+          sc.scrollTop = Math.max(0, sc.scrollTop + r0.top - wantY);
+          const r1 = mk.getBoundingClientRect();
+          const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 32 && q.bottom <= innerHeight - 64);
+          const hit = rects[0];
+          return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(r1.top) } : null;
+        }, [tallPara, targetY]);
+        ok(clickInfo, `scrolled ${w}x${h} tall note (${posName}): found clickable rect`);
+        await pl.mouse.click(clickInfo.x, clickInfo.y);
+        await pl.waitForTimeout(80);
+        const after = await pl.evaluate(() => {
+          const sc = document.querySelector('.page-run');
+          const note = document.querySelector('.book .margin .note');
+          const nr = note?.getBoundingClientRect();
+          return {
+            scrollAfter: sc.scrollTop,
+            noteTop: nr ? Math.round(nr.top) : null,
+            noteH: nr ? Math.round(nr.height) : 0,
+          };
+        });
+        ok(Math.abs(after.scrollAfter - clickInfo.scrollBefore) <= 0.5, `scrolled ${w}x${h} tall note (${posName}) moved text ${clickInfo.scrollBefore} -> ${after.scrollAfter}`);
+        ok(after.noteTop >= 0 && after.noteTop <= 140, `scrolled ${w}x${h} tall note (${posName}) starts in sight at top edge: ${JSON.stringify(after)}`);
+      }
+      await pl.close();
+    }
+
+    // 2. Facing pages at 1280x800 and 1920x1080: long note near top, middle, and bottom never moves the spread or text.
+    for (const [w, h, ch] of [[1280, 800, 15], [1920, 1080, 16]]) {
+      const pf = await open(ch, { w, h, theme: 'mordant', light: 'day' });
+      await pf.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+      await pf.waitForSelector('.book.turned.spread .blk');
+      await pf.keyboard.press('ArrowRight');
+      await pf.waitForTimeout(120);
+
+      // Pick three visible blocks on the current spread (top, middle, bottom).
+      const targets = await pf.evaluate(() => {
+        const book = document.querySelector('.book.turned.spread:not(.off)');
+        const col = book.querySelector('.column').getBoundingClientRect();
+        const list = [...book.querySelectorAll('p.blk')].map((el) => {
+          const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.left >= col.left - 2 && r.right <= col.right + 2 && r.top >= col.top + 4 && r.bottom <= col.bottom - 4);
+          return rs.length && (el._text || '').length >= 40 ? { id: el.dataset.block, top: rs[0].top } : null;
+        }).filter(Boolean).sort((a, b) => a.top - b.top);
+        if (!list.length) return [];
+        const pick = [list[0], list[Math.floor(list.length / 2)], list[list.length - 1]];
+        return [...new Map(pick.map((x) => [x.id, x])).values()].map((x) => x.id);
+      });
+      ok(targets.length >= 1, `facing ${w}x${h}: found visible paragraphs on spread`);
+
+      for (const bid of targets) {
+        await pf.evaluate(async (id) => {
+          const { rangeOf } = await import('/ui/reader/offsets.js');
+          const el = document.querySelector(`[data-block="${id}"]`);
+          const r = rangeOf(el, 0, Math.min(28, el._text.length));
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          document.dispatchEvent(new Event('selectionchange'));
+        }, bid);
+        await pf.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+        await pf.locator('.selbar button', { hasText: /^Note$/ }).click();
+        await pf.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+        await pf.evaluate((txt) => {
+          const nt = document.activeElement;
+          nt.textContent = txt;
+          nt.dispatchEvent(new Event('input', { bubbles: true }));
+        }, longNote);
+        await pf.keyboard.press('Escape');
+        await pf.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+      }
+
+      for (const bid of targets) {
+        const before = await pf.evaluate((id) => {
+          const el = document.querySelector(`[data-block="${id}"]`);
+          const mk = el.querySelector('mark.hl');
+          const er = el.getBoundingClientRect();
+          const col = document.querySelector('.book.turned.spread:not(.off) .column').getBoundingClientRect();
+          const hit = [...mk.getClientRects()].find((r) => r.width > 8 && r.height > 4 && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom);
+          return {
+            sheet: AX.state.page.flow.active?.sheet,
+            x: er.left,
+            y: er.top,
+            clickX: hit ? Math.round(hit.left + hit.width / 2) : null,
+            clickY: hit ? Math.round(hit.top + hit.height / 2) : null,
+          };
+        }, bid);
+        ok(before.clickX != null, `facing ${w}x${h} ${bid}: highlight has visible hit box`);
+        await pf.mouse.click(before.clickX, before.clickY);
+        await pf.waitForTimeout(80);
+        const after = await pf.evaluate((id) => {
+          const el = document.querySelector(`[data-block="${id}"]`);
+          const er = el.getBoundingClientRect();
+          const leaf = document.querySelector('.reference-leaf:not([hidden])');
+          const note = leaf || document.querySelector('.book .margin .note:not([hidden])');
+          const nr = note?.getBoundingClientRect();
+          return {
+            sheet: AX.state.page.flow.active?.sheet,
+            x: er.left,
+            y: er.top,
+            visible: Boolean(nr && nr.width > 0 && nr.height > 0 && nr.top < innerHeight && nr.bottom > 0),
+          };
+        }, bid);
+        equal(after.sheet, before.sheet, `facing ${w}x${h} ${bid}: pressing long-note highlight keeps spread`);
+        ok(Math.abs(after.x - before.x) <= 0.5 && Math.abs(after.y - before.y) <= 0.5, `facing ${w}x${h} ${bid}: pressing highlight moved text dx=${(after.x - before.x).toFixed(1)} dy=${(after.y - before.y).toFixed(1)}`);
+        ok(after.visible, `facing ${w}x${h} ${bid}: note opens in sight`);
+        if (await pf.locator('.reference-leaf:not([hidden])').count()) await pf.keyboard.press('Escape');
+      }
+      await pf.close();
+    }
+  }),
 ]);
