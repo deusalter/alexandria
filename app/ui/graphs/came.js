@@ -9,6 +9,7 @@
      came.there(i)                              // 0 … 1, for a thing; tieThere(e) for a tie
      came.at, came.version                      // for a shader, with CAME; a new version means new things and ties */
 export const ALWAYS = -9,
+  UNKNOWN = 1e6,
   EVER = 1e9;
 const TAKES = 0.3; // of a day, for one thing to come
 const smooth = t => t * t * (3 - 2 * t),
@@ -61,10 +62,11 @@ export function createCame({ nodes, edges }, sched) {
   came.door = {
     came(given) {
       const day = new Map(given ? given.nodes : []),
-        of = nodes.map(n => day.get(n.id) ?? -1);
+        of = nodes.map(n => (day.has(n.id) ? day.get(n.id) : -1));
       // In each group the greatest come first and its smaller things after them, all groups at once.
       const byGroup = new Map();
       nodes.forEach((n, i) => {
+        if (of[i] === null || of[i] === UNKNOWN) return void (things[i] = UNKNOWN);
         if (of[i] < 0) return void (things[i] = ALWAYS);
         const key = of[i] + ' ' + n.cluster;
         if (!byGroup.has(key)) byGroup.set(key, []);

@@ -62,9 +62,23 @@ const split = n => {
   const at = raw.indexOf(' · ');
   return at > 0 && A.typeOf(n.id) !== 'work' ? [raw.slice(0, at), raw.slice(at + 3)] : [null, raw];
 };
+const folderOf = n => {
+  if (n.kind !== 'note') return null;
+  if (n.folder) return String(n.folder).replaceAll('/', ' › ');
+  if (typeof n.id === 'string' && n.id.startsWith('note:')) {
+    const parts = n.id.slice(5).split('/');
+    if (parts.length > 1) return parts.slice(0, -1).join(' › ');
+  }
+  return null;
+};
 const kindOf = n =>
   [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
-const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(' · ') : kindOf(n));
+const above = n => {
+  if (split(n)[0]) return [split(n)[0], yearOf(n)].filter(Boolean).join(' · ');
+  const folder = folderOf(n);
+  if (folder) return [folder, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
+  return kindOf(n);
+};
 /* Why two things are tied. An agent's words look like that agent's and carry its name. */
 const said = (why, by, kind) =>
   AGENTS.includes(by)
@@ -162,21 +176,107 @@ export function graphCard(stage, tell, opts = {}) {
   /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
      The words name the group the focus goes into, so they are said once and before the button; if the focus stays
      where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
-  const show = (parts, next, words, whole = words, first = null, { at = null, refresh = false } = {}) => {
+  const show = (parts, next, words, whole = words, first = null, { refresh = false, at = null } = {}) => {
     const ae = document.activeElement;
     const here = refresh
       ? card.contains(ae) || (over && over.contains(ae))
       : walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
+    // On a live refresh, remember scroll inside .gc-ties, expanded groups, and the exact focused control.
+    let saved = null;
+    if (refresh && !card.hidden) {
+      const tiesEl = card.querySelector('.gc-ties');
+      const expandedWords = new Set();
+      const expandedGroups = new Set();
+      if (tiesEl) {
+        const hadWordAll = new Set([...tiesEl.querySelectorAll('li[hidden][data-word]')].map(x => x.dataset.word));
+        for (const li of tiesEl.querySelectorAll('li[data-word]:not([hidden])')) {
+          if (!hadWordAll.has(li.dataset.word)) expandedWords.add(li.dataset.word);
+        }
+        const hadGroupAll = new Set([...tiesEl.querySelectorAll('li[hidden][data-group]')].map(x => x.dataset.group));
+        for (const li of tiesEl.querySelectorAll('li[data-group]:not([hidden])')) {
+          if (!hadGroupAll.has(li.dataset.group)) expandedGroups.add(li.dataset.group);
+        }
+      }
+      let focusKey = null;
+      if (card.contains(ae)) {
+        if (ae.matches('.main')) focusKey = { kind: 'main' };
+        else if (ae.matches('.gc-end')) focusKey = { kind: 'end', id: ae.dataset.id || '', idx: [...card.querySelectorAll('.gc-end')].indexOf(ae) };
+        else if (ae.closest?.('.gc-ties')) {
+          const allTies = [...card.querySelectorAll('.gc-ties button')];
+          focusKey = {
+            kind: 'tie',
+            tieId: ae.dataset.tieId || '',
+            toId: ae.dataset.toId || '',
+            text: ae.textContent.trim(),
+            idx: allTies.indexOf(ae),
+          };
+        } else {
+          focusKey = { kind: 'idx', idx: focusables().indexOf(ae) };
+        }
+      }
+      saved = {
+        cardScroll: card.scrollTop,
+        tiesScroll: tiesEl ? tiesEl.scrollTop : 0,
+        expandedWords,
+        expandedGroups,
+        focusKey,
+      };
+    }
     walking = false;
     if (over) over.remove();
     over = null;
     card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
-    if (!refresh) card.scrollTop = 0;
-    fit();
-    if (!refresh) placeBeside(at);
+    if (saved) {
+      const nextTies = card.querySelector('.gc-ties');
+      if (nextTies) {
+        for (const w of saved.expandedWords) {
+          const hidden = [...nextTies.querySelectorAll('li[hidden][data-word]')].filter(x => x.dataset.word === w);
+          if (hidden.length) {
+            for (const x of hidden) x.hidden = false;
+            const last = hidden[hidden.length - 1];
+            if (last?.nextElementSibling?.classList.contains('gc-all')) last.nextElementSibling.remove();
+          }
+        }
+        for (const g of saved.expandedGroups) {
+          const hidden = [...nextTies.querySelectorAll('li[hidden][data-group]')].filter(x => x.dataset.group === g);
+          if (hidden.length) {
+            for (const x of hidden) x.hidden = false;
+            const last = hidden[hidden.length - 1];
+            if (last?.nextElementSibling?.classList.contains('gc-all')) last.nextElementSibling.remove();
+          }
+        }
+      }
+      fit();
+      card.scrollTop = saved.cardScroll;
+      if (nextTies) nextTies.scrollTop = saved.tiesScroll;
+    } else {
+      card.scrollTop = 0;
+      fit();
+      placeBeside(at);
+    }
     if (!here) return void (refresh || announce(whole));
-    const el = card.querySelector(next) || focusables()[0];
+    let el = null;
+    if (saved?.focusKey) {
+      const fk = saved.focusKey;
+      if (fk.kind === 'main') el = card.querySelector('.main');
+      else if (fk.kind === 'end') {
+        const ends = [...card.querySelectorAll('.gc-end')];
+        el = ends.find(b => fk.id && b.dataset.id === fk.id) || ends[Math.min(Math.max(0, fk.idx), ends.length - 1)] || null;
+      } else if (fk.kind === 'tie') {
+        const btns = [...card.querySelectorAll('.gc-ties button')];
+        el =
+          (fk.tieId && btns.find(b => b.dataset.tieId === fk.tieId)) ||
+          (fk.toId && btns.find(b => b.dataset.toId === fk.toId)) ||
+          (fk.text && btns.find(b => b.textContent.trim() === fk.text)) ||
+          btns[Math.min(Math.max(0, fk.idx), btns.length - 1)] ||
+          null;
+      } else if (fk.kind === 'idx') {
+        const items = focusables();
+        el = items[Math.min(Math.max(0, fk.idx), items.length - 1)] || null;
+      }
+    }
+    el ||= card.querySelector(next) || focusables()[0];
     if (!first) return void el?.focus({ preventScroll: true });
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && (lost() || atFoot(document.activeElement)) && el.focus({ preventScroll: true }));
   };
@@ -317,6 +417,20 @@ export function graphCard(stage, tell, opts = {}) {
         }
         return stepHub(1);
       }
+      if (cur.type === 'strait') {
+        const btn = ae && ae.closest?.('.gc-ties button');
+        if (btn) {
+          btn.click();
+          return true;
+        }
+        const first = card.querySelector('.gc-ties button');
+        if (first) {
+          first.focus();
+          first.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        return false;
+      }
       if (cur.type === 'link') {
         const endBtn = ae && ae.closest?.('.gc-end');
         if (endBtn) {
@@ -328,6 +442,20 @@ export function graphCard(stage, tell, opts = {}) {
       return false;
     }
     if (key === 'ArrowLeft') {
+      if (cur.type === 'strait') {
+        const btn = ae && ae.closest?.('.gc-ties button');
+        if (btn) {
+          btn.click();
+          return true;
+        }
+        const first = card.querySelector('.gc-ties button');
+        if (first) {
+          first.focus();
+          first.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        return false;
+      }
       if (cur.type === 'link') {
         const prev = trail.pop() || cur.from || from;
         if (prev) return visitNode(prev, { record: false, key: true });
@@ -371,7 +499,7 @@ export function graphCard(stage, tell, opts = {}) {
       if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
-    node(n, { at = null, refresh = false } = {}) {
+    node(n, { refresh = false, at = null } = {}) {
       const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
@@ -388,7 +516,7 @@ export function graphCard(stage, tell, opts = {}) {
           open(n),
         );
         card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
-        show([head, tiesOf(n)], '.main', words, words, null, { at, refresh });
+        show([head, tiesOf(n)], '.main', words, words, null, { refresh, at });
       };
       if (!n.id.startsWith('note:')) return void openNow(null);
       // Ask for the note's first words at once; wait up to 250 ms before showing the card.
@@ -466,6 +594,86 @@ export function graphCard(stage, tell, opts = {}) {
         if (here) open.focus({ preventScroll: true });
       });
     },
+    /** What connects two lands: the notes that tie them, and the ties between them. */
+    strait(s, { refresh = false } = {}) {
+      seq++;
+      from = null;
+      cur = { type: 'strait', strait: s };
+      card.style.setProperty('--cloth', 'transparent');
+      const tieWords = `${s.edgeCount} ${s.edgeCount === 1 ? 'tie' : 'ties'}`;
+      const noteWords = `${s.nodeCount} ${s.nodeCount === 1 ? 'note' : 'notes'}`;
+      const title = `${s.a.name}\u00A0— ${s.b.name}`;
+      const head = h(
+        'header',
+        { class: 'gc-head' },
+        h('span', { class: 'gc-kind' }, `${tieWords} · ${noteWords}`),
+        h('h2', capitals(title), title),
+      );
+      const expandGroup = (group, count) =>
+        h('li', { class: 'gc-all' }, h('button', {
+          type: 'button',
+          onclick: e => {
+            const li = e.currentTarget.parentElement, list = [...li.parentElement.querySelectorAll('li[hidden]')].filter(x => x.dataset.group === group);
+            for (const x of list) x.hidden = false;
+            list[0]?.querySelector('button').focus({ preventScroll: true });
+            li.remove();
+          },
+        }, h('span', { class: 'gc-tie same', 'aria-hidden': 'true' }), h('span', { class: 'gc-kind' }, `${count} more`)));
+      const rows = [];
+      const noteList = s.nodes || [];
+      const longNotes = noteList.length > FEW * 1.5;
+      noteList.forEach((n, idx) => {
+        const countLabel = `${n.cross} ${n.cross === 1 ? 'tie' : 'ties'}`;
+        const label = split(n)[1];
+        rows.push(
+          h(
+            'li',
+            { class: idx === 0 ? 'first' : null, hidden: longNotes && idx >= FEW, 'data-group': 'notes' },
+            h(
+              'button',
+              {
+                type: 'button',
+                'aria-label': `${label}, ${n.landName}, ${countLabel}`,
+                'data-to-id': n.id,
+                onclick: () => visitNode(n.id, { record: false, key: true }),
+              },
+              h('span', { class: 'gc-tie', 'aria-hidden': 'true' }, countLabel),
+              h('span', { class: 'gc-to', 'aria-hidden': 'true' }, label, h('span', { class: 'gc-where' }, n.landName)),
+            ),
+          ),
+        );
+        if (longNotes && idx === noteList.length - 1) rows.push(expandGroup('notes', noteList.length - FEW));
+      });
+      const tieList = s.ties || [];
+      const longTies = tieList.length > FEW * 1.5;
+      let lastWord = '';
+      tieList.forEach((t, idx) => {
+        const w = TIE[t.kind] || t.kind;
+        const first = w !== lastWord;
+        lastWord = w;
+        const text = `${split(t.source)[1]} — ${split(t.target)[1]}`;
+        rows.push(
+          h(
+            'li',
+            { class: idx === 0 || first ? 'first' : null, hidden: longTies && idx >= FEW, 'data-group': 'ties' },
+            h(
+              'button',
+              {
+                type: 'button',
+                'aria-label': `${w}: ${text}`,
+                'data-tie-id': t.id,
+                onclick: () => visitLink(t.id, { key: true }),
+              },
+              h('span', { class: 'gc-tie' + (first || idx === 0 ? '' : ' same'), 'aria-hidden': 'true' }, w),
+              h('span', { class: 'gc-to', 'aria-hidden': 'true' }, text),
+            ),
+          ),
+        );
+        if (longTies && idx === tieList.length - 1) rows.push(expandGroup('ties', tieList.length - FEW));
+      });
+      const words = `${title}, ${tieWords}, ${noteWords}`;
+      show([head, h('ul', { class: 'gc-ties' }, rows)], '.gc-ties button', words, words, null, { refresh });
+    },
   };
 }
 
@@ -527,6 +735,10 @@ function recentIdsFrom(timeline, days) {
 export function graphFind(foot, tell) {
   let q = '',
     rows = [],
+    lastTotal = 0,
+    expanded = false,
+    expandFocusIdx = -1,
+    lastExtraIds = null,
     reqSeq = 0,
     bodyTimer = null,
     pendingAsync = false,
@@ -549,10 +761,18 @@ export function graphFind(foot, tell) {
       bodyTimer = null;
     }
   };
-  const ask = (extraIds = null) => tell(extraIds ? { op: 'find', text: q, extraIds } : { op: 'find', text: q });
+  const ask = (extraIds = null, limit = 0) => {
+    const msg = { op: 'find', text: q };
+    if (extraIds) msg.extraIds = extraIds;
+    if (limit > 0) msg.limit = limit;
+    tell(msg);
+  };
   const runQuery = () => {
     cancelAsync();
     q = box.value.trim();
+    expanded = false;
+    expandFocusIdx = -1;
+    lastExtraIds = null;
     if (!q) {
       announcedEmpty = false;
       ask();
@@ -563,7 +783,8 @@ export function graphFind(foot, tell) {
     const windowDays = RECENT_DAYS[norm] || 0;
     if (windowDays > 0) {
       if (timelineCache) {
-        ask(recentIdsFrom(timelineCache, windowDays));
+        lastExtraIds = recentIdsFrom(timelineCache, windowDays);
+        ask(lastExtraIds);
       } else {
         const mySeq = ++reqSeq;
         pendingAsync = true;
@@ -572,7 +793,8 @@ export function graphFind(foot, tell) {
             timelineCache = data;
             if (mySeq !== reqSeq || q !== box.value.trim()) return;
             pendingAsync = false;
-            ask(recentIdsFrom(data, windowDays));
+            lastExtraIds = recentIdsFrom(data, windowDays);
+            ask(lastExtraIds);
           })
           .catch(() => {
             if (mySeq !== reqSeq) return;
@@ -586,23 +808,34 @@ export function graphFind(foot, tell) {
     if (norm.length >= 3 && !ALONE_PHRASE.test(norm)) {
       const mySeq = ++reqSeq;
       pendingAsync = true;
-      bodyTimer = setTimeout(() => {
-        bodyTimer = null;
-        api('GET', `/api/notes/list?limit=30&finder=notes&q=${encodeURIComponent(q)}`)
+      const runBody = (sync = false) => {
+        api('GET', `/api/notes/list?limit=30&finder=notes${sync ? '&sync=1' : ''}&q=${encodeURIComponent(q)}`)
           .then(res => {
             if (mySeq !== reqSeq || q !== box.value.trim()) return;
-            pendingAsync = false;
             const ids = (res?.notes || []).filter(n => n?.path).map(n => `note:${n.path}`);
-            if (ids.length) ask(ids);
-            else if (!rows.length && !list.hidden && !announcedEmpty) {
-              announcedEmpty = true;
-              announce('Nothing by that name');
+            if (ids.length) {
+              pendingAsync = false;
+              lastExtraIds = ids;
+              ask(ids, expanded ? Math.max(lastTotal, rows.length) : 0);
+            } else if (!sync && !rows.length) {
+              // On a newly written archive whose watcher debounce hasn't flushed yet, one synced retry surfaces body hits.
+              runBody(true);
+            } else {
+              pendingAsync = false;
+              if (!rows.length && !list.hidden && !announcedEmpty) {
+                announcedEmpty = true;
+                announce('Nothing by that name');
+              }
             }
           })
           .catch(() => {
             if (mySeq !== reqSeq) return;
             pendingAsync = false;
           });
+      };
+      bodyTimer = setTimeout(() => {
+        bodyTimer = null;
+        runBody(false);
       }, 150);
     }
   };
@@ -614,6 +847,9 @@ export function graphFind(foot, tell) {
     cancelAsync();
     list.hidden = true;
     q = box.value = '';
+    expanded = false;
+    expandFocusIdx = -1;
+    lastExtraIds = null;
     ask();
     tell({ op: 'go', id: n.id });
     box.blur();
@@ -644,6 +880,58 @@ export function graphFind(foot, tell) {
   });
   foot.prepend(finding);
   const subLabel = n => (n.kind === 'note' && n.folder ? n.folder.replaceAll('/', ' · ') : kindOf(n));
+  const titleOf = n => {
+    const clean = plainLine(n.title, { ellipsis: false });
+    const at = n.kind === 'folder' ? clean.indexOf(' · ') : -1;
+    if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, clean.slice(0, at + 3)), clean.slice(at + 3));
+    return h('span', { class: 'gc-to' }, clean);
+  };
+  const renderList = (total, at = null) => {
+    const shown = expanded ? rows : rows.slice(0, 9);
+    const remaining = Math.max(0, total - shown.length);
+    const openMore = () => {
+      expanded = true;
+      expandFocusIdx = shown.length;
+      if (rows.length >= total) {
+        renderList(total);
+      } else {
+        ask(lastExtraIds, total);
+      }
+    };
+    const more = remaining > 0
+      ? h('li', null, h('button', { type: 'button', class: 'gfoot-more', onclick: openMore }, `and ${remaining} more`))
+      : null;
+    list.replaceChildren(
+      ...(shown.length
+        ? [
+            ...shown.map(n =>
+              h(
+                'li',
+                null,
+                h(
+                  'button',
+                  { type: 'button', onclick: () => choose(n) },
+                  titleOf(n),
+                  h('span', { class: 'gc-kind' }, subLabel(n)),
+                ),
+              ),
+            ),
+            ...(more ? [more] : []),
+          ]
+        : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
+    );
+    list.hidden = false;
+    if (expandFocusIdx >= 0) {
+      const target = list.querySelectorAll('button')[expandFocusIdx];
+      expandFocusIdx = -1;
+      if (target) {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (at) {
+      (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
+    }
+  };
   const find = {
     focus: () => box.focus(),
     replay() {
@@ -654,48 +942,25 @@ export function graphFind(foot, tell) {
     found(m) {
       if (m.text !== q || !q) return;
       const had = rows.length || list.hidden,
-        at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
+        activeIdx = [...list.querySelectorAll('button')].indexOf(document.activeElement),
+        at = activeIdx >= 0 && activeIdx < rows.length ? rows[activeIdx] : null;
       rows = m.nodes;
-      const shown = rows.slice(0, 9);
-      if (shown.length) announcedEmpty = false;
+      lastTotal = m.total;
+      if (rows.length) announcedEmpty = false;
       else if (had && !pendingAsync && !announcedEmpty) {
         announcedEmpty = true;
         announce('Nothing by that name');
       }
-      const titleOf = n => {
-        const clean = plainLine(n.title, { ellipsis: false });
-        const at = n.kind === 'folder' ? clean.indexOf(' · ') : -1;
-        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, clean.slice(0, at + 3)), clean.slice(at + 3));
-        return h('span', { class: 'gc-to' }, clean);
-      };
-      const more = m.total > shown.length ? h('li', { class: 'gc-kind' }, `and ${m.total - shown.length} more`) : null;
-      list.replaceChildren(
-        ...(shown.length
-          ? [
-              ...shown.map(n =>
-                h(
-                  'li',
-                  null,
-                  h(
-                    'button',
-                    { type: 'button', onclick: () => choose(n) },
-                    titleOf(n),
-                    h('span', { class: 'gc-kind' }, subLabel(n)),
-                  ),
-                ),
-              ),
-              ...(more ? [more] : []),
-            ]
-          : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
-      );
-      list.hidden = false;
-      if (at) (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
+      renderList(m.total, at);
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {
       cancelAsync();
       announcedEmpty = false;
       timelineCache = null;
+      expanded = false;
+      expandFocusIdx = -1;
+      lastExtraIds = null;
       const was = !!q || !list.hidden || document.activeElement === box;
       list.hidden = true;
       box.value = '';

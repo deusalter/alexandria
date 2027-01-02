@@ -102,6 +102,7 @@ let adoptedNotes = null; // { col, host, parent, next }
 let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
 let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
+let adoptedGraphFoot = null; // { foot, footParent, footNext }
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
@@ -812,6 +813,7 @@ export function syncRailState() {
     syncStampPlacement(false);
     syncLibraryLeadButtons(false);
     releaseLibraryAdd();
+    releaseGraphFoot();
     const here = document.getElementById('rail-here');
     if (here) here.hidden = true;
     updateFoldButton();
@@ -909,6 +911,17 @@ export function syncRailState() {
       if (foot) adoptLibraryAdd(foot);
     }
   }
+  if (state.route?.surface === 'graph') {
+    if (!handOver) {
+      if (adoptedGraphFoot) {
+        releaseGraphFoot();
+        deferredRailDraw = true;
+      }
+    } else if (!adoptedGraphFoot && here) {
+      const slot = here.querySelector('.rh-graph-foot');
+      if (slot) adoptGraphFoot(slot);
+    }
+  }
   lastRouteHash = curHash;
   lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
@@ -939,6 +952,7 @@ export function setNavMode(next) {
     releaseNotesCol();
     releaseStudioDrawer();
     releaseLibraryAdd();
+    releaseGraphFoot();
   }
   // Stay folded on narrow/auto-folded windows until the person asks for the bar.
   peeking = false;
@@ -1408,6 +1422,38 @@ function releaseLibraryAdd() {
     else urlParent.append(url);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+}
+
+/** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
+function adoptGraphFoot(slot) {
+  releaseGraphFoot();
+  if (!isLeft() || !slot || isFolded()) return false;
+  const page = document.querySelector('#main .page.graph:not(.bare)');
+  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
+  if (!foot || !foot.querySelector('.gfoot-find')) return false;
+  const active = foot.contains(document.activeElement) ? document.activeElement : null;
+  adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
+  foot.classList.add('in-rail');
+  slot.replaceChildren(foot);
+  if (active && slot.contains(active)) active.focus({ preventScroll: true });
+  emit('graph:foot');
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
+  return true;
+}
+
+function releaseGraphFoot() {
+  if (!adoptedGraphFoot) return;
+  const { foot, footParent, footNext } = adoptedGraphFoot;
+  adoptedGraphFoot = null;
+  const active = foot?.contains(document.activeElement) ? document.activeElement : null;
+  foot?.classList.remove('in-rail');
+  if (foot && footParent && footParent.isConnected) {
+    if (footNext && footNext.parentNode === footParent) footParent.insertBefore(foot, footNext);
+    else footParent.append(foot);
+  }
+  if (active && active.isConnected) active.focus({ preventScroll: true });
+  emit('graph:foot');
+  requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
 
 // ---------- Contextual content inside #rail-here ----------
@@ -2192,7 +2238,13 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
 
 function drawGraphRail(host) {
   const arg = state.route?.arg;
-  const bare = Boolean(document.querySelector('#main .page.graph.bare')) || !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
+  const pageEl = document.querySelector('#main .page.graph');
+  const bare = pageEl ? pageEl.classList.contains('bare') : !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
+  const existingFootSlot = !bare && !isFolded()
+    && adoptedGraphFoot?.footParent?.isConnected
+    && host.querySelector(':scope > .rh-graph-foot')?.contains(adoptedGraphFoot.foot)
+    ? host.querySelector(':scope > .rh-graph-foot')
+    : null;
 
   const viewsGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Views'),
@@ -2203,7 +2255,19 @@ function drawGraphRail(host) {
     h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
   );
 
-  redrawRail(host, [h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  const footSlot = existingFootSlot || (!bare && !isFolded() ? h('div', { class: 'rh-graph-foot' }) : null);
+  redrawRail(host, [...(footSlot ? [footSlot] : []), h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  if (footSlot && !existingFootSlot) {
+    if (!adoptGraphFoot(footSlot)) {
+      requestAnimationFrame(() => {
+        if (footSlot.isConnected && state.route?.surface === 'graph' && !isFolded() && !adoptedGraphFoot) {
+          adoptGraphFoot(footSlot);
+        }
+      });
+    }
+  } else if (!footSlot) {
+    releaseGraphFoot();
+  }
 }
 
 function drawSettingsRail(host) {
@@ -2432,6 +2496,7 @@ export function drawRailContext({ background = false } = {}) {
     }
     releaseNotesCol();
     if (surface !== 'library') releaseLibraryAdd();
+    if (surface !== 'graph') releaseGraphFoot();
     const seq = ++contextSeq;
     if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
       releaseStudioDrawer();

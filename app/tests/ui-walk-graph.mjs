@@ -89,7 +89,7 @@ try {
   // 1. Graph opens and draws its default graph
   await runner.check('Graph: opens and draws default graph iframe', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.graph .gfoot', { timeout: 6000 });
+    await page.waitForSelector('.gfoot', { timeout: 6000 });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
     const defaultId = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
     if (!defaultId) throw new Error('Default graph id not set on #graph-host');
