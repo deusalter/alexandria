@@ -351,7 +351,6 @@ try {
       body: JSON.stringify({ type: { turned: false } }),
     });
   });
-
   await runner.check('Search in a book and Studio Find drop no veil in Proof (night and day), keep matches lit with the chosen one stronger, and remember the last search', async () => {
     for (const mode of ['night', 'day']) {
       await fetch(srv.baseUrl + '/api/state', {
@@ -511,6 +510,80 @@ try {
     await p.context().close();
   });
 
+  await runner.check('cached shelf plates match fresh pulls pixel-for-pixel across sort, light, size, and cover change, and stay bounded', async () => {
+    const p = await open('#library', 'night', [1280, 800]);
+    await shelf(p);
+    await p.waitForTimeout(150);
+    const snap = () => p.evaluate((wid) => {
+      const c = document.querySelector(`#book-${CSS.escape(wid)} .p-plate`);
+      return c ? { w: c.width, h: c.height, url: c.toDataURL() } : null;
+    }, id);
+    const freshNight = await snap();
+    assert.ok(freshNight && freshNight.w > 20, 'missing plate on initial night shelf');
+    const sizeAfterFirst = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(sizeAfterFirst > 0 && sizeAfterFirst <= 240, `unexpected cache size: ${sizeAfterFirst}`);
+
+    // Re-draw via Library sort change -> cache hit must be pixel-for-pixel identical
+    await p.evaluate(async () => { (await import('/ui/js/router.js')).redraw(); });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const cachedNight = await snap();
+    assert.equal(cachedNight.url, freshNight.url, 'cached night plate differs from fresh pull');
+
+    // Clear cache and re-draw -> fresh pull must also be pixel-for-pixel identical
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshAgain = await snap();
+    assert.equal(freshAgain.url, freshNight.url, 're-pulled plate differs from cached plate');
+
+    // Switch night -> day: pixels must update and match a fresh day pull
+    await p.evaluate(async () => {
+      const { setLight } = await import('/ui/js/themes.js');
+      setLight('day');
+    });
+    await p.waitForTimeout(150);
+    const cachedDay = await snap();
+    assert.notEqual(cachedDay.url, freshNight.url, 'day plate stayed stuck on night pixels');
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshDay = await snap();
+    assert.equal(cachedDay.url, freshDay.url, 'cached day plate differs from fresh day pull');
+
+    // Resize viewport: plate dimensions & pixels must update
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.waitForTimeout(250);
+    const bigDay = await snap();
+    assert.ok(bigDay.w !== cachedDay.w || bigDay.h !== cachedDay.h, `plate did not resize at 1920x1080: ${JSON.stringify([cachedDay.w, cachedDay.h, bigDay.w, bigDay.h])}`);
+
+    // Upload a brand-new cover image and call newCover -> plate must update (not serve stale cache)
+    const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8AARwzEcIIBAH/8AwH5V/2eAAAAAElFTkSuQmCC', 'base64');
+    const up = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(id)}/cover`, {
+      method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'image/png' }, body: png1,
+    });
+    assert.ok(up.ok, 'cover upload failed');
+    const { work: updatedWork } = await up.json();
+    await p.evaluate(async ({ wid, cover }) => {
+      const { A, newCover } = await import('/ui/js/archive.js');
+      const w = A.get(wid);
+      if (w) { w.cover = cover; w.binding = 'picture'; w.coverLost = false; newCover(w); }
+      (await import('/ui/js/router.js')).redraw();
+    }, { wid: id, cover: updatedWork.cover });
+    await shelf(p);
+    await p.waitForTimeout(250);
+    const withCover = await snap();
+    assert.notEqual(withCover.url, bigDay.url, 'cover change served stale plate from cache');
+    const finalSize = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(finalSize > 0 && finalSize <= 240, `plate cache exceeded bound: ${finalSize}`);
+    await p.context().close();
+  });
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
