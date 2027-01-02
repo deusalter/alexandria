@@ -1189,8 +1189,14 @@ export function mount(host, route, ctx) {
 
   function faceOptions() {
     const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
-    const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
-    const text = blocks[start]?._text || '', at = anchor?.at || 0;
+    let start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
+    let at = anchor?.at || 0;
+    const isReading = el => el && !el.matches('.blk-h, .break, .plate, .scanned') && el._text?.trim();
+    if (!isReading(blocks[start])) {
+      const next = blocks.findIndex((el, i) => i > start && isReading(el));
+      if (next >= 0) { start = next; at = 0; }
+    }
+    const text = blocks[start]?._text || '';
     // A caret beside a drawn initial may also have passed an opening quote
     // or the space after a one-letter word. Never start inside a word, and prefer a sentence beginning on the page.
     const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
@@ -1206,11 +1212,19 @@ export function mount(host, route, ctx) {
     if (from > 0 && !/(?:\n|[.!?…。！？]["'”’»)\]]*)\s*$/u.test(text.slice(0, from))) {
       const sent = /(?:[.!?…。！？]["'”’»)\]]*\s+|\r?\n\s*)(?=\S)/u.exec(words);
       if (sent && sent.index < 240) words = words.slice(sent.index + sent[0].length);
-      else if (words.length < 320 && blocks[start + 1]?._text?.trim()) { words = blocks[start + 1]._text; tailFrom = start + 2; }
+      else if (words.length < 320) {
+        const next = blocks.findIndex((el, i) => i > start && isReading(el));
+        if (next >= 0) { words = blocks[next]._text; tailFrom = next + 1; }
+      }
     }
     if (!words.trim()) {
       for (let i = tailFrom; i < blocks.length; i++) {
-        if (blocks[i]._text?.trim()) { words = blocks[i]._text; break; }
+        if (isReading(blocks[i])) { words = blocks[i]._text; break; }
+      }
+      if (!words.trim()) {
+        for (let i = tailFrom; i < blocks.length; i++) {
+          if (blocks[i]._text?.trim()) { words = blocks[i]._text; break; }
+        }
       }
     }
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,

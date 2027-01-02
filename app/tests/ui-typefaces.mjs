@@ -71,6 +71,21 @@ await check('Type sheet samples stop at the first verse line or sentence on whol
   equal(cases.ellipsis, 'They walked slowly down the corridor... then stopped at the iron gate.', 'ellipsis before lowercase does not split sentence');
   ok(cases.longLine.length <= 120 && !cases.longLine.endsWith(' ') && cases.longLine.endsWith('the'), 'long line cuts on a whole word: ' + JSON.stringify(cases.longLine));
   equal(cases.cjk, '国境の長いトンネルを抜けると雪国であった。', 'CJK stops at first sentence');
+
+  // A chapter whose first block is a heading skips the heading and samples the reading block that follows.
+  await p.evaluate(() => { location.hash = '#reader/t-moby-dick-pre-1'; });
+  await p.waitForSelector('.book[data-text="t-moby-dick-pre-1"] .blk-h');
+  await open(p);
+  const usher = await p.locator('.face-option b').first().textContent();
+  equal(usher, 'The pale Usher—threadbare in coat, heart, body, and brain; I see him now.', 'heading block was used instead of the prose after it: ' + JSON.stringify(usher));
+  await p.keyboard.press('Escape');
+
+  await p.evaluate(() => { location.hash = '#reader/t-leaves-of-grass-1'; });
+  await p.waitForSelector('.book[data-text="t-leaves-of-grass-1"] .blk-h');
+  await open(p);
+  const whitman = await p.locator('.face-option b').first().textContent();
+  equal(whitman, 'Come, said my soul,', 'heading block was used instead of the verse line after it: ' + JSON.stringify(whitman));
+  await p.keyboard.press('Escape');
 });
 
 await check('Look keeps the spines, dismisses with Escape, and the bar fits even with wide faces', async () => {

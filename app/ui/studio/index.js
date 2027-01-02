@@ -115,7 +115,10 @@ export function mount(host, route, ctx) {
     const part = section(state, indexAt(state, pos)), props = part && propsEnd(state, part);
     const first = props ? wordsFrom(props, part) : (part?.body ?? 0);
     const start = Math.max(first, state.doc.lineAt(pos).from);
-    const passage = at => state.doc.sliceString(at, Math.min(at + 240, part?.end ?? state.doc.length)).trim();
+    const passage = at => {
+      const lines = state.doc.sliceString(at, Math.min(at + 400, part?.end ?? state.doc.length)).split(/\r?\n/);
+      return lines.find(l => { const t = l.trim(); return t && !/^#{1,6}(?:\s|$)|^[-*_]{3,}$/.test(t); })?.trim() || '';
+    };
     const words = passage(start) || passage(first) || part?.title;
     return { store, voice: 'writing', words, size: geo.write,
       preview(id, cut) { const here = stood(); setFace(id, cut); dress(here); },
