@@ -168,7 +168,6 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .page.library > .shelf.m-shelf, .page.library .lib-shelf-pane > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
 .shelf.m-shelf[data-mode=row], .shelf.m-shelf[data-mode=faces] { overflow: hidden; }
 .page.library .lib-shelf-pane > .shelf.m-shelf[data-pan=true] > .shelf-pan { margin: 0 calc(-1 * var(--side-end, var(--edge))) 0 calc(-1 * var(--edge)); padding: 0 var(--side-end, var(--edge)) 0 var(--edge); box-sizing: border-box; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.page.library .lib-shelf-pane > .shelf.m-shelf[data-pan=true][data-scrolls=true] > .shelf-pan { overflow-x: hidden; overflow-y: visible; }
 .m-shelf { padding: 0 var(--edge); } .m-stage, .m-row { position: relative; }
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
 .m-book { position: absolute; left: 0; top: 0; color: #F6F0E2; cursor: pointer; }

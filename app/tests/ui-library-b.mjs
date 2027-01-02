@@ -102,5 +102,63 @@ await onTheShelf(async () => {
     }
     await nav.libraryOrder(page, 'by title'); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
   });
+  await runner.check('with details open on a large shelf, the wheel scrolls sideways in both directions and vertically without overflowing the shelf', async () => {
+    for (const theme of ['mordant', 'proof']) {
+      const p = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme);
+      // Click a book near the right edge of the first visible row so details open with horizontal panning.
+      const rightId = await p.evaluate(() => {
+        const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect();
+        const visible = [...shelf.querySelectorAll('[role=option]')].filter(b => {
+          const r = b.getBoundingClientRect();
+          return r.top >= S.top - 2 && r.bottom <= S.top + 320 && r.width > 0;
+        });
+        visible.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+        return visible[0]?.id || '';
+      });
+      ok(rightId, `${theme}: expected a right-edge book`);
+      await p.locator('#' + rightId).click();
+      await p.waitForSelector('.lib-flap:not([hidden]) .lib-title');
+      await waitForCondition(async () => p.evaluate(() => {
+        const shelf = document.querySelector('.shelf'), pan = shelf?.querySelector('.shelf-pan');
+        return shelf?.dataset.pan === 'true' && shelf?.dataset.scrolls === 'true' && pan && pan.scrollWidth > pan.clientWidth + 50;
+      }), `${theme}: expected horizontal pan on large shelf with details open`);
+
+      const stateOf = () => p.evaluate(() => {
+        const shelf = document.querySelector('.shelf'), pan = shelf.querySelector('.shelf-pan');
+        const r = shelf.getBoundingClientRect();
+        return {
+          shelfOverflow: shelf.scrollWidth - shelf.clientWidth,
+          scrollTop: shelf.scrollTop,
+          scrollLeft: pan.scrollLeft,
+          maxLeft: pan.scrollWidth - pan.clientWidth,
+          cx: Math.round(r.left + r.width / 2),
+          cy: Math.round(r.top + r.height / 2),
+        };
+      });
+      const init = await stateOf();
+      ok(init.shelfOverflow <= 1, `${theme}: .shelf itself overflowed horizontally by ${init.shelfOverflow}px`);
+      ok(!(await wrong(p)).length, `${theme}: wrong() failed after opening details: ${(await wrong(p)).join('; ')}`);
+
+      // Move pointer over the shelf and scroll sideways left then right by wheel.
+      await p.mouse.move(init.cx, init.cy);
+      if (init.scrollLeft < 20) {
+        await p.mouse.wheel(300, 0);
+        await waitForCondition(async () => (await stateOf()).scrollLeft > 20, `${theme}: wheel right did not scroll .shelf-pan`);
+      }
+      const afterRightStart = await stateOf();
+      await p.mouse.wheel(-600, 0);
+      await waitForCondition(async () => (await stateOf()).scrollLeft < Math.max(2, afterRightStart.scrollLeft - 40), `${theme}: wheel left did not scroll .shelf-pan back`);
+      const atLeft = await stateOf();
+      await p.mouse.wheel(600, 0);
+      await waitForCondition(async () => (await stateOf()).scrollLeft > atLeft.scrollLeft + 40, `${theme}: wheel right did not scroll .shelf-pan forward`);
+
+      // Vertical wheel must still scroll .shelf while .shelf-pan scrolls sideways.
+      const beforeY = (await stateOf()).scrollTop;
+      await p.mouse.wheel(0, 240);
+      await waitForCondition(async () => (await stateOf()).scrollTop > beforeY + 40, `${theme}: vertical wheel did not scroll .shelf`);
+      ok((await stateOf()).shelfOverflow <= 1, `${theme}: .shelf overflowed after wheel scrolling`);
+      await p.close();
+    }
+  });
   await page.close();
 });
