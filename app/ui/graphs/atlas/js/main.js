@@ -31,9 +31,13 @@ function claimPreload() {
       if (p) return p;
     }
   } catch {}
-  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store' }).then(async r => {
+  const graphP = fetch('/api/graph?shape=atlas&stale=1&skeleton=1', { cache: 'no-store' }).then(async r => {
     if (!r.ok) throw new Error('The graph could not be read.');
-    return { data: await r.json(), stale: r.headers.get('x-graph-stale') === '1' };
+    return {
+      data: await r.json(),
+      stale: r.headers.get('x-graph-stale') === '1',
+      skeleton: r.headers.get('x-graph-skeleton') === '1',
+    };
   });
   const placesP = fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null);
   const stateP = fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -94,6 +98,7 @@ async function begin() {
     preload.stateP,
   ]);
   let graph = graphRes?.data || graphRes;
+  let isSkeleton = Boolean(graphRes?.skeleton || graph?.skeleton);
   let nodes = graph.nodes, edges = graph.edges, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut, changes, redo }`).
   const rawAtlas = savedState?.state?.atlas || {};
@@ -109,7 +114,7 @@ async function begin() {
     }).catch(() => {});
   }
   // ---------- what there is ----------
-  function measureGraph(gNodes, gEdges) {
+  function measureGraph(gNodes, gEdges, skeleton = false) {
     const count = gNodes.length;
     const d = new Float32Array(count), t = gNodes.map(() => []);
     // A tie nobody made (a note says another's name) counts for less than a link: in how large a note is, and in how it pulls.
@@ -120,15 +125,16 @@ async function begin() {
       t[e.source].push(k); t[e.target].push(k);
     });
     const s = new Float32Array(count), w = new Float32Array(count), r = new Float32Array(count);
+    const defaultWeight = skeleton && gEdges.length === 0 ? 0.85 : 0;
     gNodes.forEach((n, i) => {
       const sq = Math.sqrt(d[i]);
       s[i] = n.type === 'work' ? Math.min(15, 9 + sq * 0.5) : KIND[n.type] === 2 ? 7.5 : n.type === 'passage' ? 2.6 : Math.min(12, 2.35 + 0.72 * sq);
-      w[i] = n.type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+      w[i] = n.type === 'work' ? 2.2 : (defaultWeight || Math.min(3.4, sq * 0.42));
       r[i] = (n.type === 'work' ? 9 : KIND[n.type] === 2 ? 5 : 0) + sq;
     });
     return { deg: d, tied: t, size: s, weight: w, rank: r };
   }
-  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges);
+  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges, isSkeleton);
   let { lands, landOf } = readLands(nodes, graph.lands || []);
   const first = layLands(nodes, lands, landOf, weight);
   const stays = asItWas(kept, first); // how much of it lay somewhere before, 0 to 1
@@ -474,7 +480,7 @@ async function begin() {
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = stays ? [] : [0.42, 0.16];
+  const tidy = stays || isSkeleton ? [] : [0.42, 0.16];
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -510,7 +516,7 @@ async function begin() {
   }
   const middle = discs => { let x = 0, y = 0, w = 0; for (const [a, b, r] of discs) (x += a * r * r), (y += b * r * r), (w += r * r); return [x / w, y / w]; };
   function publishLayout(from = goal || at) {
-    if (window.parent === window) return;
+    if (window.parent === window || isSkeleton) return;
     if (!lands.length) {
       window.parent.postMessage({ type: 'atlas.layout', lands: [] }, location.origin);
       return;
@@ -552,7 +558,7 @@ async function begin() {
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
     clearTimeout(keeping);
-    if (moving || drag || !N) return;
+    if (moving || drag || !N || isSkeleton) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
     if (far < 1) return;
@@ -1377,7 +1383,7 @@ async function begin() {
   sched.loop(renderFrame);
   jump(whole_());
   if (stays >= 0.5) publishLayout(at);
-  start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
+  start(isSkeleton ? 0 : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
@@ -1530,6 +1536,10 @@ async function begin() {
 
   async function applyLiveUpdate(changesHint = null, prefetchedGraph = null, opts = null) {
     const fromStale = Boolean(opts?.fromStale);
+    if (isSkeleton && !prefetchedGraph && staleFetchInFlight) {
+      staleReaskAfterLive = true;
+      return true;
+    }
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1592,7 +1602,9 @@ async function begin() {
       const nextNodes = nextGraph.nodes;
       const nextEdges = nextGraph.edges || [];
       const nextN = nextNodes.length;
-      const measured = measureGraph(nextNodes, nextEdges);
+      const wasSkeleton = isSkeleton;
+      const nextSkeleton = Boolean(nextGraph.skeleton);
+      const measured = measureGraph(nextNodes, nextEdges, nextSkeleton);
       const { lands: nextLands, landOf: nextLandOf } = readLands(nextNodes, nextGraph.lands || []);
       const laidPlace = layLands(nextNodes, nextLands, nextLandOf, measured.weight);
 
@@ -1806,6 +1818,7 @@ async function begin() {
 
       // Swap live graph structures in place.
       graph = nextGraph;
+      isSkeleton = nextSkeleton;
       nodes = nextNodes;
       edges = nextEdges;
       N = nextN;
@@ -1894,7 +1907,7 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : structuralChange ? 0.035 : 0;
+      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : wasSkeleton && !nextSkeleton ? (still.matches ? 0.02 : 0.035) : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
       worker.postMessage({
         op: 'update',
@@ -1913,6 +1926,9 @@ async function begin() {
       keptAt = null;
       liveUpdates++;
       if (!fromStale) liveGen++;
+      if (wasSkeleton && !nextSkeleton && window.parent !== window) {
+        window.parent.postMessage({ type: 'atlas.reconciled' }, location.origin);
+      }
       const elapsed = performance.now() - tStart;
       if (elapsed > maxUpdateMs) maxUpdateMs = elapsed;
       sched.wake();
@@ -1948,6 +1964,7 @@ async function begin() {
       get size() { return size; },
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
+      get skeleton() { return isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),

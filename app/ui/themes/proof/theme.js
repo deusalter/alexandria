@@ -246,7 +246,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
@@ -322,7 +322,7 @@ kit.registerTheme({
           const dpr = window.devicePixelRatio || 1;
           const mine = w.id.startsWith('ms-'), name = nameOf(w), wide = plate(b.w / u, b.h / u) * u;
           // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
-          const dotPx = wide >= 64 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
+          const dotPx = wide >= 56 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
           const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
           const fit = (px) => Math.max(step, Math.round(px / step) * step);
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
