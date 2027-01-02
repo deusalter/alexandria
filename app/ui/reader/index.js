@@ -1272,10 +1272,11 @@ export function mount(host, route, ctx) {
     const hostW = hostRect.width;
     const col = flow.active?.col;
     const sc = Math.max(1, ctx.scale?.() || 1);
+    const scaleMul = sc > 1.25 ? sc / 1.15 : 1;
     const gap = Math.round(16 * Math.min(sc, 1.5));
     const edgePad = Math.round(24 * Math.min(sc, 1.5));
-    const minMarginSheet = 380;
-    const minSideSheet = 360;
+    const minMarginSheet = Math.round(380 * scaleMul);
+    const minSideSheet = Math.round(360 * Math.min(scaleMul, 1.25));
     const maxSheet = Math.round(520 * (sc > 1.25 ? sc / 1.25 : 1));
     let sheetW = Math.min(450, Math.max(320, Math.round(hostW * 0.85)));
     let nextShift = 0;
@@ -1308,7 +1309,7 @@ export function mount(host, route, ctx) {
       } else if (window.innerWidth >= 1100) {
         const availBoth = freeLeft + freeRight;
         if (availBoth >= minSideSheet) {
-          const cap = spread ? 460 : 440;
+          const cap = Math.round((spread ? 460 : 440) * scaleMul);
           sheetW = Math.min(maxSheet, Math.max(minSideSheet, Math.min(cap, availBoth)));
           nextShift = -Math.max(0, Math.min(freeLeft, sheetW - freeRight));
           layout = nextShift < 0 ? 'shifted' : 'margin';
@@ -1316,7 +1317,7 @@ export function mount(host, route, ctx) {
           const pageW = Math.round(flow.geo?.measure || colW / 2);
           const availOne = Math.floor(hostW - pageW - edgePad - gap);
           if (availOne >= minSideSheet) {
-            sheetW = Math.min(maxSheet, Math.max(minSideSheet, Math.min(440, availOne)));
+            sheetW = Math.min(maxSheet, Math.max(minSideSheet, Math.min(Math.round(440 * scaleMul), availOne)));
             const midX = rawL + colW / 2;
             const anchorEl = flow.active?.blocks?.get(flow.place()?.block)?.el;
             const selRange = getSelection?.()?.rangeCount ? getSelection().getRangeAt(0) : null;

@@ -717,23 +717,28 @@ html[data-theme] .scan .book .reading-body::after { display: none; }
   max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
   padding: var(--s-5) var(--s-5) var(--s-3); gap: var(--s-2); overflow: auto;
 }
+@media (max-height: 700px) {
+  .reading-host > .type-sheet { padding: var(--s-4) var(--s-4) var(--s-2); gap: var(--s-1); }
+}
 .reading-host > .type-sheet[hidden] { display: none; }
 .desk-beside .reading-host > .type-sheet { width: 100%; border-left: 0; }
 .reading-host.full-book > .type-sheet { top: var(--bar-h); }
 .type-sheet > * { flex: none; }
-.type-sheet > .faces { flex: 1 1 auto; min-height: calc(120 * var(--u)); overflow: hidden; }
+.type-sheet > .faces { flex: 1 1 auto; min-height: 0; overflow: visible; }
 .type-group { display: grid; grid-template-columns: calc(84 * var(--u)) minmax(0, 1fr); gap: var(--s-1) var(--s-3); align-items: start; padding-block: var(--s-2); border-top: 1px solid var(--rule); }
-.type-sheet > .type-group { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); padding-block: var(--s-2) var(--s-1); }
-.type-sheet > .type-group > .type-name { line-height: 1.35; }
+.type-sheet > .type-group { grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--u)); padding-block: var(--s-2) var(--s-1); }
+.type-sheet > .type-group > .type-name { line-height: 1.25; }
 .type-group[hidden] { display: none; }
 .type-name, .type-sheet .faces-head strong { font: var(--t-3)/var(--control-h, 36px) var(--f-label); color: var(--ink-soft); }
 .type-sheet .faces-head { border-top: 1px solid var(--rule); padding-top: var(--s-2); gap: var(--s-2); }
 .type-sheet .faces-rows { flex: 1 1 auto; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding-inline-end: var(--s-3); }
-.type-sheet .faces .face-option { display: flex; flex-direction: column; align-items: stretch; gap: calc(2 * var(--u)); padding: clamp(8px, 1.1vh, 14px) 0; }
+.type-sheet .faces .face-option { display: flex; flex-direction: column; align-items: stretch; gap: calc(2 * var(--u)); padding: clamp(7px, 1vh, 14px) 0; }
 .type-sheet .faces .face-option b { order: 0; width: 100%; line-height: 1.45; }
 .type-sheet .faces .face-option span { order: 1; font-family: var(--f-label); font-size: var(--t-1); line-height: 1.3; color: var(--ink-soft); }
 .type-sheet .faces .face-option[aria-pressed=true] span { color: var(--accent-ink); }
-.type-sheet .faces .face-option i { top: calc(clamp(8px, 1.1vh, 14px) + 0.72em); }
+.type-sheet .faces .face-option i { top: calc(clamp(7px, 1vh, 14px) + 0.72em); }
+.type-sheet .type-dials, .type-sheet .type-choices { --control-h: calc(30 * var(--u)); }
+.type-sheet .type-choices .type-group { padding-block: calc(2 * var(--u)); }
 .type-dials .dial { display: grid; grid-template-columns: calc(52 * var(--u)) auto minmax(0, 1fr) auto calc(46 * var(--u)); align-items: center; column-gap: var(--s-1); }
 .type-dials .dial-n { margin: 0; }
 .type-dials .dial-v { min-width: 0; font: var(--t-4)/1 var(--f-text); text-align: end; }

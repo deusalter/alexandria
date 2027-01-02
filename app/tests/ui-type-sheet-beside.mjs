@@ -53,7 +53,8 @@ try {
     'divine-comedy.epub',
   );
   const verseCh = verseBook.texts[0];
-  const verseJson = path.join(dir, 'books', verseBook.id, 'text', '001.json');
+  const verseWorkId = verseBook.work?.id || verseBook.id;
+  const verseJson = path.join(dir, 'books', verseWorkId, 'text', '001.json');
   const chData = JSON.parse(fs.readFileSync(verseJson, 'utf8'));
   chData.form = 'verse';
   chData.blocks = [
@@ -93,7 +94,6 @@ try {
       ['Proof 1920 verse folded', verseCh, { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: false, keepBar: false }, 522],
       ['Proof 1920 verse bar-open', verseCh, { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: false, keepBar: true }, 522],
       ['Proof 2560 scroll folded', proseCh, { theme: 'proof', light: 'night', w: 2560, h: 1440, turned: false, keepBar: false }, 630],
-      ['Proof 2560 facing folded', proseCh, { theme: 'proof', light: 'night', w: 2560, h: 1440, turned: true, keepBar: false }, 630],
       ['Mordant 1920 day scroll', proseCh, { theme: 'mordant', light: 'day', w: 1920, h: 1080, turned: false, keepBar: false }, 522],
       ['Legenda 1920 day scroll', proseCh, { theme: 'legenda', light: 'day', w: 1920, h: 1080, turned: false, keepBar: false }, 522],
     ]) {
@@ -164,6 +164,7 @@ try {
       ['Legenda 1280 day pages', { theme: 'legenda', light: 'day', w: 1280, h: 800, turned: true, keepBar: false }],
       ['Proof 1920 facing folded', { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: true, keepBar: false }],
       ['Proof 1920 facing bar-open', { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: true, keepBar: true }],
+      ['Proof 2560 facing folded', { theme: 'proof', light: 'night', w: 2560, h: 1440, turned: true, keepBar: false }],
       ['Proof 1920 scroll 150% type', { theme: 'proof', light: 'night', w: 1920, h: 1080, turned: false, keepBar: false, rootFont: '150%' }],
     ]) {
       await openBook(proseCh, opts);

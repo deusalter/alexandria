@@ -57,10 +57,15 @@ try {
       const scroller = document.querySelector('.reading-host > .page-run');
       const host = document.querySelector('.reading-host');
       const sheet = document.querySelector('.type-sheet:not([hidden])');
-      const r = el.getBoundingClientRect();
+      const col = document.querySelector('.reading-host .book .column');
+      const rects = [...el.getClientRects()].filter((x) => x.width > 1 && x.height > 1);
+      const visRects = rects.filter((x) => x.right > 0 && x.left < innerWidth);
+      const r = visRects[0] || el.getBoundingClientRect();
+      const visRight = visRects.length ? Math.max(...visRects.map((x) => x.right)) : r.right;
+      const colR = col ? col.getBoundingClientRect().right : visRight;
       return {
         x: Math.round(r.left * 10) / 10,
-        right: Math.round(r.right * 10) / 10,
+        right: Math.round(Math.min(visRight, colR) * 10) / 10,
         y: Math.round(r.top * 10) / 10,
         h: Math.round(r.height * 10) / 10,
         scrollTop: Math.round((scroller?.scrollTop || 0) * 10) / 10,
