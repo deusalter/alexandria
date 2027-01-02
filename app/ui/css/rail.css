@@ -1578,3 +1578,7 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
   html[data-nav="left"] .page.graph .gfoot,
   html[data-nav="left"] .fd-foot > * { transition: none; }
 }
+
+/* Something new waits behind a word: one small dot after it, and nothing else. */
+html[data-nav="left"] #rail-here .rh-item.rh-new > .rh-name::after { content: ""; display: inline-block; width: calc(6 * var(--u)); height: calc(6 * var(--u)); margin-inline-start: calc(6 * var(--u)); vertical-align: middle; border-radius: 50%; background: var(--accent); }
+@media (forced-colors: active) { html[data-nav="left"] #rail-here .rh-item.rh-new > .rh-name::after { background: Highlight; forced-color-adjust: none; } }

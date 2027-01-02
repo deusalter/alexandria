@@ -106,6 +106,20 @@ let adoptedGraphFoot = null; // { foot, footParent, footNext }
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
+// Whether a letter about the book is done and not opened yet. Asked once for a book, and again only when the archive tells of it.
+const lettersNew = new Map(); // msId -> boolean
+const lettersTurn = new Map(); // msId -> which asking was the last
+const paintLetters = (word, on) => { word.classList.toggle('rh-new', on); if (on) word.setAttribute('aria-label', 'Letters, new'); else word.removeAttribute('aria-label'); };
+async function askLetters(id) {
+  const turn = (lettersTurn.get(id) || 0) + 1;
+  lettersTurn.set(id, turn);
+  if (!lettersNew.has(id)) lettersNew.set(id, false);
+  const got = await api('GET', `/api/manuscripts/${encodeURIComponent(id)}/letters`).catch(() => null);
+  if (lettersTurn.get(id) !== turn || !Array.isArray(got?.letters)) return;
+  const on = got.letters.some((l) => l.state === 'done' && l.seen === false);
+  lettersNew.set(id, on);
+  for (const word of document.querySelectorAll('#rail-here .rh-letters')) if (word.dataset.ms === id) paintLetters(word, on);
+}
 let studioExtraCache = new Map(); // msId -> { folders, sources, questions, at }
 let notesVerifySeq = 0;
 let anyFolderNotes = null;
@@ -2099,7 +2113,17 @@ function drawStudioRail(host, seq) {
   const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
   sourcesLink.hidden = r.surface !== 'sources';
   questionsLink.hidden = r.surface !== 'questions';
+  // Letters stands first, and also before there is one (its page offers to have pages read); not before there are words to read.
+  let lettersLink = null;
+  if (chapters.some((c) => c.words || c.rawText?.trim())) {
+    lettersLink = link('Letters', `#studio/${ms.id}/letters`, r.surface === 'studio' && arg.endsWith('/letters'));
+    lettersLink.classList.add('rh-letters');
+    lettersLink.dataset.ms = ms.id;
+    if (lettersNew.has(ms.id)) paintLetters(lettersLink, lettersNew.get(ms.id));
+    else askLetters(ms.id);
+  }
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
+    lettersLink,
     word('People', 'people'),
     notesLink,
     word('History', 'days'),
@@ -3372,6 +3396,10 @@ export function initRail() {
     if (!isLeft()) return;
     syncPlaceResumes();
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
+  });
+  // Every change of a letter is told, also one this window made itself (opening it).
+  on('elsewhere', ({ changes }) => {
+    for (const id of [...lettersNew.keys()]) if (!changes || changes.some((c) => c.kind === 'letters' && c.id === id)) askLetters(id);
   });
   let elsewhereNotesTimer = 0;
   on('elsewhere', ({ changes, own }) => {
