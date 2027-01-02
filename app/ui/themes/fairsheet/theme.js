@@ -293,7 +293,9 @@ kit.registerTheme({
         spine: { font: '500 "STIX Two Text"' }, cover: { font: 'italic 400 "STIX Two Text"' }, air: 60,
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = bindOf(w, look.night);
+          const basePal = bindOf(w, look.night);
+          const chosen = kit.chosenSpine(w, look.night);
+          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink, trim: chosen.trim } : basePal;
           const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--fs-bg', pal.bg);
           book.style.setProperty('--fs-ink', pal.ink);

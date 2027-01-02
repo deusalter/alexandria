@@ -327,6 +327,7 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
         throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
       }
       next.spineColor = patch.spineColor.trim().toLowerCase();
+      if (userEdit) next.spineColorEdited = true;
       markEdited('spineColor');
     }
     if (has('binding')) {

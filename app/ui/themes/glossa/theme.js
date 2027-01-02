@@ -232,7 +232,9 @@ kit.registerTheme({
         spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 400 "Newsreader"' }, air: 60,
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = glBind(w, look.night);
+          const basePal = glBind(w, look.night);
+          const chosen = kit.chosenSpine(w, look.night);
+          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink, trim: chosen.trim } : basePal;
           const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--gl-bg', pal.bg);
           book.style.setProperty('--gl-ink', pal.ink);

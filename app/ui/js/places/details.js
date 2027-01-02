@@ -46,7 +46,7 @@ const FIELDS = [
   ['tags', 'Tags', w => (w.tags || []).join(', '), v => ({ tags: list(v) })],
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
-const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
+const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'spineColorEdited', 'binding'];
 const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
@@ -216,7 +216,7 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true });
     drawForm(); onUpdated();
   }
-  const dye = c => set({ spineColor: c }, () => markChoice(cloth, c));
+  const dye = c => set({ spineColor: c }, () => { w.spineColorEdited = true; markChoice(cloth, c); });
   const cloth = h('div', { class: 'det-cloth', role: 'radiogroup', 'aria-label': 'Cloth' }); roam(cloth, dye);
   let came = null;
   function dyes() {

@@ -321,9 +321,11 @@ kit.registerTheme({
         spine: { font: '500 "Crimson Pro"' }, cover: { font: '600 "Crimson Pro"' }, air: 60,
         dress(book, w, b, look) {
           const { u, night, small } = look;
-          const dye = kindDye(w), pal = (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
+          const dye = kindDye(w);
+          const chosen = kit.chosenSpine(w, night);
+          const pal = chosen || (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
           const mine = String(w.id || '').startsWith('ms-');
-          book.dataset.svDye = dye;
+          book.dataset.svDye = chosen ? 'chosen' : dye;
           if (kit.unknown(w)) return;
           book.style.setProperty('--sv-bg', pal.bg);
           book.style.setProperty('--sv-ink', pal.ink);

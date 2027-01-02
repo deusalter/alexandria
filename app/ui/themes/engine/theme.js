@@ -63,8 +63,14 @@ kit.registerTheme({
     shelf(container, ctx) {
       kit.stand(container, ctx, {
         spine: { font: '400 "Junicode"' }, cover: { font: 'italic 400 "Junicode"' }, air: 60, bend: 3.2,
-        dress(book, w, b, { u }) {
+        dress(book, w, b, { u, night }) {
           if (w.spineColor) book.style.setProperty('--cloth', w.spineColor);
+          const chosen = kit.chosenSpine(w, night);
+          if (chosen && !w.offered) {
+            book.style.setProperty('--wash', chosen.bg);
+            book.style.backgroundColor = chosen.bg;
+            book.style.color = chosen.ink;
+          }
           if (w.offered) return;
           const far = Math.max(0, Math.min(1, w.progress || 0)), notes = w.annotationCount || 0;
           if (far) book.prepend(kit.h('i', { class: 'pe-ruled', style: { height: far * 100 + '%' } }));
