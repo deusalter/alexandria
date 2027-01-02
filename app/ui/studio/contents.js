@@ -340,16 +340,26 @@ export function makeContents(o) {
 
   let openedAt = null, pendingQuiet = false;
   const origin = () => (openedAt ?? st().selection.main.head);
-  function shut({ reason = 'program', restoreFocus = true } = {}) {
+  function shut({ reason = 'program', restoreFocus = true, event = null } = {}) {
     const quiet = pendingQuiet;
     pendingQuiet = false;
     if (!open) return;
     if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur();
     commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard();
     if (embedded) return;
+    // Measure the character under a direct click on manuscript prose BEFORE closing shifts the page back.
+    let clickedPos = null;
+    if (reason === 'outside-page' && event?.button === 0 && event.target?.closest?.('.writing-page .cm-content')) {
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos != null) clickedPos = pos;
+    }
     open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.();
     const target = quiet || reason === 'outside-page' ? null : from;
-    o.onClose(target, { reason, restoreFocus });
+    o.onClose(target, { reason, restoreFocus: clickedPos != null ? false : restoreFocus });
+    if (clickedPos != null) {
+      view.dispatch({ selection: { anchor: clickedPos } });
+      view.focus();
+    }
   }
   const reg = registerOverlay({
     el,
