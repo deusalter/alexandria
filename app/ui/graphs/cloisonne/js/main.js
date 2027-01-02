@@ -153,9 +153,9 @@ async function finish(world, tb) {
   if (PARAM.zoom === 'far') setView(...farView());
   if (PARAM.focus && !PARAM.zoom) enterFrom(PARAM.focus);
   if (PARAM.ambient) startAmbient();
-  if (HOSTED) { cartoon.stop(); app = joinApp(); }
-  else { cartoon.handOver(glaze ? 'glazing the archive' : ''); cartoon.ownLoop = false; }
   ready = true;
+  if (HOSTED) { cartoon.stop(); frame(performance.now(), 0, 0); app = joinApp(); }
+  else { cartoon.handOver(glaze ? 'glazing the archive' : ''); cartoon.ownLoop = false; }
   if (readyResolve) readyResolve();
   sched.loop(frame);
 }

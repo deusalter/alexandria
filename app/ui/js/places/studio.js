@@ -9,7 +9,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { behind, go } from '../router.js';
+import { behind, go, studioTarget } from '../router.js';
 import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -152,15 +152,11 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  const id = String(store.get('last.studio', '')).split('/')[0];
-  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  const id = studioTarget()?.ms?.id || '';
+  return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
-const homeManuscriptId = () => {
-  const ids = (A.manuscripts || []).map(m => m.id);
-  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
-  return (lastId && ids.includes(lastId) && lastId) || ids[0] || '';
-};
+const homeManuscriptId = () => studioTarget()?.ms?.id || '';
 
 const targetMsId = (route) => {
   const arg = String(route.arg || '');

@@ -91,6 +91,8 @@ export async function applyPharosMark(mark, { workId = null, isCurrent = () => t
     store.set('last.' + resolvedWorkId, ch.textId);
     store.set('place.' + resolvedWorkId, { textId: ch.textId, block: hit.block.id, at: hit.start });
   }
+  if (!store.get('last.reader', null)) store.set('last.reader', ch.textId);
+  if (!store.get('libSel', null)) store.set('libSel', resolvedWorkId);
   if (store.get(PENDING_MARK_KEY, null)) store.set(PENDING_MARK_KEY, null);
   return true;
 }

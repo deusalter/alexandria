@@ -1,11 +1,15 @@
-import { getState, putState } from '../writes.mjs';
+import { getState, getStateWithMeta, putState } from '../writes.mjs';
 import { wrapState } from '../http.mjs';
 
 export const routes = [
   {
     method: 'GET',
     path: '/api/state',
-    async handler(_req, res, { archiveDir, sendJson }) {
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      if (query.get('meta') === '1') {
+        sendJson(res, 200, await getStateWithMeta(archiveDir));
+        return;
+      }
       const state = await getState(archiveDir);
       sendJson(res, 200, wrapState(state));
     },

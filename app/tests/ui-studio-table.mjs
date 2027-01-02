@@ -420,10 +420,12 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     }
     await r.continue();
   });
+  const saveDone = p.waitForResponse((res) => res.url().includes(`/api/manuscripts/${t.MS}/draft`) && res.request().method() === 'PUT' && res.ok(), { timeout: 15000 });
   await nav.clickHead(p, '#back');
   // Even while the 1s save is still in flight, the dashboard must show the book rather than a heading over nothing
   await p.waitForSelector('.page.studio-table .tb-open-sheet', { timeout: 900 });
   ok(putSeen && !putDone, 'dashboard painted immediately while slow save was still in flight');
+  await saveDone;
   await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
 

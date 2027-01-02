@@ -20,7 +20,11 @@ let srv = null;
 let browser = null;
 const errors = [];
 
-const FOUR = ['mordant', 'proof', 'legenda', 'glossa'];
+const ALL_ELEVEN = [
+  'mordant', 'proof', 'legenda', 'glossa',
+  'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration',
+];
+const SEVEN = ['zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration'];
 const SIZES = [
   [1280, 800],
   [1920, 1080],
@@ -70,8 +74,8 @@ try {
   await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   await settleFace(page);
 
-  await runner.check('All four bar faces move 0px of bar text across day/night and 1280/1920/2560, and expose generic --rail-active-y hooks', async () => {
-    for (const theme of FOUR) {
+  await runner.check('All eleven bar faces move 0px of bar text across day/night and 1280/1920/2560, and expose generic --rail-active-y hooks', async () => {
+    for (const theme of ALL_ELEVEN) {
       for (const light of ['day', 'night']) {
         await page.evaluate(([th, lt]) => {
           window.AX.userSetTheme(th, { quiet: true });
@@ -245,6 +249,189 @@ try {
       const glCount = await page.evaluate(() => document.querySelectorAll('#rail-face svg.gl-bar-svg :is(line, path)').length);
       assert.ok(glCount >= 10, `Glossa ${light}: expected Talmudic lines & swelled rules, got ${glCount}`);
     }
+  });
+
+  await runner.check('Engine wheel clears Settings, Habitus slip stays word-height, Lucubration keeps >= 4.5:1 contrast, Selvedge switches blackletter/text at 26px, and seven glide softly', async () => {
+    // 1. Paper Engine: wheel clip ends strictly above #tools (Settings)
+    await page.evaluate(() => { window.AX.userSetTheme('engine', { quiet: true }); window.AX.setLight('day'); });
+    await page.waitForSelector('#rail-face svg.en-bar-svg', { timeout: 8000 });
+    await settleFace(page);
+    const eng = await page.evaluate(() => {
+      const hr = document.getElementById('head').getBoundingClientRect();
+      const toolsTop = Math.round(document.getElementById('tools').getBoundingClientRect().top - hr.top);
+      const clipH = Number(document.querySelector('#rail-face #en-wheel-clip rect')?.getAttribute('height') || 0);
+      return { toolsTop, clipH };
+    });
+    assert.ok(eng.clipH > 0 && eng.clipH < eng.toolsTop, `Paper Engine wheel clip must end above Settings: ${JSON.stringify(eng)}`);
+
+    // 2. Habitus: determination slip is word-height (<= 22px) and starts strictly after the active word
+    await page.evaluate(() => { window.AX.userSetTheme('habitus', { quiet: true }); window.AX.setLight('day'); });
+    await page.waitForSelector('#rail-face svg.hb-bar-svg', { timeout: 8000 });
+    await settleFace(page);
+    const hb = await page.evaluate(() => {
+      const hr = document.getElementById('head').getBoundingClientRect();
+      const act = document.querySelector('#places .place.here');
+      const rg = document.createRange(); rg.selectNodeContents(act);
+      const textRight = Math.round(rg.getBoundingClientRect().right - hr.left);
+      const poly = document.querySelectorAll('#rail-face .hb-bar-active polygon')[1];
+      const r = poly.getBoundingClientRect();
+      return { slipH: Math.round(r.height), slipLeft: Math.round(r.left - hr.left), textRight };
+    });
+    assert.ok(hb.slipH > 8 && hb.slipH <= 22, `Habitus slip should be compact word-height: ${JSON.stringify(hb)}`);
+    assert.ok(hb.slipLeft > hb.textRight + 6, `Habitus slip must start after active word: ${JSON.stringify(hb)}`);
+
+    // 3. Lucubration: active word contrast >= 4.5:1 in both night and day, and lamp ellipse stays clear of the word
+    for (const light of ['night', 'day']) {
+      await page.evaluate((lt) => { window.AX.userSetTheme('lucubration', { quiet: true }); window.AX.setLight(lt); }, light);
+      await page.waitForSelector('#rail-face svg.lu-bar-svg', { timeout: 8000 });
+      await settleFace(page);
+      const lu = await page.evaluate(() => {
+        const parseRgb = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]) => {
+          const f = (v) => (v / 255 <= 0.04045 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+        const head = document.getElementById('head');
+        const hr = head.getBoundingClientRect();
+        const act = document.querySelector('#places .place.here');
+        const rg = document.createRange(); rg.selectNodeContents(act);
+        const textRight = Math.round(rg.getBoundingClientRect().right - hr.left);
+        const ell = document.querySelector('#rail-face .lu-bar-active ellipse');
+        const glowLeft = Math.round(Number(ell.getAttribute('cx')) - Number(ell.getAttribute('rx')));
+        const fg = parseRgb(getComputedStyle(act).color);
+        const bg = parseRgb(getComputedStyle(head).backgroundColor);
+        return { contrast: +ratio(fg, bg).toFixed(2), textRight, glowLeft };
+      });
+      assert.ok(lu.contrast >= 4.5, `Lucubration ${light}: active word contrast must be >= 4.5:1, got ${JSON.stringify(lu)}`);
+      assert.ok(lu.glowLeft >= lu.textRight, `Lucubration ${light}: lamp glow edge must stay clear of active word: ${JSON.stringify(lu)}`);
+    }
+
+    // 4. Selvedge: blackletter (>= 26px) at 1920, text letter (never blackletter < 26px) at 1280
+    await page.evaluate(() => { window.AX.userSetTheme('selvedge', { quiet: true }); window.AX.setLight('day'); });
+    await page.waitForSelector('#rail-face svg.sv-bar-svg', { timeout: 8000 });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await settleFace(page);
+    const svWide = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#head .wordmark'));
+      return { family: cs.fontFamily, size: parseFloat(cs.fontSize) };
+    });
+    assert.ok(svWide.size >= 26, `Selvedge at 1920 must keep blackletter >= 26px: ${JSON.stringify(svWide)}`);
+    assert.ok(/Jacquard|Unifraktur/i.test(svWide.family), `Selvedge at 1920 should use blackletter display face: ${JSON.stringify(svWide)}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await settleFace(page);
+    const svNarrow = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#head .wordmark'));
+      return { family: cs.fontFamily, size: parseFloat(cs.fontSize) };
+    });
+    assert.ok(!/Jacquard|Unifraktur/i.test(svNarrow.family), `Selvedge at 1280 must fall back to text letter instead of <26px blackletter: ${JSON.stringify(svNarrow)}`);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+
+    // 5. All seven active indicators glide smoothly normally and stay still under reduced motion
+    for (const theme of SEVEN) {
+      await page.evaluate((th) => { window.AX.userSetTheme(th, { quiet: true }); }, theme);
+      await page.waitForFunction(() => document.querySelector('#rail-face [class$="-bar-glide"]'), null, { timeout: 8000 });
+      await settleFace(page);
+      const normalDur = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-face [class$="-bar-glide"]')).transitionDuration);
+      assert.notEqual(normalDur, '0s', `${theme}: active indicator should glide softly on place change`);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const redDur = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-face [class$="-bar-glide"]')).transitionDuration);
+      assert.equal(redDur, '0s', `${theme}: active indicator must be still under reduced motion`);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
+  });
+
+  await runner.check('No line of any theme crosses any word in the bar (including flush-right continuation names)', async () => {
+    // Visit a book and a chapter first so Reader and Studio show live flush-right continuation names in #places
+    await page.evaluate((id) => window.AX.go('#reader/' + id), ch1);
+    await page.waitForSelector('.book .blk', { timeout: 15000 });
+    await page.evaluate((id) => window.AX.go(`#studio/${id}/01`), msId);
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    await page.evaluate(() => window.AX.go('#library'));
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => [...document.querySelectorAll('#places .rail-resume:not([hidden])')].length >= 1, null, { timeout: 8000 });
+
+    const checkNoCross = async (where) => {
+      for (const theme of ALL_ELEVEN) {
+        await page.evaluate((th) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight('day'); }, theme);
+        await settleFace(page);
+        const hits = await page.evaluate(() => {
+          const head = document.getElementById('head');
+          const svg = document.querySelector('#rail-face svg');
+          if (!head || !svg) return [];
+          const hr = head.getBoundingClientRect();
+          const textBoxes = [];
+          const collectText = (root) => {
+            if (!root) return;
+            const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode());) {
+              if (!n.nodeValue?.trim()) continue;
+              const p = n.parentElement;
+              if (!p || p.closest('#rail-face, #skip, [hidden]')) continue;
+              const cs = getComputedStyle(p);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+              const pr = p.getBoundingClientRect();
+              if (pr.width <= 1 || pr.height <= 1) continue;
+              const rg = document.createRange();
+              rg.selectNodeContents(n);
+              const tr = rg.getBoundingClientRect();
+              const left = Math.max(pr.left, tr.left);
+              const right = Math.min(pr.right, tr.right);
+              const top = Math.max(pr.top, tr.top);
+              const bottom = Math.min(pr.bottom, tr.bottom);
+              if (right - left > 2 && bottom - top > 2 && bottom <= hr.bottom + 1 && top >= hr.top - 1) {
+                textBoxes.push({ text: n.nodeValue.trim().slice(0, 28), left, right, top, bottom });
+              }
+            }
+          };
+          collectText(head);
+          const bad = [];
+          const shapes = svg.querySelectorAll('line, path');
+          for (const sh of shapes) {
+            const cs = getComputedStyle(sh);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+            const stroke = sh.getAttribute('stroke') || cs.stroke;
+            if (!stroke || stroke === 'none') continue;
+            const ctm = sh.getScreenCTM?.();
+            if (!ctm) continue;
+            let clipRect = null;
+            const clipped = sh.closest('[clip-path]');
+            if (clipped) {
+              const m = clipped.getAttribute('clip-path')?.match(/#([^)]+)/);
+              const cr = m && svg.querySelector(`#${m[1]} rect`);
+              if (cr) clipRect = cr.getBoundingClientRect();
+            }
+            const len = typeof sh.getTotalLength === 'function' ? sh.getTotalLength() : 0;
+            const steps = Math.max(4, Math.min(40, Math.ceil(len / 8)));
+            for (let i = 0; i <= steps; i++) {
+              const pt = sh.getPointAtLength(len * (i / steps));
+              const sx = pt.x * ctm.a + pt.y * ctm.c + ctm.e;
+              const sy = pt.x * ctm.b + pt.y * ctm.d + ctm.f;
+              if (clipRect && (sx < clipRect.left || sx > clipRect.right || sy < clipRect.top || sy > clipRect.bottom)) continue;
+              for (const tb of textBoxes) {
+                if (sx > tb.left + 1 && sx < tb.right - 1 && sy > tb.top + 1 && sy < tb.bottom - 1) {
+                  bad.push({ tag: sh.tagName, text: tb.text, sx: Math.round(sx - hr.left), sy: Math.round(sy - hr.top), boxL: Math.round(tb.left - hr.left), boxR: Math.round(tb.right - hr.left) });
+                  break;
+                }
+              }
+              if (bad.length >= 3) break;
+            }
+            if (bad.length >= 3) break;
+          }
+          return bad;
+        });
+        assert.deepEqual(hits, [], `${theme} (${where}): bar face line crossed text: ${JSON.stringify(hits)}`);
+      }
+    };
+
+    await checkNoCross('Library with resumes');
+    // Also verify Studio home where the active Studio row itself carries a flush-right continuation name
+    await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
+    await page.waitForSelector('.page.studio-table', { timeout: 10000 });
+    await checkNoCross('Studio home with active resume');
+    await page.evaluate(() => window.AX.go('#library'));
+    await page.waitForSelector('.page.library .shelf', { timeout: 10000 });
   });
 
   await runner.check('Nothing runs in #rail-face while folded in Reader, and forced-colors hides #rail-face', async () => {

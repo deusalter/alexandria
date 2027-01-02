@@ -5,12 +5,16 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
+}
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
+  --bar-h: 52px;
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
@@ -23,15 +27,26 @@ html[data-nav="left"] {
   }
 }
 
-/* Main fills the full height of the window; when docked and open it begins at --rail-w. */
+/* Main fills the window below --bar-h (0px normally; 52px on macOS when folded/peeking); when docked and open it begins at --rail-w. */
 html[data-nav="left"] #main {
-  top: 0;
+  top: var(--bar-h);
   left: var(--rail-w);
   right: 0;
   bottom: 0;
 }
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
+}
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+@media (max-width: 1199px) {
+  html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
+    left: 0;
+  }
+}
+@media (max-width: 899px) {
+  html[data-nav="left"] #main {
+    left: 0;
+  }
 }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
   overflow-x: clip;
@@ -41,10 +56,10 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
   left: min(var(--panel, 0px), max(0px, 100% - 420px));
 }
 
-/* Keep the agents' hand full-height too when navigation is at the left. */
-html[data-nav="left"] #hand { top: 0; }
+/* Keep the agents' hand aligned with #main when navigation is at the left. */
+html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -266,6 +281,45 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
   width: calc(4 * var(--u));
   opacity: .9;
 }
+/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides in facing pages and while reading/writing quietly. */
+html[data-nav="left"] #rail-edge svg {
+  position: fixed;
+  top: calc(var(--s-4) + 1 * var(--u));
+  left: calc(10 * var(--u));
+  box-sizing: border-box;
+  width: calc(30 * var(--u));
+  height: calc(30 * var(--u));
+  padding: calc(7 * var(--u));
+  color: var(--ground-ink, var(--ink));
+  opacity: .52;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity var(--m-2), background-color var(--m-1);
+}
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge svg {
+  top: calc(var(--s-4) + 29 * var(--u));
+}
+html[data-nav="left"] #rail-edge:is(:hover, :focus-visible) svg {
+  opacity: .92;
+  background: var(--wash-1);
+}
+html[data-nav="left"] #rail-edge:focus-visible {
+  outline: none;
+}
+html[data-nav="left"] #rail-edge:focus-visible svg {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
+html[data-nav="left"].book-pages #rail-edge svg,
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
+  display: none;
+}
+html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
+  opacity: 0;
+  pointer-events: none;
+}
 
 /* Row 1: History (#ways), wordmark, and fold toggle all on one calm line at the head of the column. */
 html[data-nav="left"] #head {
@@ -285,7 +339,7 @@ html[data-nav="left"] #head > #ways {
   align-self: center;
   margin: 0 0 0 calc(var(--rail-pad) - 6 * var(--u));
   gap: 0;
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
   margin-left: calc(var(--rail-pad) - 4 * var(--u));
@@ -309,7 +363,7 @@ html[data-nav="left"] #head > #back {
   margin-left: calc(var(--rail-pad) - 6 * var(--u));
   width: calc(30 * var(--u));
   height: calc(32 * var(--u));
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"] #head > #back:disabled {
   visibility: visible;
@@ -353,7 +407,7 @@ html[data-nav="left"] #rail-fold {
   display: grid;
   place-items: center;
   color: var(--soft);
-  z-index: 2;
+  z-index: 3;
   transition: background-color var(--m-1), color var(--m-1);
 }
 html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
@@ -1213,153 +1267,7 @@ html[data-nav="left"] #win-drag {
   pointer-events: none;
 }
 
-/* ==========================================================================
-   THEMES: a theme gives the left bar its own face in themes/<id>/theme.css
-   (and optionally slots.bar in theme.js). Proof, Mordant, Legenda and Glossa
-   live in their own theme folders; the remaining seven stay here until theirs move.
-   ========================================================================== */
-
-/* 4. Zwischenraum — 35mm contact-sheet film rebate with sprocket perforations */
-html[data-nav="left"][data-theme="zwischenraum"] #head {
-  background: #050505;
-  color: var(--head-ink);
-  border-right: 1px solid #2e2d2a;
-}
-html[data-nav="left"][data-theme="zwischenraum"] #head::before {
-  content: "";
-  position: absolute;
-  left: calc(3 * var(--u));
-  top: var(--s-3);
-  bottom: var(--s-3);
-  width: calc(6 * var(--u));
-  pointer-events: none;
-  background: repeating-linear-gradient(180deg, rgba(216, 213, 203, .14) 0 calc(9 * var(--u)), transparent calc(9 * var(--u)) calc(22 * var(--u)));
-}
-html[data-nav="left"][data-theme="zwischenraum"] #places .place {
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  font-size: var(--t-2);
-}
-
-/* 5. Habitus — lithographic stone specimen plate edge with fine double hairline & tick marks */
-html[data-nav="left"][data-theme="habitus"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--rule);
-  box-shadow: inset -4px 0 0 var(--ground), inset -5px 0 0 color-mix(in srgb, var(--rule) 75%, transparent);
-  padding-right: calc(6 * var(--u));
-}
-html[data-nav="left"][data-theme="habitus"] #head::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: var(--s-6);
-  bottom: var(--s-6);
-  width: calc(5 * var(--u));
-  pointer-events: none;
-  background: repeating-linear-gradient(180deg, var(--ink-soft) 0 1px, transparent 1px calc(48 * var(--u)));
-  opacity: .45;
-}
-
-/* 6. Paper Engine — engraved copperplate instrument index with vernier graduation scale */
-html[data-nav="left"][data-theme="engine"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--ink);
-  box-shadow: inset -3px 0 0 var(--ground), inset -4px 0 0 var(--rule);
-  padding-right: calc(8 * var(--u));
-}
-html[data-nav="left"][data-theme="engine"] #head::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: var(--s-4);
-  bottom: var(--s-4);
-  width: calc(7 * var(--u));
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px calc(40 * var(--u))) right top / calc(7 * var(--u)) 100% no-repeat,
-    repeating-linear-gradient(180deg, var(--rule) 0 1px, transparent 1px calc(8 * var(--u))) right top / calc(4 * var(--u)) 100% no-repeat;
-}
-
-/* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border (one neat-line at the seam when docked) */
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #main {
-  left: var(--rail-w);
-}
-html[data-nav="left"][data-theme="fairsheet"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--ink);
-  padding-right: calc(8 * var(--u));
-}
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #head {
-  padding-right: 0;
-}
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #head::before {
-  display: none;
-}
-html[data-nav="left"][data-theme="fairsheet"] #head::before {
-  content: "";
-  position: absolute;
-  right: 1px;
-  top: 0;
-  bottom: 0;
-  width: calc(5 * var(--u));
-  pointer-events: none;
-  border-left: 1px solid var(--ink);
-  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--ink) 72%, transparent) 0 calc(24 * var(--u)), transparent calc(24 * var(--u)) calc(48 * var(--u)));
-}
-
-/* 9. Selvedge — woven textile selvedge warp-and-weft stripe at the left edge */
-html[data-nav="left"][data-theme="selvedge"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--rule);
-}
-html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
-  font-family: var(--f-text);
-}
-html[data-nav="left"][data-theme="selvedge"] #head::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: calc(7 * var(--u));
-  pointer-events: none;
-  opacity: .72;
-  background:
-    repeating-linear-gradient(var(--ground) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, var(--p-you) 0 32%, var(--ground) 32% 46%, var(--accent) 46% 68%, var(--ground) 68% 82%, var(--p-you) 82%);
-}
-
-/* 10. Tacet — engraved musical score system bracket framing the Places */
-html[data-nav="left"][data-theme="tacet"] #head {
-  background-color: var(--ground);
-  border-right: 1px solid var(--rule);
-}
-html[data-nav="left"][data-theme="tacet"] #places {
-  position: relative;
-}
-html[data-nav="left"][data-theme="tacet"] #places::before {
-  content: "";
-  position: absolute;
-  left: calc(5 * var(--u));
-  top: 0;
-  bottom: var(--s-3);
-  width: calc(7 * var(--u));
-  border-left: 3px solid var(--ink);
-  border-top: 2px solid var(--ink);
-  border-bottom: 2px solid var(--ink);
-  pointer-events: none;
-}
-
-/* 11. Lucubration — lamplit study desk margin & fine vertical ledger ruling */
-html[data-nav="left"][data-theme="lucubration"] #head {
-  background: var(--ground);
-  border-right: 1px solid var(--rule);
-  box-shadow: inset -6px 0 0 color-mix(in srgb, var(--ground-ink) 3%, transparent), inset -7px 0 0 color-mix(in srgb, var(--rule) 55%, transparent);
-  padding-right: calc(7 * var(--u));
-}
-html[data-nav="left"][data-theme="lucubration"][data-light="night"] #head {
-  background-image: radial-gradient(ellipse 130% 45% at 110% 0%, rgba(226, 164, 102, .16), transparent 70%);
-}
+/* Every theme gives the left bar its own face in themes/<id>/theme.css (and optional slots.bar in bar.js). */
 
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {
