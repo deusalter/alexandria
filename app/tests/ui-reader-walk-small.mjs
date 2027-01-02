@@ -271,6 +271,12 @@ try {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
     await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
+    // Scroll past the tall Proof chapter opening so paragraphs 1 through 6 all sit inside the visible scroll box above the foot.
+    await p.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      const p1 = document.querySelector('[data-block="t-walk-small-1:1"]');
+      if (sc && p1) sc.scrollTop = Math.max(0, sc.scrollTop + p1.getBoundingClientRect().top - 120);
+    });
     await select(p, 't-walk-small-1:6', 'cheerless');
     await p.waitForSelector('.selbar:not([hidden])');
     await p.locator('.selbar button:text-is("Look up")').click();
@@ -418,6 +424,12 @@ try {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
     await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
+    // Scroll past the tall Proof chapter opening so paragraphs 1 through 6 all sit inside the visible scroll box above the foot.
+    await p.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      const p1 = document.querySelector('[data-block="t-walk-small-1:1"]');
+      if (sc && p1) sc.scrollTop = Math.max(0, sc.scrollTop + p1.getBoundingClientRect().top - 120);
+    });
 
     // Create a fresh highlight in paragraph 5 and a fresh margin note in paragraph 6.
     await select(p, 't-walk-small-1:5', 'signal station');
@@ -461,37 +473,11 @@ try {
       await open();
       const markPt = await rectOf('[data-block="t-walk-small-1:5"] mark.hl');
       ok(markPt, `${name}: highlight has box`);
-      await p.evaluate(() => {
-        window.__d6a = [];
-        const rec = (ev) => window.__d6a.push({ t: ev.type, tag: ev.target?.tagName, cls: ev.target?.className, x: Math.round(ev.clientX), y: Math.round(ev.clientY), def: ev.defaultPrevented });
-        window.__d6aOff?.();
-        addEventListener('pointerdown', rec, true);
-        addEventListener('click', rec, true);
-        window.__d6aOff = () => { removeEventListener('pointerdown', rec, true); removeEventListener('click', rec, true); };
-      });
       await p.mouse.click(markPt.x, markPt.y);
-      try {
-        await p.waitForFunction(() => {
-          const b = document.querySelector('.selbar');
-          return b && !b.hidden && b.textContent.includes('Remove');
-        });
-      } catch {
-        const diag = await p.evaluate(([s, pt]) => ({
-          step: '6a',
-          pt,
-          atPt: document.elementFromPoint(pt.x, pt.y)?.tagName + '.' + document.elementFromPoint(pt.x, pt.y)?.className,
-          markRects: [...(document.querySelector('[data-block="t-walk-small-1:5"] mark.hl')?.getClientRects() || [])].map((r) => [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]),
-          events: window.__d6a || [],
-          selbar: { hidden: document.querySelector('.selbar')?.hidden, text: document.querySelector('.selbar')?.textContent },
-          openCount: document.querySelectorAll(s).length,
-          leaves: [...document.querySelectorAll('.at-leaf')].map((x) => ({ cls: x.className, side: x.dataset.side, hidden: x.hidden })),
-          active: document.activeElement?.tagName + '.' + document.activeElement?.className,
-          sel: getSelection().toString(),
-        }), [sel, markPt]);
-        throw new Error(`${name} 6a timeout: ${JSON.stringify(diag)}`);
-      } finally {
-        await p.evaluate(() => window.__d6aOff?.());
-      }
+      await p.waitForFunction(() => {
+        const b = document.querySelector('.selbar');
+        return b && !b.hidden && b.textContent.includes('Remove');
+      });
       equal(await p.locator(sel).count(), 0, `${name}: closed by first press on highlight`);
       await p.keyboard.press('Escape');
 
@@ -517,19 +503,7 @@ try {
       await p.mouse.move((dragPts.x1 + dragPts.x2) / 2, dragPts.y, { steps: 3 });
       await p.mouse.move(dragPts.x2, dragPts.y, { steps: 3 });
       await p.mouse.up();
-      try {
-        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
-      } catch {
-        const diag = await p.evaluate((s) => ({
-          step: '6c',
-          selbar: { hidden: document.querySelector('.selbar')?.hidden, text: document.querySelector('.selbar')?.textContent },
-          openCount: document.querySelectorAll(s).length,
-          leaves: [...document.querySelectorAll('.at-leaf')].map((x) => ({ cls: x.className, side: x.dataset.side, hidden: x.hidden })),
-          active: document.activeElement?.tagName + '.' + document.activeElement?.className,
-          sel: getSelection().toString(),
-        }), sel);
-        throw new Error(`${name} 6c timeout: ${JSON.stringify(diag)}`);
-      }
+      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
       equal(await p.locator(sel).count(), 0, `${name}: closed by first drag over text`);
       await p.keyboard.press('Escape');
       await p.evaluate(() => getSelection().removeAllRanges());

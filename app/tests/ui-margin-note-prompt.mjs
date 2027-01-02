@@ -377,15 +377,17 @@ await notesSuite(({ check, open, kept }) => [
       // 1a. One-line note on a long paragraph whose highlight starts above the top edge.
       const ps = await open(chShort, { w, h, theme: 'mordant', light: 'day' });
       await ps.waitForSelector('.book.scrolled .blk');
-      const longPara = await ps.evaluate(() => {
-        const ps = [...document.querySelectorAll('.book.scrolled p.blk')].filter((el) => (el._text || '').length > 400);
-        const target = ps[0] || document.querySelector('.book.scrolled p.blk');
+      const longPara = await ps.evaluate((ch) => {
+        const book = document.querySelector(`.book[data-text="t-moby-dick-${ch}"]`);
+        const ps = [...book.querySelectorAll('p.blk')].filter((el) => (el._text || '').length > 400);
+        const target = ps[0] || book.querySelector('p.blk');
+        target.scrollIntoView({ block: 'center' });
         const r = document.createRange();
         r.selectNodeContents(target);
         const s = getSelection(); s.removeAllRanges(); s.addRange(r);
         document.dispatchEvent(new Event('selectionchange'));
         return target.dataset.block;
-      });
+      }, chShort);
       await ps.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
       await ps.locator('.selbar button', { hasText: /^Note$/ }).click();
       await ps.waitForFunction(() => document.activeElement?.classList.contains('nt'));
@@ -427,15 +429,17 @@ await notesSuite(({ check, open, kept }) => [
       // 1b. Note longer than the window: press highlight at top, middle, bottom, and starting above top edge.
       const pl = await open(chLong, { w, h, theme: 'mordant', light: 'day' });
       await pl.waitForSelector('.book.scrolled .blk');
-      const tallPara = await pl.evaluate(() => {
-        const ps = [...document.querySelectorAll('.book.scrolled p.blk')].filter((el) => (el._text || '').length > 400);
-        const target = ps[Math.min(1, ps.length - 1)] || ps[0] || document.querySelector('.book.scrolled p.blk');
+      const tallPara = await pl.evaluate((ch) => {
+        const book = document.querySelector(`.book[data-text="t-moby-dick-${ch}"]`);
+        const ps = [...book.querySelectorAll('p.blk')].filter((el) => (el._text || '').length > 400);
+        const target = ps[0] || book.querySelector('p.blk');
+        target.scrollIntoView({ block: 'center' });
         const r = document.createRange();
         r.selectNodeContents(target);
         const s = getSelection(); s.removeAllRanges(); s.addRange(r);
         document.dispatchEvent(new Event('selectionchange'));
         return target.dataset.block;
-      });
+      }, chLong);
       await pl.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
       await pl.locator('.selbar button', { hasText: /^Note$/ }).click();
       await pl.waitForFunction(() => document.activeElement?.classList.contains('nt'));

@@ -16,22 +16,24 @@ const COMFORT_H = 320; // question + at least six lines of answer + last row (at
 const activeByHost = new WeakMap();
 const leavingByHost = new WeakMap();
 
-/** Visible prose and chapter-head rectangles in the open Reader column so cards use wide margins or free space cleanly. */
+/** Visible prose and chapter-head rectangles in the open Reader columns so cards use wide margins or free space cleanly. */
 function defaultReadingRects() {
-  const col = document.querySelector('.book .column');
-  if (!col) return [];
-  const cr = col.getBoundingClientRect();
-  const left = Math.max(0, cr.left), right = Math.min(innerWidth, cr.right);
-  const top = Math.max(0, cr.top), bottom = Math.min(innerHeight, cr.bottom);
-  if (right - left < 8 || bottom - top < 8) return [];
+  const cols = [...document.querySelectorAll('.book:not(.off) .column')];
+  if (!cols.length) return [];
   const out = [];
-  for (const el of col.querySelectorAll('[data-block], .text-head')) {
-    if (el.matches('.shut')) continue;
-    for (const r of el.getClientRects()) {
-      if (r.width > 4 && r.height > 4 && r.right > left + 1 && r.left < right - 1 && r.bottom > top + 1 && r.top < bottom - 1) {
-        const l = Math.max(left, r.left), ri = Math.min(right, r.right);
-        const t = Math.max(top, r.top), b = Math.min(bottom, r.bottom);
-        if (ri - l > 4 && b - t > 4) out.push({ left: l, right: ri, top: t, bottom: b, width: ri - l, height: b - t });
+  for (const col of cols) {
+    const cr = col.getBoundingClientRect();
+    const left = Math.max(0, cr.left), right = Math.min(innerWidth, cr.right);
+    const top = Math.max(0, cr.top), bottom = Math.min(innerHeight, cr.bottom);
+    if (right - left < 8 || bottom - top < 8) continue;
+    for (const el of col.querySelectorAll('[data-block], .text-head')) {
+      if (el.matches('.shut')) continue;
+      for (const r of el.getClientRects()) {
+        if (r.width > 4 && r.height > 4 && r.right > left + 1 && r.left < right - 1 && r.bottom > top + 1 && r.top < bottom - 1) {
+          const l = Math.max(left, r.left), ri = Math.min(right, r.right);
+          const t = Math.max(top, r.top), b = Math.min(bottom, r.bottom);
+          if (ri - l > 4 && b - t > 4) out.push({ left: l, right: ri, top: t, bottom: b, width: ri - l, height: b - t });
+        }
       }
     }
   }
@@ -158,7 +160,7 @@ export function openLeaf(o = {}) {
     const col = book?.querySelector('.column');
     const colRect = col?.getBoundingClientRect();
     const turning = document.querySelector('.reading-host.turning');
-    const spread = turning?.querySelector('.book.turned.spread');
+    const spread = turning?.querySelector('.book.turned.spread:not(.off)');
     const hRect = spread ? turning.getBoundingClientRect() : null;
     const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
     const readableW = COMPACT_W;
@@ -543,7 +545,7 @@ export function openLeaf(o = {}) {
     // 3. On a two-page spread, the OTHER page of the spread (340-420 px wide, full readable height, never over the sentence/page being read).
     // 4. Otherwise (scrolled / single page with margin < 340 px, or cross-spread selection): below or above the chosen words, never over them.
     const turning = document.querySelector('.reading-host.turning');
-    const spread = turning?.querySelector('.book.turned.spread');
+    const spread = turning?.querySelector('.book.turned.spread:not(.off)');
     const hRect = spread ? turning.getBoundingClientRect() : null;
     const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
     const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
