@@ -20,6 +20,7 @@ import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js'
 import { behind, back, go, hrefFor, openLabel, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
+import { isSpineChosen } from '../stand.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, currentTheme, slot } from '../themes.js';
@@ -48,7 +49,7 @@ const FIELDS = [
   ['tags', 'Tags', w => (w.tags || []).join(', '), v => ({ tags: list(v) })],
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
-const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'spineColorEdited', 'coverSpineColor', 'binding'];
+const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'spineColorEdited', 'chosenSpineColor', 'coverSpineColor', 'coverEdgeColor', 'arrivalSpineColor', 'binding'];
 const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
@@ -212,22 +213,38 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     another.disabled = true; const mine = ++wished;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverSpineColor: work.coverSpineColor, coverLost: false });
+      for (const x of everyCopy()) Object.assign(x, {
+        cover: work.cover,
+        spineColor: work.spineColor,
+        coverSpineColor: work.coverSpineColor,
+        coverEdgeColor: work.coverEdgeColor,
+        arrivalSpineColor: work.arrivalSpineColor,
+        chosenSpineColor: work.chosenSpineColor,
+        spineColorEdited: work.spineColorEdited,
+        coverLost: false,
+      });
       newCover(w); if (mine === wished) await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true });
     drawForm(); onUpdated();
   }
   const dye = c => (c === '__auto__'
-    ? set({ spineColorEdited: false }, () => { delete w.spineColorEdited; markChoice(cloth, '__auto__'); })
-    : set({ spineColor: c, spineColorEdited: true }, () => { w.spineColorEdited = true; markChoice(cloth, c); }));
+    ? set({ spineColorEdited: false }, () => { delete w.spineColorEdited; delete w.chosenSpineColor; markChoice(cloth, '__auto__'); })
+    : set({ spineColor: c, spineColorEdited: true }, () => { w.spineColorEdited = true; w.chosenSpineColor = c.toLowerCase(); markChoice(cloth, c); }));
   const cloth = h('div', { class: 'det-cloth', role: 'radiogroup', 'aria-label': 'Cloth' }); roam(cloth, dye);
   let cameKey = null;
   function dyes() {
     const hasPic = Boolean(w.cover && w.binding !== 'cloth');
+    const chosen = isSpineChosen(w);
     const known = CLOTHS.find(([c]) => same(c, w.spineColor));
-    const autoColor = w.coverSpineColor || (!w.spineColorEdited && w.spineColor) || (!known && w.spineColor) || '#7a6a58';
-    const showAuto = hasPic || Boolean(w.spineColorEdited) || (!known && Boolean(w.spineColor));
+    const hexOrNull = v => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null);
+    const autoColor =
+      (hasPic && hexOrNull(w.coverEdgeColor)) ||
+      hexOrNull(w.coverSpineColor) ||
+      hexOrNull(w.arrivalSpineColor) ||
+      (!chosen && hexOrNull(w.spineColor)) ||
+      '#7a6a58';
+    const showAuto = hasPic || chosen || (!known && Boolean(w.spineColor));
     const nextKey = showAuto ? `1|${autoColor}` : '0';
     if (!cloth.firstChild || nextKey !== cameKey) {
       cameKey = nextKey;
@@ -235,8 +252,8 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
       cloth.replaceChildren(...opts.map(([id, name, swatch]) =>
         h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-label': name, title: name, style: { '--dye': swatch }, onclick: () => dye(id) })));
     }
-    const activeId = w.spineColorEdited && known
-      ? known[0]
+    const activeId = chosen
+      ? (known ? known[0] : null)
       : (showAuto ? '__auto__' : (known ? known[0] : null));
     markChoice(cloth, activeId);
     if (!activeId && cloth.firstChild) cloth.firstChild.tabIndex = 0;
@@ -713,6 +730,7 @@ export function mountDetails(page, app, w, route = null) {
       for (const x of everyCopy()) {
         for (const k of KEPT) if (k in work) x[k] = work[k];
         if (!work.spineColorEdited) delete x.spineColorEdited;
+        if (!work.chosenSpineColor) delete x.chosenSpineColor;
         nameless(x); tell(x);
       }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });

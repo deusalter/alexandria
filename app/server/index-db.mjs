@@ -37,6 +37,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
+import { deterministicShelfStyle, inspectCoverOnDisk, isMetaSpineChosen } from './import/common.mjs';
 
 export const SCHEMA_VERSION = 17; // per-chapter body page-shape stats incl. letters, quotes, speeches, tables, and picture margins
 
@@ -456,7 +457,13 @@ function extractPlainBlocksText(blocks, footnotes) {
   return parts.join('\n\n');
 }
 
-function normalizeWorkRecord(dirName, meta, totalWorkWords) {
+function coverFileOfMeta(meta) {
+  const c = meta?.cover;
+  const f = typeof c === 'string' ? c : (c && typeof c.file === 'string' ? c.file : null);
+  return f && !f.includes('/') && !f.includes('\\') ? f : null;
+}
+
+function normalizeWorkRecord(dirName, meta, totalWorkWords, coverInfo = null) {
   // Every catalogue reader sees the same labels. raw_meta_json retains the exact import.
   meta = displayBook(meta);
   const workId = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
@@ -473,6 +480,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     ? meta.spineMm
     : (format === 'scans' ? 0 : Math.max(8, Math.min(64, Math.round(pages * 0.055 + 4))));
   const spineColor = typeof meta.spineColor === 'string' && meta.spineColor ? meta.spineColor : SPINE_PALETTE[h % SPINE_PALETTE.length];
+  const chosen = isMetaSpineChosen(meta);
   const yearNum = typeof meta.year === 'number' && Number.isFinite(meta.year)
     ? meta.year
     : (meta.year != null && meta.year !== '' && typeof meta.year !== 'boolean' && !Number.isNaN(Number(meta.year)) ? Number(meta.year) : null);
@@ -483,14 +491,34 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'spineColorEdited', 'coverSpineColor', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'coverSpineColor', 'chosenSpineColor', 'coverEdgeColor', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
-  if (extraMeta.spineColorEdited === undefined && meta.fieldEdits?.spineColor) extraMeta.spineColorEdited = true;
+  if (chosen) {
+    extraMeta.spineColorEdited = true;
+  } else {
+    delete extraMeta.chosenSpineColor;
+  }
+  if (extraMeta.cover && coverInfo?.hash) {
+    extraMeta.cover = typeof extraMeta.cover === 'string'
+      ? { file: extraMeta.cover, hash: coverInfo.hash }
+      : { ...extraMeta.cover, hash: coverInfo.hash };
+  }
+  if (coverInfo && coverInfo.decoded) {
+    extraMeta.coverEdgeColor = coverInfo.edgeColor;
+  }
+  const detColor = deterministicShelfStyle(workId, title, pages).spineColor;
+  const edgeHex = typeof extraMeta.coverEdgeColor === 'string' && /^#[0-9a-f]{6}$/i.test(extraMeta.coverEdgeColor)
+    ? extraMeta.coverEdgeColor.toLowerCase()
+    : null;
+  const coverStoredHex = typeof meta.coverSpineColor === 'string' && /^#[0-9a-f]{6}$/i.test(meta.coverSpineColor)
+    ? meta.coverSpineColor.toLowerCase()
+    : null;
+  const arrivalSpineColor = edgeHex || (extraMeta.coverEdgeColor === null ? detColor : (coverStoredHex || detColor));
 
   return {
     id: workId,
@@ -523,7 +551,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     heightMm,
     spineMm,
     spineColor,
-    ...(meta.spineColorEdited || meta.fieldEdits?.spineColor ? { spineColorEdited: true } : {}),
+    arrivalSpineColor,
     rights: (typeof meta.rights === 'string' && meta.rights) || 'personal copy',
     quotable: meta.quotable !== undefined ? Boolean(meta.quotable) : true,
     textSource: meta.textSource ?? null,
@@ -1920,9 +1948,11 @@ export class ArchiveIndex extends EventEmitter {
       if (this.closed || !this.db) break;
       const slice = missing.slice(i, i + CHUNK);
       const loaded = await mapConcurrent(slice, 32, async (dirName) => {
-        const rawMeta = await safeReadJson(path.join(booksDir, dirName, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
+        const bookDir = path.join(booksDir, dirName);
+        const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
         if (rawMeta === UNREADABLE || !rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
-        return { dirName, rawMeta, workObj: normalizeWorkRecord(dirName, rawMeta, 0) };
+        const coverInfo = rawMeta.cover ? await inspectCoverOnDisk(bookDir, rawMeta.cover) : null;
+        return { dirName, rawMeta, workObj: normalizeWorkRecord(dirName, rawMeta, 0, coverInfo) };
       });
       const valid = loaded.filter(Boolean);
       if (valid.length > 0 && !this.closed && this.db) {
@@ -2225,7 +2255,7 @@ export class ArchiveIndex extends EventEmitter {
         const diskBookSet = new Set(diskBookDirs);
         const removedDirs = [];
         for (const [rel, row] of existingFiles) {
-          if (row.kind === 'book_meta' || row.kind === 'book_text') {
+          if (row.kind === 'book_meta' || row.kind === 'book_text' || row.kind === 'book_cover') {
             const parts = rel.split('/');
             if (parts.length >= 2 && !diskBookSet.has(parts[1])) removedDirs.push(parts[1]);
           }
@@ -2406,7 +2436,8 @@ export class ArchiveIndex extends EventEmitter {
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
-    const work = normalizeWorkRecord(dirName, rawMeta, 0);
+    const coverInfo = rawMeta.cover ? await inspectCoverOnDisk(bookDir, rawMeta.cover) : null;
+    const work = normalizeWorkRecord(dirName, rawMeta, 0, coverInfo);
     const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
@@ -3174,7 +3205,7 @@ export class ArchiveIndex extends EventEmitter {
         if (parts.length === 2) {
           touchedBookDirs.add(dirName);
           touchedBookMetaDirs.add(dirName);
-        } else if (parts[2] === 'meta.json' && parts.length === 3) {
+        } else if ((parts[2] === 'meta.json' || /^cover\./i.test(parts[2])) && parts.length === 3) {
           touchedBookMetaDirs.add(dirName);
         } else if (parts[2] === 'text') {
           if (parts.length === 3) {
@@ -3611,7 +3642,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const rowsByBook = new Map();
     for (const [rel, row] of existingFiles) {
-      if (row.kind === 'book_meta' || row.kind === 'book_text') {
+      if (row.kind === 'book_meta' || row.kind === 'book_text' || row.kind === 'book_cover') {
         const parts = rel.split('/');
         if (parts.length < 2) continue;
         if (!rowsByBook.has(parts[1])) rowsByBook.set(parts[1], new Map());
@@ -4065,7 +4096,45 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    const hasChanges = metaChanged || changedTexts.length > 0 || removedTextFiles.length > 0;
+    const existingWorkRow = this._stmts.getWorkByDir.get(dirName);
+    const prevWorkObj = existingWorkRow ? parseCachedJson(existingWorkRow.meta_json) : null;
+    const coverFile = coverFileOfMeta(rawMeta);
+    const coverRel = coverFile ? `books/${dirName}/${coverFile}` : null;
+    const staleCoverRels = [];
+    const coverPrefix = `books/${dirName}/`;
+    for (const [rel, row] of existingFiles) {
+      if (row?.kind === 'book_cover' && rel.startsWith(coverPrefix) && rel !== coverRel) {
+        staleCoverRels.push(rel);
+      }
+    }
+    let coverStat = null;
+    let coverChanged = staleCoverRels.length > 0;
+    let coverInfo = null;
+    if (coverRel) {
+      coverStat = await safeStat(path.join(bookDir, coverFile), this.archiveDir, coverRel);
+      scanned += 1;
+      const prevCoverRow = existingFiles.get(coverRel);
+      const hasFile = Boolean(coverStat && coverStat !== UNREADABLE && coverStat.isFile());
+      const statMismatch = coverStat !== UNREADABLE && (hasFile ? !isSameStat(coverStat, prevCoverRow) : Boolean(prevCoverRow));
+      const missingCached = !prevWorkObj || (hasFile ? !prevCoverRow : prevWorkObj.coverEdgeColor !== null);
+      if (statMismatch || missingCached) {
+        coverChanged = true;
+        coverInfo = await inspectCoverOnDisk(bookDir, rawMeta.cover);
+      } else if (prevWorkObj) {
+        coverInfo = {
+          relFile: coverFile,
+          missing: !hasFile,
+          stat: hasFile ? coverStat : null,
+          hash: prevWorkObj.cover?.hash || null,
+          decoded: prevWorkObj.coverEdgeColor !== undefined,
+          edgeColor: prevWorkObj.coverEdgeColor ?? null,
+        };
+      }
+    } else if (prevWorkObj && !prevWorkObj.arrivalSpineColor) {
+      coverChanged = true;
+    }
+
+    const hasChanges = metaChanged || coverChanged || changedTexts.length > 0 || removedTextFiles.length > 0;
     if (!hasChanges) {
       return { dirName, deleted: false, hasChanges: false, scanned };
     }
@@ -4084,6 +4153,11 @@ export class ArchiveIndex extends EventEmitter {
       metaRel,
       metaStat,
       metaChanged,
+      coverRel,
+      coverStat,
+      coverChanged,
+      coverInfo,
+      staleCoverRels,
       rawMeta,
       allDiskTextFiles,
       parsedTexts,
@@ -4103,7 +4177,7 @@ export class ArchiveIndex extends EventEmitter {
       return r ? { updated: 0, removed: r.removed, changes: r.changes } : { updated: 0, removed: 0, changes: [] };
     }
 
-    const { dirName, metaRel, metaStat, metaChanged, rawMeta, allDiskTextFiles, parsedTexts, removedTextFiles } = prep;
+    const { dirName, metaRel, metaStat, metaChanged, coverRel, coverStat, coverChanged, coverInfo, staleCoverRels, rawMeta, allDiskTextFiles, parsedTexts, removedTextFiles } = prep;
     const workId = typeof rawMeta.id === 'string' && rawMeta.id ? rawMeta.id : dirName;
     const changes = [];
     let updated = 0;
@@ -4137,7 +4211,7 @@ export class ArchiveIndex extends EventEmitter {
           removed++;
         }
         if (!existingWork) {
-          const seedWork = normalizeWorkRecord(dirName, rawMeta, 0);
+          const seedWork = normalizeWorkRecord(dirName, rawMeta, 0, coverInfo);
           this._stmts.upsertWork.run(
             sqlStr(dirName),
             sqlStr(seedWork.id),
@@ -4292,7 +4366,7 @@ export class ArchiveIndex extends EventEmitter {
 
       const sumRow = this._stmts.sumWorkWordsByDir.get(dirName);
       const totalWords = sumRow ? Number(sumRow.total) || 0 : 0;
-      const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
+      const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords, coverInfo);
 
       // Recompute discovered chapter headings cache for books whose stored contents are only page ranges or one entry.
       const dirTextRows = this._stmts.listTextMetaForDir.all(dirName);
@@ -4367,8 +4441,20 @@ export class ArchiveIndex extends EventEmitter {
         sqlStr(workContentParts.join('\n\n'))
       );
 
+      if (staleCoverRels?.length) {
+        for (const oldRel of staleCoverRels) this._stmts.deleteFile.run(oldRel);
+      }
+      if (coverChanged && coverRel) {
+        if (coverStat && coverStat !== UNREADABLE && coverStat.isFile()) {
+          this._stmts.upsertFile.run(coverRel, 'book_cover', sqlStr(workId), sqlReal(coverStat.mtimeMs), sqlInt(coverStat.size));
+        } else {
+          this._stmts.deleteFile.run(coverRel);
+        }
+      }
       if (metaChanged) {
         this._stmts.upsertFile.run(metaRel, 'book_meta', sqlStr(workId), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
+      }
+      if (metaChanged || coverChanged) {
         changes.push({
           kind: 'work',
           action: existingWork ? 'updated' : 'added',

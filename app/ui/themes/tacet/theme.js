@@ -223,8 +223,8 @@ kit.registerTheme({
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
           const basePal = tcBind(w, look.night);
-          const chosen = kit.chosenSpine(w, look.night);
-          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink } : basePal;
+          const cloth = kit.bookCloth(w, { night: look.night, theme: 'tacet' });
+          const pal = cloth ? { ...basePal, bg: cloth.bg, ink: cloth.ink } : basePal;
           book.style.setProperty('--tc-bg', pal.bg);
           book.style.setProperty('--tc-ink', pal.ink);
           book.style.setProperty('--tc-rule', pal.rule);

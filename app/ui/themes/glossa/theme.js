@@ -233,8 +233,8 @@ kit.registerTheme({
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
           const basePal = glBind(w, look.night);
-          const chosen = kit.chosenSpine(w, look.night);
-          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink, trim: chosen.trim } : basePal;
+          const cloth = kit.bookCloth(w, { night: look.night, theme: 'glossa' });
+          const pal = cloth ? { ...basePal, bg: cloth.bg, ink: cloth.ink, trim: cloth.trim } : basePal;
           const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--gl-bg', pal.bg);
           book.style.setProperty('--gl-ink', pal.ink);

@@ -294,10 +294,10 @@ kit.registerTheme({
         dress(book, w, b, look) {
           if (kit.unknown(w)) return;
           const basePal = bindOf(w, look.night);
-          const chosen = kit.chosenSpine(w, look.night);
-          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink, trim: chosen.trim } : basePal;
+          const cloth = kit.bookCloth(w, { night: look.night, theme: 'fairsheet' });
+          const pal = cloth ? { ...basePal, bg: cloth.bg, ink: cloth.ink, trim: cloth.trim } : basePal;
           const mine = String(w.id || '').startsWith('ms-');
-          book.dataset.fsInk = chosen && !chosen.lightInk ? 'dark' : '';
+          book.dataset.fsInk = cloth && !cloth.lightInk ? 'dark' : '';
           book.style.setProperty('--fs-bg', pal.bg);
           book.style.setProperty('--fs-ink', pal.ink);
           book.style.setProperty('--fs-trim', pal.trim);

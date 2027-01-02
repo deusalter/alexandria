@@ -181,27 +181,29 @@ function hslToRgb(h, s, l) {
   return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)];
 }
 
-/** Sample the outer ring of a decoded cover picture (inset by 1px to skip stray scanner borders)
+/** Sample the outer ring of a decoded cover picture (inset ~3% to skip stray scanner borders)
     so photographs of old bindings, modern paperbacks, and scans bind in their own true colour. */
 function sampleCoverEdge(img, cacheKey) {
   const key = cacheKey || img.currentSrc || img.src;
   if (key && coverRgbCache.has(key)) return coverRgbCache.get(key);
   if (!img.naturalWidth || !img.naturalHeight) return null;
   try {
+    const W = 32, H = 48;
     if (!sampleCanvas) {
       sampleCanvas = document.createElement('canvas');
-      sampleCanvas.width = 16; sampleCanvas.height = 24;
+      sampleCanvas.width = W; sampleCanvas.height = H;
       sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
     }
     if (!sampleCtx) return null;
-    const W = 16, H = 24;
     sampleCtx.clearRect(0, 0, W, H);
     sampleCtx.drawImage(img, 0, 0, W, H);
     const data = sampleCtx.getImageData(0, 0, W, H).data;
     const ring = [], nonWhite = [];
+    let totalSlots = 0;
     for (let y = 1; y < H - 1; y++) {
       for (let x = 1; x < W - 1; x++) {
-        if (y > 2 && y < H - 3 && x > 2 && x < W - 3) continue;
+        if (y > 1 && y < H - 2 && x > 1 && x < W - 2) continue;
+        totalSlots++;
         const i = (y * W + x) * 4;
         if (data[i + 3] < 128) continue;
         const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
@@ -210,6 +212,7 @@ function sampleCoverEdge(img, cacheKey) {
         if (l < .92) nonWhite.push([r, g, b]);
       }
     }
+    if (!ring.length || ring.length < totalSlots * .35) return null;
     const pool = nonWhite.length >= ring.length * .35 ? nonWhite : ring;
     if (!pool.length) return null;
     const med = ch => { const a = pool.map(p => p[ch]).sort((x, y) => x - y); return a[a.length >> 1]; };
@@ -228,7 +231,21 @@ const rgbContrast = (a, b) => { const x = rgbLum(a), y = rgbLum(b); return (Math
 
 /** Single source of truth for whether the person explicitly chose a spine/cloth colour for a book. */
 export function isSpineChosen(w) {
-  return Boolean(w?.spineColorEdited && w.spineColor && parseHexRgb(w.spineColor));
+  if (!w?.spineColorEdited || !w.spineColor || !parseHexRgb(w.spineColor)) return false;
+  if (w.chosenSpineColor && parseHexRgb(w.chosenSpineColor)) {
+    return w.chosenSpineColor.toLowerCase() === w.spineColor.toLowerCase();
+  }
+  return true;
+}
+
+/** Picture edge colour when known (from server indexing or cached client edge sampling), or null
+    when the book has no picture, or its picture has a see-through / unreadable edge. */
+export function pictureEdgeOf(w) {
+  if (!hasPicture(w)) return null;
+  if (typeof w.coverEdgeColor === 'string' && parseHexRgb(w.coverEdgeColor)) return w.coverEdgeColor.toLowerCase();
+  if (w.coverEdgeColor === null) return null;
+  const src = coverOf(w);
+  return (src && coverRgbCache.get(src)) || null;
 }
 
 /** One shared cloth recipe across all themes: turns a chosen or picture-sampled colour into cloth
@@ -236,45 +253,44 @@ export function isSpineChosen(w) {
     When chosen is true, the person's hue wins in every theme; otherwise picture edges are brought
     gently into the theme's day/night range. */
 export function clothTone(rgbOrHex, { night = false, theme = '', chosen = false } = {}) {
+  const src = Array.isArray(rgbOrHex) ? rgbOrHex : parseHexRgb(rgbOrHex) || [.30, .27, .23];
   const raw = typeof rgbOrHex === 'string' && /^#[0-9a-f]{6}$/i.test(rgbOrHex.trim())
     ? rgbOrHex.trim().toLowerCase()
-    : null;
-  const src = Array.isArray(rgbOrHex) ? rgbOrHex : parseHexRgb(rgbOrHex) || [.30, .27, .23];
+    : `#${src.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
   let out;
   if (chosen) {
     out = night
       ? src.map(v => Math.round(Math.max(0, Math.min(1, v * 0.82)) * 255))
       : src.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
-    const cL = rgbContrast(out, CLOTH_LIGHT_INK), cD = rgbContrast(out, CLOTH_DARK_INK);
-    const goDark = cL >= cD;
-    const minContrast = goDark ? 4.9 : 5.15;
-    if (Math.max(cL, cD) < minContrast) {
-      let [h, s, l] = rgbToHsl(out[0] / 255, out[1] / 255, out[2] / 255);
-      for (let i = 0; i < 30 && Math.max(rgbContrast(out, CLOTH_LIGHT_INK), rgbContrast(out, CLOTH_DARK_INK)) < minContrast; i++) {
-        l = goDark ? Math.max(.04, l - .015) : Math.min(.94, l + .015);
-        out = hslToRgb(h, s, l).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
-      }
-    }
   } else {
     let [h, s, l] = rgbToHsl(src[0], src[1], src[2]);
     if (theme === 'zwischenraum') {
       h = 40 / 360;
       s = .04;
-      l = night ? (.13 + Math.min(.13, l * .18)) : (.18 + Math.min(.26, l * .34));
+      l = night ? (.13 + Math.min(.14, l * .18)) : (l < .45 ? (.16 + (l / .45) * .22) : (.64 + ((l - .45) / .55) * .10));
     } else if (theme === 'engine') {
-      h = 35 / 360;
-      s = night ? .14 : .17;
-      l = night ? (.14 + Math.min(.14, l * .18)) : (.22 + Math.min(.28, l * .34));
+      s = Math.min(.22, s * .55);
+      l = night ? (.13 + Math.min(.15, l * .18)) : (l > .56 ? .52 + Math.min(.18, (l - .50) * .38) : Math.max(.16, l));
     } else {
       if (night) {
         s = s > .26 ? Math.min(.38, .26 + (s - .26) * .22) : s;
         l = .13 + Math.min(.16, l * .22);
       } else {
         s = s > .36 ? Math.min(.48, .36 + (s - .36) * .24) : s;
-        l = l > .56 ? .50 + Math.min(.11, (l - .50) * .30) : Math.max(.15, l);
+        l = l > .56 ? .52 + Math.min(.18, (l - .50) * .38) : Math.max(.15, l);
       }
     }
     out = hslToRgb(h, s, l).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
+  }
+  const cL = rgbContrast(out, CLOTH_LIGHT_INK), cD = rgbContrast(out, CLOTH_DARK_INK);
+  const goDark = cL >= cD;
+  const minContrast = goDark ? 4.9 : 5.15;
+  if (Math.max(cL, cD) < minContrast) {
+    let [ch, cs, cl] = rgbToHsl(out[0] / 255, out[1] / 255, out[2] / 255);
+    for (let i = 0; i < 30 && Math.max(rgbContrast(out, CLOTH_LIGHT_INK), rgbContrast(out, CLOTH_DARK_INK)) < minContrast; i++) {
+      cl = goDark ? Math.max(.04, cl - .015) : Math.min(.94, cl + .015);
+      out = hslToRgb(ch, cs, cl).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
+    }
   }
   const bg = `#${out.map(v => v.toString(16).padStart(2, '0')).join('')}`;
   const lightInk = rgbContrast(out, CLOTH_LIGHT_INK) >= rgbContrast(out, CLOTH_DARK_INK);
@@ -283,9 +299,22 @@ export function clothTone(rgbOrHex, { night = false, theme = '', chosen = false 
     ink: lightInk ? '#FAF7F0' : '#12100D',
     trim: lightInk ? '#E2C98A' : '#4E3F2C',
     lightInk,
-    raw: raw || bg,
+    raw,
     rgb: out,
   };
+}
+
+/** Single source of truth for a book's binding cloth across standing spines, cloth covers, and bound
+    pictured covers: (1) person's chosen colour -> (2) picture's edge colour -> (3) null (theme dye). */
+export function bookCloth(w, { night = false, theme = '' } = {}) {
+  if (isSpineChosen(w)) {
+    return { ...clothTone(w.spineColor, { night, theme, chosen: true }), source: 'chosen' };
+  }
+  const edge = pictureEdgeOf(w);
+  if (edge) {
+    return { ...clothTone(edge, { night, theme, chosen: false }), source: 'picture' };
+  }
+  return null;
 }
 
 /** Chosen spine colour as cloth + readable title ink, or null when the book uses its picture or theme dye. */
@@ -300,15 +329,15 @@ export function boundClothCss(rgb, opts = {}) {
 
 /** Wraps a cover picture inside a real bound volume: spine strip with pressed hinge at the left,
     hardcover board frame (precedence: person's chosen spine colour -> colour sampled from the cover
-    picture -> theme's own dye, brought into the theme's day/night range), and a stepped page block
-    at the right scaled to book length. */
+    picture's edge -> theme's own dye, brought into the theme's day/night range), and a stepped page
+    block at the right scaled to book length. */
 export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
   const m = boundMetrics(pagesOf(w), b.h, u);
   const src = coverOf(w);
   const night = document.documentElement.dataset.light === 'night';
   const theme = document.documentElement.dataset.theme || '';
-  const chosen = chosenSpine(w, night, theme);
-  const cachedRgb = !chosen ? coverRgbCache.get(src) : null;
+  const cloth = bookCloth(w, { night, theme });
+  const canClientSample = !cloth && w.coverEdgeColor === undefined;
   const style = {
     '--bk-spine-w': m.spineW + 'px',
     '--bk-block-w': m.blockW + 'px',
@@ -317,15 +346,13 @@ export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
     '--bk-pad-y': m.pad + 'px',
   };
   if (dye) style['--bk-dye'] = dye;
-  if (chosen) {
-    style['--bk-book-spine'] = chosen.bg;
-    style['--bk-own-mix'] = '100%';
-  } else if (cachedRgb) {
-    style['--bk-book-spine'] = boundClothCss(cachedRgb, { night, theme });
+  if (cloth) {
+    style['--bk-book-spine'] = cloth.bg;
+    if (cloth.source === 'chosen') style['--bk-own-mix'] = '100%';
   }
   let root = null;
   const applySampled = (imgEl) => {
-    if (chosen || !root) return;
+    if (!canClientSample || !root) return;
     if (coverRgbCache.has(src)) {
       const curNight = document.documentElement.dataset.light === 'night';
       const curTheme = document.documentElement.dataset.theme || '';
@@ -372,14 +399,14 @@ export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
   root = h('div', {
     class: 'st-bound',
     'data-pages': String(m.pages),
-    'data-color-source': chosen ? 'chosen' : cachedRgb ? 'picture' : 'theme',
+    'data-color-source': cloth ? cloth.source : 'theme',
     style,
   },
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
     h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }),
     band);
-  if (!chosen && img.complete && img.naturalWidth > 0) applySampled(img);
+  if (canClientSample && img.complete && img.naturalWidth > 0) applySampled(img);
   return root;
 }
 
@@ -733,7 +760,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     return workById.get(id);
   };
-  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
+  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.chosenSpineColor || '', w.coverEdgeColor ?? '', w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'data-cursor': w.id === (now.selected || now.cursor) ? 'true' : null,
       style: { width: b.w + 'px', height: b.h + 'px' },

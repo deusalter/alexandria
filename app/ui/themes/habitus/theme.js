@@ -249,8 +249,8 @@ kit.registerTheme({
           if (kit.unknown(w)) return;
           const { u, night, small } = look;
           const basePal = hbCloth(w, night), mine = kit.A.manuscripts.find(m => m.id === w.id);
-          const chosen = kit.chosenSpine(w, night);
-          const pal = chosen ? { ...basePal, bg: chosen.bg, ink: chosen.ink } : basePal;
+          const cloth = kit.bookCloth(w, { night, theme: 'habitus' });
+          const pal = cloth ? { ...basePal, bg: cloth.bg, ink: cloth.ink } : basePal;
           const isMs = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--hb-bg', pal.bg);
           book.style.setProperty('--hb-ink', pal.ink);

@@ -19,6 +19,7 @@ import {
   makeWorkSlug,
   resolveAvailableWorkId,
   inspectAndSanitizeImage,
+  extractCoverEdgeColor,
   extractDominantSpineColor,
   sanitizeAssetFilename,
   writeImportedWork,
@@ -1774,9 +1775,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const guideRefs = parseOpfGuide(pkg, opfDir);
   const landmarks = navData.landmarks;
 
-  // Cover extraction + dominant spine colour
+  // Cover extraction + edge spine colour
   const coverImg = extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks);
-  const coverSpineColor = coverImg ? extractDominantSpineColor(coverImg.buffer, coverImg.ext) : null;
+  const coverEdge = coverImg ? extractCoverEdgeColor(coverImg.buffer, coverImg.ext) : null;
+  const coverSpineColor = coverEdge?.color || (coverImg && !coverEdge?.decoded ? extractDominantSpineColor(coverImg.buffer, coverImg.ext) : null);
 
   // Build path-level landmark flags
   const pathFlags = new Map();
@@ -2678,6 +2680,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     pages,
     format,
     spineColor,
+    ...(coverEdge?.decoded ? { coverEdgeColor: coverEdge.color } : {}),
     heightMm,
     spineMm,
     rights: 'public domain',

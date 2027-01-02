@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { boundCover, coverAspect, coverOf, h, noteShelfScroll, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
+import { bookCloth, boundCover, coverAspect, coverOf, h, noteShelfScroll, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { boundWidth, breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
@@ -230,7 +230,10 @@ function bundle(w, b, u) {
 /** Everything painted for one book, with its lower left corner at 0, 0. */
 function drawing(w, b, p, { u, night, small, noPlant = false }) {
   let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
-  const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
+  const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1;
+  const bc = mine ? null : bookCloth(w, { night, theme: 'mordant' });
+  const fallbackColor = hasPicture(w) && w.coverEdgeColor === null ? (w.arrivalSpineColor || '#7a6a58') : w.spineColor;
+  const cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(bc ? bc.raw : fallbackColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
   const picFace = b.face && hasPicture(w);
   if (!picFace) {
@@ -574,7 +577,7 @@ export function shelf(el, ctx) {
     stage.querySelectorAll('.m-name').forEach((n) => n.remove());
     stage.append(...names(row, floor + 7 * u));
     for (const b of row.books) {
-      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
+      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.chosenSpineColor || '', w.coverEdgeColor ?? '', w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
       let s = shown.get(b.id);
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = Math.min(SIDE * u, edge - 1), head = Math.min(floor, b.h + p.growth + HEAD * u);

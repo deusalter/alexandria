@@ -322,10 +322,10 @@ kit.registerTheme({
         dress(book, w, b, look) {
           const { u, night, small } = look;
           const dye = kindDye(w);
-          const chosen = kit.chosenSpine(w, night);
-          const pal = chosen || (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
+          const cloth = kit.bookCloth(w, { night, theme: 'selvedge' });
+          const pal = cloth || (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
           const mine = String(w.id || '').startsWith('ms-');
-          book.dataset.svDye = chosen ? 'chosen' : dye;
+          book.dataset.svDye = cloth ? cloth.source : dye;
           if (kit.unknown(w)) return;
           book.style.setProperty('--sv-bg', pal.bg);
           book.style.setProperty('--sv-ink', pal.ink);

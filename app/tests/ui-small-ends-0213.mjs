@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   authenticateContext,
   createRunner,
@@ -496,6 +497,314 @@ try {
     } finally {
       await page.unroute('**/api/corpus.js*');
       await page.unroute('**/api/works/w-sw-pic/cover*');
+    }
+  });
+
+  await runner.check('6. Legacy "As it came" (fieldEdits.spineColor without coverSpineColor), same-size cover hash URL, and overwritten-spineColor guard', async () => {
+    const makePng = (w, h, px) => {
+      const tbl = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); tbl[n] = c >>> 0; }
+      const crc = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = tbl[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+      const ch = (t, d) => { const tb = Buffer.from(t, 'ascii'), l = Buffer.alloc(4); l.writeUInt32BE(d.length, 0); const cb = Buffer.alloc(4); cb.writeUInt32BE(crc(Buffer.concat([tb, d])), 0); return Buffer.concat([l, tb, d, cb]); };
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+      const raw = Buffer.alloc(h * (w * 4 + 1));
+      for (let y = 0; y < h; y++) {
+        raw[y * (w * 4 + 1)] = 0;
+        for (let x = 0; x < w; x++) {
+          const [r, g, b, a] = px(x, y, w, h);
+          const o = y * (w * 4 + 1) + 1 + x * 4;
+          raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; raw[o + 3] = a;
+        }
+      }
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', ihdr), ch('IDAT', zlib.deflateSync(raw)), ch('IEND', Buffer.alloc(0))]);
+    };
+    const greenPng = makePng(100, 150, () => [38, 128, 62, 255]);
+    const purplePng = makePng(100, 150, () => [110, 42, 122, 255]);
+
+    const addBook = (id, meta, coverBuf) => {
+      const bdir = path.join(dir, 'books', id);
+      fs.mkdirSync(path.join(bdir, 'text'), { recursive: true });
+      fs.writeFileSync(path.join(bdir, 'text', '01.json'), JSON.stringify({ id: `t-${id}-1`, workId: id, n: 1, title: 'Chapter I', blocks: [{ id: `t-${id}-1:1`, type: 'para', text: 'Opening words.' }] }));
+      const raw = JSON.stringify(meta, null, 2);
+      fs.writeFileSync(path.join(bdir, 'meta.json'), raw);
+      if (coverBuf !== undefined) fs.writeFileSync(path.join(bdir, 'cover.png'), coverBuf);
+      return { bdir, raw };
+    };
+
+    const legBare = addBook('w-legacy-bare', {
+      id: 'w-legacy-bare', title: 'Legacy Yellow Bare', short: 'Legacy Bare', author: 'Clara Fenwick',
+      pages: 260, spineMm: 24, heightMm: 220, status: 'unread', progress: 0,
+      spineColor: '#e5d030', fieldEdits: { spineColor: '2026-01-01T00:00:00Z' },
+    });
+    const legPic = addBook('w-legacy-pic', {
+      id: 'w-legacy-pic', title: 'Legacy Yellow Pictured', short: 'Legacy Pictured', author: 'Owen Marsh',
+      pages: 260, spineMm: 24, heightMm: 220, status: 'unread', progress: 0,
+      spineColor: '#e5d030', fieldEdits: { spineColor: '2026-01-01T00:00:00Z' },
+      cover: { file: 'cover.png', width: 100, height: 150 },
+    }, greenPng);
+    addBook('w-old-overwrite', {
+      id: 'w-old-overwrite', title: 'Old Overwritten', short: 'Old Overwritten', author: 'Sabine Bellini',
+      pages: 260, spineMm: 24, heightMm: 220, status: 'unread', progress: 0,
+      spineColor: '#26803e', spineColorEdited: true, chosenSpineColor: '#7e1f22',
+      cover: { file: 'cover.png', width: 100, height: 150 },
+    }, purplePng);
+
+    // Wait for server index to pick up the new books without rewriting meta.json on disk.
+    await page.waitForFunction(async (headers) => {
+      const r = await fetch('/api/corpus.json', { headers });
+      const j = await r.json();
+      const ids = new Set(j.works.map(w => w.id));
+      return ids.has('w-legacy-bare') && ids.has('w-legacy-pic') && ids.has('w-old-overwrite');
+    }, srv.headers, { timeout: 15000 }).catch(async () => {
+      // Trigger a sync via corpus refresh if watcher has not fired yet
+      await fetch(`${srv.baseUrl}/api/sync`, { method: 'POST', headers: srv.headers }).catch(() => {});
+    });
+    const corpusAfter = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
+    const byId = Object.fromEntries(corpusAfter.works.map(w => [w.id, w]));
+    assert.ok(byId['w-legacy-bare'] && byId['w-legacy-pic'] && byId['w-old-overwrite'], 'new books must be indexed');
+    assert.equal(fs.readFileSync(path.join(legBare.bdir, 'meta.json'), 'utf8'), legBare.raw, 'startup must not rewrite legacy meta.json');
+    assert.equal(fs.readFileSync(path.join(legPic.bdir, 'meta.json'), 'utf8'), legPic.raw, 'startup must not rewrite legacy meta.json');
+    assert.equal(byId['w-old-overwrite'].spineColorEdited, undefined, 'old-version overwritten spineColor must not pass as chosen');
+    assert.equal(byId['w-old-overwrite'].coverEdgeColor, '#6e2a7a');
+
+    // Open Edit details for legacy bare book: "As it came" swatch must NOT be chosen yellow; clicking it restores arrival colour.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#library/w-legacy-bare/details?edit=1`, { waitUntil: 'load' });
+    await page.waitForSelector('.det-cloth button[aria-label="As it came"]', { timeout: 15000 });
+    const bareSwatch = await page.locator('.det-cloth button[aria-label="As it came"]').evaluate(el => el.style.getPropertyValue('--dye').trim().toLowerCase());
+    assert.notEqual(bareSwatch, '#e5d030', `"As it came" swatch must not show chosen yellow (got ${bareSwatch})`);
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/works/w-legacy-bare') && r.request().method() === 'PATCH' && r.ok()),
+      page.locator('.det-cloth button[aria-label="As it came"]').click(),
+    ]);
+    const bareMetaDisk = JSON.parse(fs.readFileSync(path.join(legBare.bdir, 'meta.json'), 'utf8'));
+    assert.equal(bareMetaDisk.spineColorEdited, undefined);
+    assert.notEqual(bareMetaDisk.spineColor.toLowerCase(), '#e5d030', 'legacy bare book must leave chosen yellow after As it came');
+    assert.equal(bareMetaDisk.coverSpineColor, bareMetaDisk.spineColor, 'As it came must persist worked-out coverSpineColor');
+
+    // Verify Mordant, Lucubration, Engine and Zwischenraum all show the restored colour (not yellow).
+    for (const theme of ['mordant', 'lucubration', 'engine', 'zwischenraum']) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+      await page.waitForSelector('#book-w-legacy-bare', { timeout: 15000 });
+      const curColor = await page.evaluate(() => window.ALEXANDRIA?.get?.('w-legacy-bare')?.spineColor || '');
+      assert.notEqual(curColor.toLowerCase(), '#e5d030', `${theme}: legacy bare book still has chosen yellow`);
+    }
+
+    // Legacy pictured book: "As it came" swatch is green edge #26803e, and pressing it stores #26803e.
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#library/w-legacy-pic/details?edit=1`, { waitUntil: 'load' });
+    await page.waitForSelector('.det-cloth button[aria-label="As it came"]', { timeout: 15000 });
+    const picSwatch = await page.locator('.det-cloth button[aria-label="As it came"]').evaluate(el => el.style.getPropertyValue('--dye').trim().toLowerCase());
+    assert.equal(picSwatch, '#26803e', `"As it came" swatch must show picture edge green, got ${picSwatch}`);
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/works/w-legacy-pic') && r.request().method() === 'PATCH' && r.ok()),
+      page.locator('.det-cloth button[aria-label="As it came"]').click(),
+    ]);
+    const picMetaDisk = JSON.parse(fs.readFileSync(path.join(legPic.bdir, 'meta.json'), 'utf8'));
+    assert.equal(picMetaDisk.spineColor, '#26803e');
+    assert.equal(picMetaDisk.coverSpineColor, '#26803e');
+
+    // Later #1: choose Black, then replace cover with same-dimension purple PNG -> coverOf(w) URL hash changes across reload!
+    await fetch(`${srv.baseUrl}/api/works/w-legacy-pic`, {
+      method: 'PATCH',
+      headers: { ...srv.headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ spineColor: '#1a1817' }),
+    });
+    const urlBefore = await page.evaluate(async () => {
+      const { A, coverOf, refresh } = await import('/ui/js/archive.js');
+      await refresh();
+      return coverOf(A.get('w-legacy-pic'));
+    });
+    const putRes = await fetch(`${srv.baseUrl}/api/works/w-legacy-pic/cover`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'content-type': 'image/png' },
+      body: purplePng,
+    });
+    assert.equal(putRes.ok, true);
+    const urlAfter = await page.evaluate(async () => {
+      const { A, coverOf, refresh } = await import('/ui/js/archive.js');
+      await refresh();
+      return coverOf(A.get('w-legacy-pic'));
+    });
+    assert.notEqual(urlBefore, urlAfter, `coverOf(w) URL must change on same-size replacement while spine colour is chosen (${urlBefore} === ${urlAfter})`);
+  });
+
+  await runner.check('7. Spine-out books bind in their picture edge colour across all 11 themes (day & night), with see-through/corrupt/missing edges falling back to theme dye and >= 4.5:1 title contrast', async () => {
+    const makePng = (w, h, px) => {
+      const tbl = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); tbl[n] = c >>> 0; }
+      const crc = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = tbl[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+      const ch = (t, d) => { const tb = Buffer.from(t, 'ascii'), l = Buffer.alloc(4); l.writeUInt32BE(d.length, 0); const cb = Buffer.alloc(4); cb.writeUInt32BE(crc(Buffer.concat([tb, d])), 0); return Buffer.concat([l, tb, d, cb]); };
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+      const raw = Buffer.alloc(h * (w * 4 + 1));
+      for (let y = 0; y < h; y++) {
+        raw[y * (w * 4 + 1)] = 0;
+        for (let x = 0; x < w; x++) {
+          const [r, g, b, a] = px(x, y, w, h);
+          const o = y * (w * 4 + 1) + 1 + x * 4;
+          raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; raw[o + 3] = a;
+        }
+      }
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', ihdr), ch('IDAT', zlib.deflateSync(raw)), ch('IEND', Buffer.alloc(0))]);
+    };
+    const greenPng = makePng(100, 150, () => [34, 122, 58, 255]);
+    const purplePng = makePng(100, 150, () => [112, 40, 128, 255]);
+    const whiteAroundPurple = makePng(100, 150, (x, y, w, h) => (x < 10 || x >= w - 10 || y < 10 || y >= h - 10) ? [255, 255, 255, 255] : [112, 40, 128, 255]);
+    const clearAroundGreen = makePng(100, 150, (x, y, w, h) => (x < 10 || x >= w - 10 || y < 10 || y >= h - 10) ? [0, 0, 0, 0] : [34, 122, 58, 255]);
+    const redPng = makePng(100, 150, () => [176, 44, 34, 255]);
+
+    const cases = [
+      { id: 'w-sp-green', title: 'Emerald Edge', kind: 'novel', spineColor: '#227a3a', buf: greenPng },
+      { id: 'w-sp-purple', title: 'Amethyst Edge', kind: 'novel', spineColor: '#702880', buf: purplePng },
+      { id: 'w-sp-white', title: 'White Border', kind: 'novel', spineColor: '#702880', buf: whiteAroundPurple },
+      { id: 'w-sp-clear', title: 'Clear Border', kind: 'novel', spineColor: '#227a3a', buf: clearAroundGreen },
+      { id: 'w-sp-black', title: 'Chosen Black', kind: 'novel', spineColor: '#1a1817', spineColorEdited: true, chosenSpineColor: '#1a1817' },
+      { id: 'w-sp-bare', title: 'Unpictured Volume', kind: 'novel', spineColor: '#3c4f5c' },
+      { id: 'w-sp-bad', title: 'Corrupt Picture', kind: 'novel', spineColor: '#227a3a', buf: Buffer.from('not a picture') },
+      { id: 'w-sp-miss', title: 'Missing Picture', kind: 'novel', spineColor: '#227a3a', missing: true },
+      { id: 'w-sp-red', title: 'Madder Edge', kind: 'novel', spineColor: '#b02c22', buf: redPng },
+      { id: 'w-sp-ivory', title: 'Chosen Ivory', kind: 'novel', spineColor: '#ede6d6', spineColorEdited: true, chosenSpineColor: '#ede6d6' },
+    ];
+    for (const c of cases) {
+      const bdir = path.join(dir, 'books', c.id);
+      fs.mkdirSync(path.join(bdir, 'text'), { recursive: true });
+      fs.writeFileSync(path.join(bdir, 'text', '01.json'), JSON.stringify({ id: `t-${c.id}-1`, workId: c.id, n: 1, title: 'I', blocks: [{ id: `t-${c.id}-1:1`, type: 'para', text: 'Words.' }] }));
+      const meta = {
+        id: c.id, title: c.title, short: c.title, author: 'Clara Fenwick', kind: c.kind,
+        pages: 260, spineMm: 26, heightMm: 222, status: 'unread', progress: 0,
+        spineColor: c.spineColor,
+        ...(c.spineColorEdited ? { spineColorEdited: true, chosenSpineColor: c.chosenSpineColor } : {}),
+        ...(c.buf || c.missing ? { cover: { file: 'cover.png', width: 100, height: 150 } } : {}),
+      };
+      fs.writeFileSync(path.join(bdir, 'meta.json'), JSON.stringify(meta, null, 2));
+      if (c.buf) fs.writeFileSync(path.join(bdir, 'cover.png'), c.buf);
+    }
+    await fetch(`${srv.baseUrl}/api/sync`, { method: 'POST', headers: srv.headers }).catch(() => {});
+    const allNow = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
+    const corpusJs = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const tenWorks = cases.map(c => allNow.works.find(w => w.id === c.id)).filter(Boolean);
+    assert.equal(tenWorks.length, 10, 'all 10 spine-out test books must be indexed');
+    const tenBody = corpusJs + `;(() => { const A = ALEXANDRIA, items = ${JSON.stringify(tenWorks)}; A.works.splice(0, A.works.length, ...items); A.manuscripts.splice(0, A.manuscripts.length); const prev = A.get; A.get = id => items.find(w => w.id === id) || prev(id); })();`;
+
+    const CHROMATIC_SPINE = ['fairsheet', 'glossa', 'habitus', 'legenda', 'selvedge', 'tacet', 'mordant', 'lucubration'];
+    const ALL_THEMES = [...CHROMATIC_SPINE, 'engine', 'zwischenraum', 'proof'];
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: tenBody }));
+    try {
+      for (const theme of ALL_THEMES) {
+        for (const light of ['day', 'night']) {
+          await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1&sp=${theme}-${light}#library`, { waitUntil: 'load' });
+          await page.waitForSelector('#book-w-sp-green', { timeout: 15000 });
+          if (theme === 'mordant') {
+            await page.waitForFunction(() => !document.querySelector('.m-shelf [data-dry]'), null, { timeout: 15000 }).catch(() => {});
+          }
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(140);
+
+          const res = await page.evaluate(async ({ theme, light }) => {
+            const parseColor = (str) => {
+              const s = String(str || '');
+              const srgb = s.match(/color\(\s*srgb\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?/);
+              if (srgb) return [+srgb[1] * 255, +srgb[2] * 255, +srgb[3] * 255, srgb[4] == null ? 1 : +srgb[4]];
+              const m = s.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?/);
+              return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null;
+            };
+            const lin = v => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+            const Y = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+            const cr = (a, b) => { const la = Y(a), lb = Y(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+
+            let mordantClothOf = null, bookCloth = null;
+            if (theme === 'mordant') {
+              mordantClothOf = (await import('/ui/themes/mordant/shelf.js')).clothOf;
+              bookCloth = (await import('/ui/js/stand.js')).bookCloth;
+            }
+            const spineRgbOf = (id) => {
+              const el = document.getElementById('book-' + id);
+              if (!el) return null;
+              if (theme === 'mordant' && mordantClothOf && bookCloth) {
+                const w = window.ALEXANDRIA?.get?.(id);
+                const bc = bookCloth(w, { night: light === 'night', theme: 'mordant' });
+                const fb = w.cover && w.coverEdgeColor === null ? (w.arrivalSpineColor || '#7a6a58') : w.spineColor;
+                const d = mordantClothOf(bc ? bc.raw : fb, light === 'night');
+                return [...d.c.map(v => Math.round(v * 255)), 1];
+              }
+              const cs = getComputedStyle(el);
+              const bgi = cs.backgroundImage || '';
+              if (bgi.includes('linear-gradient')) {
+                const stops = [...bgi.matchAll(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/g)].map(m => [+m[1], +m[2], +m[3], 1]);
+                if (stops.length) return stops[stops.length >> 1];
+              }
+              return parseColor(cs.backgroundColor);
+            };
+
+            const groundOf = (titleEl, bookEl) => {
+              for (let el = titleEl; el && el !== bookEl.parentElement; el = el.parentElement) {
+                const cs = getComputedStyle(el);
+                if (el === bookEl) {
+                  const lgLeaf = bookEl.querySelector(':scope > .lg-leaf');
+                  if (lgLeaf && titleEl.closest('.st-title, .st-author')) {
+                    const lbg = parseColor(getComputedStyle(lgLeaf).backgroundColor);
+                    if (lbg && lbg[3] > 0.5) return lbg;
+                  }
+                  const sp = spineRgbOf(bookEl.id.slice(5));
+                  if (sp && sp[3] > 0.5) return sp;
+                }
+                const bg = parseColor(cs.backgroundColor);
+                if (bg && bg[3] > 0.5) return bg;
+              }
+              return parseColor(getComputedStyle(document.body).backgroundColor);
+            };
+
+            const bad = [];
+            for (const el of document.querySelectorAll('.page.library .shelf :is(.st-spine > span, .st-title, .m-spine, .m-title, .p-cov-title)')) {
+              const r = el.getBoundingClientRect();
+              if (r.width < 2 || r.height < 2) continue;
+              const bookEl = el.closest('[role=option]');
+              if (!bookEl) continue;
+              const ink = parseColor(getComputedStyle(el).color);
+              const bg = groundOf(el, bookEl);
+              if (!ink || !bg) continue;
+              const ratio = cr(ink, bg);
+              if (ratio < 4.5) bad.push({ id: bookEl.id, ratio: +ratio.toFixed(2), ink: ink.slice(0, 3), bg: bg.slice(0, 3) });
+            }
+
+            const legendaPen = theme === 'legenda'
+              ? getComputedStyle(document.getElementById('book-w-sp-green')).backgroundImage
+              : '';
+            return {
+              bad,
+              legendaPen,
+              spGreen: spineRgbOf('w-sp-green'),
+              spPurple: spineRgbOf('w-sp-purple'),
+              spWhite: spineRgbOf('w-sp-white'),
+              spClear: spineRgbOf('w-sp-clear'),
+              spBlack: spineRgbOf('w-sp-black'),
+              spBare: spineRgbOf('w-sp-bare'),
+              greenIsFace: document.getElementById('book-w-sp-green')?.classList.contains('face') || false,
+            };
+          }, { theme, light });
+
+          assert.deepEqual(res.bad, [], `${theme}/${light}: spine-out contrast < 4.5:1: ${JSON.stringify(res.bad)}`);
+          if (CHROMATIC_SPINE.includes(theme) && !res.greenIsFace) {
+            const g = res.spGreen, p = res.spPurple, w = res.spWhite, cl = res.spClear, br = res.spBare;
+            const rgbDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            assert.ok(g && g[1] > g[0] + 8 && g[1] > g[2] + 4, `${theme}/${light}: green-edge spine must be green (${JSON.stringify(g)})`);
+            assert.ok(p && p[0] > p[1] + 8 && p[2] > p[1] + 8, `${theme}/${light}: purple-edge spine must be purple (${JSON.stringify(p)})`);
+            assert.ok(w && Math.abs(w[0] - w[1]) <= 18 && Math.abs(w[2] - w[1]) <= 22,
+              `${theme}/${light}: white-edge-around-purple spine must follow white edge, not purple interior (${JSON.stringify(w)})`);
+            assert.ok(cl && g && rgbDist(cl, g) > 12,
+              `${theme}/${light}: see-through-edge-around-green spine must fall back to theme dye, not match green-edge spine (clear=${JSON.stringify(cl)}, green=${JSON.stringify(g)})`);
+            if (['fairsheet', 'glossa', 'habitus', 'selvedge', 'tacet', 'legenda'].includes(theme)) {
+              assert.ok(cl && br && rgbDist(cl, br) <= 4,
+                `${theme}/${light}: see-through-edge spine should match unpictured theme dye (clear=${JSON.stringify(cl)}, bare=${JSON.stringify(br)})`);
+            }
+            if (theme === 'legenda') {
+              assert.ok(/url\(/.test(res.legendaPen), `Legenda/${light}: picture-edge spine must keep patterned paper texture (${res.legendaPen})`);
+            }
+          }
+        }
+      }
+    } finally {
+      await page.unroute('**/api/corpus.js*');
     }
   });
 
