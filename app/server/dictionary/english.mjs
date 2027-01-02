@@ -401,51 +401,78 @@ const SENSE_DOMAINS = [
     new Set('anger resentful melancholy hypochondria mood'.split(' '))],
 ];
 
+const NAUTICAL_DEF_GUARD = /\(nautical\)|\b(?:ship|ships|vessel|vessels|boat|boats|sail|sails|sailing|rigging|mast|masts|spar|spars|water\s+transportation|navigation|into\s+the\s+wind|before\s+the\s+wind|wind\s+is\s+used|ocean|sea|cetacean|whale|anchor|harbor|harbour|stern|prow|deck|hull|helm|rudder|dock|wharf|warship|smokestack)\b/i;
+
 // Expanded historical domain cues used only for pre-1950 books.
+// Each row is [triggers, targets, senseGuardRe?, isNautical?]: triggers must belong to the trade itself
+// (never everyday words like "square", "speech", "wood", "seeds", "yard", "splash", "waves", "army"),
+// and targets only score on definitions that genuinely belong to that trade.
 const OLD_SENSE_DOMAINS = [
-  [new Set('ship ships sea seas ocean oceans whale whales whaler whaling boat boats vessel vessels mast masts deck decks sail sails sailing captain crew wind harbor harbour anchor anchored cannon port stern bow bows prow helm keel splash swim tail spout harpoon blubber breach tide admiral bark frigate schooner brig galleon steamer bowsprit hawser cleat deadeye rail yard hatch swell cape headwind starboard larboard waves squall rigging amidships oars oar sheet sheets mainsail jib gaff spar spars leeward windward lee tackle halyard shroud shrouds yardarm forecastle quarterdeck mizzen topsail gunwale bulwark tiller rudder binnacle capstan scuppers bilge ballast fathom knots helmsman boatswain mate mariner seaman seamen gale breeze hull beam poop aft abaft aloft hove careen careened caulked mooring quay wharf pier voyage voyages afloat adrift'.split(' ')),
-    new Set('ship vessel boat sail nautical wind water marine sea cetacean whale tail lobe stern rigging mast spar'.split(' '))],
+  [new Set('ship ships sea seas ocean oceans whale whales whaler whaling boat boats vessel vessels mast masts deck decks sail sails sailing captain crew harbor harbour anchor anchored stern prow helm keel harpoon blubber tide admiral bark frigate schooner brig galleon steamer bowsprit hawser cleat deadeye headwind starboard larboard squall rigging amidships mainsail jib gaff spar spars leeward windward halyard shroud shrouds yardarm forecastle quarterdeck mizzen topsail gunwale bulwark tiller rudder binnacle capstan scuppers bilge ballast fathom helmsman boatswain mariner seaman seamen hull poop aft abaft aloft hove careen careened caulked mooring quay wharf voyage voyages afloat adrift weather-sheet main-sheet fore-sheet ship-yard sea-fight'.split(' ')),
+    new Set('ship vessel boat sail sails nautical marine sea cetacean whale tail lobe stern rigging mast spar water wind'.split(' ')),
+    NAUTICAL_DEF_GUARD, true],
   [new Set('crow crowed crowing hen hens fowl fowls poultry barnyard rooster farmyard'.split(' ')),
-    new Set('bird chicken fowl rooster male poultry'.split(' '))],
-  [new Set('town bell square market proclaim announcement announcements herald public court summons edict'.split(' ')),
-    new Set('official public announcements proclaim'.split(' '))],
-  [new Set('myrrh perfume incense scent smell fragrance aroma odor flowers rose spice spices'.split(' ')),
+    new Set('bird chicken fowl rooster poultry'.split(' ')),
+    /\b(?:bird|chicken|fowl|rooster|poultry|hen)\b/i],
+  [new Set('proclaim proclaimed announcement announcements herald summons edict'.split(' ')),
+    new Set('announcements proclaim herald'.split(' ')),
+    /\b(?:announcements?|proclaim|herald)\b/i],
+  [new Set('myrrh perfume incense scent smell fragrance aroma odor'.split(' ')),
     new Set('odor odorous scent smell fragrant aromatic'.split(' '))],
-  [new Set('fish shark whale sea ocean catch net hook fishing'.split(' ')),
-    new Set('fish marine atlantic arctic ocean sea'.split(' '))],
-  [new Set('fast rope cord chain tie tied bound knot hands secure hawser cleat'.split(' ')),
-    new Set('bind rope cord chain tie fasten secure'.split(' '))],
-  [new Set('word words term terms grammar speech phrase sentence language tongue'.split(' ')),
-    new Set('word words grammar ungrammatical language speech'.split(' '))],
-  [new Set('weakness faint exhaustion fatigue fever illness disease sank weary tired pain palpitation bed tumult sleep'.split(' ')),
-    new Set('energy exhaustion weakness sluggishness fatigue vitality feebleness'.split(' '))],
-  [new Set('disease malady cure heal physician doctor remedy thirst blood phlegm bile fluid fluids'.split(' ')),
-    new Set('medicine healing medical fluids liquid body'.split(' '))],
-  [new Set('herd crowd multitude mob people masses'.split(' ')),
-    new Set('masses people populace plebeian'.split(' '))],
-  [new Set('eyes gaze look glance inquiry inquiries question wonder child mind search'.split(' ')),
-    new Set('investigate learn inquisitive'.split(' '))],
-  [new Set('truth proof evidence trace track inlet solve mystery hint'.split(' ')),
-    new Set('evidence solve validity demonstrate'.split(' '))],
-  [new Set('driving calm melancholy gloom anger spite mood temper spirits soul despair'.split(' ')),
-    new Set('anger resentful melancholy hypochondria mood'.split(' '))],
-  [new Set('funeral grave corpse coffin tomb burial mourn mourning dead linen'.split(' ')),
-    new Set('burial corpse garment coffin grave cloak funeral'.split(' '))],
-  [new Set('friar monk abbey monastery priest nun cloister clad woollen robe'.split(' ')),
-    new Set('religious attire monk friar garment cloak robe'.split(' '))],
-  [new Set('oak oaken pine timber wood carpenter board cellar ceiling rafter floor roof plank'.split(' ')),
-    new Set('wood timber construction carpenter plank beam'.split(' '))],
-  [new Set('coach whip drove inn wheels harness'.split(' ')),
-    new Set('horses wheels vehicle animals coach'.split(' '))],
-  [new Set('seed seeds ploughed furrows sow harvest crop field garden radishes'.split(' ')),
-    new Set('sow seed scatter plant leaves garden'.split(' '))],
-  [new Set('skillet flour eggs milk oven bake kettle pan copper pot'.split(' ')),
-    new Set('flour eggs milk cooking pots kettles mending'.split(' '))],
-  [new Set('army armed marched angels legion battalion spear sword rampart siege battle'.split(' ')),
-    new Set('army multitude warfare military weapon thrown'.split(' '))],
-  [new Set('delivered speech citizens audience senate assembly oration'.split(' ')),
-    new Set('speech spoken audience formal delivering'.split(' '))],
+  [new Set('fish shark whale whaler catch net hook fishing'.split(' ')),
+    new Set('fish marine cetacean whale'.split(' '))],
+  [new Set('rope cord chain tie tied bound knot hawser cleat'.split(' ')),
+    new Set('bind rope cord chain tie fasten'.split(' '))],
+  [new Set('grammar phrase sentence language linguistics'.split(' ')),
+    new Set('grammar ungrammatical linguistic language'.split(' '))],
+  [new Set('faint exhaustion fatigue fever illness weary palpitation'.split(' ')),
+    new Set('exhaustion weakness sluggishness fatigue vitality feebleness'.split(' '))],
+  [new Set('malady physician doctor remedy phlegm bile'.split(' ')),
+    new Set('medicine healing medical physician'.split(' '))],
+  [new Set('multitude mob populace throng'.split(' ')),
+    new Set('populace plebeian multitude'.split(' '))],
+  [new Set('inquiry inquiries inquisitive'.split(' ')),
+    new Set('investigate inquisitive'.split(' '))],
+  [new Set('proof evidence mystery'.split(' ')),
+    new Set('evidence validity demonstrate'.split(' '))],
+  [new Set('melancholy gloom despair hypochondria'.split(' ')),
+    new Set('resentful melancholy hypochondria'.split(' '))],
+  [new Set('funeral grave corpse coffin tomb burial mourn mourning'.split(' ')),
+    new Set('burial corpse coffin grave funeral'.split(' '))],
+  [new Set('friar monk abbey monastery priest nun cloister'.split(' ')),
+    new Set('religious attire monk friar monastery'.split(' '))],
+  [new Set('carpenter carpentry joiner rafter joist woodworking'.split(' ')),
+    new Set('carpenter carpentry woodworking'.split(' '))],
+  [new Set('coach stagecoach coachman harness horses'.split(' ')),
+    new Set('coach stagecoach horse-drawn carriage'.split(' '))],
+  [new Set('ploughed plowed furrows furrow sow sowing harvest'.split(' ')),
+    new Set('sow furrow tillage cultivation'.split(' '))],
+  [new Set('skillet oven bake baking saucepan cauldron'.split(' ')),
+    new Set('cooking baking batter pastry flour'.split(' '))],
+  [new Set('legion battalion rampart siege battlefield artillery cannonade combat'.split(' ')),
+    new Set('warfare siege weapon battlefield artillery'.split(' '))],
 ];
+
+// Broad everyday substance, body, place, abstract, and modifier words that appear incidentally inside
+// specialized definitions (e.g. "column of wood", "broad side of a ship", "cement and water", "formal expression").
+// A single hit on one of these words alone must never promote a rare or technical sense over sense 0.
+const GENERIC_CONTEXT_WORDS = new Set(
+  ('wood water wind stone iron steel metal glass paper cloth sand ground fire light dark air heat cold rain snow wave waves '
+  + 'plant animal human person body blood heart head hand hands face eyes voice speech word words name work mind life death world '
+  + 'house room wall door floor roof land tree trees field fields road street river mountain forest garden horse '
+  + 'gold silver copper brass lead money price trade office order power force form line side point area space region surface public formal '
+  + 'broad wide narrow thick thin deep high tall short small large heavy hard soft open clear plain bright sharp round flat straight strong weak '
+  + 'full empty free whole single double common general special natural simple certain various similar different young early present former '
+  + 'upper lower inner outer front chief main major minor fine poor rich pure true real right wrong fast slow quick quiet sweet bitter fresh '
+  + 'green white black red blue gray grey brown yellow golden wooden distant remote close near back left dead alive living local national modern '
+  + 'ancient private social moral mental physical active fixed solid liquid loose tight rough smooth clean dirty warm cool mild wild fierce calm '
+  + 'still silent sudden rapid brief huge vast tiny mere bare strange familiar usual ordinary regular proper direct exact equal ready able likely '
+  + 'bound broken fallen rising falling moving running standing lying sitting passing coming going turning holding keeping giving taking making '
+  + 'seeing looking feeling working calling bearing drawing setting putting getting').split(' '),
+);
+
+// Non-primary senses that explicitly belong to a nautical/ship trade must never lead unless the sentence names that trade.
+const STRICT_NAUTICAL_SENSE_RE = /\(nautical\)|\b(?:of a ship|on a ship|of a vessel|a sailing ship|sail before the wind|decks of a ship|side of a ship|stern of a ship|bow of a ship|turn into the wind)\b/i;
 
 const TO_VERB_DEF = /\b(?:have in mind as a purpose|intend or have as a purpose|propose or intend|reach a decision|forget to do something|make believe with the intent to deceive)\b/i;
 const TO_VERB_EX = /\b(?:not |never )?to [a-z]{2,}\b/i;
@@ -552,7 +579,7 @@ function orderOldBookSenses(senses, era, ctxText = '', { allowSwearing = false }
 const EVERYDAY_PLAIN_WORDS = new Set(
   'head hand lip lips eye eyes ear arm leg foot feet finger face neck heart blood bone skin hair tail belly mouth nose back top yard yards mile inch footstep step point carry bridge opening name cut draw sleep night form dome passage tender tenderness flash flashes axis perch grenadier blow'.split(' '),
 );
-const DOMAIN_TAG_RE = /^\((?:nautical|medicine|anatomy|pathology|physiology|military|law|architecture|linguistics|printing|sports|baseball|football|golf|tennis|slang|botany|zoology)\)/i;
+const DOMAIN_TAG_RE = /^\((?:nautical|medicine|anatomy|pathology|physiology|military|law|architecture|construction|engineering|linguistics|grammar|printing|sports|baseball|football|golf|tennis|slang|botany|zoology|biology|geology|chemistry|physics|mathematics|finance|commerce|music|heraldry|forestry|mining|agriculture|horticulture|theater|astronomy|psychology|philosophy|theology)\)/i;
 
 /** Absolute post-check: before 1950, a vulgar sense never leads if any non-vulgar sense exists (except swearing words in swearing context). */
 function enforcePre1950VulgarGuard(senses, era, { allowSwearing = false } = {}) {
@@ -579,6 +606,12 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   const cleanAfter = String(after || '').split(/[.!?;:\u2014\u2013\n]/)[0] || '';
   const beforeWords = (cleanBefore.toLowerCase().match(/[a-z]{2,}/g) || []);
   const afterWords = (cleanAfter.toLowerCase().match(/[a-z]{2,}/g) || []);
+  const compoundWords = oldBook
+    ? [
+        ...(cleanBefore.toLowerCase().match(/[a-z]{2,}-[a-z]{2,}(?:-[a-z]{2,})*/g) || []).slice(-4),
+        ...(cleanAfter.toLowerCase().match(/[a-z]{2,}-[a-z]{2,}(?:-[a-z]{2,})*/g) || []).slice(0, 4),
+      ]
+    : [];
   const sentBefore = String(before || '').split(/[.!?\n]/).pop() || '';
   const sentAfter = String(after || '').split(/[.!?\n]/)[0] || '';
   const near = [...beforeWords.filter((w) => w.length >= 3).slice(-8), ...afterWords.filter((w) => w.length >= 3).slice(0, 8)]
@@ -586,6 +619,7 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   const nextWord = afterWords[0] || '';
   const prevWord = beforeWords.at(-1) || '';
   const nearSet = new Set(near);
+  const triggerNear = oldBook ? [...near, ...compoundWords] : near;
 
   // High-confidence structural collocations & literary-era sense cues (always choosing an existing dictionary sense).
   const promoteMatching = (re, markTag = null) => {
@@ -709,6 +743,12 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (self === 'pass' && pos === 'noun' && !nearSet.has('soldier') && !nearSet.has('leave') && !nearSet.has('furlough') && !nearSet.has('camp') && !nearSet.has('barracks') && !nearSet.has('regiment')) {
       if (promoteMatching(/location in the mountains|mountain|route|path|act of passing|narrow/i)) return true;
     }
+    if (self === 'crier' && pos === 'noun' && (prevWord === 'town' || nearSet.has('bell') || nearSet.has('proclaim') || nearSet.has('announcements') || nearSet.has('herald'))) {
+      if (promoteMatching(/official who made public announcements|proclaim/i)) return true;
+    }
+    if (self === 'lash' && pos === 'verb' && (nextWord === 'fast' || nearSet.has('rope') || nearSet.has('cord') || nearSet.has('mast') || nearSet.has('spar'))) {
+      if (promoteMatching(/bind with a rope|fasten|tie/i)) return true;
+    }
   } else {
     if (self === 'heave' && pos === 'verb' && (formFold === 'hove' || nearSet.has('hull') || nearSet.has('vessel') || nearSet.has('ship'))) {
       if (promoteMatching(/lift or elevate|move or cause to move/i)) return true;
@@ -730,9 +770,17 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   if (!near.length && !nextWord) return false;
 
   const domainTable = oldBook ? OLD_SENSE_DOMAINS : SENSE_DOMAINS;
-  const activeTargets = [];
-  for (const [triggers, targets] of domainTable) {
-    if (near.some((w) => triggers.has(w))) activeTargets.push(targets);
+  const activeRows = [];
+  let nauticalActive = false;
+  for (const row of domainTable) {
+    const [triggers, targets, senseGuardRe = null, isNautical = false] = row;
+    const hitTriggers = triggerNear.filter((w) => triggers.has(w));
+    // Sailing collocation: "yards" + "breeze" together ("trimmed the yards to the breeze") without making either word alone nautical.
+    const sailingPair = oldBook && isNautical && nearSet.has('breeze') && (nearSet.has('yards') || nearSet.has('sails') || nearSet.has('canvas'));
+    if (hitTriggers.length || sailingPair) {
+      activeRows.push({ triggers: new Set(hitTriggers), targets, senseGuardRe, isNautical, sailingPair });
+      if (isNautical) nauticalActive = true;
+    }
   }
   const everydayProtected = oldBook && EVERYDAY_PLAIN_WORDS.has(self);
   const domainMatchesDef = (def) => {
@@ -759,23 +807,47 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     const defBag = new Set(contentList([s.definition, ...synList].join(' ')));
     const exBag = new Set(contentList((s.examples || []).join(' ')));
     let directPts = 0;
+    let specificDirectPts = 0;
+    const directMatched = new Set();
     for (const w of nearSet) {
-      if (w.length >= 4 && defBag.has(w)) directPts += 2;
-      else if (w.length >= 4 && exBag.has(w)) directPts += 0.75;
+      if (w.length >= 4 && defBag.has(w)) {
+        // In old books, a single generic everyday word (like "wood" in "column of wood" or "broad" in "broad side of a ship")
+        // carries half weight so it cannot promote a rare/technical sense over the primary sense on its own.
+        const isGeneric = oldBook && idx > 0 && GENERIC_CONTEXT_WORDS.has(w);
+        const weight = isGeneric ? 1 : 2;
+        directPts += weight;
+        if (!isGeneric) specificDirectPts += weight;
+        directMatched.add(w);
+      } else if (w.length >= 4 && exBag.has(w)) {
+        directPts += 0.75;
+      }
     }
     pts += directPts;
     // For everyday body-part / measure / common words, a broad domain trigger alone (e.g. "sailor" near "head")
     // must never override the plain primary sense unless the sentence directly matches the sense's own wording.
+    let domainPts = 0;
     if (!everydayProtected || idx === 0 || directPts >= 2) {
-      for (const targets of activeTargets) {
-        for (const t of targets) { if (defBag.has(t)) { pts += 1.5; break; } }
+      for (const { triggers, targets, senseGuardRe, sailingPair } of activeRows) {
+        if (oldBook && senseGuardRe && !senseGuardRe.test(s.definition || '')) continue;
+        // Never double-count a word already scored in directPts via a domain row triggered only by that same word.
+        if (oldBook && !sailingPair && triggers.size > 0 && [...triggers].every((tw) => directMatched.has(tw))) continue;
+        for (const t of targets) {
+          if (oldBook && directMatched.has(t)) continue;
+          if (defBag.has(t)) { domainPts += 1.5; break; }
+        }
       }
-      if (activeTargets.length && /\(nautical\)/i.test(defLow)) pts += 1;
+      if ((oldBook ? nauticalActive : activeRows.length > 0) && /\(nautical\)/i.test(defLow)) domainPts += 1;
     }
+    pts += domainPts;
     if (oldBook) {
       // Never let a vulgar or anachronistic sense win a sentence-context match in a pre-1950 book.
       if (isVulgarSense(s.definition) && !(allowSwearing && SWEAR_DEF_RE.test(s.definition || ''))) pts -= 10;
       if (isAnachronisticSense(s.definition, year, `${sentBefore} ${sentAfter}`)) pts -= 4;
+      // A nautical/ship sense never leads over sense 0 unless the sentence itself has a nautical cue.
+      if (idx > 0 && STRICT_NAUTICAL_SENSE_RE.test(s.definition || '') && !nauticalActive) pts = 0;
+      // A domain-tagged technical sense needs genuine trade evidence (a specific content word or an active domain row),
+      // never a coincidental match on generic everyday words alone.
+      if (idx > 0 && DOMAIN_TAG_RE.test(s.definition || '') && specificDirectPts < 2 && domainPts < 1.5) pts = 0;
       // Everyday plain words: a specialized domain-tagged sense needs stronger direct evidence (>= 4) to displace sense 0.
       if (everydayProtected && idx > 0 && DOMAIN_TAG_RE.test(s.definition || '') && directPts < 4) pts = 0;
     }
@@ -1077,6 +1149,14 @@ export function lookup(spelled, opts = null) {
         picked.matchedPos = 'verb';
         ordered.unshift(picked);
       };
+      const keepOwnVerb = () => {
+        const vGroupIdx = e0.groups?.findIndex((g) => g.pos === 'verb') ?? -1;
+        if (vGroupIdx > 0) {
+          const [vg] = e0.groups.splice(vGroupIdx, 1);
+          e0.groups.unshift(vg);
+        }
+        if (vGroupIdx >= 0) e0.matchedPos = 'verb';
+      };
       const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
       const isEdForm = /(?:ed|'d)$/.test(foldedSpelled);
       const isIrregularForm = formsOf(dict, foldedSpelled).includes(fold(verbEntry.word));
@@ -1117,17 +1197,20 @@ export function lookup(spelled, opts = null) {
                 && !slot.singularThirdSubj
                 && /^(?:a\s+|the\s+|an\s+)?(?:hole|holes|tunnel|well|shaft|passage|through|into)\b/i.test(afterTrim)) {
               // Keep own verb "bore" (drill/make a hole).
+              keepOwnVerb();
             } else if (foldedSpelled === 'saw' && fold(verbEntry.word) === 'see'
                 && !slot.singularThirdSubj
-                && (/^(?:logs|wood|timber|boards|planks|lumber|firewood)(?![-\w])/i.test(afterTrim)
-                  || /^(?:in\s+(?:half|two)|through\s+(?:the|a)\s+(?:log|wood|timber|board|plank|branch|beam)|off\s+(?:the|a)\s+(?:branch|limb|end|top))\b/i.test(afterTrim)
-                  || (/^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber)\b/i.test(afterTrim)
-                    && /\b(?:in\s+half|in\s+two|into\s+(?:planks|boards|lengths|pieces|logs|firewood)|with\s+a\s+(?:hand\s*)?saw|for\s+a\s+living)\b/i.test(afterTrim.slice(0, 64))))) {
-              // Keep own verb "saw" (cut with a saw) only for explicit sawing phrases, never "I saw a tree" or "I saw the trees".
+                && (/^(?:in\s+(?:half|two)|through\s+(?:the|a)\s+(?:[a-z]+\s+)?(?:log|wood|timber|board|plank|branch)(?!\s+of\b)|off\s+(?:the|a)\s+(?:[a-z]+\s+)?(?:branch|limb))\b/i.test(afterTrim)
+                  || (/^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber|firewood)\b/i.test(afterTrim)
+                    && /\b(?:in\s+half|in\s+two|into\s+(?:planks|boards|lengths|pieces|logs|firewood)|with\s+a\s+(?:hand\s*)?saw|for\s+a\s+living|apart)\b/i.test(afterTrim.slice(0, 64))))) {
+              // Keep own verb "saw" (cut with a saw) only when the sentence explicitly says cutting/sawing,
+              // never "I saw through the beam of light a moth", "I saw off the end of the pier a boat", or "We saw firewood for sale".
+              keepOwnVerb();
             } else if (foldedSpelled === 'fell' && fold(verbEntry.word) === 'fall'
                 && !slot.singularThirdSubj
                 && /^(?:(?:tall|old|dead|large|great|thick)\s+)?(?:trees?|pines?|oaks?|firs?|cedars?|elms?|ashes?|timber)\b/i.test(afterTrim)) {
               // Keep own transitive verb "fell" (cut down trees) for plural/1st-person tree-felling.
+              keepOwnVerb();
             } else if (!e0VerbSenses) {
               promoteVerbLemma();
             } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
