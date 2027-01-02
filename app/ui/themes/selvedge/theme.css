@@ -624,19 +624,91 @@ html[data-theme=selvedge] .page.library .shelf {
 
 html[data-theme=selvedge] .ten b { font-family: var(--f-label); font-weight: 600; } /* blackletter is not for small sizes */
 
-/* ── Shelf slot: dyed silk hung from iron rods ───────────────────────────── */
-html[data-theme=selvedge] .sv-iron-rod { position: absolute; left: 0; right: 0; height: calc(4 * var(--u)); margin-top: calc(1 * var(--u)); background: var(--ink); }
-html[data-theme=selvedge][data-light=night] .sv-iron-rod { background: var(--ink-soft); }
-.sv-silk { position: absolute; top: 0; left: 8%; transform-origin: 50% 0; transition: transform var(--m-3); } html[data-theme=selvedge] .st-book:hover .sv-silk { transform: rotate(-2.5deg); }
-.sv-plumb { position: absolute; left: 50%; width: 0; border-left: 1px dotted var(--ground-soft); opacity: .6; }
-.sv-title { position: absolute; left: 0; right: 0; text-align: center; font-family: var(--f-label); font-weight: 500; line-height: 1.14; text-wrap: balance; }
-html[data-theme=selvedge] .st-book.yours .sv-title { font-family: var(--f-you); color: var(--p-you); }
-.sv-title span { display: inline-block; width: var(--wide); box-sizing: content-box; } html[data-theme=selvedge] .st-book[aria-selected=true] .sv-title span { margin: calc(-5 * var(--u)) 0; padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)); background: var(--sv-marigold, #F2A71B); color: #1b1a2b; } /* its ticket */
-html[data-theme=selvedge] .st-book[aria-selected=true]::before { content: ""; position: absolute; z-index: 1; left: 50%; top: calc(3 * var(--u)); width: calc(34 * var(--u)); margin-left: calc(-17 * var(--u)); height: calc(14 * var(--u)); background: var(--sv-marigold, #F2A71B); border: 1px solid #1b1a2b; box-sizing: border-box; }
-/* Silk you may have is not dyed yet; it takes its colour when you choose it. */
-html[data-theme=selvedge] .st-book.offered .sv-silk { transition: transform var(--m-3), filter var(--m-2), opacity var(--m-2); } html[data-theme=selvedge] .st-book.offered:not([aria-selected=true], :hover) .sv-silk { filter: grayscale(1) brightness(var(--undyed)); opacity: .5; } html[data-theme=selvedge] { --undyed: .85; } html[data-theme=selvedge][data-light=night] { --undyed: 1.25; } /* yellow silk would be lost on the cloth of the day */
-.sv-outline { position: absolute; top: 0; left: 8%; overflow: visible; fill: none; stroke: var(--ground-soft); stroke-width: 1.5; stroke-linejoin: round; stroke-dasharray: 5 3.4; } html[data-theme=selvedge] .st-book[aria-selected=true] .sv-outline { stroke: var(--ground-ink); }
-html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
+/* ── Shelf slot: dyed-silk cloth bindings with woven selvedge bands ──────── */
+html[data-theme=selvedge] .st-book {
+  background-color: var(--sv-bg, var(--ground-2));
+  background-image:
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, rgba(255, 255, 255, .14) 0, transparent 14%, rgba(0, 0, 0, .18) 100%);
+  color: var(--sv-ink, var(--ground-ink));
+  border: 1px solid rgba(28, 32, 48, .35);
+  box-shadow: 2px 3px 6px rgba(20, 20, 34, .14);
+  transition: translate var(--m-2);
+}
+html[data-theme=selvedge][data-light=night] .st-book {
+  border-color: rgba(216, 214, 210, .2);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, .38);
+}
+html[data-theme=selvedge] .stand.live .st-stage > .st-book {
+  transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
+}
+html[data-theme=selvedge] .st-book.face:has(img) { background: var(--ground-2); }
+html[data-theme=selvedge] .sv-head,
+html[data-theme=selvedge] .sv-foot {
+  position: absolute; left: 0; right: 0; height: calc(5 * var(--u)); pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--sv-trim, var(--accent)) 0 3px, rgba(0, 0, 0, .25) 3px 5px);
+  opacity: .85;
+}
+html[data-theme=selvedge] .sv-head { top: 0; border-bottom: 1px solid rgba(0, 0, 0, .22); }
+html[data-theme=selvedge] .sv-foot { bottom: 0; border-top: 1px solid rgba(0, 0, 0, .22); }
+html[data-theme=selvedge] .sv-frame {
+  position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
+  border: 1px dashed color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-theme=selvedge] .st-spine { font-family: var(--f-text); font-weight: 500; }
+html[data-theme=selvedge] .st-title { font-family: var(--f-text); font-weight: 600; line-height: 1.12; }
+html[data-theme=selvedge] .st-author { font-family: var(--f-text); opacity: .9; }
+html[data-theme=selvedge] .st-book.yours .st-spine,
+html[data-theme=selvedge] .st-book.yours .st-title { font-family: var(--f-you); font-style: italic; }
+html[data-theme=selvedge] .sv-far {
+  position: absolute; left: 0; bottom: 0; height: calc(4 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2;
+}
+html[data-theme=selvedge] .sv-stitches {
+  position: absolute; left: 0; right: 0; top: calc(-7 * var(--u)); height: calc(5 * var(--u));
+  display: flex; justify-content: center; gap: calc(2.5 * var(--u)); pointer-events: none;
+}
+html[data-theme=selvedge] .sv-stitches i { width: calc(2.5 * var(--u)); background: var(--p-you); }
+html[data-theme=selvedge] .sv-ribbon {
+  position: absolute; left: 50%; bottom: calc(-8 * var(--u)); margin-left: calc(-3.5 * var(--u));
+  width: calc(7 * var(--u)); height: calc(8 * var(--u)); pointer-events: none;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+html[data-theme=selvedge] .st-row .sv-ribbon { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
+html[data-theme=selvedge] .lib-stack :is(.sv-head, .sv-foot, .sv-ribbon, .sv-stitches) { display: none; }
+html[data-theme=selvedge] .sv-shelf-rail {
+  position: absolute; left: 0; right: 0; height: calc(3 * var(--u));
+  background: var(--ink); opacity: .75;
+  border-bottom: 1px dashed var(--accent);
+}
+html[data-theme=selvedge][data-light=night] .sv-shelf-rail { background: var(--ink-soft); }
+html[data-theme=selvedge] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
+html[data-theme=selvedge] .st-book[aria-selected=true] {
+  translate: 0 calc(-12 * var(--u)); z-index: 2;
+  outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u));
+}
+/* Books offered to add stand veiled in undyed cloth until hovered or chosen. */
+html[data-theme=selvedge] .st-book.offered:not(.unknown, [aria-selected=true], :hover) {
+  background-color: color-mix(in srgb, var(--sv-bg, var(--ground-2)) 28%, var(--ground));
+  background-image: repeating-linear-gradient(135deg, rgba(28, 32, 48, .05) 0 1px, transparent 1px 4px);
+  color: var(--ground-ink);
+  border-color: color-mix(in srgb, var(--ground-soft) 50%, transparent);
+  box-shadow: none;
+}
+html[data-theme=selvedge] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.sv-head, .sv-foot) { opacity: .35; }
+html[data-theme=selvedge] .st-book.offered:is([aria-selected=true], :hover):not(.unknown) {
+  background-color: var(--sv-bg, var(--ground-2));
+  color: var(--sv-ink, var(--ground-ink));
+}
+html[data-theme=selvedge] .st-book.unknown {
+  background: transparent;
+  color: var(--ground-ink);
+  border: 1.5px dashed var(--ground-soft);
+  box-shadow: none;
+}
+html[data-theme=selvedge] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
+html[data-theme=selvedge] .st-group { margin-top: calc(3 * var(--u)); font-family: var(--f-text); }
 
 /* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
 .sv-orn-selvedge {
@@ -890,12 +962,11 @@ html[data-theme=selvedge] .bring-row input { font-family: var(--f-text); }
 /* Nothing here yet (nothing.js): the words stand where the threads part, and what you press is the shuttle. */
 html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }
 
-/* Blackletter is for names set large. Smaller than that its O is read as V and its T as U: names in lists, over groups and
-   on small labels stand in the book's face, and yours in your own. */
-html[data-theme=selvedge] :is(.gd-names button[data-kind=work]:not([data-by=human]), .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title:is(.long, .longer, .longest), .book h3.blk-h) { font-family: var(--f-text); letter-spacing: 0; }
-html[data-theme=selvedge] :is(.pp-row.part, .pp-book, .rt-corner h1, .rt-q, .rt-add, .rt.large .rt-ends, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
-html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title.long, .lib-title.longer, .lib-title.longest, .book h3.blk-h) { font-weight: 600; }
-html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title:is(.long, .longer, .longest) { font-weight: 600; }
+/* Blackletter is for large headings only. Sentences, book titles in the bar, chapter cards and small labels stand in readable faces. */
+html[data-theme=selvedge] :is(.gd-names button[data-kind=work]:not([data-by=human]), .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title, .lib-ties span, .lib-passage strong, .bs-title, .book h3.blk-h, .yr-sub, .yr-day-book, .yr-foot-book, .yr-card-title) { font-family: var(--f-text); letter-spacing: 0; }
+html[data-theme=selvedge] :is(.pp-row.part, .pp-book, .rt-corner h1, .rt-q, .rt-add, .rt.large .rt-ends, .ev-new, .ev-row.ev-q, .tb-title-text, .tb-open-title, .tb-part-name, .tb-folio h3, .tb-proj-name, .sp-proj-title) { font-family: var(--f-you); }
+html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title, .lib-ties span, .lib-passage strong, .bs-title, .tb-title-text, .tb-open-title, .tb-proj-name, .sp-proj-title, .book h3.blk-h) { font-weight: 600; }
+html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title { font-weight: 600; }
 
 /* What you asked, under the answer: your words, in your face, not in capitals. */
 html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-you); letter-spacing: 0; text-transform: none; color: var(--ink-you); }
@@ -929,6 +1000,8 @@ html[data-theme=selvedge] { --stitch: url("data:image/svg+xml,<svg xmlns='http:/
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening:not([data-capitals]) { font-size-adjust: none; letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; color: transparent; background: var(--stitch) 0 0 / 1em 1em content-box content-box; background-clip: text; -webkit-background-clip: text; }
 html[data-theme=selvedge] .blank-sheet .ed-opening:not([data-capitals]) > .blank-title { background: inherit; color: inherit; }
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
+html[data-theme=selvedge] .writing-page .cm-content .ch-plan-slot:not(:first-child) { padding-top: calc(var(--line) * .75); }
+html[data-theme=selvedge] .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * 3); }
 html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
 html[data-theme=selvedge] .book p.drop.own-letter::first-letter { color: transparent; }
 
@@ -962,4 +1035,290 @@ html[data-nav="left"][data-theme=selvedge] #rail-face .sv-bar-glide { transition
 }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=selvedge] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ── Woven cloth finish: iron rods, woven selvedge edges, running stitches & cross-stitch knots ── */
+html[data-theme=selvedge] {
+  --act: #222A4E;
+  --on-act: #F6F1E4;
+  --sv-selvedge-v:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, .28) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, #1C2030 0 2px, #E88800 2px 5px, #F3F4F1 5px 7px, #AD174E 7px 10px, #1C2030 10px 11px);
+  --sv-selvedge-h:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .28) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, #1C2030 0 1.5px, #E88800 1.5px 4px, #F3F4F1 4px 5.5px, #AD174E 5.5px 8px, #1C2030 8px 9px);
+  --sv-comb: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 52%, transparent) 0 2px, transparent 2px 5px);
+}
+html[data-theme=selvedge][data-light=night] {
+  --act: #312B54;
+  --on-act: #F4EFE2;
+  --sv-selvedge-v:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, .18) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, #565278 0 2px, #F2A429 2px 5px, #1E1D2B 5px 7px, #FF85AA 7px 10px, #565278 10px 11px);
+  --sv-selvedge-h:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .18) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, #565278 0 1.5px, #F2A429 1.5px 4px, #1E1D2B 4px 5.5px, #FF85AA 5.5px 8px, #565278 8px 9px);
+  --sv-comb: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 45%, transparent) 0 2px, transparent 2px 5px);
+}
+
+/* Primary action: dyed-silk woven cloth ticket with diagonal twill weave and inset dashed running-stitch hem. */
+html[data-theme=selvedge] :is(.primary, .act, .gfoot button.gfoot-find) {
+  background-color: var(--act);
+  background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 4px);
+  color: var(--on-act);
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -4px;
+  font-family: var(--f-text);
+  font-weight: 600;
+  letter-spacing: .02em;
+  border-radius: 0;
+  transition: filter var(--m-1), outline-color var(--m-1);
+}
+html[data-theme=selvedge] :is(.primary, .act, .gfoot button.gfoot-find):hover,
+html[data-theme=selvedge] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
+  filter: brightness(1.12);
+  outline-color: var(--on-act);
+}
+
+/* Studio dashboard: hanging loom cloth with iron rod & woven selvedge strip, stitched cloth swatches & cross-stitch marker. */
+html[data-theme=selvedge] .page.studio-table {
+  --tb-paper: #FAF9F4;
+  --tb-paper-edge: color-mix(in srgb, var(--ink) 36%, transparent);
+  --tb-pile-leaf: transparent;
+  --tb-pile-rule: transparent;
+  --tb-slip-bg: var(--sv-paper);
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 52%, transparent);
+  --tb-here-ink: var(--p-you);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=selvedge][data-light=night] .page.studio-table {
+  --tb-paper: #232134;
+  --tb-paper-edge: color-mix(in srgb, var(--ink) 32%, transparent);
+  --tb-slip-bg: var(--sv-paper);
+  --tb-slip-edge: color-mix(in srgb, var(--p-you) 55%, transparent);
+}
+html[data-theme=selvedge] .page.studio-table .tb-head {
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 42%, transparent);
+  padding-bottom: calc(14 * var(--u, 1px));
+}
+/* Open chapter: hanging cloth suspended from an iron rod, with a vertical woven selvedge edge on the left. */
+html[data-theme=selvedge] .page.studio-table .tb-open-sheet {
+  background: var(--tb-paper);
+  border: 0;
+  border-top: 4px solid var(--ink);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 36%, transparent);
+  border-right: 1px dashed color-mix(in srgb, var(--ink) 28%, transparent);
+  box-shadow: none !important;
+  padding-left: 11px;
+}
+html[data-theme=selvedge][data-light=night] .page.studio-table .tb-open-sheet {
+  border-top-color: var(--ink-soft);
+}
+html[data-theme=selvedge] .page.studio-table .tb-open-sheet::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 11px;
+  background: var(--sv-selvedge-v);
+  pointer-events: none;
+}
+/* Chapter swatches: woven cloth patches with dashed running-stitch seams & warp-comb top fringe; zero solid box shadows. */
+html[data-theme=selvedge] .page.studio-table .tb-parts-bar {
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 36%, transparent);
+}
+html[data-theme=selvedge] .page.studio-table .tb-part-tab.is-on {
+  border-bottom: 2px dashed var(--accent);
+  color: var(--ink);
+}
+html[data-theme=selvedge] .page.studio-table .tb-sheet:is(.form-draft, .form-plan) {
+  background-color: var(--tb-paper);
+  background-image: var(--sv-comb);
+  background-size: 100% 4px;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  border: 1.5px dashed var(--tb-paper-edge);
+  border-top: 0;
+  box-shadow: none !important;
+  padding-top: 4px;
+}
+html[data-theme=selvedge] .page.studio-table .tb-sheet.form-plan {
+  background-color: var(--tb-slip-bg);
+  border-color: var(--tb-slip-edge);
+}
+html[data-theme=selvedge] .page.studio-table .tb-sheet:is(.form-draft, .form-plan):hover {
+  border-color: var(--accent);
+}
+/* Chosen chapter: marigold running-stitch seam & crossing-stitch X knot pinned at top right. */
+html[data-theme=selvedge] .page.studio-table .tb-sheet.is-here {
+  border-color: var(--accent);
+  background-image:
+    repeating-linear-gradient(90deg, var(--accent) 0 3px, var(--ink) 3px 5px, transparent 5px 7px);
+  background-size: 100% 5px;
+}
+html[data-theme=selvedge] .page.studio-table .tb-sheet.is-here::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  background: var(--p-you);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 3 L14 13 M14 3 L2 13' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 3 L14 13 M14 3 L2 13' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+html[data-theme=selvedge] .page.studio-table :is(.tb-plan-card, .tb-sheet-slip) {
+  background: var(--tb-slip-bg);
+  border: 1.5px dashed var(--tb-slip-edge);
+  border-left-width: 1.5px;
+}
+/* Right ledger: dashed vertical running-stitch divider & weft-ticked baseline under writing days. */
+html[data-theme=selvedge] .page.studio-table .tb-ledger {
+  border-left: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=selvedge] .page.studio-table .tb-days-svg {
+  background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 28%, transparent) 0 1px, transparent 1px 10px);
+  background-size: 100% 5px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+}
+html[data-theme=selvedge] .page.studio-table .tb-notebook:not([hidden]) {
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 36%, transparent);
+}
+html[data-theme=selvedge] .page.studio-table .tb-projects-foot {
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 36%, transparent);
+}
+html[data-theme=selvedge] .page.studio-table .tb-proj-pile {
+  background-color: var(--tb-paper);
+  background-image: var(--sv-comb);
+  background-size: 100% 4px;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  border: 1.5px dashed var(--tb-paper-edge);
+  border-top: 0;
+  box-shadow: none !important;
+  padding-top: 18px;
+}
+html[data-theme=selvedge] .page.studio-table .tb-proj-pile:hover {
+  border-color: var(--accent);
+}
+
+/* Book page: woven horizontal selvedge head band, hanging cloth margin with vertical selvedge edge & stitched excerpt. */
+html[data-theme=selvedge] .page.book-sheet .bs-head {
+  border-bottom: 0;
+  padding-bottom: calc(24 * var(--u));
+  background-image: var(--sv-selvedge-h);
+  background-size: calc(100% - 2 * var(--edge)) 9px;
+  background-position: var(--edge) 100%;
+  background-repeat: no-repeat;
+}
+html[data-theme=selvedge] .page.book-sheet .bs-margin {
+  position: relative;
+  background: var(--sv-paper);
+  border-left: 0;
+  border-top: 4px solid var(--ink);
+  border-right: 1.5px dashed color-mix(in srgb, var(--ink) 28%, transparent);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 28%, transparent);
+  margin-block: calc(18 * var(--u));
+  padding: calc(18 * var(--u)) calc(22 * var(--u)) calc(18 * var(--u)) calc(32 * var(--u));
+}
+html[data-theme=selvedge][data-light=night] .page.book-sheet .bs-margin {
+  border-top-color: var(--ink-soft);
+}
+html[data-theme=selvedge] .page.book-sheet .bs-margin::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 11px;
+  background: var(--sv-selvedge-v);
+  pointer-events: none;
+}
+html[data-theme=selvedge] .page.book-sheet .bs-tab.on::after {
+  height: 0;
+  border-bottom: 2px dashed var(--accent);
+  background: transparent;
+}
+html[data-theme=selvedge] .page.book-sheet .bs-focus {
+  border-block: 1.5px dashed color-mix(in srgb, var(--p-you) 55%, transparent);
+  padding: calc(12 * var(--u)) 0;
+  margin-bottom: calc(16 * var(--u));
+}
+
+/* Search: cloth bolt suspended from an iron rod with woven right selvedge edge, running-stitch seams & stitched hits. */
+html[data-theme=selvedge] #finder .fi-sheet {
+  background: var(--ground);
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
+  border-top: 4px solid var(--ink);
+  padding-right: 11px;
+}
+html[data-theme=selvedge][data-light=night] #finder .fi-sheet {
+  background: var(--ground-2);
+  border-top-color: var(--ink-soft);
+}
+html[data-theme=selvedge] #finder .fi-sheet::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  background: var(--sv-selvedge-v);
+  pointer-events: none;
+}
+html[data-theme=selvedge] #finder .fi-field {
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+}
+html[data-theme=selvedge] #finder .fi-see {
+  background: var(--sv-paper);
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  border-left: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=selvedge] #finder mark:not(.hl) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-bottom: 1.5px dashed var(--p-you);
+  padding: 0 .08em;
+}
+
+/* Side sheets (Type, desk panels), Night selection bar & Graph HUD: woven cloth stock with stitched hems. */
+html[data-theme=selvedge] :is(.type-sheet, .desk-panel) {
+  background: var(--sv-paper);
+  border-left: 1.5px dashed color-mix(in srgb, var(--ink) 42%, transparent);
+  box-shadow: inset 8px 0 0 0 transparent;
+}
+html[data-theme=selvedge] :is(.type-sheet, .desk-panel)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: var(--sv-selvedge-v);
+  pointer-events: none;
+}
+html[data-theme=selvedge][data-light=night] .selbar {
+  background: var(--sv-paper);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -4px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
+}
+html[data-theme=selvedge][data-light=night] .selbar button { color: var(--ink); }
+html[data-theme=selvedge][data-light=night] .selbar button:hover { color: var(--accent); }
+html[data-theme=selvedge] .gfoot,
+html[data-theme=selvedge] .gc {
+  background: var(--sv-paper);
+  color: var(--ink);
+  border-top: 3px solid var(--ink);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=selvedge][data-light=night] .gfoot,
+html[data-theme=selvedge][data-light=night] .gc {
+  border-top-color: var(--ink-soft);
 }

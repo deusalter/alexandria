@@ -29,7 +29,7 @@ await onTheShelf(async () => {
     await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
     await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.waitForSelector('#book-w7[aria-selected=true]'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
     ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
-    await nav.libraryOrder(p, 'by author'); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
+    await nav.libraryOrder(p, 'by author'); await p.waitForFunction(() => location.hash === '#library'); await p.waitForSelector('.shelf #book-w7[aria-selected=true]', { timeout: 8000 }).catch(async () => { throw new Error('another order let go of it: ' + await chosen().catch(() => 'none')); });
     await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
     await nav.addFrom(p); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.keyboard.press('Escape'); await nav.libraryOrder(p, 'by title');
     await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
@@ -67,7 +67,7 @@ await onTheShelf(async () => {
   });
 
   await runner.check('a book opens again where you left it', async () => {
-    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const p = await browser.newPage({ viewport: { width: 1280, height: 500 } }); // low, so that its last chapter does not stand whole in the window: a book read to its end opens at its start
     await authenticateContext(p.context(), srv);
     p.on('pageerror', (e) => pageErrors.push(e.message));
     await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.shelf [role=option]');

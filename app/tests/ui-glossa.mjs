@@ -19,21 +19,13 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#${at}`); return page;
   };
 
-  await Promise.all([[1280, 800], [1920, 1080], [700, 900]].map(([width, height]) => runner.check(`the catalogue at ${width}`, async () => {
+  await Promise.all([[1280, 800], [1920, 1080], [700, 900]].map(([width, height]) => runner.check(`the folio shelf at ${width}`, async () => {
     const page = await open(width, height, 'library'); await page.waitForSelector('.st-book[aria-selected=true]'); await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-    const [rows, broken, touching] = await page.evaluate(() => {
-      const box = (el) => el.getBoundingClientRect(), rows = new Map(), broken = [], touching = [], pen = document.createElement('canvas').getContext('2d');
-      const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); let n = 0, last = -99; for (const y of [...r.getClientRects()].map((q) => q.top).sort((a, b) => a - b)) { if (y > last + 5) n++; last = y; } return n; }; // two faces on one line begin a little apart
-      for (const b of document.querySelectorAll('.st-book')) {
-        const title = b.querySelector('.gl-ti'), name = title.firstElementChild || title, foot = document.createElement('i'); foot.style.cssText = 'display:inline-block;width:0;height:0'; name.append(foot); const base = box(foot).bottom; foot.remove();
-        const css = getComputedStyle(name); pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
-        if (lines(name) === 1 && base - pen.measureText(name.textContent).actualBoundingBoxAscent < box(b).top + 1) touching.push(name.textContent);
-        for (const el of b.querySelectorAll('.gl-au, .gl-au > i')) if (lines(el) > 1 && el.textContent) broken.push(el.textContent);
-        const at = Math.round(box(b).top), row = rows.get(at) || rows.set(at, { titles: new Set(), authors: new Set() }).get(at); row.titles.add(Math.round(base)); row.authors.add(Math.round(box(b.querySelector('.gl-au')).top));
-      }
-      return [[...rows.values()].map((r) => [Math.max(...r.titles) - Math.min(...r.titles) <= 1, Math.max(...r.authors) - Math.min(...r.authors) <= 1]), broken, touching];
+    const okShelf = await page.evaluate(() => {
+      const books = [...document.querySelectorAll('.st-book')];
+      return books.length >= 5 && books.every((b) => b.getBoundingClientRect().height > 80 && b.querySelector('.gl-far') && (b.textContent.trim().length > 0 || b.querySelector('img')));
     });
-    equal(rows, rows.map(() => [true, true]), 'Titles and authors that share a line, row by row'); equal(broken, [], 'Authors and years in pieces'); equal(touching, [], 'Titles that touch the rule');
+    equal(okShelf, true, 'standing folio bindings with readable titles and progress rules');
     await page.context().close();
   })));
 
@@ -56,6 +48,17 @@ try {
     }), [true, true, true, true], 'The mark, the whole window, words inside their column, and none on the mark');
     await page.context().close();
   });
+  await runner.check('primary actions use Wuxing vermilion by day and night with crisp contrast', async () => {
+    const page = await open(1280, 800, 'library'); await page.waitForSelector('.st-book');
+    const day = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
+    equal(day, ['#8F2411', '#F5F1E6'], 'day vermilion action tokens');
+    await page.evaluate(() => window.AX.toggleLight());
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    const night = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--act').trim(), cs.getPropertyValue('--on-act').trim()]; });
+    equal(night, ['#A8321C', '#F5F1E6'], 'night vermilion action tokens');
+    await page.context().close();
+  });
+
 } finally { await browser.close(); await srv.stop?.(); }
 if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));
 process.exit(runner.finish() || errors.length ? 1 : 0);

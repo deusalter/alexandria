@@ -129,7 +129,9 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
     await fold();
     await both(false);
     // The empty margin beside a line starts no note on words you cannot see.
-    const line = await page.locator(`[data-block="${far.id}"]`).boundingBox(), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
+    const steady = async one => { for (let was = await one.boundingBox(), i = 0; i < 60; i++) { await page.waitForTimeout(60); const now = await one.boundingBox(); if (was && now && was.y === now.y && was.height === now.height) return now; was = now; } throw new Error('the page does not come to rest'); };
+    await page.locator(`[data-block="${far.id}"]`).evaluate(e => e.scrollIntoView({ block: 'center' })); // not under the foot of the page
+    const line = await steady(page.locator(`[data-block="${far.id}"]`)), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
     await page.mouse.click(column.x + column.width / 2, line.y + line.height / 2);
     must((await shut(far.id)) === 1 && !(await page.evaluate(() => document.activeElement.closest('.note'))), 'a note was begun beside a folded line');
     // In a narrow window they stand under their paragraph, and go with it too.
@@ -191,7 +193,8 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
     // A little further, to where a line is what stands at the top of the page.
     await p.mouse.move(640, 400);
     const stood = () => p.evaluate(() => !!AX.state.page.flow.active.blocks.get(AX.state.page.flow.place().block)?.el.matches('.shut'));
-    for (let i = 0; i < 40 && (!i || !(await stood())); i++) { await p.mouse.wheel(0, 9); await p.waitForTimeout(40); }
+    const still = () => p.evaluate(() => new Promise(done => { const s = AX.state.page.flow.scroller; let was = NaN, same = 0; const look = () => { same = s.scrollTop === was ? same + 1 : 0; was = s.scrollTop; if (same > 5) done(); else requestAnimationFrame(look); }; look(); })); // a turn of the wheel goes on for a moment
+    for (let i = 0; i < 40 && (!i || !(await stood())); i++) { await p.mouse.wheel(0, 9); await still(); }
     await until(p, 'the address', id => location.hash === '#reader/' + id, text.id); // the address is written when you rest, and names the passage no more
     must((await stood()) && (await p.evaluate(() => AX.store.get('visiting', null)?.textId)) === text.id, 'no line stands at the top');
     await p.close();
