@@ -543,7 +543,6 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
     if (!geo.narrow) {
-      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
@@ -591,6 +590,13 @@ export function makeFlow(scroller, o) {
     }
     else {
       P._narrowOverlay = false;
+      for (const side of ['left', 'right']) for (const it of P.items[side]) {
+        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
+        it.el.classList.remove('is-sign-open');
+      }
+      P.tethers.replaceChildren();
+    }
+    else {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');

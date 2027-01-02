@@ -883,7 +883,7 @@ export function mountDetails(page, app, w) {
       w.yearLabel || w.year,
       pageWord,
       pageModel.scanOnly ? 'Pictures only' : null,
-      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
+      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.min(99, Math.round(progress * 100))}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
       !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
       !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,

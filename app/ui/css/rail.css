@@ -147,12 +147,16 @@ html[data-nav="left"] #rail-resize::after {
   opacity: 0;
   transition: opacity var(--m-1, 120ms);
 }
-html[data-nav="left"] #rail-resize:is(:hover, :focus-visible, .resizing)::after {
+html[data-nav="left"] #rail-resize:is(:hover, .resizing)::after {
   opacity: .75;
 }
 html[data-nav="left"] #rail-resize:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: -2px;
+  box-shadow: none;
+}
+html[data-nav="left"] #rail-resize:focus-visible::after {
+  opacity: 0;
 }
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-resize {
   pointer-events: none;
@@ -363,8 +367,8 @@ html[data-nav="left"] #head .wordmark {
   align-self: center;
   text-align: center;
   margin: 0;
-  padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
-  font-size: min(var(--t-4), 6.4cqi);
+  padding: 0 calc(var(--rail-pad) + 34 * var(--u)) 0 calc(var(--rail-pad) + 56 * var(--u));
+  font-size: var(--t-4);
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -572,17 +576,17 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
@@ -938,6 +942,8 @@ html[data-nav="left"] #rail-here.is-notes .nc-note.on {
   -webkit-box-orient: vertical;
   white-space: normal;
   overflow: hidden;
+  padding-bottom: 0;
+  border-bottom: calc(5 * var(--u)) solid transparent;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-dir {
   align-items: center;
@@ -1002,10 +1008,6 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     display: none;
   }
 }
-html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) {
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: stretch;
-}
 html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) > .nt-leaf {
   grid-column: 1 / -1;
 }
@@ -1022,8 +1024,9 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
 /* ---------- Nothing twice: hide page controls that already stand in the open left column ----------
    Scoped to open/peeking states so folding the column out of sight brings every page control back. */
 
-/* Library: only "Find a book" (and active import status) stays above the shelf; keep h1 in the a11y tree */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > h1 {
+/* Library: only "Find a book" (and active import status) stays above the shelf; keep h1 in the a11y tree.
+   Scoped to the main Library (:has(> .lib-lead > .lib-find)) so #library/calibre keeps its own menus. */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > h1 {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1034,15 +1037,15 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
   border: 0;
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-reading,
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead .lib-from {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-reading,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead .lib-from {
   display: none;
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-find {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find {
   margin-left: 0;
   width: min(calc(280 * var(--u)), 42%);
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-find + .lib-do {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find + .lib-do {
   margin-left: auto;
 }
 
@@ -1052,8 +1055,10 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   display: none;
 }
 
-/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open; keep title, count and Write on ONE line */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways,
+/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open;
+   keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways .tb-notes-anchor > .tb-way,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-works,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-tools {
@@ -1093,8 +1098,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: the foot keeps only Find (and "Add a book" when bare) */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 
@@ -1124,33 +1129,8 @@ html[data-nav="left"] body > #stamp.stamp-floating {
   border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
   box-shadow: 0 calc(4 * var(--u)) calc(18 * var(--u)) color-mix(in srgb, #000 14%, transparent);
 }
-/* Keep the floating stamp clear of right-hand panes and top-right close buttons. */
-html[data-nav="left"] body:where(:has(.desk-days:not([hidden]), .people-page:not([hidden]), .type-sheet:not([hidden]))) > #stamp.stamp-floating {
-  right: calc(var(--s-4) + var(--control-h, 36px) + var(--s-2));
-}
-html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
-  right: calc(clamp(330 * var(--u), 30vw, 520 * var(--u)) + var(--s-4));
-  max-width: min(calc(460 * var(--u)), calc(100vw - clamp(330 * var(--u), 30vw, 520 * var(--u)) - 2 * var(--s-4)));
-}
-@media (max-width: 53.6875em) {
-  html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
-    right: var(--s-4);
-    max-width: min(calc(460 * var(--u)), calc(100vw - 2 * var(--s-4)));
-  }
-}
-html[data-nav="left"] body:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
-  right: calc(44vw + var(--s-4));
-  max-width: min(calc(460 * var(--u)), calc(56vw - 2 * var(--s-4)));
-}
-html[data-nav="left"] body:where(:has(.desk-beside.whole:not([hidden]))) > #stamp.stamp-floating {
-  top: auto;
-  bottom: calc(48 * var(--u, 1px) + var(--s-3) + var(--path-h, 0px));
-}
 html[data-nav="left"] body.hand-open > #stamp.stamp-floating {
   right: calc(var(--hand-w) + var(--s-4));
-}
-html[data-nav="left"] body.hand-open:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
-  right: calc(max(var(--hand-w), 44vw) + var(--s-4));
 }
 
 /* Row 5: Search, Ask, Settings at the foot of the column — aligned to the exact left/right lines of the column */
@@ -1356,7 +1336,7 @@ html[data-nav="left"][data-theme="glossa"] .place.here::after {
   border-radius: 50%;
 }
 
-/* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border */
+/* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border (one neat-line at the seam when docked) */
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #main {
   left: var(--rail-w);
 }

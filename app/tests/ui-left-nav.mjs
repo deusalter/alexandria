@@ -467,8 +467,13 @@ try {
     });
     assert.ok(Math.abs(dockedGeo.mainL - dockedGeo.headR) <= 2, `kept-open scrolled Reader must dock beside bar: ${JSON.stringify(dockedGeo)}`);
 
-    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
-    await page.locator('.read-foot button:has-text("Contents")').click();
+    // While the left bar is open, Reader foot hides duplicate Contents; pressing C focuses the bar's contents without laying a sheet over it
+    const footContentsHidden = await page.evaluate(() => {
+      const btn = document.querySelector('.reading-host > .read-foot button[title^="Contents"]');
+      return !btn || getComputedStyle(btn).display === 'none';
+    });
+    assert.equal(footContentsHidden, true, 'Reader foot Contents button must hide while left bar is open');
+    await page.keyboard.press('c');
     const contentsState = await page.evaluate(() => ({
       panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
       focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),
@@ -534,22 +539,32 @@ try {
       const head = document.querySelector('.tb-head')?.getBoundingClientRect();
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
-        toolsVis: vis('.tb-ways'),
+        toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].some(el => getComputedStyle(el).display !== 'none'),
         sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways must hide while left bar is open');
+    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
     for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
-    // Folding restores .tb-ways
+    // With no notes folder attached yet, clicking Notes in the bar opens the folder chooser leaf and attaches cleanly
+    await page.waitForSelector('.page.studio-table .tb-way-notes', { state: 'attached', timeout: 8000 });
+    await page.locator('#rail-here .rh-studio-notes').click();
+    await page.waitForSelector('.page.studio-table .tb-notes-leaf:not([hidden]) .tb-new-folder-input', { timeout: 8000 });
+    assert.equal(await page.locator('#rail-here .rh-studio-notes').getAttribute('aria-expanded'), 'true');
+    await page.fill('.tb-new-folder-input', 'Harbour Dossier');
+    await page.click('.tb-new-folder-btn');
+    await page.waitForSelector('.tb-notes-leaf', { state: 'hidden', timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#rail-here .rh-studio-notes')?.getAttribute('href')?.includes('Harbour%20Dossier'), null, { timeout: 8000 });
+
+    // Folding restores .tb-ways links
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const homeFolded = await page.evaluate(() => ({
-      toolsVis: getComputedStyle(document.querySelector('.tb-ways')).display !== 'none',
+      toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].every(el => getComputedStyle(el).display !== 'none'),
     }));
     assert.deepEqual(homeFolded, { toolsVis: true });
     await page.locator('#rail-edge').click();
@@ -585,13 +600,12 @@ try {
     let releaseSlow = null;
     let slowHit = null;
     const hitPromise = new Promise((resolve) => { slowHit = resolve; });
-    const slowMs = '**/api/manuscripts/ms-sixty-chapters/draft';
+    const slowMs = '**/api/manuscripts/ms-sixty-chapters*';
     await page.route(slowMs, async (route) => {
       slowHit();
       await new Promise((resolve) => { releaseSlow = resolve; });
       await route.continue();
-    }, { times: 1 });
-    await page.locator('#to-settings').focus();
+    });
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
     await hitPromise;
     await page.locator('#ask').focus();
@@ -610,7 +624,6 @@ try {
     // Leaving #head folds the bar softly
     await page.locator('.writing-page .cm-content').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').inert, null, { timeout: 4000 });
-    await page.waitForTimeout(450);
   });
 
   await runner.check('Studio writing folds while you write, and when opened embeds Chapters/Notes drawer and stands beside Find, Ask, Contents, Versions and the page', async () => {

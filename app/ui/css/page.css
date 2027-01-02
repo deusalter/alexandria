@@ -218,11 +218,10 @@ html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w)
 .book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.left { position: absolute; left: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
-.book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
+.book.turned.full-book.narrow .margin.right { position: absolute; right: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.left:has(> :not([hidden], .ex-sign, .gloss, .cf)) { width: min(270px, 40vw); visibility: visible; }
 .book.turned.full-book.narrow .margin.right:has(> :not([hidden], .ex-sign, .gloss, .cf)) { width: min(290px, 44vw); visibility: visible; }
 .book.turned.full-book.narrow .margin:has(> :is(.ex-sign, .gloss, .cf):not([hidden])) { visibility: visible; }
-.book.turned.full-book.narrow .margin.brim:has(> :is(.ex-sign, .gloss, .cf):not([hidden])):not(:has(> :not([hidden], .ex-sign, .gloss, .cf))) { width: calc(28 * var(--u, 1px)); pointer-events: auto; }
 .book.turned.full-book.narrow .margin:not(.brim) { overflow: visible; }
 .book.turned.full-book.narrow .margin > :not([hidden], .ex-sign, .gloss, .cf) { pointer-events: auto; background: var(--leaf-paper); color: var(--ink); border: 1px solid var(--rule); padding: var(--s-2) var(--s-3); box-shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent); }
 .edge-sign-btn { display: none; }
@@ -619,7 +618,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 }
 .reading-host > .type-sheet[hidden] { display: none; }
 .desk-beside .reading-host > .type-sheet { width: 100%; border-left: 0; }
-.reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
+.reading-host.full-book > .type-sheet { top: var(--bar-h); }
 .type-sheet .faces { min-height: calc(200 * var(--u)); }
 .type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }

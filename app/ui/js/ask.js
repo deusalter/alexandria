@@ -274,6 +274,15 @@ function pageBoundsOf(P, about, rect) {
     const footEl = host.querySelector('.read-foot');
     const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
     const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : hRect.bottom - 12;
+    const isSpread = Boolean(P.page?.classList.contains('spread'));
+    if (!isSpread) {
+      return {
+        left: hRect.left + 12,
+        right: hRect.right - 12,
+        top: hRect.top + 8,
+        bottom: Math.min(hRect.bottom - 12, footBottom),
+      };
+    }
     const mid = hRect.left + hRect.width / 2;
     const cx = rect ? (rect.left + rect.right) / 2 : (colRect.left + colRect.width / 2);
     const onLeft = cx < mid;
@@ -347,7 +356,7 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf')),
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf') || (signEl && signEl.contains(t))),
       onKey(e) {
         if (e.key === 'Escape') {
           if (document.querySelector('.word-leaf:not([hidden])')) return true;
