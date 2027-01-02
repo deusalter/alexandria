@@ -24,7 +24,7 @@ import { makeBookPages, formatPage } from './book-pages.js';
 import { makePlate, plateAt } from './plate.js';
 import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
-import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
+import { altKey, ariaKeys, isMac, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { fullscreen } from '../js/fullscreen.js';
 import { headSpace } from '../js/head-space.js';
 import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
@@ -1170,7 +1170,7 @@ export function mount(host, route, ctx) {
     const active = Boolean(on);
     buttons.full.setAttribute('aria-pressed', String(active));
     buttons.full.textContent = active ? 'Leave full' : 'Full';
-    buttons.full.title = active ? 'Leave whole screen (Esc)' : 'Whole screen (Shift+F / F11)';
+    buttons.full.title = active ? 'Leave whole screen (Esc)' : (isMac ? 'Whole screen (⇧ F / ⌃⌘ F)' : 'Whole screen (Shift+F / F11)');
     fitFootNow();
   };
   let leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);

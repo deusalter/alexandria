@@ -1155,18 +1155,18 @@ export function column(P) {
           }
           return;
         }
-        if (e.key === 'ArrowDown' && !destInput.value.trim()) {
+        if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !destInput.value.trim()) {
           e.preventDefault();
           (P.col.querySelector('.nc-tree a[role="treeitem"]') || putHereBtn)?.focus({ preventScroll: true });
           return;
         }
-        if (e.key === 'ArrowDown' && destMatches.length) {
+        if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && destMatches.length) {
           e.preventDefault();
           destActive = (destActive + 1) % destMatches.length;
           destInput._paint?.();
           return;
         }
-        if (e.key === 'ArrowUp' && destMatches.length) {
+        if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey && !e.altKey && destMatches.length) {
           e.preventDefault();
           destActive = (destActive - 1 + destMatches.length) % destMatches.length;
           destInput._paint?.();

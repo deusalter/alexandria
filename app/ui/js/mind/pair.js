@@ -191,6 +191,7 @@ export function attachPair(P, initialPath = null) {
 
     input.addEventListener('input', () => { void refreshList(); });
     input.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'ArrowDown' && items.length) {
         e.preventDefault();
         active = (active + 1) % items.length;

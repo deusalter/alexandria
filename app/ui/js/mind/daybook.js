@@ -818,7 +818,7 @@ function writeToday(P, has) {
   };
   let left = null, leftClosed = false; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault();
     const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
     if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
     e.preventDefault();

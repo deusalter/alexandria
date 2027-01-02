@@ -341,7 +341,7 @@ export function makePanel(o) {
     clearTimeout(wait); wait = setTimeout(draw, 60);
   });
   el.addEventListener('keydown', (e) => {
-    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
+    const step = (!e.ctrlKey && !e.metaKey && !e.altKey) ? { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key] : 0;
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }

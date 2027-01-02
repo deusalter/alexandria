@@ -3,7 +3,7 @@
 // the word itself: pronunciation, kind, the sense that fits, and at most one more line; "More" opens the whole entry with
 // "Elsewhere" in the same leaf. Everything in it comes from a dictionary or from your archive, so it is all set as text.
 import { h } from './set.js';
-import { altKey } from '../js/commands.js';
+import { altKey, isMac, keyed } from '../js/commands.js';
 import { openLeaf } from '../js/leaf.js';
 import { announce } from '../js/pieces.js';
 
@@ -483,7 +483,7 @@ export function makeWord(o) {
     const places = placesData || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
-    const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', onclick: stepBack }, `← ${history.at(-1).word}`) : null;
+    const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', ...keyed(isMac ? 'Ctrl [' : 'Alt ←', 'Back'), onclick: stepBack }, `← ${history.at(-1).word}`) : null;
     const askBtn = typeof o.ask === 'function' && (chosen || current) ? h('button', {
       type: 'button',
       class: 'word lw-ask',
@@ -735,7 +735,10 @@ export function makeWord(o) {
       onKey: (e) => {
         const alt = altKey(e);
         if (alt === 'w') { e.preventDefault(); e.stopPropagation(); close(); return true; }
-        if (history.length && ((e.altKey && e.key === 'ArrowLeft') || (e.key === 'Backspace' && e.target !== field && !e.target?.matches?.('input, textarea, [contenteditable]')))) {
+        const inInput = e.target === field || e.target?.matches?.('input, textarea, [contenteditable]');
+        const backPress = (isMac && e.metaKey && !e.ctrlKey && !e.altKey && e.key === '[')
+          || (!inInput && ((e.altKey && e.key === 'ArrowLeft') || e.key === 'Backspace'));
+        if (history.length && backPress) {
           e.preventDefault(); e.stopPropagation(); stepBack({ fromKeys: true }); return true;
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) {

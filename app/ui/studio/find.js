@@ -119,7 +119,7 @@ export function makeFind(o) {
   // A press goes there, and the list stays, as in Contents. Pressed twice, it goes there and closes.
   list.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || !open) return; choose(rows.indexOf(r)); moved = true; if (!replacing) was = null; if (!replacing && e.detail === 2) { const f = openedAt; close(true); see(r.x, true, f); } else { see(r.x); mark(); field.focus(); } });
   el.addEventListener('keydown', (e) => {
-    const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k], done = () => { e.preventDefault(); e.stopPropagation(); };
+    const k = e.key, d = (!e.ctrlKey && !e.metaKey && !e.altKey) ? { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k] : 0, done = () => { e.preventDefault(); e.stopPropagation(); };
     if (d || k === 'Enter') caughtUp(); if (d) { done(); step(moved || d !== 1 ? on + d : Math.max(0, on)); } else if (k === 'Escape') { done(); if (was) o.back(was); was = null; close(); }
     else if (k === 'Enter' && (e.ctrlKey || e.metaKey) && replacing) { done(); make(); } else if (k === 'Enter' && !e.target.closest('button')) { done(); if (e.target === field && replacing && !into.value) { into.focus(); return; } const x = rows[on]?.x; if (x) { const f = openedAt; was = null; close(true); see(x, true, f); } }
     else if (k === 'Delete' && replacing && e.target !== field && e.target !== into) { done(); leave(on); } else if (e.altKey && k === 'Delete') { done(); leave(on); }

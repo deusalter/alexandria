@@ -2,7 +2,7 @@
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { commandOf, heldKey, keyName, keyed } from '../commands.js';
+import { commandOf, heldKey, keyLabel, keyName, keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
@@ -295,7 +295,7 @@ export function dialogue(act) {
       return;
     }
     const quickBtn = !now.turns.length && !now.slip && !line.disabled && have?.length && act.quick
-      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: 'Quick question (Shift+A)', 'aria-label': 'Quick question' })
+      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: `Quick question (${keyLabel('Shift A')})`, 'aria-label': 'Quick question' })
       : null;
     const earlierBtn = !now.turns.length && !now.slip && empty && now.hasEarlier && act.earlier
       ? button('Earlier', () => { moreOpen = false; act.earlier(); }, { class: 'mbt dl-earlier' })

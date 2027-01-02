@@ -5,7 +5,7 @@ import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { every, keyLabel, run, whileTyping } from '../commands.js';
+import { every, isMac, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
 import { faceList } from '../face-list.js';
@@ -926,7 +926,12 @@ function acceleratorFromEvent(e) {
   const k = e.key;
   if (!k || k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return null;
   const mods = [];
-  if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl');
+  if (isMac) {
+    if (e.ctrlKey) mods.push('Control');
+    if (e.metaKey) mods.push('Command');
+  } else if (e.metaKey || e.ctrlKey) {
+    mods.push('CommandOrControl');
+  }
   if (e.altKey) mods.push('Alt');
   if (e.shiftKey) mods.push('Shift');
   if (!mods.length || (mods.length === 1 && mods[0] === 'Shift')) return null;
