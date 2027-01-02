@@ -93,7 +93,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, marginRects = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -102,6 +102,8 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     leaf = openLeaf({
       anchor,
       bounds,
+      preferMargin,
+      marginRects,
       label: 'Quick question',
       className: 'qk-leaf',
       width: 340,
@@ -146,6 +148,8 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
   const leaf = openLeaf({
     anchor,
     bounds,
+    preferMargin,
+    marginRects,
     label: 'Quick question',
     className: 'qk-leaf',
     agent,

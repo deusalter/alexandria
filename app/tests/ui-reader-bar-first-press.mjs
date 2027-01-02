@@ -77,13 +77,14 @@ async function prepareReader(p, { pages, barState, sel }) {
     const folded = await p.evaluate(() => document.documentElement.dataset.railFolded === 'true');
     if (folded) {
       await p.locator('#rail-edge').click({ force: true });
-      await p.waitForFunction(() => (
-        document.documentElement.dataset.railFolded !== 'true'
-        || document.documentElement.dataset.railPeek === 'true'
-      ) && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 4000 });
     }
-    // Wait past any transition so the bar is completely standing open.
-    await p.waitForTimeout(240);
+    await p.waitForFunction(() => (
+      document.documentElement.dataset.railFolded !== 'true'
+      || document.documentElement.dataset.railPeek === 'true'
+    )
+      && document.getElementById('head').getBoundingClientRect().left >= -1
+      && parseFloat(getComputedStyle(document.getElementById('head')).opacity) >= 0.99
+      && parseFloat(getComputedStyle(document.getElementById('places')).opacity) >= 0.99, null, { timeout: 4000 });
   } else if (barState === 'peeking') {
     // Make sure bar is folded first, then hover the left edge until it is fully out.
     const folded = await p.evaluate(() => document.documentElement.dataset.railFolded === 'true');
@@ -151,6 +152,8 @@ for (const cfg of [
           } catch (err) {
             const diag = await p.evaluate((sel) => {
               const el = document.querySelector(sel);
+              const head = document.getElementById('head');
+              const places = document.getElementById('places');
               const r = el?.getBoundingClientRect();
               const cx = r ? Math.round((Math.max(0, r.left) + r.right) / 2) : -1;
               const cy = r ? Math.round((r.top + r.bottom) / 2) : -1;
@@ -160,6 +163,8 @@ for (const cfg of [
                 bookAway: document.body.classList.contains('book-away'),
                 peek: document.documentElement.dataset.railPeek || '',
                 folded: document.documentElement.dataset.railFolded || '',
+                headOp: head ? getComputedStyle(head).opacity : '',
+                placesOp: places ? getComputedStyle(places).opacity : '',
                 askOpen: Boolean(document.querySelector('.dlg')),
                 ariaLabel: el?.getAttribute('aria-label') || '',
                 disabled: Boolean(el?.disabled),
