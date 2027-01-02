@@ -26,6 +26,8 @@ try {
   put('Inbox/Gamma.md', '# Gamma\n\nThird draft.\n');
   put('Inbox/Delta.md', '# Delta\n\nFourth draft.\n');
   put('Inbox/Ref.md', 'Relative [beta](./Beta.md) and [[inbox/delta]] and [[Alpha]].\n');
+  put('Inbox/Sub/Keep.md', '# Keep\n\nInside subfolder.\n');
+  put('Inbox/Conflict/Alpha.md', '# Alpha\n\nAnother note also called Alpha.\n');
   put('Projects/Alpha.md', '# Alpha\n\nAnother note also called Alpha.\n');
   put('Projects/Deep/Target.md', '# Target\n\nSee [[Inbox/Alpha]] and [[Beta]].\n');
   put('Archive/Old.md', '# Old\n\nKept here.\n');
@@ -40,7 +42,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/Inbox`);
-  await page.waitForSelector('.nc-branch[data-branch="Inbox"] .nc-note');
+  await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]');
 
   await runner.check('Ctrl and Shift choose several notes in the tree, folder-by-name moves all of them while staying where you were, and one Step back undoes the whole move', async () => {
     // Alphabetical order in Inbox: Alpha, Beta, Delta, Gamma.
@@ -83,18 +85,18 @@ try {
     must(read('Projects/Deep/Target.md') === '# Target\n\nSee [[Inbox/Alpha]] and [[Beta]].\n', 'Step back left rewritten links in Target.md: ' + JSON.stringify(read('Projects/Deep/Target.md')) + ' (was during move: ' + JSON.stringify(targetBefore) + ')');
   });
 
-  await runner.check('dragging one or many notes onto a folder in the tree moves them, stays where you were, and one Step back undoes it', async () => {
-    // Select Alpha and Delta with Ctrl-click, then drag Alpha onto Archive
+  await runner.check('dragging one or many notes onto a folder row moves them, stays where you were, and one Step back undoes it', async () => {
+    // Select Alpha and Delta with Ctrl-click, then drag Alpha onto Inbox/Sub
     const alpha = page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]');
     const delta = page.locator('.nc-tree a.nc-note[data-id="Inbox/Delta.md"]');
     await alpha.click({ modifiers: ['Control'] });
     await delta.click({ modifiers: ['Control'] });
     await waitForCondition(async () => (await page.locator('.nc-picked-n').textContent()) === '2 selected', 'Ctrl-click did not select 2 notes');
 
-    // Drag Alpha onto Archive folder row
+    // Drag Alpha onto Inbox/Sub folder row
     await page.evaluate(() => {
       const src = document.querySelector('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]');
-      const dst = document.querySelector('.nc-branch[data-branch="Archive"] > .nc-row');
+      const dst = document.querySelector('.nc-row[data-branch="Inbox/Sub"]');
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -102,7 +104,7 @@ try {
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
     });
 
-    await waitForCondition(() => has('Archive/Alpha.md') && has('Archive/Delta.md'), 'drag move did not move both selected notes');
+    await waitForCondition(() => has('Inbox/Sub/Alpha.md') && has('Inbox/Sub/Delta.md'), 'drag move did not move both selected notes');
     must(!has('Inbox/Alpha.md') && !has('Inbox/Delta.md'), 'dragged notes still in Inbox');
     must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Inbox', 'drag navigated away from Inbox');
 
@@ -111,20 +113,20 @@ try {
     await stepBack.waitFor({ state: 'visible' });
     await stepBack.click();
     await waitForCondition(() => has('Inbox/Alpha.md') && has('Inbox/Delta.md'), 'Step back after drag did not restore both notes');
-    must(!has('Archive/Alpha.md') && !has('Archive/Delta.md'), 'Step back after drag left notes in Archive');
+    must(!has('Inbox/Sub/Alpha.md') && !has('Inbox/Sub/Delta.md'), 'Step back after drag left notes in Inbox/Sub');
   });
 
-  await runner.check('dragging a single note onto a folder works without prior selection and updates links', async () => {
+  await runner.check('dragging a single note onto a crumb in the way back moves it without prior selection and updates links', async () => {
     await page.evaluate(() => {
       const src = document.querySelector('.nc-tree a.nc-note[data-id="Inbox/Beta.md"]');
-      const dst = document.querySelector('.nc-branch[data-branch="Archive"] > .nc-row');
+      const dst = document.querySelector('.nc-crumb[data-dest=""]');
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
     });
-    await waitForCondition(() => has('Archive/Beta.md') && !has('Inbox/Beta.md'), 'single drag did not move Beta');
+    await waitForCondition(() => has('Beta.md') && !has('Inbox/Beta.md'), 'crumb drag did not move Beta to root');
     must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Inbox', 'single drag navigated away from Inbox');
     // Links in Target.md still resolve (wikilink [[Beta]] stays intact)
     must(read('Projects/Deep/Target.md').includes('[[Beta]]'), 'wikilink broken');
@@ -132,27 +134,23 @@ try {
     await undo.waitFor();
     fs.appendFileSync(path.join(root, 'Inbox/Ref.md'), 'Written after moving.\n');
     await undo.click();
-    await waitForCondition(() => has('Inbox/Beta.md') && !read('Inbox/Ref.md').includes('Archive/Beta.md'), 'relative link did not follow Beta back');
+    await waitForCondition(() => has('Inbox/Beta.md') && !read('Inbox/Ref.md').includes('../Beta.md'), 'relative link did not follow Beta back');
     must(read('Inbox/Ref.md').endsWith('Written after moving.\n'), 'Step back erased a later edit');
   });
 
   await runner.check('slowed server: move shows at once, rolls back visibly with reason on refusal, queues two quick moves, and Step back right after press works', async () => {
-    // Expand Archive in the tree so we can observe both Inbox and Archive rows live
-    await page.locator('.nc-branch[data-branch="Archive"] > .nc-row .nc-twisty').click();
-    await page.waitForSelector('.nc-tree a.nc-note[data-id="Archive/Old.md"]');
-
-    const drag = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+    const drag = (fromId, dstSelector) => page.evaluate(([srcId, sel]) => {
       const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
-      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
-      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dst = document.querySelector(sel);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${sel}`);
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    }, [fromId, toBranch]);
+    }, [fromId, dstSelector]);
 
-    // 1. Server refusal (409: Projects/Alpha.md already exists) on a slowed server:
+    // 1. Server refusal (409: Inbox/Conflict/Alpha.md already exists) on a slowed server:
     //    optimistic move appears immediately, then visibly reverts with the server's reason.
     let releaseRefuse;
     const holdRefuse = new Promise(r => (releaseRefuse = r));
@@ -160,7 +158,7 @@ try {
       await holdRefuse;
       await route.continue();
     }, { times: 1 });
-    await drag('Inbox/Alpha.md', 'Projects');
+    await drag('Inbox/Alpha.md', '.nc-row[data-branch="Inbox/Conflict"]');
     // Immediately removed from Inbox in tree before server responds
     await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Alpha.md"]').count()) === 0, 'optimistic move did not hide source row immediately');
     releaseRefuse();
@@ -170,7 +168,7 @@ try {
     must(has('Inbox/Alpha.md'), 'Alpha missing on disk after 409');
 
     // 2. Two quick moves one after the other on a slowed server:
-    //    Move 1: Inbox/Delta.md -> Archive; Move 2 (while Move 1 is still held): Archive/Delta.md -> Projects
+    //    Move 1: Inbox/Delta.md -> Inbox/Sub; Move 2 (while Move 1 is still held): Inbox/Sub/Delta.md -> Notes root crumb
     let releaseFirst;
     const holdFirst = new Promise(r => (releaseFirst = r));
     let moveCalls = 0;
@@ -179,14 +177,18 @@ try {
       if (moveCalls === 1) await holdFirst;
       await route.continue();
     });
-    await drag('Inbox/Delta.md', 'Archive');
-    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 1, 'first move not shown immediately in Archive');
-    // While Move 1 is still held on server, immediately move Archive/Delta.md -> Projects!
-    await drag('Archive/Delta.md', 'Projects');
-    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Delta.md"]').count()) === 0, 'second quick move not shown immediately');
+    await drag('Inbox/Delta.md', '.nc-row[data-branch="Inbox/Sub"]');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Delta.md"]').count()) === 0, 'first move not removed immediately from Inbox');
+    await page.locator('.nc-tree a.nc-dir[data-id="Inbox/Sub"]').click();
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Sub/Delta.md"]');
+    // While Move 1 is still held on server, immediately drag Inbox/Sub/Delta.md onto Notes crumb!
+    await drag('Inbox/Sub/Delta.md', '.nc-crumb[data-dest=""]');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Sub/Delta.md"]').count()) === 0, 'second quick move not shown immediately');
     releaseFirst();
-    await waitForCondition(() => has('Projects/Delta.md') && !has('Inbox/Delta.md') && !has('Archive/Delta.md'), 'two quick moves did not settle cleanly in Projects');
+    await waitForCondition(() => has('Delta.md') && !has('Inbox/Delta.md') && !has('Inbox/Sub/Delta.md'), 'two quick moves did not settle cleanly at root');
     await page.unroute('**/api/notes/move');
+    await page.locator('.nc-crumb[data-dest="Inbox"]').click();
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Gamma.md"]');
 
     // 3. Step back pressed RIGHT AFTER move while server is still slowed
     let releaseSlow;
@@ -196,8 +198,8 @@ try {
       if (!sawSlow) { sawSlow = true; await holdSlow; }
       await route.continue();
     });
-    await drag('Inbox/Gamma.md', 'Archive');
-    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Archive/Gamma.md"]').count()) === 1, 'slow move did not show immediately');
+    await drag('Inbox/Gamma.md', '.nc-row[data-branch="Inbox/Sub"]');
+    await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Gamma.md"]').count()) === 0, 'slow move did not update immediately');
     const stepBack = page.locator('#toast button', { hasText: 'Step back' });
     await stepBack.waitFor({ state: 'visible' });
     await stepBack.click();
@@ -205,7 +207,7 @@ try {
     await waitForCondition(async () => (await page.locator('.nc-tree a.nc-note[data-id="Inbox/Gamma.md"]').count()) === 1, 'immediate Step back did not restore row in tree');
     releaseSlow();
     await page.locator('#toast', { hasText: 'Put back.' }).waitFor({ state: 'visible' });
-    await waitForCondition(() => has('Inbox/Gamma.md') && !has('Archive/Gamma.md'), 'immediate Step back did not restore Gamma on disk');
+    await waitForCondition(() => has('Inbox/Gamma.md') && !has('Inbox/Sub/Gamma.md'), 'immediate Step back did not restore Gamma on disk');
     await page.unroute('**/api/notes/move');
 
     // 4. Trash on a slowed server: refusal rolls back visibly with reason, and immediate Undo restores on disk
@@ -309,16 +311,16 @@ try {
   await runner.check('moving an open note via drag or Move menu triggers no stray 404 on /api/notes/file', async () => {
     put('Inbox/Tide Table.md', '# Tide Table\n\nSpring tide at dusk.\n');
     must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
-    const dragNote = (fromId, toBranch) => page.evaluate(([srcId, dstBranch]) => {
+    const dragNote = (fromId, dstBranch) => page.evaluate(([srcId, branch]) => {
       const src = document.querySelector(`.nc-tree a.nc-note[data-id="${CSS.escape(srcId)}"]`);
-      const dst = document.querySelector(`.nc-branch[data-branch="${CSS.escape(dstBranch)}"] > .nc-row`);
-      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${dstBranch}`);
+      const dst = document.querySelector(`.nc-row[data-branch="${CSS.escape(branch)}"]`);
+      if (!src || !dst) throw new Error(`missing drag nodes: ${srcId} -> ${branch}`);
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    }, [fromId, toBranch]);
+    }, [fromId, dstBranch]);
     const stray404 = [];
     const onResp = (r) => {
       if (r.status() === 404 && r.url().includes('/api/notes/file')) stray404.push(r.url());
@@ -328,10 +330,10 @@ try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Inbox/Tide%20Table.md`);
       await page.waitForSelector('.ns-head .nc-more');
       await page.waitForSelector('.nc-tree a.nc-note[data-id="Inbox/Tide Table.md"]');
-      await page.waitForSelector('.nc-branch[data-branch="Archive"] > .nc-row');
-      // 1. Drag-move the open note to Archive
-      await dragNote('Inbox/Tide Table.md', 'Archive');
-      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Archive/Tide Table.md', 'drag move did not shift open note');
+      await page.waitForSelector('.nc-row[data-branch="Inbox/Sub"]');
+      // 1. Drag-move the open note to Inbox/Sub
+      await dragNote('Inbox/Tide Table.md', 'Inbox/Sub');
+      await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Inbox/Sub/Tide Table.md', 'drag move did not shift open note');
       await page.waitForTimeout(350);
       // 2. Move the open note via Note menu -> Move -> Find folder -> Projects
       await page.click('.ns-head .nc-more');

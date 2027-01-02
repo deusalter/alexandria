@@ -39,6 +39,11 @@ await run([
     await within(() => a.text(2).includes('wagons'), 'the edit');
     equal(a.record().about.part.words, 'carts', 'the request identifies the passage');
     ok(a.text(2).includes('The horse ate a hat.'), 'the rest of the chapter stands');
+    // The answer card close button × is visible without hovering or focusing the card
+    await p.mouse.move(10, 10);
+    await p.evaluate(() => AX.state.page.view.focus());
+    const closeOpacity = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.thr:not(.thr-asking) > .thr-close')).opacity));
+    ok(closeOpacity >= 0.4, `answer card × must be visible without hover (opacity=${closeOpacity})`);
     await p.click('.thr-act >> text=Step back');
     await within(() => a.text(2).includes('The carts stood ready.'), 'the original words');
   }),
@@ -127,5 +132,22 @@ await run([
     await p.waitForSelector(bar);
     await p.keyboard.type('mare');
     equal(await p.isVisible(bar), false, 'typing dismisses the bar');
+  }),
+  () => check('Ask strips inline Markdown signs from quoted prose in the margin heading', async () => {
+    const italic = 'The harbourmaster laid his *brass divider* and **iron tally** beside the ledger.\n';
+    const a = await open({ ready, texts: ['Chapter one stands here.\n', italic], answer: [...change(2, 'The harbourmaster laid his *brass divider* and **iron tally** beside the ledger.', 'The harbourmaster set his *brass divider* beside the ledger.'), 'end'] });
+    const { p } = a;
+    await choose(p, 'The harbourmaster laid his *brass divider* and **iron tally** beside the ledger.');
+    await p.waitForSelector(bar);
+    await p.click(bar + ' >> text=Ask');
+    await p.waitForSelector('.thr-with button');
+    const askHeading = await p.textContent('.thr-asking .thr-name');
+    ok(askHeading.includes('brass divider') && !askHeading.includes('*'), `no raw asterisks while asking (even when truncated mid-bold): ${askHeading}`);
+    await p.fill('.thr-ask', 'Tighten it.');
+    await p.press('.thr-ask', 'Enter');
+    await within(() => a.text(2).includes('set his *brass divider*'), 'the edit');
+    await p.waitForSelector('.thr:not(.thr-asking) .thr-name');
+    const heading = await p.textContent('.thr:not(.thr-asking) .thr-name');
+    ok(heading.includes('brass divider') && !heading.includes('*'), `no raw asterisks in answer heading: ${heading}`);
   }),
 ]);

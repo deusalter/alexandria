@@ -110,7 +110,7 @@ await check('long names stay whole or end in dots, and small buttons can be pres
     wrong.push(...await p.evaluate(size => {
       const out = [], inRail = document.documentElement.dataset.nav === 'left' && document.documentElement.dataset.railFolded !== 'true';
       const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item' : '.tb-ways .tb-way')];
-      if (!ways.some(x => x.textContent.trim() === 'Notes')) out.push(size + ' has no Notes');
+      if (!ways.some(x => x.textContent.trim() === 'Note folder')) out.push(size + ' has no Note folder');
       for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent.trim()} is ${Math.round(high)}px high`); }
       for (const el of document.querySelectorAll('.tb-sheet-title')) {
         const css = getComputedStyle(el), text = el.textContent, words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();

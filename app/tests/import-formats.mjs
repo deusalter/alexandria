@@ -546,6 +546,31 @@ A final note under a Setext heading.
       assert.ok(ch2.blocks[0].text.includes('الرصيف الحجري'));
     });
 
+    await check('HTML .html strips site suffixes from title, extracts byline author from opening heading, and drops bare PG separator banners', async () => {
+      const pgHtml = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>On Coastal Rights | Project Gutenberg</title></head>
+<body>
+<div id="pg-header"><p>*** START OF THE PROJECT GUTENBERG EBOOK 99999 ***</p></div>
+<h1><span>On Coastal Rights.</span> <span>By</span> <span>Clara Vance.</span></h1>
+<h2>Chapter 1. First Principles</h2>
+<p>Every harbour keeps its channel open to passing vessels in winter storms.</p>
+<h2>Chapter 2. Of Beacons</h2>
+<p>A lantern on the outer breakwater guides ships past the shoals at dusk.</p>
+<div id="pg-footer"><p>*** END OF THE PROJECT GUTENBERG EBOOK 99999 ***</p></div>
+</body>
+</html>`;
+      const { work } = await importHtmlBuffer(tmpArchive, Buffer.from(pgHtml, 'utf8'), 'coastal-rights.html');
+      assert.equal(work.title, 'On Coastal Rights');
+      assert.equal(work.author, 'Clara Vance');
+      assert.ok(!work.toc.some((t) => t.label === 'Edition & Licence'), 'separator-only PG banners should not create Edition & Licence chapter');
+
+      const pgTitleHtml = `<!DOCTYPE html><html><head><title>The Project Gutenberg eBook of The Salt Marsh, by Owen Reid</title></head><body><h1>The Salt Marsh</h1><p>Reeds bent in the easterly breeze.</p></body></html>`;
+      const { work: w2 } = await importHtmlBuffer(tmpArchive, Buffer.from(pgTitleHtml, 'utf8'), 'salt-marsh.html');
+      assert.equal(w2.title, 'The Salt Marsh');
+      assert.equal(w2.author, 'Owen Reid');
+    });
+
     // 4. Plain Text (.txt)
     await check('Plain text .txt moves PG header/footer to backmatter, unwraps hard-wrapped prose, preserves verse/quotes/breaks, splits chapters, and decodes Windows-1252 & UTF-16', async () => {
       const pgTxt = `The Project Gutenberg eBook of The Northern Lighthouse

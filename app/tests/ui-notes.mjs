@@ -83,9 +83,11 @@ try {
     await page.waitForSelector('.nc-dir');
     await page.waitForSelector('.fp-newest .fp-row');
     await row('.nc-dir', 'Garden').click();
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Garden');
+    must((await page.locator('.nc-dir', { hasText: 'Beds' }).count()) === 1, 'the folder inside it is missing');
+    await page.locator('.nc-way .nc-here').click();
     await page.waitForSelector('.fp-row');
     must((await page.textContent('.fp .ns-title')).trim() === 'Garden', 'the folder is not named');
-    must((await page.locator('.nc-dir', { hasText: 'Beds' }).count()) === 1, 'the folder inside it is missing');
     await row('.fp-row', 'Diary').click();
     await open('Garden/Diary.md');
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
@@ -103,8 +105,8 @@ try {
 
   await runner.check('names with numbers are counted, and capitals do not come first', async () => {
     await at('/f/Counted');
-    await page.waitForFunction(() => document.querySelectorAll('.nc-branch[data-branch="Counted"] .nc-note').length === 7);
-    must((await page.locator('.nc-branch[data-branch="Counted"] .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-branch[data-branch="Counted"] .nc-note').allTextContents()).join());
+    await page.waitForFunction(() => document.querySelectorAll('.nc-tree .nc-note').length === 7);
+    must((await page.locator('.nc-tree .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-tree .nc-note').allTextContents()).join());
 
   });
 
@@ -363,7 +365,7 @@ try {
     must(moveGeom.text === 'Sunny wall' && !moveGeom.overflow, `Move header must show whole note name (${JSON.stringify(moveGeom)})`);
     must(moveGeom.putRect && moveGeom.cancelRect && moveGeom.putRect.top >= moveGeom.nameRect.bottom - 1 && Math.abs(moveGeom.putRect.top - moveGeom.cancelRect.top) < 6, `Put it here and Cancel stand on one row under the name (${JSON.stringify(moveGeom)})`);
     await row('.nc-dir', 'Beds').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Beds');
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Beds');
     await page.click('text=Put it here');
     await open('Garden/Beds/Sunny wall.md');
     must(has('Garden/Beds/Sunny wall.md') && !has('Garden/Sunny wall.md'), 'the file did not move');
@@ -695,6 +697,7 @@ try {
     await page.waitForSelector('.md-edit:focus');
     must((await page.getAttribute('.md-edit', 'placeholder')) === 'Write', 'open empty paragraph lacks Write placeholder');
     // Leaving an untouched new note leaves no file behind
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-list a', 'Daybook').click();
     await page.waitForSelector('.db');
     must(JSON.stringify(fs.readdirSync(path.join(root, 'Garden')).sort()) === JSON.stringify(beforeFiles), 'empty new note left a file behind');
@@ -706,6 +709,7 @@ try {
     await page.keyboard.type('x');
     await open('Garden/Untitled.md');
     await page.keyboard.press('Backspace');
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-list a', 'Daybook').click();
     await page.waitForSelector('.db');
     await waitForCondition(() => !has('Garden/Untitled.md'), 'cleared autosaved new note left Untitled.md behind');
@@ -735,6 +739,7 @@ try {
       headers: { ...srv.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: 'Garden/Untitled.md', content: 'Keep from other window', expectedRev: cur2.rev }),
     });
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-list a', 'Daybook').click();
     await page.waitForSelector('.db');
     await page.waitForTimeout(300);

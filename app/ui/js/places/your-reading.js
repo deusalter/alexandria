@@ -12,6 +12,7 @@ import { store } from '../store.js';
 import { readingDays, pace } from '../../reading/days.js';
 import { dayPph, bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
 import { lastLineChoice, stillReading, through } from '../read.js';
+import { headingAt, headingAtFraction } from '../found-headings.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { buildBookForeEdge } from '../../reading/flat-book.js';
 import { createBookPageModel, formatPage } from './book-pages-count.js';
@@ -52,7 +53,10 @@ async function resolvePassage(row) {
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
-  const chTitle = pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '';
+  const endFrac = row.to > 0 ? Math.min(1, row.to / Math.max(1, chapter.words || row.to)) : 0;
+  const found = headingAtFraction(work, row.chapter, endFrac);
+  const chTitle = found?.title
+    || (pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '');
   let p0 = null, p1 = null;
   if (row.to > row.from) {
     const model = createBookPageModel(work);
@@ -84,6 +88,7 @@ export function mount(main, _route, ctx) {
   let foreEdge = null;
   let remainingForBook = null;
   let pendingFocusRestore = false;
+  let focusBookAfterRepaint = false;
   let lastPtrX = NaN;
   let lastPtrY = NaN;
   let busy = false;
@@ -125,11 +130,13 @@ export function mount(main, _route, ctx) {
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
     if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
-    const rawChTitle = ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
+    const found = headingAt(w, { textId: chapterId, block: place?.block });
+    const rawChTitle = found?.title || ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
+    const cleanChTitle = rawChTitle && rawChTitle !== chapterId ? realChapterName(rawChTitle, w.short || w.title || '') : '';
     return {
       work: w,
       chapterId,
-      chapterTitle: rawChTitle && rawChTitle !== chapterId ? rawChTitle : '',
+      chapterTitle: cleanChTitle,
       placeFrac: Math.max(0.02, Math.min(0.98, placeFrac || 0.04)),
       href: openTarget(w.id) || ('#reader/' + encodeURIComponent(chapterId || w.id)),
     };
@@ -190,7 +197,8 @@ export function mount(main, _route, ctx) {
         phraseCache.set(id, map[id] || null);
       }
       if (!dead && page.isConnected && lastLayout && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
-        paintDynamic(lastLayout);
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
       }
     }).catch(() => {
       for (const id of ids) phraseInFlight.delete(id);
@@ -218,7 +226,10 @@ export function mount(main, _route, ctx) {
       const res = await resolvePassage(row);
       passageCache.set(row, res);
     })).then(() => {
-      if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
+      if (!dead && page.isConnected && lastLayout) {
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
+      }
     }).catch(() => {});
   }
 
@@ -920,18 +931,27 @@ export function mount(main, _route, ctx) {
     if (layout.book && table.currentBook) {
       const b = layout.book;
       const cur = table.currentBook;
-      const bookExists = Boolean(A.get(cur.id));
-      const choice = bookExists && lastLineChoice(A.get(cur.id)), done = bookExists && through(A.get(cur.id));
+      const work = A.get(cur.id);
+      const bookExists = Boolean(work);
+      const choice = bookExists && lastLineChoice(work), done = bookExists && through(work);
       const href = done ? '#reader/' + encodeURIComponent(cur.id) + '?from=start'
         : cur.href || ('#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id));
       const bookName = titleOf(cur.id);
+      const bookActionLabel = done ? `Read ${bookName} again` : `Continue ${bookName}`;
+      const onStillReading = () => {
+        focusBookAfterRepaint = true;
+        stillReading(A.get(cur.id));
+        remainingForBook = null;
+        loadBookRemaining();
+        scheduleStage(false);
+      };
 
       if (bookExists) {
         const hitRight = b.waxX + b.waxW / 2 + 6;
         calloutsLayer.append(h('a', {
           class: 'cd-book-hit',
           href,
-          'aria-label': `Continue ${bookName}`,
+          'aria-label': bookActionLabel,
           style: {
             left: Math.round(b.x - 6) + 'px',
             top: Math.round(b.waxTopY - 12) + 'px',
@@ -942,19 +962,27 @@ export function mount(main, _route, ctx) {
       }
 
       if (table.mode === 'laid') {
+        const place = store.get('place.' + cur.id, null);
+        const found = work ? headingAt(work, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block }) : null;
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
-        const chName = cur.chapterTitle || ch?.title || ch?.short || ch?.label || '';
+        const chName = realChapterName(found?.title || cur.chapterTitle || ch?.title || ch?.short || ch?.label || '', bookName);
         const pct = cur.placeFrac >= 0.01 ? `${Math.round(cur.placeFrac * 100)}%` : '';
         const meta = [chName, pct].filter(Boolean).join(' · ');
         const boxW = Math.max(b.w + b.waxW + 140, 360);
         const boxLeft = Math.max(8, Math.min(layout.W - boxW - 8, Math.round(b.cx - boxW / 2)));
         const boxTop = Math.round(layout.tableY + layout.tableThickness + 16);
+        const laidSub = done
+          ? h('div', { class: 'cd-laid-ch' }, 'Finished',
+              choice === 'read' ? actionBtn('Still reading', onStillReading, { class: 'word still-reading' }) : null)
+          : choice === 'reading'
+            ? h('div', { class: 'cd-laid-ch' }, [chName, 'Reading'].filter(Boolean).join(' · '))
+            : meta ? h('div', { class: 'cd-laid-ch' }, meta) : null;
         calloutsLayer.append(h('div', {
           class: 'cd-book-info is-laid',
           style: { left: boxLeft + 'px', top: boxTop + 'px', width: boxW + 'px' },
         },
-        h('a', { class: 'cd-laid-go', href }, `Continue ${bookName}`),
-        meta ? h('div', { class: 'cd-laid-ch' }, meta) : null));
+        h('a', { class: 'cd-laid-go', href }, bookActionLabel),
+        laidSub));
       } else {
         const waxTimeText = !choice && remaining && !remaining.finished && remaining.remainingSeconds
           ? `${formatDuration(remaining.remainingSeconds)} left`
@@ -996,18 +1024,23 @@ export function mount(main, _route, ctx) {
           ? h('a', { class: 'cd-book-title', href }, bookName)
           : h('div', { class: 'cd-book-title' }, bookName),
         subText ? h('div', { class: waxTimeText ? 'cd-book-pages' : 'cd-book-left' }, subText,
-          choice === 'read' ? actionBtn('Still reading', () => {
-            stillReading(A.get(cur.id));
-            remainingForBook = null;
-            loadBookRemaining();
-          }, { class: 'word still-reading' }) : null) : null,
+          choice === 'read' ? actionBtn('Still reading', onStillReading, { class: 'word still-reading' }) : null) : null,
         paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
+      }
+
+      if (focusBookAfterRepaint) {
+        focusBookAfterRepaint = false;
+        (calloutsLayer.querySelector('.cd-book-info a') || calloutsLayer.querySelector('.cd-book-hit'))?.focus({ preventScroll: true });
       }
     }
   }
 
+  let lastStageW = 0, lastStageH = 0, lastStageScale = 0;
+  const stageStale = () => !lastLayout || stage.clientWidth !== lastStageW || stage.clientHeight !== lastStageH || scale !== lastStageScale;
+
   function repaintPointer() {
     if (!table || table.empty || !stage.isConnected) return;
+    if (stageStale()) { redrawStage(); return; }
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
       table,
@@ -1025,7 +1058,6 @@ export function mount(main, _route, ctx) {
     paintDynamic(rendered.layout);
   }
 
-  let lastStageW = 0, lastStageH = 0;
   let redrawRaf = 0, redrawNeedFull = false;
   function scheduleStage(full = true) {
     if (full) redrawNeedFull = true;
@@ -1035,7 +1067,7 @@ export function mount(main, _route, ctx) {
       const doFull = redrawNeedFull;
       redrawNeedFull = false;
       if (dead || !stage.isConnected) return;
-      if (doFull || !lastLayout) redrawStage();
+      if (doFull || stageStale()) redrawStage();
       else repaintPointer();
     });
   }
@@ -1059,6 +1091,7 @@ export function mount(main, _route, ctx) {
     lastLayout = layout;
     lastStageW = layout.W;
     lastStageH = layout.H;
+    lastStageScale = scale;
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
@@ -1286,7 +1319,11 @@ export function mount(main, _route, ctx) {
       const chapters = w?.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)).filter(Boolean) : list;
       if (!cur.rows?.length) {
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
-        if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
+        const place = store.get('place.' + cur.id, null);
+        const found = w ? headingAt(w, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block }) : null;
+        if (!cur.chapterTitle) {
+          cur.chapterTitle = realChapterName(found?.title || ch?.title || ch?.short || ch?.label || '', titleOf(cur.id));
+        }
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
         const bookPace = pace(countedRows(cur.rows)) || overallPace;
@@ -1425,13 +1462,15 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  resizeObs = new ResizeObserver(() => {
+  const syncStageSize = () => {
     if (dead || !stage.isConnected) return;
     const w = stage.clientWidth, h = stage.clientHeight;
-    if (!w || !h || (w === lastStageW && h === lastStageH)) return;
+    if (!w || !h || (w === lastStageW && h === lastStageH && scale === lastStageScale)) return;
     redrawStage();
-  });
+  };
+  resizeObs = new ResizeObserver(syncStageSize);
   resizeObs.observe(stage);
+  window.addEventListener('resize', syncStageSize);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
   const onFonts = () => { if (!dead && lastLayout) scheduleStage(false); };
   document.fonts?.addEventListener?.('loadingdone', onFonts);
@@ -1454,6 +1493,7 @@ export function mount(main, _route, ctx) {
       if (redrawRaf) cancelAnimationFrame(redrawRaf);
       if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
+      window.removeEventListener('resize', syncStageSize);
       offTheme();
       document.fonts?.removeEventListener?.('loadingdone', onFonts);
       page.removeEventListener('click', onDocClick);

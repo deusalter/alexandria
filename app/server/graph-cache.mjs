@@ -1133,7 +1133,7 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const normShape = shape === 'atlas' ? 'atlas' : null;
   const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
@@ -1162,7 +1162,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     if (idx.isColdIndexing()) {
       await idx.waitForColdIndex();
     }
-    await idx.sync();
+    if (!skipSync) await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();
     const discoveries = await loadAllDiscoveries(archiveDir);
@@ -1314,23 +1314,22 @@ async function assembleGraph(idx, plan, prepared, keep) {
         };
         keep('relations', cachedRelations);
       }
-      return { corpus, rel, noteTermLinks, noteMentionLinks, isLarge };
+      return { corpus, rel, noteTermLinks, isLarge };
     };
 
     if (shape === 'atlas') {
       const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
       const prevPositions = extractPrevPositions(prevAtlas);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       const atlasGraph = buildRealGraph(corpus, {
         shape: 'atlas',
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
-        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
-        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + noteMentionLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
         sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
       keep(cacheKey, atlasGraph);
@@ -1342,7 +1341,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
@@ -1535,20 +1534,23 @@ async function assembleGraph(idx, plan, prepared, keep) {
  * present in `graph`, so `/api/corpus.js?mode=graph` answers `A.get`, `A.label`, and `A.textOf` synchronously.
  */
 export async function loadGraphLinkedNotes(archiveDir, graph) {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
-  const noteIds = [];
-  for (const nd of graph.nodes) {
-    if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
-      noteIds.push(nd.id);
-    }
-  }
-  if (noteIds.length === 0) return [];
+  if (!graph) return [];
 
   return withArchiveIndex(archiveDir, async (idx) => {
     ensureGraphTables(idx);
     const rev = idx.getRevision();
     const cached = readCachedJson(idx, 'graph_node_notes', rev);
     if (Array.isArray(cached)) return cached;
+
+    const resolved = typeof graph === 'function' ? graph() : graph;
+    if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+    const noteIds = [];
+    for (const nd of resolved.nodes) {
+      if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
+        noteIds.push(nd.id);
+      }
+    }
+    if (noteIds.length === 0) return [];
 
     const metaById = new Map();
     const openingById = new Map();
@@ -1612,7 +1614,7 @@ export async function loadGraphLinkedNotes(archiveDir, graph) {
  * Unmarked chapters carry a ~400-char opening; marked blocks/footnotes carry their full text.
  */
 export async function loadGraphNodeTexts(archiveDir, graph) {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
+  if (!graph) return [];
 
   return withArchiveIndex(archiveDir, async (idx) => {
     ensureGraphTables(idx);
@@ -1620,10 +1622,13 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
     const cached = readCachedJson(idx, 'graph_node_texts', rev);
     if (Array.isArray(cached)) return cached;
 
+    const resolved = typeof graph === 'function' ? graph() : graph;
+    if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+
     const chapterIds = new Set();
     const blockNodesByText = new Map(); // textId -> Set<blockOrFnId>
 
-    for (const nd of graph.nodes) {
+    for (const nd of resolved.nodes) {
       if (!nd || nd.type !== 'passage' || !nd.id) continue;
       const colon = nd.id.lastIndexOf(':');
       if (colon > 0) {

@@ -1,9 +1,12 @@
 import { api } from './archive.js';
 import { store } from './store.js';
-import { configureCounts } from './places/book-pages-count.js';
+import { configureCounts, createBookPageModel } from './places/book-pages-count.js';
+import { registerBookPageModel } from './found-headings.js';
 import { hand } from './hand.js';
 import { chosenFace } from './typefaces.js';
 import { scale, textZoom } from './scale.js';
+
+registerBookPageModel(createBookPageModel);
 
 configureCounts(id => {
   const t = store.get('type', {}), tune = hand.layout.tune || {};
