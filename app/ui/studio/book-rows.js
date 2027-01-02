@@ -9,6 +9,7 @@ const BESIDE = 12; // room at the left for a remark's mark beside the first chap
 const PLANNED = 1200; // how many words a chapter not yet written takes up
 const FILLS = 6000; // from this many words on, the longest work fills the width; shorter ones do not spread over the page
 const AT_ONCE = 4;
+const SEEN = 24; // a whole work is never drawn narrower than this: a single sentence is a stroke, not a dot
 
 const kept = new Map(); // work id -> { stamp, sentences: Map<n, [[at, words]]>, marks }
 const WORDS_A_LINE = 14; // how long a sentence is taken to be before the sentences have come
@@ -58,7 +59,8 @@ export function bookRows({ api, rows, scroller }) {
   }
 
   function layout(work, k, width) {
-    const chs = work.gatherings || [], gap = gapOf(chs.length, width), least = leastOf(chs.length, width);
+    const chs = work.gatherings || [], gap = gapOf(chs.length, width);
+    const least = Math.max(leastOf(chs.length, width), unitsOf(chs) * k < SEEN ? SEEN / chs.length : 0);
     let x = 0;
     return chs.map((c) => {
       const cw = Math.max(floorOf(c, least), c.words ? c.words * k : Math.min(48, PLANNED * k));

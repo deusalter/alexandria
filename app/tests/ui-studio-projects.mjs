@@ -215,7 +215,7 @@ const painted = (p, title) => p.locator('.sp-item', { hasText: title }).evaluate
   let far = 0, top = c.height;
   for (let i = 3; i < d.length; i += 4) if (d[i]) { far = Math.max(far, ((i - 3) / 4) % c.width); top = Math.min(top, Math.floor((i - 3) / 4 / c.width)); }
   const strip = li.querySelector('.sp-strokes').getBoundingClientRect(), name = li.querySelector('.sp-row').getBoundingClientRect();
-  return { far: far / c.width, gap: strip.top + top / dpr - name.bottom, height: strip.height };
+  return { wide: (far + 1) / dpr - 12, far: far / c.width, gap: strip.top + top / dpr - name.bottom, height: strip.height };
 });
 
 await check('the strokes of a very short work stand under its own title, not at the foot of a tall strip', async () => {
@@ -224,7 +224,7 @@ await check('the strokes of a very short work stand under its own title, not at 
   const p = await open(a);
   await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
   const essay = await painted(p, 'Short Essay'), long = await painted(p, 'Long Work');
-  ok(essay.gap >= 0 && essay.gap < 16 && essay.height < 40, `the essay: ${JSON.stringify(essay)}`);
+  ok(essay.gap >= 0 && essay.gap < 16 && essay.height < 40 && essay.wide >= 8, `the essay: ${JSON.stringify(essay)}`);
   ok(long.gap >= 0 && long.gap < 16 && long.height > 120, `the long one keeps its height: ${JSON.stringify(long)}`);
   await p.close();
 });
