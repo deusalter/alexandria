@@ -1412,7 +1412,7 @@ function mendImportedTexts(workMeta, builtTexts) {
     if (!cachedVocab) cachedVocab = buildBookVocabulary(builtTexts.map((t) => t.data));
     return cachedVocab;
   };
-  mendScanFaultsInBook(workMeta, builtTexts, { getVocab });
+  mendScanFaultsInBook(workMeta, builtTexts, { getVocab, keepCodeRanges: true });
   mendBrokenWordsInBook(workMeta, builtTexts, { getVocab });
 }
 

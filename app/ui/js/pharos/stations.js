@@ -5,10 +5,11 @@
 //      only Moby-Dick burns. Touching it opens the marked sentence once, right where the stone sits.
 //   3. Writing: light falls on an empty sheet beside the waiting mark, ready to quote; what you write
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
-import { A, api, openBook, openChapter, putNote, refresh } from '../archive.js';
+import { api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
 import { currentTheme } from '../themes.js';
+import { applyPharosMark } from './mark.js';
 
 const FALLBACK_BLOCKS = [
   { type: 'para', text: 'Call me Ishmael. Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people\u2019s hats off\u2014then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.' },
@@ -79,45 +80,50 @@ const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); e
 const readQuoted = () => { try { return sessionStorage.getItem(QUOTE_KEY) || ''; } catch { return ''; } };
 const writeQuoted = (v) => { try { if (v) sessionStorage.setItem(QUOTE_KEY, v); else sessionStorage.removeItem(QUOTE_KEY); } catch {} };
 
-async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
-  try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
-  const workId = mat?.mobyWorkId;
-  if (!workId || !quote || !isCurrent()) return;
-  const suffix = mat.mobyChapterSuffix;
-  let textId = suffix ? `t-${workId.slice(2)}-${suffix}` : null;
-  let full = textId ? await openChapter(textId).catch(() => null) : null;
-  if (!isCurrent()) return;
-  if (!full) {
-    await openBook(workId).catch(() => null);
-    if (!isCurrent()) return;
-    const work = A.works.find((w) => w.id === workId);
-    const ch = (work?.toc || []).find((c) => /loomings/i.test(c.title || ''));
-    if (!ch) return;
-    textId = ch.textId;
-    full = await openChapter(textId).catch(() => null);
-    if (!isCurrent()) return;
+/** Derive a clean note title from the person's own first words (never "Untitled", never the quotation). */
+export function noteTitleFromOwnWords(ownText, fallback = 'Notes on Moby-Dick') {
+  const firstLine = String(ownText || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  const stripped = firstLine.replace(/^(?:[#>*+-]|\d+[.)])\s+/, '').trim();
+  const stop = stripped.match(/^(.{6,56}?)(?:[.!?;:\u2014\u2013]|$)/);
+  let title = (stop ? stop[1] : stripped)
+    .replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!title) return fallback;
+  if (title.length > 56) {
+    const cut = title.slice(0, 56);
+    const sp = cut.lastIndexOf(' ');
+    title = (sp >= 16 ? cut.slice(0, sp) : cut).trim();
   }
-  const blocks = full?.blocks || A.get(textId)?.blocks || [];
-  let hit = null, start = -1;
-  for (const b of blocks) {
-    const idx = String(b.text || '').indexOf(quote);
-    if (idx >= 0) { hit = b; start = idx; break; }
-  }
-  if (!hit || !isCurrent()) return;
-  const end = start + quote.length;
-  if ((A.annotations || []).some((a) => a.workId === workId && a.textId === textId && a.quote === quote)) return;
-  if (!isCurrent()) return;
-  const res = await api('POST', '/api/annotations', {
-    workId, textId, block: hit.id, start, end, quote, kind: 'highlight', note: '',
-  }).catch(() => null);
-  if (res?.annotation) putNote(res.annotation.id, res.annotation);
+  title = title.replace(/[,.;:\u2014\u2013-]+$/, '').trim();
+  return title || fallback;
 }
 
-async function keepNoteInArchive(rawContent) {
+async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
+  await applyPharosMark({
+    quote,
+    workId: mat?.mobyWorkId || null,
+    chapter: mat?.title || 'Loomings',
+    suffix: mat?.mobyChapterSuffix || null,
+  }, { workId: mat?.mobyWorkId || null, isCurrent, defer: true });
+}
+
+async function keepNoteInArchive(rawContent, ownText = '') {
   if (!String(rawContent || '').trim()) return null;
   const raw = String(rawContent);
-  const res = await api('POST', '/api/notes/file', { content: raw });
-  if (readDraft() === raw) writeDraft('');
+  const baseTitle = noteTitleFromOwnWords(ownText);
+  let res = null;
+  for (let n = 1; n <= 20; n++) {
+    const title = n === 1 ? baseTitle : `${baseTitle} ${n}`;
+    try {
+      res = await api('POST', '/api/notes/file', { title, content: raw });
+      break;
+    } catch (e) {
+      if (e?.status === 409 && n < 20) continue;
+      throw e;
+    }
+  }
+  if (readDraft() === String(ownText || '')) writeDraft('');
   try { sessionStorage.setItem('pharos.note', res?.note?.path || ''); } catch {}
   refresh().catch(() => {});
   return res?.note || null;
@@ -204,7 +210,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       }
     };
     flowPages();
-    const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(document.activeElement === spread); } };
+    const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(keyboardAim && document.activeElement === spread); } };
     document.fonts?.ready?.then(onReflow);
     window.addEventListener('resize', onReflow);
     cleanupStation = () => window.removeEventListener('resize', onReflow);
@@ -212,6 +218,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
     let marked = false;
+    let keyboardAim = false;
 
     const updateAim = (show = false) => {
       const vis = visibleSentences();
@@ -227,6 +234,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       if (marked || !picked.length) return;
       marked = true;
       didMark = true;
+      cue.hidden = true;
       const quote = picked.map((s) => s.text).join(' ').trim();
       markedQuote = quote;
       quotedOnSheet = false;
@@ -268,16 +276,17 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       const idx = Number(span.dataset.sent);
       if (Number.isFinite(idx) && sentences[idx]) markSentence([sentences[idx]]);
     });
-    spread.addEventListener('focus', () => { if (!marked) updateAim(true); });
+    spread.addEventListener('pointerdown', () => { keyboardAim = false; updateAim(false); });
+    spread.addEventListener('focus', () => { if (!marked && (keyboardAim || spread.matches(':focus-visible'))) updateAim(true); });
     spread.addEventListener('blur', () => updateAim(false));
 
     keyHandler = (e) => {
-      if (marked || e.target?.closest?.('.ph-skip')) return false;
+      if (marked || e.target?.closest?.('.ph-nav, .ph-back')) return false;
       const vis = visibleSentences();
       if (!vis.length) return false;
       const pos = Math.max(0, vis.findIndex((s) => s.index === aimIdx));
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { aimIdx = vis[Math.min(vis.length - 1, pos + 1)].index; updateAim(true); return true; }
-      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { aimIdx = vis[Math.max(0, pos - 1)].index; updateAim(true); return true; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { keyboardAim = true; aimIdx = vis[Math.min(vis.length - 1, pos + 1)].index; updateAim(true); return true; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { keyboardAim = true; aimIdx = vis[Math.max(0, pos - 1)].index; updateAim(true); return true; }
       if (e.key === 'Enter' || e.key === ' ') { if (sentences[aimIdx]?.el.offsetParent !== null) markSentence([sentences[aimIdx]]); return true; }
       return false;
     };
@@ -297,7 +306,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const ordered = [...others.slice(0, 5), moby, ...others.slice(5)];
     const stoneEls = [];
 
-    const openMarked = () => {
+    const openMarked = (fromKey = false) => {
       if (opened) { enter(3); return; }
       opened = true;
       cue.hidden = true;
@@ -309,7 +318,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       );
       sky.append(card);
       announce('Moby-Dick: ' + markedQuote);
-      if (!autoOpen) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
+      if (!autoOpen && fromKey) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
     };
 
     const placeStones = () => {
@@ -321,17 +330,124 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       });
     };
 
-    ordered.forEach((book) => {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
+  for (const k of kids) if (k) el.append(k);
+  return el;
+};
+const starPts = (n, outerR, innerR, rotDeg = -90) => {
+  const pts = [];
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = ((rotDeg + (i * 180) / n) * Math.PI) / 180;
+    pts.push(`${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}`);
+  }
+  return pts.join(' ');
+};
+const regPts = (n, r, rotDeg = -90) => {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = ((rotDeg + (i * 360) / n) * Math.PI) / 180;
+    pts.push(`${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}`);
+  }
+  return pts.join(' ');
+};
+
+/** Distinct Uranographia engraved star figure for each classic (uses only polygon/circle: zero line/path). */
+function engravedStar(name, isLit) {
+  const svg = sv('svg', { class: 'ph-star-svg', viewBox: '-36 -36 72 72', 'aria-hidden': 'true' });
+  if (isLit) {
+    // Moby-Dick: grand engraved 8-point copperplate navigational star with fine astrolabe degree rings
+    svg.append(
+      sv('circle', { class: 'ph-st-orbit', cx: 0, cy: 0, r: 30, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.85, 'stroke-dasharray': '1.4 4.2' }),
+      sv('circle', { class: 'ph-st-ring', cx: 0, cy: 0, r: 21, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.75, opacity: 0.62 }),
+      sv('polygon', { class: 'ph-st-sub', points: starPts(4, 21, 3.6, -45), fill: 'currentColor', opacity: 0.72 }),
+      sv('polygon', { class: 'ph-st-main', points: starPts(4, 33, 4.4, -90), fill: 'currentColor' }),
+      sv('circle', { cx: 0, cy: 0, r: 4.8, fill: '#120d08', stroke: 'currentColor', 'stroke-width': 1.1 }),
+      sv('circle', { cx: 0, cy: 0, r: 2.0, fill: '#fffdf2' }),
+    );
+    return svg;
+  }
+  switch (name) {
+    case 'phaedrus': // Six-point classical seal (two interlocked engraved triangles + inner ring)
+      svg.append(
+        sv('polygon', { points: regPts(3, 18, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('polygon', { points: regPts(3, 18, 90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('circle', { cx: 0, cy: 0, r: 2.8, fill: 'currentColor' }),
+      );
+      break;
+    case 'divine-comedy': // Concentric spheres with sharp axial cross-star
+      svg.append(
+        sv('circle', { cx: 0, cy: 0, r: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9, opacity: 0.78 }),
+        sv('circle', { cx: 0, cy: 0, r: 12, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.95, opacity: 0.92 }),
+        sv('polygon', { points: starPts(4, 17.5, 2.4, -90), fill: 'currentColor' }),
+      );
+      break;
+    case 'religio-medici': // Engraved 8-point compass rosette
+      svg.append(
+        sv('polygon', { points: starPts(4, 13.5, 2.6, -45), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.0 }),
+        sv('polygon', { points: starPts(4, 20, 2.8, -90), fill: 'currentColor' }),
+        sv('circle', { cx: 0, cy: 0, r: 3.4, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 1.05 }),
+      );
+      break;
+    case 'frankenstein': // Tall spark-nova with lozenge core
+      svg.append(
+        sv('polygon', { points: '0,-22 2.6,-2.6 15,0 2.6,2.6 0,22 -2.6,2.6 -15,0 -2.6,-2.6', fill: 'currentColor' }),
+        sv('polygon', { points: regPts(4, 8.6, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05 }),
+      );
+      break;
+    case 'emerson-essays': // Zenith eye: dotted outer ring, crisp inner circle, axial diamond
+      svg.append(
+        sv('circle', { cx: 0, cy: 0, r: 18.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05, 'stroke-dasharray': '1.6 3.4' }),
+        sv('circle', { cx: 0, cy: 0, r: 10, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.1 }),
+        sv('polygon', { points: starPts(4, 7.2, 2.2, -90), fill: 'currentColor' }),
+      );
+      break;
+    case 'walden': // Still water horizon lozenge & ripple ring
+      svg.append(
+        sv('circle', { cx: 0, cy: 0, r: 15.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.95, opacity: 0.85 }),
+        sv('polygon', { points: '0,-13 3.4,-2.1 21,0 3.4,2.1 0,13 -3.4,2.1 -21,0 -3.4,-2.1', fill: 'currentColor' }),
+      );
+      break;
+    case 'leaves-of-grass': // Eight-blade botanical star
+      svg.append(
+        sv('polygon', { points: starPts(8, 18.5, 5.2, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.05 }),
+        sv('circle', { cx: 0, cy: 0, r: 3.4, fill: 'currentColor' }),
+      );
+      break;
+    case 'origin-of-species': // Engraved five-point branching star in fine dotted ring
+      svg.append(
+        sv('circle', { cx: 0, cy: 0, r: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.9, 'stroke-dasharray': '1.4 3.6', opacity: 0.82 }),
+        sv('polygon', { points: starPts(5, 16.5, 4.8, -90), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.1 }),
+        sv('circle', { cx: 0, cy: 0, r: 2.5, fill: 'currentColor' }),
+      );
+      break;
+    case 'heart-of-darkness': // Eclipsed double ring with dark-hearted star
+      svg.append(
+        sv('circle', { cx: 0, cy: 0, r: 16.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15 }),
+        sv('polygon', { points: starPts(4, 20, 3.6, -90), fill: 'currentColor', opacity: 0.92 }),
+        sv('circle', { cx: 0, cy: 0, r: 5.2, fill: '#0b0907', stroke: 'currentColor', 'stroke-width': 1.1 }),
+      );
+      break;
+    default:
+      svg.append(sv('polygon', { points: starPts(4, 15, 2.5, -90), fill: 'currentColor' }));
+  }
+  return svg;
+}
+
+    ordered.forEach((book, idx) => {
       const isLit = book === moby;
       const label = book.short || book.title;
       const stone = h('button', {
         type: 'button', class: isLit ? 'ph-stone is-lit' : 'ph-stone',
-        style: { '--stone': book.spineColor || '#4A3E32' },
+        style: { '--twinkle': `${(idx * 0.73).toFixed(2)}s` },
         'aria-label': isLit ? `${label}, marked sentence` : label,
         'aria-expanded': isLit ? 'false' : null,
         tabindex: isLit ? '0' : '-1',
-        onclick: () => { if (isLit) openMarked(); },
-      }, h('span', { class: 'ph-gem', 'aria-hidden': 'true' }), h('span', { class: 'ph-stone-name' }, label));
+        onclick: (e) => { if (isLit) openMarked(e.detail === 0); },
+      }, h('span', { class: 'ph-gem', 'aria-hidden': 'true' }, engravedStar(book.name, isLit)), h('span', { class: 'ph-stone-name' }, label));
       if (isLit) litBtn = stone;
       stoneEls.push(stone);
       sky.append(stone);
@@ -344,10 +460,10 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     layer.append(wrap);
 
     keyHandler = (e) => {
-      if (e.target?.closest?.('.ph-skip')) return false;
+      if (e.target?.closest?.('.ph-nav, .ph-back')) return false;
       if (e.key === 'Enter' || e.key === ' ') {
         if (e.target === nextBtn) return false; // native button click advances once
-        openMarked();
+        openMarked(true);
         return true;
       }
       if (e.key === 'ArrowRight') { enter(3); return true; }
@@ -363,26 +479,46 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   function renderStation3(mat) {
     layer.replaceChildren();
 
+    const unquoteFromSheet = () => {
+      if (saving) return;
+      quotedOnSheet = false;
+      writeQuoted('');
+      sheetQuote.hidden = true;
+      desk.classList.remove('is-quoted');
+      carry.hidden = false;
+      quoteBtn.classList.remove('is-used');
+      quoteBtn.textContent = 'Quote';
+      syncCue();
+      editor.focus({ preventScroll: true });
+      announce('Returned quotation to card.');
+    };
+    const unquoteBtn = h('button', { type: 'button', class: 'ph-unquote-btn', onclick: unquoteFromSheet }, 'Undo');
     const sheetQuote = h('figure', { class: 'ph-sheet-quote', hidden: !quotedOnSheet },
       h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`),
-      h('figcaption', { class: 'ph-sq-src' }, h('em', null, 'Moby-Dick'), ', Loomings'),
+      h('div', { class: 'ph-sq-foot' },
+        h('figcaption', { class: 'ph-sq-src' }, h('em', null, 'Moby-Dick'), ', Loomings'),
+        unquoteBtn,
+      ),
     );
     const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
     editor.value = draftText;
-    editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; });
+    editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; syncCue(); });
 
     const quoteIntoSheet = () => {
       if (saving) return;
       quotedOnSheet = true;
       writeQuoted(markedQuote);
       sheetQuote.hidden = false;
+      desk.classList.add('is-quoted');
+      carry.hidden = true;
       quoteBtn.classList.add('is-used');
+      syncCue();
       editor.focus({ preventScroll: true });
       announce('Quoted Moby-Dick onto your page.');
     };
 
     const quoteBtn = h('button', { type: 'button', class: 'ph-quote-btn', onclick: quoteIntoSheet }, 'Quote');
-    const carry = h('aside', { class: 'ph-carry', 'aria-label': 'Marked passage' },
+    const carry = h('aside', { class: 'ph-carry', hidden: quotedOnSheet, 'aria-label': 'Marked passage' },
       h('blockquote', { class: 'ph-carry-quote' }, `\u201c${markedQuote}\u201d`),
       h('div', { class: 'ph-carry-foot' }, h('span', { class: 'ph-carry-src' }, 'Moby-Dick \u00b7 Loomings'), quoteBtn),
     );
@@ -404,7 +540,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       errEl.hidden = true;
       errEl.textContent = '';
       try {
-        await keepNoteInArchive(toSave);
+        await keepNoteInArchive(toSave, snapshot);
         if (!isCurrent()) return;
         if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
         if (!isCurrent()) return;
@@ -428,8 +564,14 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
 
     const continueBtn = h('button', { type: 'button', class: 'ph-continue', onclick: finish }, 'Continue');
     const sheet = h('div', { class: 'ph-sheet' }, sheetQuote, editor, h('div', { class: 'ph-sheet-foot' }, errEl, continueBtn));
-    const desk = h('div', { class: 'ph-desk' }, sheet, carry);
+    const desk = h('div', { class: quotedOnSheet ? 'ph-desk is-quoted' : 'ph-desk' }, sheet, carry);
     const cue = h('p', { class: 'ph-cue' }, 'Now write.');
+    const syncCue = () => {
+      const acted = quotedOnSheet || draftText.trim().length > 0;
+      cue.hidden = acted;
+      continueBtn.classList.toggle('is-ready', acted);
+    };
+    syncCue();
     const wrap = h('div', { class: 'ph-station ph-s3' }, desk, cue);
     layer.append(wrap);
 
@@ -439,7 +581,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     });
     keyHandler = (e) => {
       if (saving) return true;
-      if (e.target === editor || e.target?.closest?.('.ph-skip')) return false;
+      if (e.target === editor || e.target?.closest?.('.ph-nav, .ph-back')) return false;
       if (e.key === 'ArrowLeft') { enter(2); return true; }
       return false;
     };

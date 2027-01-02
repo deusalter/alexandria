@@ -101,7 +101,7 @@ function draw({ w, h, u, list, all, open }) {
 export function folder(main) {
   const leaf = main.querySelector('.nts > .nt-leaf'), side = main.querySelector('.nts > .nt-side'); if (!leaf || !side || side.querySelector('.pe-folder-wrap')) return;
   const host = kit.h('div', { class: 'pe-folder-wrap', 'aria-hidden': 'true' }); side.append(host);
-  let list = null, rows = [], byPath = new Map(), marked = null, tries = 0, every = null, wheel = null, now = '', at = null;
+  let list = null, rows = [], byPath = new Map(), marked = null, tries = 0, every = null, asking = null, wheel = null, now = '', at = null;
   const here = () => leaf.isConnected && document.documentElement.dataset.theme === 'engine';
   const rowOf = (path) => byPath.get(path);
   const open = { at(path) { marked?.classList.remove('pe-at'); marked = rowOf(path) || null; marked?.classList.add('pe-at'); if (path) wheel?.point(at = path); }, go(path) { const r = rowOf(path); if (r) kit.go(r.getAttribute('href')); } };
@@ -119,7 +119,14 @@ export function folder(main) {
     const is = leaf.querySelector(':scope > .fp:not(.cs)'), some = [...is?.querySelectorAll(`:scope > a.fp-row[href^="${HOME}"]`) || []];
     if (is === list && some.length === rows.length && some.every((r, i) => r === rows[i])) return;
     const fresh = is !== list || !every; list = is; rows = some; byPath = new Map(rows.map((r) => [pathOf(r), r]));
-    if (fresh && rows.length) { const got = await api('GET', '/api/notes/rows').then((x) => x.rows, () => null); if (!here() || is !== list) return; every = got; now = ''; if (got) tries = 0; else if (tries++ < 3) setTimeout(() => { if (here() && is === list && !every) { list = null; look(); } }, 1200 * tries); } // the list is whole without it
+    if (fresh && rows.length) {
+      const req = asking || (asking = api('GET', '/api/notes/rows').then((x) => x.rows, () => null).finally(() => { if (asking === req) asking = null; }));
+      const got = await req;
+      if (!here() || is !== list) return;
+      every = got; now = '';
+      if (got) tries = 0;
+      else if (tries++ < 3) setTimeout(() => { if (here() && is === list && !every) { list = null; look(); } }, 1200 * tries);
+    } // the list is whole without it
     lay();
   }
   for (const what of ['pointerover', 'focusin']) leaf.addEventListener(what, (e) => { const row = e.target.closest?.('a.fp-row'); if (row && byPath.get(pathOf(row)) === row && pathOf(row) !== at) wheel?.point(at = pathOf(row)); });
