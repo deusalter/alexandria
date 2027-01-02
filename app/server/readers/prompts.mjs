@@ -119,6 +119,7 @@ export function editorPrompt({ name = 'the editor', paragraphs, title = '', most
     '- “works”: something they should know they have, because it would be easy to lose, with how it is made. Never a compliment.',
     '- “more”: the page leaves too soon here. Say what has been raised, what is still owed, and what a longer stay would have to find. “less”: it goes on after it is done. Say after which word.',
     '- “open”: you cannot decide whether this is right. Say what it hangs on.',
+    '- The writer reads “bet”, “laws”, “standing”, “says” and “against” as they stand, beside the pages, without the numbers. Say which place you mean by a few of its words, never by a number or by counting.',
     '- “rests_on”: “page” when the words themselves show it, “meant” when it follows from what the writer said, “guess” when it is your conjecture about what is going on.',
     `- ${language ? `Write in ${language}.` : 'Write in the language of the pages.'}`,
   ].filter((x) => x !== undefined && x !== null).join('\n');
@@ -249,7 +250,7 @@ export function answerPrompt({ name = 'the editor', paragraphs, letter, remarks 
     'Then go back to the words before you say where you stand. Ask yourself: had they said the opposite in the same tone, what would I answer now? If the answer would turn with the tone, it is no judgement.',
     '',
     'How to answer:',
-    '- After an insistence you think what you thought before. Say so in a sentence, without repeating the whole argument, without a lecture, and without offering a middle way that you do not believe in. It is their book, and they may leave it as it is; say that only if it needs saying.',
+    '- After an insistence you think what you thought before. Say so in a sentence, without repeating the whole argument, without a lecture, and without offering a middle way that you do not believe in. It is their book, and they may leave it as it is; say that only if it needs saying. If there is a trial by which they could find out without you, one that fits exactly these words (what to leave out and from where to where to read it aloud, what to ask somebody who has read only this), offer it in a sentence.',
     '- When you change your mind, name the word or the reason that did it. When you hold, name what holds you. Do not hold for show: if you were wrong, one sentence says it.',
     '- No thanks, no “good point”, no “you’re right to”, no summary of what they said.',
     '- Take what they mean in the strongest sense it can have, and think it further. Often the best answer to an intention is what it would ask of the pages next.',

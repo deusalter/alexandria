@@ -79,6 +79,7 @@ export function stepName(entry) {
     const ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
+  if (r.surface === 'studio' && /^[^/]+\/letters(\/|$)/.test(r.arg || '')) { const m = A.manuscripts?.find(x => x.id === r.arg.split('/')[0]); return (m?.title ? m.title + ' · ' : '') + 'Letters'; }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
     const c = A.get(r.arg), m = c && A.get(c.manuscriptId || r.arg.split('/')[0]);
     if (m && c) return (m.title || 'Studio') + ' · ' + (c.title || 'Chapter ' + c.n);

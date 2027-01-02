@@ -37,7 +37,7 @@ function cleanBlockRaw(block) {
 }
 
 /** Extract all prose paragraphs of a chapter with exact raw character offsets in `\n`-normalized text. */
-function proseBlocksOf(rawText) {
+export function proseBlocksOf(rawText) {
   const raw = String(rawText || '').replace(/\r\n?/g, '\n');
   const fm = FRONTMATTER_RE.exec(raw);
   const start = fm ? fm[0].length : 0;

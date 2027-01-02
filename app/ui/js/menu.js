@@ -14,7 +14,7 @@ function studioWritingOf(hash) {
   const parts = hash.replace(/^#/, '').split('?')[0].split('/');
   if (parts[0] !== 'studio') return null;
   const [, id, tail] = parts;
-  if (!id || id === 'projects' || id === 'folder' || tail === 'home' || tail === 'table') return null;
+  if (!id || id === 'projects' || id === 'folder' || tail === 'home' || tail === 'table' || tail === 'letters') return null;
   return id;
 }
 
