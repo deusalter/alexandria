@@ -214,6 +214,14 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForSelector('.ch-plan-slot[data-chapter="1"] .ch-plan-conflict', { state: 'hidden' });
     await within(() => fs.readFileSync(file, 'utf8').includes('Keep my version. Plus return edit.'), 'Keep mine saved local text after return');
     ok(fs.readFileSync(file, 'utf8').includes('status: planned') && fs.readFileSync(file, 'utf8').includes('custom: yes'), 'Keep mine kept frontmatter');
+    const trashDir = path.join(a.dir, '.trash');
+    const trashPlanFiles = fs.existsSync(trashDir)
+      ? fs.readdirSync(trashDir).filter((f) => f.includes('01-the-weighbridge.md'))
+      : [];
+    ok(
+      trashPlanFiles.some((f) => fs.readFileSync(path.join(trashDir, f), 'utf8').includes('Changed again on disk.')),
+      'Keep mine kept the replaced plan version from before in .trash/'
+    );
 
     // ax:save settles a freshly typed debounced plan edit
     await p.fill('.ch-plan-slot[data-chapter="1"] .ch-plan-text', 'Settled before close.');
@@ -502,6 +510,121 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.keyboard.press('Escape');
 
     await p.close();
+    await ctx.close();
+  }),
+
+  () => check('?panel=plan from strip, reload, slow server with immediate typing, and failed read never open an empty editable box', async () => {
+    const a = await t.archive({
+      title: 'The Salt Sluice',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'High Water', text: 'The gates held until noon.' },
+        { n: 2, title: 'The Weir', text: '' },
+      ],
+    });
+    const plansDir = path.join(a.dir, 'manuscripts', t.MS, 'plans');
+    const planFile = path.join(plansDir, '02-the-weir.md');
+    fs.mkdirSync(plansDir, { recursive: true });
+    fs.writeFileSync(planFile, '---\nstatus: planned\n---\nHold the sluice until slack tide.\n', 'utf8');
+
+    const ctx = await t.context({ viewport: { width: 1440, height: 900 } });
+
+    // 1. Front-page strip -> ?panel=plan and reload: box value matches disk, file on disk intact
+    const p1 = t.watch(await ctx.newPage());
+    await p1.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
+    await p1.waitForSelector('.page.studio-front .sf-gait-options [role="option"]', { state: 'attached' });
+    await p1.locator('.sf-gait-stage').focus();
+    await p1.keyboard.press('ArrowRight');
+    await p1.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The Weir'));
+    await p1.keyboard.press('Enter');
+    await p1.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    ok(p1.url().includes(`#studio/${t.MS}/02?panel=plan`), 'strip opened ?panel=plan');
+    equal(await p1.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'), 'Hold the sluice until slack tide.', 'strip opened box with real plan value');
+    ok(fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide.'), 'disk file intact after strip open');
+
+    await p1.reload({ timeout: 45000 });
+    await p1.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    ok(p1.url().includes(`#studio/${t.MS}/02?panel=plan`), 'reload kept ?panel=plan');
+    equal(await p1.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'), 'Hold the sluice until slack tide.', 'reload kept real plan value (never empty)');
+    ok(fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide.'), 'disk file intact after reload');
+    await p1.close();
+
+    // 2. Slow GET /plans held back in route + typing letters at once -> box stays closed while waiting, letters follow loaded plan and save together
+    const pSlow = t.watch(await ctx.newPage());
+    let releasePlans;
+    let plansSeen;
+    const plansRequested = new Promise((r) => { plansSeen = r; });
+    const holdPlans = new Promise((r) => { releasePlans = r; });
+    await pSlow.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        plansSeen();
+        await holdPlans;
+      }
+      await route.continue();
+    });
+    await pSlow.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/02?panel=plan`, { timeout: 45000 });
+    await plansRequested;
+    await pSlow.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    equal(await pSlow.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-text').isHidden(), true, 'box stays hidden while plan is loading');
+    equal(await pSlow.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-text').isDisabled(), true, 'box stays disabled while plan is loading');
+    const docBeforeSlow = await pSlow.evaluate(() => AX.state.page.view.state.doc.toString());
+    await pSlow.keyboard.type(' Watch the lanterns.');
+    equal(await pSlow.evaluate(() => AX.state.page.view.state.doc.toString()), docBeforeSlow, 'typing while plan loads never leaks into manuscript');
+
+    releasePlans();
+    await pSlow.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    equal(
+      await pSlow.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'),
+      'Hold the sluice until slack tide. Watch the lanterns.',
+      'letters typed while waiting follow the loaded plan in the box'
+    );
+    equal(await pSlow.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-conflict:not([hidden])').count(), 0, 'no false conflict after slow load + immediate typing');
+    const settledSlow = await pSlow.evaluate(async () => {
+      document.documentElement.dataset.saved = '';
+      dispatchEvent(new Event('ax:save'));
+      for (let i = 0; i < 100; i++) {
+        if (document.documentElement.dataset.saved === 'yes' || document.documentElement.dataset.saved === 'error') {
+          return document.documentElement.dataset.saved;
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return document.documentElement.dataset.saved;
+    });
+    equal(settledSlow, 'yes', 'ax:save settles combined loaded + typed plan');
+    const diskAfterSlow = fs.readFileSync(planFile, 'utf8');
+    ok(diskAfterSlow.includes('Hold the sluice until slack tide. Watch the lanterns.'), 'disk file holds both original plan and typed letters: ' + diskAfterSlow);
+    await pSlow.close();
+
+    // 3. Failed GET /plans -> card says so and stays closed to writing; Try again loads the real plan
+    const pFail = t.watch(await ctx.newPage());
+    let shouldFail = true;
+    await pFail.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET' && shouldFail) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk unreadable' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await pFail.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/02?panel=plan`, { timeout: 45000 });
+    await pFail.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-error .ch-plan-error:not([hidden])');
+    ok((await pFail.textContent('.ch-plan-slot[data-chapter="2"] .ch-plan-error')).includes('Could not read this plan.'), 'failed read explains itself instead of showing an empty box');
+    equal(await pFail.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-text').isHidden(), true, 'box stays hidden when reading failed');
+    equal(await pFail.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-text').isDisabled(), true, 'box stays disabled when reading failed');
+    await pFail.keyboard.type('Must not overwrite');
+    equal(await pFail.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'), '', 'closed box took no letters on failed read');
+    ok(fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Watch the lanterns.'), 'disk file untouched after failed read');
+
+    shouldFail = false;
+    await pFail.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-error button', { hasText: 'Try again' }).click();
+    await pFail.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    equal(
+      await pFail.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'),
+      'Hold the sluice until slack tide. Watch the lanterns.',
+      'Try again loads the real plan value into the box'
+    );
+    ok(fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Watch the lanterns.'), 'disk file stays intact after retry');
+    await pFail.close();
+
     await ctx.close();
   }),
 ]);

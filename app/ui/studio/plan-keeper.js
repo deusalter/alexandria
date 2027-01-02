@@ -168,7 +168,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
           const sentDraft = clonePatch(e.draft);
           const sentKeys = new Set(Object.keys(sentDraft));
           const prevBase = e.basePlan ? clonePlan(e.basePlan, e.n, emptyRevOf(e.msId)) : null;
-          const payload = { ...sentDraft, expectedRev: curExpectedRev };
+          const payload = { ...sentDraft, expectedRev: curExpectedRev, ...(isResolve ? { keepBefore: true } : {}) };
           const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
           if (ka) e.keepaliveGen = sentGen;
           try {
