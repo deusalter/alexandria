@@ -1218,6 +1218,13 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
   grid-template-columns: minmax(0, calc(820 * var(--u))) calc(244 * var(--u));
   justify-content: center;
 }
+html[data-nav="left"] .nts:not(:has(> .nt-col)):has(.fp-cat) {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+}
+html[data-nav="left"] .nts:not(:has(> .nt-col)):has(.fp-cat) > .nt-side {
+  display: none;
+}
 html[data-nav="left"] .nts.has-beside:not(:has(> .nt-col)) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   justify-content: stretch;

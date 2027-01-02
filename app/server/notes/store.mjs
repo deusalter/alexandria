@@ -874,6 +874,162 @@ export async function getNotesTree(
   };
 }
 
+/**
+ * Fast all-notes catalogue snapshot from the SQLite index (reads no note files from disk and fetches
+ * opening text only for the top `recent` notes): returns recent notes with openings, each top-level
+ * folder's count, direct subfolders, and top `perFolder` notes (without openings), plus loose root notes.
+ */
+export async function getNotesCatalogue(
+  archiveDir,
+  { recent = 4, perFolder = 7, looseLimit = 21, sort = 'name', sync = false } = {}
+) {
+  const { db, folders: allFolders } = await forDisplay(archiveDir, Boolean(sync), true);
+  const recentLimit = Math.max(0, Math.min(12, Number(recent) || 4));
+  const folderLimit = Math.max(1, Math.min(24, Number(perFolder) || 7));
+  const looseCap = Math.max(folderLimit, Math.min(5000, Number(looseLimit) || 21));
+
+  const recentRows = recentLimit
+    ? db.prepare(`
+        SELECT path, folder, name, title, opening, mtime_ms
+        FROM files
+        WHERE kind IN ('markdown', 'text')
+        ORDER BY mtime_ms DESC, path ASC
+        LIMIT ?
+      `).all(recentLimit)
+    : [];
+
+  const totalRow = db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM files
+    WHERE kind IN ('markdown', 'text')
+  `).get();
+  const total = Number(totalRow?.total || 0);
+
+  const aggRows = db.prepare(`
+    SELECT folder, COUNT(*) AS notes, MAX(mtime_ms) AS max_mtime
+    FROM files
+    WHERE kind IN ('markdown', 'text')
+    GROUP BY folder
+  `).all();
+
+  const byTop = new Map();
+  const subsByTop = new Map();
+  let looseTotal = 0;
+
+  const ensureTop = (top) => {
+    let rec = byTop.get(top);
+    if (!rec) {
+      rec = { path: top, name: top, count: 0, maxMtime: 0, subs: [], notes: [] };
+      byTop.set(top, rec);
+    }
+    return rec;
+  };
+  const noteSub = (folderPath) => {
+    const slash = folderPath.indexOf('/');
+    if (slash < 0) return;
+    const top = folderPath.slice(0, slash);
+    const rest = folderPath.slice(slash + 1);
+    const child = rest.includes('/') ? rest.slice(0, rest.indexOf('/')) : rest;
+    if (!child) return;
+    let set = subsByTop.get(top);
+    if (!set) subsByTop.set(top, (set = new Set()));
+    set.add(child);
+  };
+
+  for (const f of allFolders || []) {
+    if (typeof f !== 'string' || !f) continue;
+    const slash = f.indexOf('/');
+    const top = slash < 0 ? f : f.slice(0, slash);
+    ensureTop(top);
+    if (slash >= 0) noteSub(f);
+  }
+  for (const r of aggRows) {
+    const f = r.folder || '';
+    const count = Number(r.notes || 0);
+    const maxM = Number(r.max_mtime || 0);
+    if (!f) {
+      looseTotal += count;
+      continue;
+    }
+    const slash = f.indexOf('/');
+    const top = slash < 0 ? f : f.slice(0, slash);
+    const rec = ensureTop(top);
+    rec.count += count;
+    if (maxM > rec.maxMtime) rec.maxMtime = maxM;
+    if (slash >= 0) noteSub(f);
+  }
+
+  const recentPaths = recentRows.map((r) => r.path);
+  const notIn = recentPaths.length ? `AND path NOT IN (${recentPaths.map(() => '?').join(',')})` : '';
+  const rankedRows = total > recentRows.length
+    ? db.prepare(`
+        WITH ranked AS (
+          SELECT
+            path, folder, name, title, mtime_ms,
+            CASE WHEN instr(folder, '/') > 0 THEN substr(folder, 1, instr(folder, '/') - 1) ELSE folder END AS top_folder,
+            ROW_NUMBER() OVER (
+              PARTITION BY CASE WHEN instr(folder, '/') > 0 THEN substr(folder, 1, instr(folder, '/') - 1) ELSE folder END
+              ORDER BY mtime_ms DESC, path ASC
+            ) AS rn
+          FROM files
+          WHERE kind IN ('markdown', 'text') ${notIn}
+        )
+        SELECT path, folder, name, title, mtime_ms, top_folder
+        FROM ranked
+        WHERE rn <= CASE WHEN top_folder = '' THEN ? ELSE ? END
+        ORDER BY top_folder ASC, rn ASC
+      `).all(...recentPaths, looseCap, folderLimit)
+    : [];
+
+  const looseNotes = [];
+  for (const r of rankedRows) {
+    const item = { path: r.path, folder: r.folder, name: r.name, title: r.title, mtimeMs: r.mtime_ms };
+    if (!r.top_folder) looseNotes.push(item);
+    else ensureTop(r.top_folder).notes.push(item);
+  }
+
+  const cmpName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  for (const [top, rec] of byTop.entries()) {
+    const subs = subsByTop.get(top);
+    rec.subs = subs ? [...subs].sort(cmpName).map((name) => ({ path: `${top}/${name}`, name })) : [];
+  }
+
+  const folders = [...byTop.values()];
+  if (sort === 'updated') {
+    const root = notesRootDir(archiveDir);
+    await Promise.all(
+      folders
+        .filter((f) => f.count === 0 && f.maxMtime === 0)
+        .map(async (f) => {
+          const st = await pathStat(path.join(root, f.path)).catch(() => null);
+          if (st?.mtimeMs) f.maxMtime = st.mtimeMs;
+        })
+    );
+    folders.sort((a, b) => (b.maxMtime - a.maxMtime) || cmpName(a.name, b.name));
+  } else {
+    folders.sort((a, b) => cmpName(a.name, b.name));
+  }
+
+  const recentLoose = recentRows.filter((r) => !r.folder).length;
+  return {
+    total,
+    recent: recentRows.map((r) => ({
+      path: r.path,
+      folder: r.folder,
+      name: r.name,
+      title: r.title,
+      opening: r.opening || '',
+      mtimeMs: r.mtime_ms,
+    })),
+    folders,
+    loose: {
+      count: looseTotal,
+      remaining: Math.max(0, looseTotal - recentLoose),
+      notes: looseNotes,
+    },
+  };
+}
+
 // Projects use the same first 5,000 files as listNotes, filtering by kind
 // after the limit. Unlike the live chapter view, they need a complete list.
 // These rows are for the person's window only. They carry no permissions.

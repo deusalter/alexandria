@@ -24,8 +24,8 @@ try {
     const p = await open(), of = await p.$$eval('.tr-row', (rows) => rows.map((r) => [r.querySelector('b').textContent.slice(0, 13), r.querySelectorAll('.m-one').length, r.querySelector('.m-dye')?.dataset.dye || 'dry', r.querySelectorAll('.m-net').length]));
     equal(of, [['Today', 1, 'green', 0], ['Without words', 1, 'green', 0], ['A fortnight', 1, 'ochre', 0], ['With a title ', 1, 'russet', 0], ['Ten weeks', 1, 'russet', 0], ['Half a year', 1, 'dry', 1], ['Long ago', 1, 'dry', 1]], 'the leaves');
     const much = await p.$$eval('.tr-row .m-dye[data-dye=russet]', (l) => l.map((e) => +e.parentNode.getAttribute('opacity'))); ok(much[0] > much[1] && much[1] > 0, 'red goes pale: ' + much); await p.close();
-    // Of an earlier year the list says the month and no day: then the middle of that month is meant.
-    const q = await open(undefined, new Date(2028, 0, 1, 12).getTime()); equal(await q.$eval('.tr-row .m-one', (e) => e.dataset.days), '200', 'since the middle of June'); await q.close();
+    // Across a new year each row keeps its exact calendar date even when the printed words omit the year.
+    const q = await open(undefined, new Date(2028, 0, 1, 12).getTime()); equal(await q.$eval('.tr-row .m-one', (e) => e.dataset.days), '195', 'exact days since 20 June of the year before'); await q.close();
   });
   await runner.check('no leaf lies on a word, on “Put back” or on another leaf, and none is cut, in two windows', async () => {
     for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }]) {
