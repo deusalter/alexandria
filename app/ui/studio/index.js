@@ -195,17 +195,18 @@ export function mount(host, route, ctx) {
       else if (!aimed && uncut) keepHeadingInView();
       sides.dress();
       sides.soon(deferOpenings);
+      desk?.near.again();
       panelWidth();
       paint();
       days?.draw();
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
-  function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
+  function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); desk?.near.again(); panelWidth(); paint(); days?.draw(); }); }
   // The line at the head of the page and how far into it the page begins, in lines. Kept through several changes in a row.
   // While the page is set anew it is nowhere for a moment, and what it shows then is not your place.
   let anchored = null, dressing = false; const shown = () => page.isConnected && page.clientHeight > 0, inset = () => parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
