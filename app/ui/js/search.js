@@ -29,21 +29,44 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => {
+  things = null;
+  asked.clear();
+  if (searching() && !soon) look(false);
+});
+let thingsPageKey = '';
+function currentGlobalPageKey() {
+  const make = warmBookPageModel();
+  if (make?.globalKey) return make.globalKey();
+  const t = store.get('type', {});
+  return JSON.stringify([innerWidth, innerHeight, uiScale, t.size ?? 20, t.leading ?? 1.56, t.chars ?? 66, document.documentElement.dataset.theme]);
+}
+function invalidateIfPagesChanged() {
+  const key = currentGlobalPageKey();
+  if (thingsPageKey && thingsPageKey !== key) {
+    things = null;
+    asked.clear();
+    return true;
+  }
+  return false;
+}
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
+  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
   let info = workPageInfo.get(w);
-  if (!info) {
+  if (!info || info.key !== key) {
     const pm = make(w);
-    const titleCounts = new Map();
-    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
-    for (const c of list) {
-      const k = fold(c.title || c.label || '');
-      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    const titleCounts = info?.titleCounts || new Map();
+    if (!info) {
+      const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+      for (const c of list) {
+        const k = fold(c.title || c.label || '');
+        if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+      }
     }
-    info = { pm, titleCounts };
+    info = { pm, titleCounts, key };
     workPageInfo.set(w, info);
   }
   return info;
@@ -95,6 +118,7 @@ function theTen() {
   return ten;
 }
 function gather() {
+  thingsPageKey = currentGlobalPageKey();
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
@@ -212,8 +236,18 @@ const inPlace = (x, loose) => {
   return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose);
 };
 
-/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
-const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
+/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, June 2nd, 2nd of June, 2024-06-02. A year or a month by itself is a word like any other. */
+const onDay = (x, terms, typed) => {
+  if (!x.day || !/\d/.test(typed)) return false;
+  if (onlyDate(typed, x.date)) return true;
+  const dayTerms = terms
+    .filter(t => t.s !== 'of' && t.s !== 'the')
+    .map(t => {
+      const ord = /^0?([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(t.s);
+      return ord ? { ...t, s: ord[1], whole: true } : { ...t, whole: /^\d+$/.test(t.s) };
+    });
+  return (dayTerms.length > 1 || (dayTerms.length === 1 && /\d\D+\d/.test(dayTerms[0].s))) && holds(x.day, dayTerms);
+};
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
@@ -1290,6 +1324,55 @@ function inSight() {
   if (word) see.scrollTop += Math.max(0, Math.min(word.bottom + word.height - box.bottom, word.top - box.top));
   standing.at = see.scrollTop;
 }
+let seeVeil = null;
+/** Soft bottom veil over `.fi-see`: ends on a whole line (never slicing glyphs across the bottom edge) while keeping the paper opaque. */
+function syncSeeFade() {
+  if (!see || !see.isConnected) return;
+  const can = see.scrollHeight - see.scrollTop - see.clientHeight > 4;
+  see.classList.toggle('can-scroll', can);
+  if (!can) {
+    see.style.removeProperty('--fi-veil-h');
+    see.style.removeProperty('--fi-veil-mid');
+    see.style.removeProperty('--fi-veil-solid');
+    return;
+  }
+  if (!seeVeil) seeVeil = h('div', { class: 'fi-see-veil', 'aria-hidden': 'true' });
+  if (see.lastElementChild !== seeVeil) see.append(seeVeil);
+  const box = see.getBoundingClientRect();
+  if (box.height <= 40) return;
+  const head = see.querySelector(':scope > header');
+  const floorTop = head ? Math.max(box.top + 32, head.getBoundingClientRect().bottom + 8) : box.top + 32;
+  let cutTop = box.bottom;
+  let lineH = parseFloat(getComputedStyle(see.querySelector('.fi-text, .fi-place') || see).lineHeight) || 30;
+  const range = document.createRange();
+  const walker = document.createTreeWalker(see, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+    const parent = node.parentElement;
+    if (!parent || parent.closest('header, .fi-see-veil, .fi-whole')) continue;
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      if (r.height < 4 || r.width < 1) continue;
+      if (r.top >= box.bottom - 1) continue;
+      if (r.bottom > box.bottom - 2 && r.top >= floorTop) {
+        if (r.top < cutTop) {
+          cutTop = r.top;
+          lineH = Math.max(lineH, r.height);
+        }
+      }
+    }
+  }
+  const solidPx = Math.max(4, Math.ceil(box.bottom - cutTop) + 2);
+  const fadePx = Math.round(Math.min(Math.max(lineH * 1.15, 24), 44));
+  const maxH = Math.max(24, Math.floor(box.bottom - floorTop));
+  const totalH = Math.min(maxH, solidPx + fadePx);
+  const solidPct = Math.max(0, Math.min(100, Math.round(((totalH - solidPx) / totalH) * 100)));
+  const midPct = Math.max(0, Math.round(solidPct * 0.62));
+  see.style.setProperty('--fi-veil-h', totalH + 'px');
+  see.style.setProperty('--fi-veil-mid', midPct + '%');
+  see.style.setProperty('--fi-veil-solid', solidPct + '%');
+}
 /** The chosen one, in its place. When something in the archive changed, what stands there stays until it is read again, and you stay where you were in it. */
 const show = (x, failed = false) => foundBy(x, () => showIt(x, failed));
 function showIt(x, failed) {
@@ -1335,7 +1418,6 @@ function showIt(x, failed) {
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? shortOpen(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
-  const syncSeeFade = () => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); };
   if (!terms.length && x.group === 'Lately' && (x.work || x.you && !x.note)) {
     see.replaceChildren(header(), ...resume(x, read)); fitTitle(); hold(); syncSeeFade(); return;
   }
@@ -1459,7 +1541,8 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     h('div', { class: 'fi-body' }, list, see),
   );
   host.append(sheet);
-  const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
+  const pagesChanged = invalidateIfPagesChanged();
+  const got = pagesChanged ? null : asked.get(typed); asked.clear(); stood = got ? { words: typed, got } : null; // since you closed it, something may have been written or taken out
   study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;
@@ -1478,10 +1561,12 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     else look();
     if (reading) scheduleReadingPoll(600);
   });
-  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); });
+  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); syncSeeFade(); });
   listResize?.disconnect();
-  listResize = new ResizeObserver(() => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); });
+  listResize = new ResizeObserver(() => { syncSeeFade(); if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); });
   listResize.observe(list);
+  listResize.observe(see);
+  document.fonts?.ready?.then(() => { if (searching()) syncSeeFade(); });
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   list.addEventListener('pointermove', e => { clearTimeout(hoverTimer); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) hoverTimer = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false, true); staying(); } }, 80); });

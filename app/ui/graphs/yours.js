@@ -916,13 +916,19 @@ export function yours(archive) {
       at,
       view: () => ({ books: ops.view(), yours: painter.view() }),
       giveBack(v) {
-        ops.giveBack(v.books);
-        painter.giveBack(v.yours);
+        if (!v) return;
+        const bv = 'books' in v ? v.books : v;
+        if (bv != null) ops.giveBack(bv);
+        if ('yours' in v) painter.giveBack(v.yours);
       },
       restore(v) {
-        if (ops.restore) ops.restore(v.books);
-        else ops.giveBack(v.books);
-        painter.giveBack(v.yours);
+        if (!v) return;
+        const bv = 'books' in v ? v.books : v;
+        if (bv != null) {
+          if (ops.restore) ops.restore(bv);
+          else ops.giveBack(bv);
+        }
+        if ('yours' in v) painter.giveBack(v.yours);
       },
       hovered() {
         if (hover >= 0) return part.wholeOfNote[hover];

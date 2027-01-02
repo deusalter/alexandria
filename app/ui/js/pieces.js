@@ -54,7 +54,10 @@ export function clearToast(key = null) {
   toastSurface = null;
   toastKey = null;
   const t = document.getElementById('toast');
-  if (t) t.hidden = true;
+  if (t) {
+    if (t.contains(document.activeElement)) document.activeElement.blur();
+    t.hidden = true;
+  }
 }
 
 /** Updates the key on the currently visible foot message when its server id arrives later. */
@@ -159,7 +162,7 @@ export function confMeter(c) {
 
 let picked = null, pickedOf = null, pickedFor = null; // the choice you have just made something of, by its name, and how long it may take to be drawn
 /** Whether the keyboard is in no part of the page, only at its beginning. */
-export const nowhere = () => { const at = document.activeElement; return !at || at === document.body || at.id === 'main'; };
+export const nowhere = () => { const at = document.activeElement; return !at || at === document.body || at.id === 'main' || !at.isConnected || !!at.closest('[hidden], [inert]'); };
 /** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
   const again = picked === name; // it is drawn again because you chose from it: the keyboard stays with it
