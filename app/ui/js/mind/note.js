@@ -337,7 +337,7 @@ export async function note(P, at) {
     late = false, // they could not be saved, and it goes on trying
     away = false, // you went to another page,
     left = false; // and its last words were sent
-  P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.save = () => (clearTimeout(timer), inTurn(() => (untitled || newPath() ? rename(false) : write()))); // it moves with the name it gets
   P.restoreRemoval = rec =>
     inTurn(async () => {
       clearTimeout(timer);
@@ -689,12 +689,15 @@ export async function note(P, at) {
   }
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
+  let titleEdited = false;
+  const typingName = () => !away && document.activeElement === title && titleEdited;
   /** The first words of a new note make its file. */
   async function make(text, opts = {}) {
-    let asked = title.value,
-      named = true;
-    const name = fileName(asked);
-    if (blank(text) && !name) return;
+    const holdingName = !opts.commitName && typingName();
+    let asked = holdingName ? '' : title.value,
+      named = !holdingName;
+    const name = holdingName ? suggestedName(text) : fileName(asked);
+    if (blank(text) && (holdingName || !name)) return;
     const post = title => {
       const payload = {
         folder: P.folder,
@@ -714,13 +717,15 @@ export async function note(P, at) {
       made = await post(name)
         .catch(e => {
           if (e.status !== 409) throw e;
-          toast('There is already a note called ' + name + '.');
-          if (title.value === asked) {
-            title.value = asked = '';
-            nameIn();
-            text = body.text();
+          if (!holdingName) {
+            toast('There is already a note called ' + name + '.');
+            if (title.value === asked) {
+              title.value = asked = '';
+              nameIn();
+              text = body.text();
+            }
+            fit();
           }
-          fit();
           named = false;
           return post('');
         })
@@ -743,7 +748,8 @@ export async function note(P, at) {
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
-    sayName(asked);
+    if (holdingName) fit();
+    else sayName(asked);
     learn(made.note);
     aside.say(made.note);
     P.work?.find();
@@ -755,6 +761,8 @@ export async function note(P, at) {
   }
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
+    if (!P.path) return null;
+    if (!untitled && title.value === called()) return null;
     let name = title.value.trim().replace(/\s+/g, ' ');
     if (!name && untitled) name = suggestedName(body.text());
     else name = fileName(name);
@@ -777,7 +785,7 @@ export async function note(P, at) {
     clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
-    await write();
+    await write(writing ? {} : { commitName: true });
     if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
@@ -924,7 +932,6 @@ export async function note(P, at) {
     }
     return !refused;
   }
-  let titleEdited = false;
   /** The name it had, before you wrote another. */
   function unnamed() {
     keepaliveSent = null;
@@ -933,9 +940,17 @@ export async function note(P, at) {
     nameIn();
     fit();
   }
-  title.addEventListener('focus', () => { titleEdited = false; });
+  title.addEventListener('focus', () => {
+    if (title.value === called()) titleEdited = false;
+  });
   title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      titleEdited = false;
+      inTurn(() => rename(false));
+      return;
+    }
     const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
       title.selectionStart === title.value.length ||
       (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
@@ -950,7 +965,11 @@ export async function note(P, at) {
     }
   });
   // By the time its turn comes you may be at the name again: half a name is not one, and it is taken when you leave it.
-  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => (titleEdited ? P.path && !untitled && write() : rename(true))); });
+  title.addEventListener('blur', () => {
+    if (document.activeElement === title) return; // window lost focus (Alt+Tab): still in the name
+    titleEdited = false;
+    inTurn(() => (titleEdited ? P.path && !untitled && write() : rename(true)));
+  });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
@@ -1389,7 +1408,7 @@ export async function note(P, at) {
     const last = async () => {
       await save();
       if (isEmptyDraft()) await inTurn(discardEmpty);
-      else if (untitled) await inTurn(rename); // it takes its name from its first line
+      else if (untitled || newPath()) await inTurn(() => rename(false)); // it takes its name from its first line or what was typed
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     };
@@ -1531,17 +1550,18 @@ export async function note(P, at) {
   const onPageHide = e => flushLeaving(e, { allowPrompt: false });
   const onVis = () => {
     if (document.visibilityState !== 'hidden') return;
-    const renamedTo = P.path && !renamingTo && newPath();
+    const holdingName = typingName();
+    const renamedTo = !holdingName && P.path && !renamingTo && newPath();
     if (!safe() || renamedTo) {
       clearTimeout(timer);
       const text = body.text();
       const targetPath = P.path;
       const sig = P.path
         ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
-        : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
+        : 'POST:' + P.folder + ':' + (holdingName ? suggestedName(text) : fileName(title.value)) + ':' + text;
       if (keepaliveSent === sig) return;
       if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
-      else save({ keepalive: true });
+      else save({ keepalive: !holdingName });
     }
   };
   addEventListener('beforeunload', onBeforeUnload);

@@ -22,7 +22,7 @@ import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
-import { renamed } from './keeping.js';
+import { keeps, renamed } from './keeping.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 import { capitals } from '../script.js';
@@ -1566,6 +1566,7 @@ export function column(P) {
         folderMenu(P, e.currentTarget, cur);
       },
     }, dots());
+    if (way.querySelector('.nc-name')) return;
     way.hidden = false;
     way.dataset.cur = cur;
     way.dataset.moving = mvKey;
@@ -2276,9 +2277,10 @@ const newFolder = (P, targetFolder = viewFolder) => {
   const anchor = dir && dir !== viewFolder
     ? P.col.querySelector(`.nc-row[data-branch="${CSS.escape(dir)}"]`)
     : P.col.querySelector('.nc-tree');
-  nameIt(P, '', async name => {
+  nameIt(P, '', async (name, opts) => {
     const created = (dir ? dir + '/' : '') + name;
-    await api('POST', '/api/notes/folder', { path: created });
+    await api('POST', '/api/notes/folder', { path: created }, opts?.keepalive ? { keepalive: true } : undefined);
+    if (opts?.keepalive) return;
     forget(dir);
     await P.redrawColumn(true);
   }, anchor, !dir || dir === viewFolder);
@@ -2294,10 +2296,10 @@ async function noteRowMenu(P, button, notePath) {
   openMenu(button, [
     {
       label: 'Rename',
-      act: () => nameIt(P, stem(notePath), name => {
+      act: () => nameIt(P, stem(notePath), (name, opts) => {
         const clean = fileName(name);
         if (!clean) return Promise.resolve();
-        return move(notePath, [dir, clean + ext].filter(Boolean).join('/'), false);
+        return move(notePath, [dir, clean + ext].filter(Boolean).join('/'), false, opts);
       }, rowAnchor),
     },
     {
@@ -2316,6 +2318,8 @@ async function noteRowMenu(P, button, notePath) {
 }
 async function folderMenu(P, button, targetFolder = viewFolder) {
   const at = await level(targetFolder).catch(() => P.at),
+    parentAt = await level(parent(targetFolder)).catch(() => null),
+    fromId = at?.folderFsId || parentAt?.folders?.find(f => f.path === targetFolder)?.fsId || null,
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: (at?.folders || []).map(f => ({ folder: f.path, ...f })) })),
     shut = folders.some(f => within(f.folder, targetFolder) && !f.allowAgents);
   if (!button.isConnected) return;
@@ -2327,7 +2331,7 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     },
     {
       label: 'Rename',
-      act: () => nameIt(P, targetFolder.split('/').pop(), name => move(targetFolder, [parent(targetFolder), name].filter(Boolean).join('/'), true), rowAnchor),
+      act: () => nameIt(P, targetFolder.split('/').pop(), (name, opts) => move(targetFolder, [parent(targetFolder), name].filter(Boolean).join('/'), true, { fromId, ...opts }), rowAnchor),
     },
     {
       label: 'Move',
@@ -2366,19 +2370,47 @@ function nameIt(P, was, done, anchor, prepend = false) {
     else (P.col.querySelector('.nc-tree a.on') || P.col.querySelector('.nc-find') || P.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
   };
   let closed = false;
+  const onPageHide = () => {
+    if (!closed) commit(true);
+  };
+  let unkeep = () => {};
   const leave = () => {
     if (closed) return;
     closed = true;
+    window.removeEventListener('pagehide', onPageHide);
+    unkeep();
     box.remove();
   };
+  const commit = (keepalive = false) => {
+    const v = box.value.trim();
+    leave();
+    if (v && v !== was) {
+      return Promise.resolve(done(v, { keepalive })).then(
+        () => { if (!keepalive) giveBack(); return true; },
+        err => {
+          if (!keepalive) {
+            failed(err);
+            forget();
+            P.redrawColumn?.(true);
+            giveBack();
+          }
+          return false;
+        },
+      );
+    } else if (!keepalive) {
+      giveBack();
+    }
+    return Promise.resolve(true);
+  };
+  unkeep = keeps(() => (closed ? true : commit(false)));
+  window.addEventListener('pagehide', onPageHide);
+  P.stop?.push(() => { if (!closed) commit(false); });
   // Taking the box away takes the focus from it, so leaving is the one way out.
   box.addEventListener('keydown', e => {
-    const v = box.value.trim();
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's')) {
       e.preventDefault();
-      leave();
-      if (v && v !== was) Promise.resolve(done(v)).then(giveBack, err => { failed(err); giveBack(); });
-      else giveBack();
+      e.stopPropagation();
+      commit(false);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -2386,7 +2418,10 @@ function nameIt(P, was, done, anchor, prepend = false) {
       giveBack();
     }
   });
-  box.addEventListener('blur', leave);
+  box.addEventListener('blur', () => {
+    if (document.activeElement === box) return; // window lost focus (Alt+Tab): stay in the name
+    leave();
+  });
 }
 
 /** What you typed, as it can name a file. */
@@ -2409,28 +2444,37 @@ export function movesAhead() {
   return { any: () => next < moves.length, next: () => moves[next++].done };
 }
 let casts = null; const cast = () => import('./cast.js').then(m => (casts = m)); // the portraits come when a folder is first opened, and so do its pictures
-async function move(from, to, isFolder) {
+async function move(from, to, isFolder, { fromId = null, keepalive = false } = {}) {
+  const payload = { from, to, updateLinks: true, ...(fromId ? { fromId } : {}) };
+  if (keepalive) {
+    return api('POST', '/api/notes/move', payload, { keepalive: true }).catch(() => null);
+  }
   const here = openPage, portraits = cast().catch(() => null);
   await openPage?.save?.(); // the last words go with it
   markMovingAway(from);
-  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
+  const posted = api('POST', '/api/notes/move', payload),
     one = { over: false, from, to };
-  one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
+  one.done = posted.then(
+    r => ((one.over = true), { from: r?.moved?.from || from, to: r?.moved?.to || to }),
+    () => ((one.over = true), null),
+  );
   moves.push(one);
   const done = await posted; await portraits;
+  const actualFrom = done?.moved?.from || from;
+  const actualTo = done?.moved?.to || to;
   if (isFolder) {
-    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(from), to: normFolder(to) });
+    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(actualFrom), to: normFolder(actualTo) });
     if (shiftedView) viewFolder = normFolder(shiftedView);
   }
-  lastWroteMoved(from, to);
-  renamed(place => newName(place, { from, to }));
-  casts?.castMoved(from, to);
+  lastWroteMoved(actualFrom, actualTo);
+  renamed(place => newName(place, { from: actualFrom, to: actualTo }));
+  casts?.castMoved(actualFrom, actualTo);
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
-  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
-  else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
+  if (openPage === here) go((isFolder ? toFolder : toNote)(actualTo), { replace: true });
+  else if (openPage && !openPage.shift) follow(openPage, { from: actualFrom, to: actualTo }); // you went on to a page inside what has moved
   else {
     openPage?.redrawColumn?.().catch(() => {});
     openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
