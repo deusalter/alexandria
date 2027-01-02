@@ -9,14 +9,17 @@ const ones = new Map();
 /** One sign as it is compared: nothing, one letter, or several. */
 function plainSign(c) {
   let p = ones.get(c); if (p !== undefined) return p;
-  p = /^[\u00ad\u200b-\u200f\u2060\ufeff_]/.test(c) ? '' : /^\s/.test(c) ? ' '
+  p = /^[\u00ad\u00ac\u200b-\u200f\u2060\ufeff_]/.test(c) ? '' : /^\s/.test(c) ? ' '
     : c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase().replace(/[\u2018-\u201f\u00ab\u00bb\u2039\u203a"`\u00b4\u02bc]/g, "'").replace(/[\u2010-\u2015\u2212]/g, '-');
   if (ones.size < 20000) ones.set(c, p); return p;
 }
 /** text: as it is compared. from, to: for each of its letters, where the sign it comes from begins and ends in `raw`. */
 export function fold(raw) {
-  const s = String(raw || ''), from = [], to = []; let text = '', at = 0;
+  const s = String(raw || ''), from = [], to = []; let text = '', at = 0, afterBreak = false;
   for (const c of s.match(/\P{M}\p{M}*|\p{M}+/gu) || []) {
+    if (c === '\u00ac' || c === '\u00ad') { afterBreak = true; at += c.length; continue; }
+    if (afterBreak && /^\s/.test(c)) { at += c.length; continue; }
+    afterBreak = false;
     const p = plainSign(c), last = text.at(-1);
     for (const x of p) {
       const again = (x === ' ' && (!text || last === ' ' || last === '-')) || (x === '-' && last === '-') || (x === "'" && last === "'");

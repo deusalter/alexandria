@@ -42,42 +42,43 @@ try {
   await check('EPUB: not-sign ¬, soft hyphen U+00AD (with/without space & across tags/paragraphs), and book vocabulary', async () => {
     const html = `
       <p>She stood Wait\u00AC ing by the old harbour wall, and Wait\u00ACing for the ferry.</p>
-      <p>We travelled across Bukovina before dusk. Later we saw Buko\u00AC vina from the hill, and a strange Xyz\u00AC qrs sign.</p>
+      <p>We travelled across Bukovina before dusk. Later we saw Buko\u00AC vina from the hill, and a rare Maren\u00AC thol stone.</p>
       <p>He saw <em>Wait\u00AD</em> <span>ing</span> in the lane, and Wait\u00AD ing again, and Wait\u00ADing once more.</p>
       <p>He stood by the lamp and was Wait\u00AD</p>
       <p>ing for the bell to ring.</p>
-      <p>In logic, \u00ACp means not p.</p>
+      <p>In logic, \u00ACp, \u00AC p, p \u2227 \u00AC q, and A \u00ACB stay untouched.</p>
     `;
     const { chapters } = await importAndRead(makeEpub('The Ferry', html), 'ferry.epub');
     const blocks = chapters[0].blocks;
     assert.equal(blocks[0].text, 'She stood Waiting by the old harbour wall, and Waiting for the ferry.');
-    assert.equal(blocks[1].text, 'We travelled across Bukovina before dusk. Later we saw Bukovina from the hill, and a strange Xyz\u00AC qrs sign.');
+    assert.equal(blocks[1].text, 'We travelled across Bukovina before dusk. Later we saw Bukovina from the hill, and a rare Marenthol stone.');
     assert.equal(blocks[2].text, 'He saw Waiting in the lane, and Waiting again, and Waiting once more.');
     assert.deepEqual(blocks[2].em, [[7, 11]], 'italic range on Wait stays exact after soft-hyphen join');
     assert.equal(blocks[3].text, 'He stood by the lamp and was Waiting for the bell to ring.');
-    assert.equal(blocks[4].text, 'In logic, \u00ACp means not p.');
+    assert.equal(blocks[4].text, 'In logic, \u00ACp, \u00AC p, p \u2227 \u00AC q, and A \u00ACB stay untouched.');
 
-    // Cut paragraph merged before a soft-hyphenated paragraph split carries `_endsSoftHyphen` forward.
+    // Only the second boundary has evidence of a split word. Keep the first break.
     const threeParaHtml = `
       <p>It was getting late in the evening and</p>
       <p>he stood by the lamp and was Wait\u00AD</p>
       <p>ing for the bell to ring.</p>
     `;
     const { chapters: threeChaps } = await importAndRead(makeEpub('Evening', threeParaHtml), 'evening.epub');
-    assert.equal(threeChaps[0].blocks.length, 1);
-    assert.equal(threeChaps[0].blocks[0].text, 'It was getting late in the evening and he stood by the lamp and was Waiting for the bell to ring.');
+    assert.equal(threeChaps[0].blocks.length, 2);
+    assert.equal(threeChaps[0].blocks[0].text, 'It was getting late in the evening and');
+    assert.equal(threeChaps[0].blocks[1].text, 'he stood by the lamp and was Waiting for the bell to ring.');
   });
 
   await check('EPUB: inline ranges (em, strong) and footnote refs shift accurately on within-block and cross-block mends', async () => {
     const html = `
-      <p>The <em>Wait\u00AC ing</em> ferry arrived at <strong>7 : 30</strong> in the rain ; nobody spoke.<a epub:type="noteref" href="#n1">1</a></p>
+      <p>The <em>Wait\u00AC ing</em> ferry arrived at <strong>7 : 30</strong> in the rain ; the distinct bell rang.<a epub:type="noteref" href="#n1">1</a></p>
       <p>He drew off the <em>result-</em></p>
       <p><em>ing</em> drop with <strong>care</strong>.</p>
       <aside epub:type="footnote" id="n1"><p>It was dis- tinct and clear ; indeed.</p></aside>
     `;
     const { chapters } = await importAndRead(makeEpub('The Rain', html), 'rain.epub');
     const b0 = chapters[0].blocks[0];
-    assert.equal(b0.text, 'The Waiting ferry arrived at 7:30 in the rain; nobody spoke.');
+    assert.equal(b0.text, 'The Waiting ferry arrived at 7:30 in the rain; the distinct bell rang.');
     assert.equal(b0.text.slice(b0.em[0][0], b0.em[0][1]), 'Waiting');
     assert.equal(b0.text.slice(b0.strong[0][0], b0.strong[0][1]), '7:30');
     assert.equal(b0.refs[0].at, b0.text.length);
@@ -163,7 +164,7 @@ try {
     `;
     const { chapters: frChaps } = await importAndRead(makeEpub('Le Port', frHtml, { lang: 'fr' }), 'port.epub');
     assert.equal(frChaps[0].blocks[0].text, 'Bonjour ; comment allez-vous ? Très bien ! C’est vrai : « merci ».');
-    assert.equal(frChaps[0].blocks[1].text, 'Nous cherchons la maison. Elle était cherchée, ou plutôt cherchée partout, et inconn\u00AC ue.');
+    assert.equal(frChaps[0].blocks[1].text, 'Nous cherchons la maison. Elle était cherchée, ou plutôt cherchée partout, et inconnue.');
 
     // English book with a French guillemet quotation keeps French spacing in that paragraph.
     const mixedHtml = `
@@ -273,6 +274,44 @@ try {
     assert.equal(built[0].data.blocks[1].text, 'dis- tinct ;');
     assert.equal(built[0].data.blocks[2].text, 'x = wait- ing ;');
     assert.equal(built[0].data.blocks[3].text, 'He was Waiting; then he left.');
+  });
+
+  await check('¬ and U+00AD with spaces or line ends join non-dictionary words while logic, code, formulas and unconfirmed mid-line hyphens stay untouched', async () => {
+    const meta = { id: 'w-logic', kind: 'novel', language: 'English', toc: [] };
+    const built = [{
+      filename: '001.json',
+      data: {
+        id: 't-logic-1',
+        form: 'prose',
+        blocks: [
+          { id: 't-logic-1:1', n: 1, kind: 'p', text: 'Wait\u00AC ing, fanning themselves while waiting on the steps.' },
+          { id: 't-logic-1:2', n: 2, kind: 'p', text: 'A rare Kestrel\u00AC\nling flew past a Maren\u00AD\nthol lantern and a warm\u00AD ing fire.' },
+          { id: 't-logic-1:3', n: 3, kind: 'p', text: 'They kept wait- ing for the bell, but linger- ing was never printed whole here.' },
+          { id: 't-logic-1:4', n: 4, kind: 'p', text: 'In logic we write p \u2227 \u00AC q, \u00AC p, A \u00ACB, and A\u00ACB without joining them.' },
+          { id: 't-logic-1:5', n: 5, kind: 'p', text: 'Inline code a\u00AC b and formula $x\u00AC y$ stay, while Wait\u00AC ing joins.', _code: [[12, 16]] },
+          { id: 't-logic-1:6', n: 6, kind: 'code', text: 'Wait\u00AC ing && wait\u00AD ing' },
+          { id: 't-logic-1:7', n: 7, kind: 'math', text: 'p \u2227 \u00AC q \\implies x\u00AC y' },
+          { id: 't-logic-1:8', n: 8, kind: 'formula', text: 'a\u00AC b = c\u00AD d' },
+        ],
+        footnotes: [],
+      },
+    }];
+    mendBrokenWordsInBook(meta, built);
+    const b = built[0].data.blocks;
+    assert.equal(b[0].text, 'Waiting, fanning themselves while waiting on the steps.');
+    assert.equal(b[1].text, 'A rare Kestrelling flew past a Marenthol lantern and a warming fire.');
+    assert.equal(b[2].text, 'They kept waiting for the bell, but linger- ing was never printed whole here.');
+    assert.equal(b[3].text, 'In logic we write p \u2227 \u00AC q, \u00AC p, A \u00ACB, and A\u00ACB without joining them.');
+    assert.equal(b[4].text, 'Inline code a\u00AC b and formula $x\u00AC y$ stay, while Waiting joins.');
+    assert.equal(b[4]._code, undefined, 'temporary _code ranges stripped after mending');
+    assert.equal(b[5].text, 'Wait\u00AC ing && wait\u00AD ing');
+    assert.equal(b[6].text, 'p \u2227 \u00AC q \\implies x\u00AC y');
+    assert.equal(b[7].text, 'a\u00AC b = c\u00AD d');
+
+    // EPUB inline <code> inside prose also protects `a¬ b` while mending prose beside it.
+    const epubHtml = '<p>See <code>a\u00AC b</code> beside Wait\u00AC ing, p \u2227 \u00AC q, \u00AC p, and A \u00ACB.</p>';
+    const { chapters } = await importAndRead(makeEpub('Logic Notes', epubHtml), 'logic.epub');
+    assert.equal(chapters[0].blocks[0].text, 'See a\u00AC b beside Waiting, p \u2227 \u00AC q, \u00AC p, and A \u00ACB.');
   });
 
   await check('PDF: broken word across a page break (re- / pels) is rejoined with pageBreaks preserved', async () => {

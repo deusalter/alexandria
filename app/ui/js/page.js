@@ -68,7 +68,7 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
   const sizes = [], key = JSON.stringify([document.documentElement.dataset.theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v), same = () => el._key === key && el._sizes.every((x, i) => Math.abs(x - sizes[i]) < .5); if (same()) return; el._key = key; el._sizes = sizes;
   // It is drawn once, when you are near it, and the theme's drawing and the faces are here: what they measure would be another size a moment later.
   const theme = document.documentElement.dataset.theme, draw = () => { if (el._sizes !== sizes) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
-  const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : draw(); };
+  const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : requestAnimationFrame(draw); };
   if (el._theme !== theme) clearOpening(el); el._near?.disconnect(); if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
 }
 const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let seen = false; for (let n; (n = walk.nextNode());) { if (n.parentElement.closest('[data-x]')) continue; for (let i = 0; i < n.length; i++) { if (!/[\p{L}\p{N}]/u.test(n.data[i])) continue; if (seen) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getClientRects()[0]; } seen = true; } } };

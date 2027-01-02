@@ -24,6 +24,7 @@ import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } 
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { SETTINGS_ARRIVING_MESSAGE, settingsPending } from '../sync/archive-meta.mjs';
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
@@ -110,6 +111,7 @@ function following(text, prior) {
 
 async function prepared(archiveDir, ms, body, looking = false, previous = null) {
   const agents = Array.isArray(body?.agents) ? [...new Set(body.agents.map(normalizeAgentId))] : null, agent = agents ? agents[0] : normalizeAgentId(body?.agent); if (agents ? !agents.length || agents.includes(null) : !agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  if (await settingsPending(archiveDir).catch(() => true)) throw httpError(403, SETTINGS_ARRIVING_MESSAGE);
   const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await workReach(archiveDir, novel, about); for (const a of agents || (agent ? [agent] : [])) await assertAgentAllowedOnArchive(archiveDir, a);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
   if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.');
@@ -131,7 +133,7 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
 /** What asking would mean; nobody is called. guess: it is taken for a name when the words you pointed at are one. */
 export async function planAsked(archiveDir, ms, body) {
   let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
-  const { agent, agents, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
+  const { agent, agents, novel, about, reach, reads } = p, folders = reach.allFolders || foldersOf(await everyNote(archiveDir));
   const against = body?.against === true && (agents || agent) ? await planReading(archiveDir, ms, sourcesOf(reach, await textsOf(archiveDir, reach)), agents || [agent]) : null;
   return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }

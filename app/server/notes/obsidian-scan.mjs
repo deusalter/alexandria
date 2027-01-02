@@ -1044,11 +1044,12 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     }
   }
 
-  // 4. Explicit Sources / References / Bibliography / Books folder name (never a folder with only non-document attachments)
+  // 4. Explicit Sources / References / Bibliography / Books / Reading folder name:
+  //    a folder of short Markdown files is notes whatever its name is; only EPUB/PDF/DOCX or long texts go to the Library by themselves.
   if (SOURCES_FOLDER_RE.test(leafName) && (noteFiles.length > 0 || binarySourceFiles.length > 0)) {
-    const asNotes = noteFiles.filter((f) => f.hasProperties || f.linked).length, words = noteFiles.reduce((n, f) => n + f.words, 0);
-    const onBooks = noteFiles.length > 0 && BOOK_NOTES_FOLDER_RE.test(leafName) && !binarySourceFiles.length && asNotes / noteFiles.length > 0.5 && words / noteFiles.length < A_TEXT;
-    return { suggest: onBooks ? 'notes' : 'sources', chapters: null };
+    const words = noteFiles.reduce((n, f) => n + f.words, 0);
+    const longTexts = noteFiles.length > 0 && words / noteFiles.length >= A_TEXT;
+    return { suggest: binarySourceFiles.length > 0 || longTexts ? 'sources' : 'notes', chapters: null };
   }
 
   return { suggest: 'notes', chapters: null };
