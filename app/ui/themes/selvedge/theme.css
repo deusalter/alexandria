@@ -867,7 +867,8 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
   height: 3px;
   background: linear-gradient(180deg, rgba(28, 32, 48, .48) 0 1px, var(--pick-col, #E88800) 1px 3px);
 }
-body:has(:is(.page-panel, .desk-panel):not([hidden])) :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)) { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
+html[data-theme=selvedge].contents-open :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)),
+html[data-theme=selvedge][data-surface="studio"] body:has(.desk-panel:not([hidden])) :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)) { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .sv-loom-rail.sv-rail-you { left: auto; right: 0; width: 10px; }
 .sv-rail-you .sv-weft-pick { left: -6px; right: 0; }
 .sv-weft-pick.pick-you {
@@ -1032,7 +1033,7 @@ html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
 html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }
 
 /* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
-body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
+html[data-theme=selvedge] body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
 html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #rail-corner {
   left: calc(var(--sv-warp-w) + 10px);
 }

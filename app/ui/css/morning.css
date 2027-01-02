@@ -5,7 +5,7 @@
 .mn-sheet { position: relative; display: grid; grid-template: auto minmax(calc(200 * var(--u)), 1fr) auto / minmax(0, 54fr) minmax(0, 46fr); box-sizing: border-box; height: 100%; padding: var(--s-5) var(--edge); overflow-y: auto; }
 .mn-sheet > * { grid-column: 1; position: relative; } [data-side=r] .mn-sheet { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); } [data-side=r] .mn-sheet > * { grid-column: 2; }
 /* It lies under the words, from the bar to the foot, and moves with them where the page is scrolled. The theme's ornament rests meanwhile. */
-.mn-sheet > .mn-month { grid-area: auto; position: absolute; inset: 0 0 auto; overflow: clip; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; } html:has(.morning) #ornament { visibility: hidden; }
+.mn-sheet > .mn-month { grid-area: auto; position: absolute; inset: 0 0 auto; overflow: clip; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; } html[data-surface="morning"] #ornament { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) { .mn-month.is-new .is-today { animation: mn-today 1.6s .5s ease-out backwards; } @keyframes mn-today { from { opacity: 0; } } }
 .morning:not(.is-set) .mn-sheet > * { visibility: hidden; } .is-set .mn-sheet > * { animation: mn-in var(--m-3) ease-out; } .mn-month { transition: opacity var(--m-3) ease-out; } .mn-month:not(.is-drawn) { opacity: 0; } @keyframes mn-in { from { opacity: 0; } }
 /* The date grows with the month, on one line. A face whose thin strokes vanish at this size, so that 14 is read as 11, is drawn a little firmer (--title-firm). */
