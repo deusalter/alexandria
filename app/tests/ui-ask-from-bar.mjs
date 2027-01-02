@@ -3,8 +3,9 @@
 // - Never overlaps #rail-corner (|-> <- ->) across facing and scrolled modes, Full on and off, 1280x800 to 2560x1440.
 // - Clicking #ask in a peeking left bar immediately dismisses the peek so Ask gets the full free margin.
 // - Heading ("Ask" + close) always stands above the writing line (never writing line above its own heading).
-// - In wide outer margins (1920x1080, 2560x1440 facing), stands beside the page covering zero words;
-//   where there is no free margin (1280x800 facing), uses the centered facing-page leaf and never lays the book out again.
+// - In wide outer margins (>= 340 px, e.g. 2560x1440 facing), stands beside the page covering zero words;
+//   where the outer margin cannot hold a readable 340 px card (1280x800 or 1920x1080 facing), uses the
+//   facing-page leaf (340-420 px wide, covering zero words on the page being read) and never lays the book out again.
 // - With one agent installed, names both the agent and the model, and lets you change the model as with three.
 // Uses mocked / stand-in agents only.
 import assert from 'node:assert/strict';
@@ -166,6 +167,13 @@ try {
       ? allRects.filter((r) => (askedOnLeft ? (r.left + r.right) / 2 < mid : (r.left + r.right) / 2 >= mid))
       : allRects;
     const coversAnchoredPage = anchoredRects.some(hit);
+    const leftRects = isSpread ? allRects.filter((r) => (r.left + r.right) / 2 < mid) : allRects;
+    const rightRects = isSpread ? allRects.filter((r) => (r.left + r.right) / 2 >= mid) : allRects;
+    const edgeLeft = leftRects.length ? Math.min(...leftRects.map((r) => r.left)) : null;
+    const edgeRight = rightRects.length ? Math.max(...rightRects.map((r) => r.right)) : null;
+    const leftMarginW = edgeLeft != null ? Math.round(edgeLeft - 10 - 12) : 0;
+    const rightMarginW = edgeRight != null ? Math.round(innerWidth - 12 - (edgeRight + 10)) : 0;
+    const outerMarginW = Math.max(leftMarginW, rightMarginW);
     return {
       inLeaf: Boolean(leaf),
       side: leaf?.dataset.side || 'margin',
@@ -174,6 +182,9 @@ try {
       top: Math.round(br.top),
       right: Math.round(br.right),
       bottom: Math.round(br.bottom),
+      leftMarginW,
+      rightMarginW,
+      outerMarginW,
       peek: document.documentElement.dataset.railPeek || '',
       cornerVisible,
       overlapsCorner,
@@ -191,13 +202,13 @@ try {
     };
   });
 
-  await runner.check('Clicking #ask in peeking left bar at 1920 and 2560 facing dismisses peek, clears #rail-corner, puts heading first, and covers zero words', async () => {
+  await runner.check('Clicking #ask in peeking left bar at 1920 and 2560 facing dismisses peek, clears #rail-corner, puts heading first, keeps readable width, and uses outer margin whenever >= 340 px', async () => {
     agentSet = 'three';
     for (const c of [
-      { label: '1920 Proof night facing', w: 1920, h: 1080, theme: 'proof', light: 'night', full: false },
-      { label: '1920 Mordant day facing Full', w: 1920, h: 1080, theme: 'mordant', light: 'day', full: true },
-      { label: '1920 Legenda night facing', w: 1920, h: 1080, theme: 'legenda', light: 'night', full: false },
-      { label: '2560 Proof night facing', w: 2560, h: 1440, theme: 'proof', light: 'night', full: false },
+      { label: '1920 Proof night facing', w: 1920, h: 1080, theme: 'proof', light: 'night', full: false, expectMargin: false },
+      { label: '1920 Mordant day facing Full', w: 1920, h: 1080, theme: 'mordant', light: 'day', full: true, expectMargin: false },
+      { label: '1920 Legenda night facing', w: 1920, h: 1080, theme: 'legenda', light: 'night', full: false, expectMargin: false },
+      { label: '2560 Proof night facing', w: 2560, h: 1440, theme: 'proof', light: 'night', full: false, expectMargin: true },
     ]) {
       await openReader({ ...c, mode: 'facing' });
       const before = await snapBook();
@@ -213,10 +224,20 @@ try {
       const m = await measureAsk();
       const after = await snapBook();
       assert.equal(m.peek, '', `${c.label}: peeking left bar must dismiss on #ask click: ${JSON.stringify(m)}`);
-      assert.equal(m.side, 'margin', `${c.label}: must stand in free outer margin: ${JSON.stringify(m)}`);
+      assert.ok(m.width >= 340 && m.width <= 420, `${c.label}: Ask card must stay at readable 340-420 px width (got ${m.width}px, outerMarginW=${m.outerMarginW}px): ${JSON.stringify(m)}`);
+      if (c.expectMargin) {
+        assert.ok(m.outerMarginW >= 340, `${c.label}: expected outer margin >= 340px (got ${m.outerMarginW}px): ${JSON.stringify(m)}`);
+        assert.equal(m.side, 'margin', `${c.label}: outer margin (${m.outerMarginW}px >= 340px) must hold Ask beside the page: ${JSON.stringify(m)}`);
+        assert.equal(m.coversAny, false, `${c.label}: must cover zero words when outer margin >= 340px: ${JSON.stringify(m)}`);
+      } else if (m.outerMarginW >= 340) {
+        assert.equal(m.side, 'margin', `${c.label}: outer margin (${m.outerMarginW}px >= 340px) can hold a readable card so Ask must stand in margin: ${JSON.stringify(m)}`);
+        assert.equal(m.coversAny, false, `${c.label}: must cover zero words when outer margin >= 340px: ${JSON.stringify(m)}`);
+      } else {
+        assert.ok(['clear', 'facing'].includes(m.side), `${c.label}: outer margin (${m.outerMarginW}px < 340px) cannot hold a readable 340px card, so Ask stands on the facing page: ${JSON.stringify(m)}`);
+        assert.equal(m.coversAnchoredPage, false, `${c.label}: facing-page Ask must cover zero words on the page being read: ${JSON.stringify(m)}`);
+      }
       assert.equal(m.overlapsCorner, false, `${c.label}: must never overlap #rail-corner arrows: ${JSON.stringify(m)}`);
       assert.equal(m.overlapsFoot, false, `${c.label}: must stay above footer: ${JSON.stringify(m)}`);
-      assert.equal(m.coversAny, false, `${c.label}: must cover zero words: ${JSON.stringify(m)}`);
       assert.equal(m.headingText, 'Ask', `${c.label}: must show Ask heading: ${JSON.stringify(m)}`);
       assert.equal(m.headAboveLine, true, `${c.label}: heading must stand above writing line: ${JSON.stringify(m)}`);
       assert.equal(m.closeAboveLine, true, `${c.label}: close button must sit in heading above writing line: ${JSON.stringify(m)}`);
