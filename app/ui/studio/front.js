@@ -331,10 +331,11 @@ function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
  */
 export function mountFront(host, route, ctx) {
   const arg = String(route.arg || '');
-  const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const rawArgId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const argId = rawArgId && rawArgId !== 'home' && rawArgId !== 'table' ? rawArgId : '';
   const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
-  const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+  const msId = argId || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || '';
 
   let dead = false;
   let draft = null;
