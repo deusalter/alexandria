@@ -1155,6 +1155,7 @@ export function mountFront(host, route, ctx) {
         id: msId,
         chapters: chs,
         chapter: openCh,
+        onHas: () => { if (!dead && letterHandle) { renderHead(); renderStage(); } },
         onMarks: (list) => {
           if (dead) return;
           marks = Array.isArray(list) ? list : [];

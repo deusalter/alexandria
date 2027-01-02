@@ -17,12 +17,13 @@ export function marksOf(letters, colour = (l) => `var(--v-${l.agent}, var(--p-${
   return out;
 }
 
-/** el: the place at the right of your page. Answers { has, marks, unmount }; without a letter nothing is drawn. */
-export async function mountLetterCard(el, { id, chapters, chapter = null, onMarks = null }) {
+/** el: the place at the right of your page. Answers { has, marks, unmount }; without a letter nothing is drawn. onHas: the first one has come, or the last one is gone. */
+export async function mountLetterCard(el, { id, chapters, chapter = null, onMarks = null, onHas = null }) {
   const address = `/api/manuscripts/${encodeURIComponent(id)}/letters`, agents = { nameOf: agentName };
   let dead = false, off = null, timer = 0, was = '', last = null, size = '';
   const read = async () => (await api('GET', address)).letters || [];
   const first = await read().catch(() => []);
+  let has = first.length > 0;
   const draw = (letters) => {
     last = letters;
     const l = letters[0], is = JSON.stringify([l.id, l.state, l.step, l.seen, l.begins, l.problem]);
@@ -50,12 +51,15 @@ export async function mountLetterCard(el, { id, chapters, chapter = null, onMark
       for (const n of [...p.childNodes]) { const len = n.textContent.length; if (left <= 0) n.remove(); else if (len > left) n.textContent = n.textContent.slice(0, left); left -= len; }
     }
   };
-  if (!first.length) return { has: false, marks: [], unmount() {} };
-  draw(first);
-  const again = async () => { clearTimeout(timer); const now = await read().catch(() => null); if (dead || !now?.length) return; draw(now); onMarks?.(marksOf(now)); if (now[0].state === 'running') timer = setTimeout(again, 5000); };
+  if (has) draw(first);
+  const again = async () => { clearTimeout(timer); const now = await read().catch(() => null); if (dead || !now) return;
+    const had = has; has = now.length > 0;
+    if (has) { was = ''; draw(now); } else { last = null; was = ''; el.classList.remove('lt-card'); el.replaceChildren(); }
+    if (has !== had) onHas?.(has);
+    onMarks?.(marksOf(now)); if (now[0]?.state === 'running') timer = setTimeout(again, 5000); };
   off = on('elsewhere', ({ changes }) => { if (!changes || changes.some((c) => c.kind === 'letters' && c.id === id)) again(); });
-  if (first[0].state === 'running') timer = setTimeout(again, 5000);
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { const now = `${el.clientWidth} ${el.clientHeight}`; if (dead || now === size) return; size = now; was = ''; draw(last); }) : null;
+  if (first[0]?.state === 'running') timer = setTimeout(again, 5000);
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { const now = `${el.clientWidth} ${el.clientHeight}`; if (dead || !last || now === size) return; size = now; was = ''; draw(last); }) : null;
   ro?.observe(el);
-  return { has: true, marks: marksOf(first), unmount() { dead = true; clearTimeout(timer); off?.(); ro?.disconnect(); el.classList.remove('lt-card'); el.replaceChildren(); } };
+  return { get has() { return has; }, marks: marksOf(first), unmount() { dead = true; clearTimeout(timer); off?.(); ro?.disconnect(); el.classList.remove('lt-card'); el.replaceChildren(); } };
 }
