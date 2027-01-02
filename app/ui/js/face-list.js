@@ -4,6 +4,28 @@ import { choose, chosenFace, families, family, names, own, titleOf, voices } fro
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
+const ABBREV = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Ch|Vol|Rev|Gen|Col|Capt|Lt|Sgt|vs|etc|e\.g|i\.e|[A-Z])\.$/;
+const SENT_END = /(?:[.!?]["'”’»)\]]*(?=\s+\S|$)|[。！？]["'”’»)」』】]*)/gu;
+
+/** First non-empty line or sentence alone, cut only on whole words so verse and prose samples never run on. */
+export function sampleLine(raw, max = 120) {
+  const first = (String(raw || '').split(/\r?\n/).map(s => s.trim()).find(Boolean) || classic).replace(/[ \t]+/g, ' ');
+  let line = first;
+  for (const m of first.matchAll(SENT_END)) {
+    const end = m.index + m[0].length;
+    const min = /[。！？]/.test(m[0]) ? 6 : 24;
+    if (end < min) continue;
+    if (/[.!?]/.test(m[0]) && ABBREV.test(first.slice(0, m.index + 1))) continue;
+    if (m[0][0] === '.' && first[m.index - 1] === '.' && /^\s+[a-z]/.test(first.slice(end))) continue;
+    line = first.slice(0, end);
+    break;
+  }
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space >= max / 2 ? cut.slice(0, space) : line.slice(0, max)).trimEnd();
+}
+
 export function faceList({ store, voice, book, words, size, host, before, preview, done, picked, called }) {
   const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
@@ -18,7 +40,7 @@ export function faceList({ store, voice, book, words, size, host, before, previe
   el.dataset.voice = voice;
   if (before) before.before(el); else host.append(el);
   if (size) el.style.setProperty('--sample', size + 'px');
-  const sample = (words?.trim() || classic).replace(/\s+/g, ' ').slice(0, 120);
+  const sample = sampleLine(words);
   let last;
   function tryFace(id, face) {
     if (closed || last === (face || id)) return;

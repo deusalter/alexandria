@@ -1565,6 +1565,33 @@ async function run() {
       for (let i = 0; i < 8; i++) { await fsp.writeFile(at('Busy.txt'), String(i)); await new Promise((r) => setTimeout(r, 40)); } // the index waits until all is quiet
       assert.equal((await resolveLink(tmpArchive, 'Ledge.png')).resolvedPath, 'Ledge.png');
     });
+
+    await check('moveNoteOrFolder with unique: true appends " 2", " 3" on collision while default move still returns 409', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-unique-move-'));
+      try {
+        await createNote(sub, { path: 'Existing.md', content: 'Original.\n' });
+        await createNote(sub, { path: 'Untitled.md', content: 'Second.\n' });
+
+        await assert.rejects(
+          () => moveNoteOrFolder(sub, 'Untitled.md', 'Existing.md'),
+          (err) => err.statusCode === 409,
+          'default move into an existing note must still fail with 409'
+        );
+
+        const first = await moveNoteOrFolder(sub, 'Untitled.md', 'Existing.md', { unique: true });
+        assert.equal(first.moved.to, 'Existing 2.md');
+        assert.equal((await getNote(sub, 'Existing.md')).content, 'Original.\n');
+        assert.equal((await getNote(sub, 'Existing 2.md')).content, 'Second.\n');
+
+        await createNote(sub, { path: 'Untitled.md', content: 'Third.\n' });
+        const second = await moveNoteOrFolder(sub, 'Untitled.md', 'Existing.md', { unique: true });
+        assert.equal(second.moved.to, 'Existing 3.md');
+        assert.equal((await getNote(sub, 'Existing 3.md')).content, 'Third.\n');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

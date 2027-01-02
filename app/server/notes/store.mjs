@@ -2316,7 +2316,7 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, fromId = null, alreadyQueued = false } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, fromId = null, unique = false, alreadyQueued = false } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -2344,17 +2344,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     if (!canonicalFrom) {
       throw httpError(404, fromId ? 'That folder is not here any more.' : 'Source note or folder not found.');
     }
-    // A name it had before is no new one: it can have it back.
-    await assertGoodNewSegments(root, toPath, path.posix.basename(canonicalFrom)).catch(async (err) => {
-      if (!(await hadName(archiveDir, `memory/notes/${canonicalFrom}`, `memory/notes/${toPath}`))) throw err;
-    });
     const fromPath = canonicalFrom;
-    if (fromPath === toPath) {
-      throw httpError(400, 'Source and destination paths are identical.');
-    }
-
     const srcAbs = await assertNoSymlinkEscape(root, fromPath);
-    const destAbs = await assertNoSymlinkEscape(root, toPath);
+    let destAbs = await assertNoSymlinkEscape(root, toPath);
 
     const srcStat = await pathStat(srcAbs);
     if (!srcStat) {
@@ -2365,14 +2357,47 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       throw httpError(400, 'Cannot move a folder inside itself.');
     }
 
+    // When a brand-new untitled note is given a name that is already taken, keep that title and append " 2", " 3", ...
+    let isCaseOnlyRename =
+      fromPath.toLowerCase() === toPath.toLowerCase() &&
+      path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
+    if (unique && !isDir && !isCaseOnlyRename && fs.lstatSync(destAbs, { throwIfNoEntry: false })) {
+      const parsed = path.posix.parse(toPath);
+      const dir = parsed.dir;
+      const base = parsed.name;
+      const ext = parsed.ext || '.md';
+      let n = 2;
+      let candidate = dir ? `${dir}/${base} ${n}${ext}` : `${base} ${n}${ext}`;
+      while (candidate.toLowerCase() !== fromPath.toLowerCase() && await pathStat(await assertNoSymlinkEscape(root, candidate))) {
+        n += 1;
+        candidate = dir ? `${dir}/${base} ${n}${ext}` : `${base} ${n}${ext}`;
+      }
+      toPath = candidate;
+      destAbs = await assertNoSymlinkEscape(root, toPath);
+      isCaseOnlyRename =
+        fromPath.toLowerCase() === toPath.toLowerCase() &&
+        path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
+    }
+
+    // A name it had before is no new one: it can have it back.
+    await assertGoodNewSegments(root, toPath, path.posix.basename(canonicalFrom)).catch(async (err) => {
+      if (!(await hadName(archiveDir, `memory/notes/${canonicalFrom}`, `memory/notes/${toPath}`))) throw err;
+    });
+    if (fromPath === toPath) {
+      if (unique) {
+        return {
+          moved: { from: fromPath, to: toPath, isDir },
+          note: isDir ? null : await getNote(archiveDir, toPath, { alreadyQueued: true }),
+          updatedFiles: [],
+          updatedBeyond: [],
+        };
+      }
+      throw httpError(400, 'Source and destination paths are identical.');
+    }
+
     // Validate privacy document BEFORE mutating anything on disk so a corrupt privacy file
     // can never leave a move half-completed.
     await readPrivacyDoc(archiveDir);
-
-    // Case-only rename on Windows/macOS needs special care because lstat(destAbs) finds srcAbs!
-    const isCaseOnlyRename =
-      fromPath.toLowerCase() === toPath.toLowerCase() &&
-      path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
 
     const free = () => {
       // Where capitals make another name (Linux), the one that is there may be another note.

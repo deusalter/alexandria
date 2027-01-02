@@ -1203,12 +1203,16 @@ export function mount(host, route, ctx) {
       else while (from > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[from - 1])) from--;
     } else while (from < text.length && /\s/u.test(text[from])) from++;
     let words = text.slice(from), tailFrom = start + 1;
-    if (from > 0 && !/[.!?…。！？]["'”’»)\]]*\s*$/u.test(text.slice(0, from))) {
-      const sent = /[.!?…。！？]["'”’»)\]]*\s+(?=\S)/u.exec(words);
+    if (from > 0 && !/(?:\n|[.!?…。！？]["'”’»)\]]*)\s*$/u.test(text.slice(0, from))) {
+      const sent = /(?:[.!?…。！？]["'”’»)\]]*\s+|\r?\n\s*)(?=\S)/u.exec(words);
       if (sent && sent.index < 240) words = words.slice(sent.index + sent[0].length);
       else if (words.length < 320 && blocks[start + 1]?._text?.trim()) { words = blocks[start + 1]._text; tailFrom = start + 2; }
     }
-    for (let i = tailFrom; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
+    if (!words.trim()) {
+      for (let i = tailFrom; i < blocks.length; i++) {
+        if (blocks[i]._text?.trim()) { words = blocks[i]._text; break; }
+      }
+    }
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
       done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(null, { save: false }); },

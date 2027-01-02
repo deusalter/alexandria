@@ -138,6 +138,47 @@ try {
     await page.unroute('**/api/notes/file');
   });
 
+  await runner.check('brand-new note given a taken title keeps that title as "Name 2" instead of its first words when the tab closes', async () => {
+    await createNote(archiveDir, { path: 'Harbour Log.md', content: 'Earlier harbour log.\n' });
+
+    // Case 1: new note given a taken title + body words, then tab closes right away.
+    const p1 = await ctx.newPage();
+    p1.setDefaultTimeout(20000);
+    p1.on('pageerror', (e) => errors.push(e.message));
+    await p1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/new`, { timeout: 45000 });
+    await p1.waitForSelector('.ns-title');
+    await p1.click('.ns-title');
+    await p1.keyboard.type('Harbour Log');
+    await p1.keyboard.press('Enter');
+    await p1.keyboard.type('Gulls over the breakwater');
+    await p1.close({ runBeforeUnload: true });
+
+    await waitForCondition(async () => (await listNoteFiles()).includes('Harbour Log 2.md'), 'new note with taken title did not become Harbour Log 2.md', 8000);
+    const files1 = await listNoteFiles();
+    assert.equal(files1.includes('Gulls over the breakwater.md'), false, `note was named after its first words instead of Harbour Log 2.md: ${JSON.stringify(files1)}`);
+    assert.equal(files1.includes('Untitled.md'), false, `Untitled.md should not remain: ${JSON.stringify(files1)}`);
+    assert.ok((await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 2.md'), 'utf8')).includes('Gulls over the breakwater'));
+
+    // Case 2: untitled note autosaved with body words, then given a taken title, then tab closes right away.
+    const p2 = await ctx.newPage();
+    p2.setDefaultTimeout(20000);
+    p2.on('pageerror', (e) => errors.push(e.message));
+    await p2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/new`, { timeout: 45000 });
+    await p2.waitForSelector('.ns-title');
+    await p2.click('.sheet');
+    await p2.keyboard.type('Lantern oil by the pier');
+    await waitForCondition(async () => (await listNoteFiles()).some((f) => f === 'Untitled.md' || f === 'Lantern oil by the pier.md'), 'untitled draft did not autosave', 8000);
+    await p2.click('.ns-title');
+    await p2.keyboard.type('Harbour Log');
+    await p2.close({ runBeforeUnload: true });
+
+    await waitForCondition(async () => (await listNoteFiles()).includes('Harbour Log 3.md'), 'untitled note given taken title did not become Harbour Log 3.md', 8000);
+    const files2 = await listNoteFiles();
+    assert.equal(files2.includes('Lantern oil by the pier.md'), false, `temporary first-words file remained: ${JSON.stringify(files2)}`);
+    assert.ok((await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 3.md'), 'utf8')).includes('Lantern oil by the pier'));
+    assert.equal(await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log.md'), 'utf8'), 'Earlier harbour log.\n');
+  });
+
   await runner.check('existing note: late body save does not take a half-written name when you return to the title', async () => {
     let releasePut = null;
     const putHeld = new Promise((r) => { releasePut = r; });
