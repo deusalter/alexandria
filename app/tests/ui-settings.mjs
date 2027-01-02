@@ -119,4 +119,22 @@ await check('Archive Holds counts both days and notes in folders together', asyn
   equal([health.counts.memory, health.counts.notes], [1, 3], 'health counts days and folder notes separately');
 });
 
+await check('cached textZoom tracks root font-size changes immediately and Look draws all eleven skins and active line', async () => {
+  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] i svg', query: '?theme=proof&light=night&nohint' });
+  const got = await p.evaluate(async () => {
+    const { textZoom } = await import('/ui/js/scale.js');
+    const z1 = textZoom();
+    document.documentElement.style.fontSize = '200%';
+    const z2 = textZoom();
+    document.documentElement.style.fontSize = '';
+    const z3 = textZoom();
+    const cards = [...document.querySelectorAll('.looks .look')];
+    const grounds = cards.filter(c => c.style.getPropertyValue('--ground').trim()).length;
+    const hasLine = Boolean(document.querySelector('.looks .look[aria-checked=true] i svg'));
+    return { z1, z2, z3, count: cards.length, grounds, hasLine };
+  });
+  equal([got.z1, got.z2, got.z3], [1, 2, 1], 'textZoom tracks inline font-size synchronously');
+  equal([got.count, got.grounds, got.hasLine], [11, 11, true], 'all 11 theme cards skinned and active line drawn');
+});
+
 await t.finish();
