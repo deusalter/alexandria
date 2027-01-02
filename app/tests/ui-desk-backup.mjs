@@ -6,7 +6,7 @@ import { authenticateContext, createRunner, launchBrowser, startRealServer, wait
 import { equal, ok } from './helpers/bare.mjs';
 import { saidOf, sizeOf } from '../ui/desk/backup.js';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-back-')), dir = path.join(root, 'archive'), to = path.join(root, 'kept'); fs.mkdirSync(dir); fs.mkdirSync(to);
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-back-')), dir = path.join(root, 'archive'), to = path.join(root, 'kept'); fs.mkdirSync(path.join(dir, 'memory', 'notes'), { recursive: true }); fs.writeFileSync(path.join(dir, 'memory', 'notes', 'Note.md'), '# Note\n\nA line in the library.\n'); fs.mkdirSync(to);
 const { check, finish } = createRunner(), browser = await launchBrowser(), server = await startRealServer({ archiveDir: dir, keepArchive: true }), errors = [];
 const zips = () => fs.readdirSync(to).filter((n) => n.endsWith('.zip')), settings = async () => (await (await fetch(server.baseUrl + '/api/backup/settings', { headers: server.headers })).json()).settings;
 try {
@@ -46,7 +46,46 @@ try {
     const one = zips()[0]; fs.writeFileSync(path.join(to, one), 'spoiled'); await p.reload(); await p.waitForSelector('.back-row'); await p.click(`.back-row[title="${one}"]`); await p.waitForFunction(() => /cannot be read/.test(document.querySelector('.back-holds')?.textContent)); ok(await p.isDisabled('.back-open button:has-text("Restore")'), 'cannot be chosen'); await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); ok(await p.isDisabled('.back-open button:has-text("Restore")'), 'nor when it is opened again');
   });
   await check('an archive that was moved finds its new backups, and can restore them', async () => {
-    await p.unroute('**/api/backup'); const f = path.join(dir, 'backup-settings.json'), was = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(was), archiveId: 'another-place' })); await p.reload(); await p.waitForSelector('.back:not([hidden])'); await p.click('text=Back up now'); await p.waitForSelector('.back-row'); await p.click('.back-row'); await p.waitForSelector('.back-open button:enabled:has-text("Restore")'); fs.writeFileSync(f, was); await p.reload(); await p.waitForSelector('.back-row');
+    await p.unroute('**/api/backup'); const f = path.join(dir, 'backup-settings.json'), was = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(was), archiveId: 'another-place' })); await p.reload(); await p.waitForSelector('.back:not([hidden])'); await p.click('text=Back up now'); await p.waitForSelector('.back-row[title*="another-place"]'); await p.click('.back-row[title*="another-place"]'); await p.waitForSelector('.back-open button:enabled:has-text("Restore")'); fs.writeFileSync(f, was); await p.reload(); await p.waitForSelector('.back-row');
+  });
+  await check('an empty library never auto-writes a backup, and backups from another computer are shown and restorable', async () => {
+    const emptyLib = path.join(root, 'empty-lib'), emptyFolder = path.join(root, 'empty-dest');
+    fs.mkdirSync(emptyLib); fs.mkdirSync(emptyFolder);
+    const s2 = await startRealServer({ archiveDir: emptyLib, keepArchive: true });
+    const c2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(c2, s2);
+    const p2 = await c2.newPage(); p2.setDefaultTimeout(15000); p2.on('pageerror', (e) => errors.push(e.message));
+    try {
+      await p2.goto(`${s2.baseUrl}/ui/index.html?theme=mordant&nohint#settings/backup`, { timeout: 45000 });
+      await p2.waitForSelector('.back:not([hidden])');
+      // 1. Choosing an empty folder on an empty library turns Daily on but writes NO zip.
+      await p2.click('text=Choose a folder'); await p2.fill('.back-path', emptyFolder); await p2.keyboard.press('Enter');
+      await p2.waitForFunction((f) => document.querySelector('.back .set-path')?.textContent === f, emptyFolder);
+      equal(fs.readdirSync(emptyFolder).filter((n) => n.endsWith('.zip')).length, 0, 'no empty backup written');
+      equal(await p2.textContent('.back .back-when'), 'Never', 'still says Never');
+
+      // 2. Choosing the folder with backups from another path shows them (with library name), writes NO new zip, and restores one cleanly.
+      const beforeCount = fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length;
+      let postBackupCalls = 0;
+      let zipCountAtRestore = -1;
+      await p2.route('**/api/backup', (r) => { if (r.request().method() === 'POST') postBackupCalls++; return r.continue(); });
+      await p2.route('**/api/backup/restore', (r) => { zipCountAtRestore = fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length; return r.continue(); });
+      await p2.click('.back .word:text-is("Change")'); await p2.fill('.back-path', to); await p2.keyboard.press('Enter');
+      await p2.waitForSelector('.back-row');
+      equal(fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length, beforeCount, 'nothing new written before person acts');
+      const fromText = await p2.textContent('.back-row .back-from');
+      ok(fromText && /archive/i.test(fromText), 'library name shown: ' + fromText);
+      await p2.click('.back-row');
+      await p2.waitForSelector('.back-open button:enabled:has-text("Restore")');
+      await Promise.all([p2.waitForEvent('load'), p2.click('.back-open button:has-text("Restore")')]);
+      await p2.waitForFunction(() => /^Everything is as it was/.test(document.querySelector('.back-say')?.textContent || ''));
+      equal(postBackupCalls, 0, 'empty library never called POST /api/backup before restoring');
+      equal(zipCountAtRestore, beforeCount, 'empty library did not write a junk pre-restore backup');
+      equal(await p2.locator('.back-say button').count(), 0, 'no Undo pre-restore backup button when restored into empty library');
+      ok(fs.existsSync(path.join(emptyLib, 'memory', 'notes', 'Note.md')), 'restored files from other computer backup');
+    } finally {
+      await c2.close(); await s2.stop(false);
+    }
   });
   await check('in the app the computer’s own window chooses the folder', async () => {
     const other = path.join(root, 'other'); fs.mkdirSync(other); await p.unroute('**/api/backup'); await p.addInitScript((f) => { window.alexandriaDesktop = { isDesktop: true, chooseFolder: async () => f, onMenuAction: () => () => {}, getState: async () => ({}) }; }, other); await p.reload(); await p.waitForSelector('.back-row'); await p.click('.back-row'); await p.waitForSelector('.back-open'); await p.click('.back .word:text-is("Change")'); await p.waitForFunction((f) => document.querySelector('.back .set-path')?.textContent === f && document.querySelectorAll('.back-list li').length === 1, other); equal(fs.readdirSync(other).length, 1, 'a backup there too'); equal([await p.locator('.back-open').count(), await p.locator('.back-row[tabindex="0"]').count()], [0, 1], 'closed, and reached by Tab'); await p.focus('.back-row'); await p.keyboard.press('Escape');

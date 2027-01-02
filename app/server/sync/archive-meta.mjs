@@ -178,6 +178,18 @@ export function localComputerKey() {
   return localComputerIdentity().key;
 }
 
+/**
+ * Stable, anonymous per-installation history tag (`<platform>-<6hex>`) derived from
+ * `<appDataDir>/computer-id` (outside every library and independent of archive path or hostname).
+ * Returns null when the app data folder cannot be written and the id is only ephemeral.
+ */
+export function localHistoryTag() {
+  const { key, persisted } = localComputerIdentity();
+  if (!persisted) return null;
+  const suffix = crypto.createHash('sha256').update(`history-tag\0${key}`).digest('hex').slice(0, 6);
+  return `${process.platform}-${suffix}`.toLowerCase();
+}
+
 /** Legacy path-keyed marker from earlier versions (for single-computer upgrades and links). */
 export function legacyLocalMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
@@ -685,6 +697,7 @@ export function noteArchiveOpeningSync(archiveDir) {
 
   // One-time copy of matching legacy path-keyed marker files into this installation's own marker.
   // Legacy files are left untouched so any other computer that shared the same path can still use them.
+  const legacyKnownFolders = [];
   if (!existing) {
     const matchedLegacy = [];
     for (const legacyKey of legacyLocalKeysFor(base)) {
@@ -694,10 +707,13 @@ export function noteArchiveOpeningSync(archiveDir) {
       if (legacyState) {
         existing = mergeLocalSettingsState(existing, legacyState, computer);
         matchedLegacy.push(legacyKey);
+      } else if (fsSync.existsSync(path.join(base, '.alexandria', `known-folders-${legacyKey}.json`))) {
+        legacyKnownFolders.push(legacyKey);
       }
     }
     if (existing) {
-      const next = matchedLegacy.length ? { ...existing, migratedFrom: matchedLegacy } : existing;
+      const allMigrated = [...new Set([...matchedLegacy, ...legacyKnownFolders])].sort();
+      const next = allMigrated.length ? { ...existing, migratedFrom: allMigrated } : existing;
       writeOwnSettingsStateSync(base, identity, next);
       pendingCache.delete(archiveKey(base));
       return Boolean(next.settled);
@@ -766,11 +782,13 @@ export function noteArchiveOpeningSync(archiveDir) {
     settled = true;
   }
 
+  const migrated = legacyKnownFolders.length ? { migratedFrom: [...new Set(legacyKnownFolders)].sort() } : {};
   const state = settled
-    ? { version: 1, computer, settled: true, at: nowIso }
+    ? { version: 1, computer, ...migrated, settled: true, at: nowIso }
     : {
         version: 1,
         computer,
+        ...migrated,
         settled: false,
         firstSeenAt: typeof otherUnsettled?.firstSeenAt === 'number' ? Math.min(now, otherUnsettled.firstSeenAt) : now,
         lastChangedAt: Math.max(now, typeof otherUnsettled?.lastChangedAt === 'number' ? otherUnsettled.lastChangedAt : 0),

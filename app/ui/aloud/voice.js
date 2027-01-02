@@ -3,7 +3,7 @@
 //
 // A text: { key, title, lang, href(place), get(place) → { text, skip, lang, verse?, title?: a pause comes after it, who?: said before it } | null,
 //           next(place, d) → place | null, kept(place, at, went), ended?() }.  A place names one paragraph; only the text knows how.
-import { languageOf, plain, sentenceFrom, sentences, tongueOf, voicesFor } from './words.js';
+import { languageOf, plain, sentenceFrom, sentences, tongueOf, voiceRank, voicesFor } from './words.js';
 
 const SLOW = .5, FAST = 3, FAR = 200, REST = 650;   // so many paragraphs are passed over at most; a rest after a title
 
@@ -21,7 +21,10 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     const come = () => { if (!own()) return; synth.removeEventListener?.('voiceschanged', come); clearTimeout(late); done(true); }, late = setTimeout(() => { synth.removeEventListener?.('voiceschanged', come); known = null; done(false); }, 4000); synth.addEventListener?.('voiceschanged', come);
   });
   const tongue = () => para?.tongue ?? tongueOf('', text?.lang), voices = (lang = tongue()) => voicesFor(all(), lang);
-  const chosen = (lang = tongue()) => { const l = voices(lang), w = wish().voices[lang || 'any']; return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || l[0] || null; };
+  const chosen = (lang = tongue()) => {
+    const l = voices(lang), w = wish().voices[lang || 'any'];
+    return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || [...l].sort((a, b) => voiceRank(b) - voiceRank(a))[0] || null;
+  };
 
   // The sentences that have something to say.
   const parts = (x, lang) => sentences(x.text, x.lang || lang).filter((s) => /[\p{L}\p{N}]/u.test(plain(x.text, s.start, s.end, x.skip, x.verse).say));

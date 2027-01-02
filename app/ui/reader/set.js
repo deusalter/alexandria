@@ -400,7 +400,7 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech'))) return;   // a scene that opens with a speech
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech, .pdf-page'))) return;   // a scene that opens with a speech, or a mid-book OCR page before earlier pages are read
   if (first.matches('.stanza') && first.querySelectorAll('.line').length > 5) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);

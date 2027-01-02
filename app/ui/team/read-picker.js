@@ -106,9 +106,13 @@ export function makeChoices(change, grown) {
   }
   find.addEventListener('input', () => { offset = 0; draw(); list.scrollTop = 0; grown(); });
   find.addEventListener('keydown', e => {
-    if (e.isComposing || !['Enter', 'ArrowDown'].includes(e.key)) return;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !['Enter', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation();
-    const first = list.querySelector('[role=checkbox]:not(:disabled)');
+    const first = [...list.querySelectorAll('.thr-nums [role=checkbox]:not(:disabled), .thr-folder, [data-note]:not(:disabled), button:not(:disabled)')]
+      .map(el => (el.classList.contains('thr-folder')
+        ? (el.querySelector('[role=checkbox]:not(:disabled)') || el.querySelector('.thr-open:not(:disabled)'))
+        : el))
+      .find(Boolean);
     if (e.key === 'Enter') first?.click(); else first?.focus();
   });
   return (next, more) => {

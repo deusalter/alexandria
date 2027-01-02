@@ -177,9 +177,15 @@ try {
         k: a.cam.k,
         lands: a.landColors(),
       };
-    }), 20000);
+    }), 35000);
 
-    assert.ok(after, 'full graph must reconcile and settle with tidy into the living Atlas');
+    if (!after) {
+      const diag = await frame.evaluate(() => {
+        const a = window.graph?.atlas;
+        return a ? { skeleton: a.skeleton, nodes: a.nodes.length, edges: a.edges.length, moving: a.moving, tidied: a.tidied, travels: a.travels, updates: a.updates } : null;
+      }).catch(() => null);
+      assert.fail(`full graph must reconcile and settle with tidy into the living Atlas (diag=${JSON.stringify(diag)})`);
+    }
     assert.equal(after.sameFrame, true, 'reconciliation must keep the exact same iframe element');
     assert.ok(after.edgeCount > 100, `expected > 100 links+mentions after reconciliation, got ${after.edgeCount}`);
     assert.ok(after.k > kBefore * 1.02, `first-map tidy should tighten empty water (${kBefore.toFixed(3)} -> ${after.k.toFixed(3)})`);

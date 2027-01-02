@@ -6,7 +6,9 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
+import { isMac } from './commands.js';
 import { pageRoots } from './dom.js';
+import { makeSwipeNav } from './wheel.js';
 import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
@@ -50,6 +52,7 @@ const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', mark
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  if ((kind === 'notes' || kind === 'marks') && rest[0]) return bookName(rest[0]) || PARTS[kind] || '';
   const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
@@ -345,6 +348,7 @@ export function go(hash, opts = {}) {
 
 /** Moves keyboard focus into the open page when focus is outside #main, without redrawing or scrolling. */
 function focusPage() {
+  emit('place:focus');
   const main = document.getElementById('main');
   if (!main || document.activeElement?.closest?.('#main')) return;
   const target = state.place?.leaf || state.place?.focus?.() || main;
@@ -806,6 +810,7 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
     addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    addEventListener('wheel', onMacSwipeWheel, { passive: true });
     on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
   arrive();
@@ -831,6 +836,33 @@ function onSwipeGuardWheel(e) {
   if (e.deltaX !== 0 || document.documentElement.classList.contains('book-pages')) {
     lastSwipeGuardAt = performance.now();
   }
+}
+const macSwipeNav = makeSwipeNav();
+function hasHorizontalScroller(node) {
+  for (let el = node?.nodeType === 1 ? node : node?.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const ox = getComputedStyle(el).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+  }
+  return false;
+}
+function onMacSwipeWheel(e) {
+  if (!isMac && !document.documentElement.classList.contains('desktop-mac')) return;
+  if (e.defaultPrevented
+    || document.documentElement.classList.contains('book-pages')
+    || state.route?.surface === 'graph'
+    || document.body.classList.contains('graph-wide')
+    || document.getElementById('main')?.inert
+    || document.querySelector('#finder:not([hidden]), .plate:not([hidden]), .orig-pane, .menu-list, .leaf-stage.active, .near-plate.here')
+    || e.target?.closest?.('canvas, iframe, input, textarea, [contenteditable]')
+    || hasHorizontalScroller(e.target)) {
+    if (e.deltaX) macSwipeNav.reset();
+    return;
+  }
+  const dir = macSwipeNav.feed(e);
+  if (dir === 'back' && (history.state?.besideNote || behind())) step('back', 'swipe-wheel');
+  else if (dir === 'forward' && ahead()) step('forward', 'swipe-wheel');
 }
 
 // ---------- the text last open, and where you were in it ----------
@@ -881,9 +913,25 @@ export function readableId(id) {
   const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
   return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
 }
+/** A book or chapter that has actually been opened before (never an unopened default fallback). */
+function openedReaderId() {
+  const direct = [store.get('visiting', null)?.textId, store.get('last.reader', null)].find(readableId);
+  if (direct) return direct;
+  let best = null, bestAt = -1;
+  for (const w of A.works || []) {
+    if (w.id.startsWith('ms-') || !readableId(w.id)) continue;
+    const at = Math.max(store.when('place.' + w.id), store.when('last.' + w.id), Date.parse(w.lastOpened || '') || 0);
+    const hasHistory = at > 0 || (w.progress || 0) > 0 || (w.timesRead || 0) > 0
+      || /read|finish/i.test(String(w.status || '').replace(/\bunread\b/gi, ''));
+    if (hasHistory && at > bestAt) { bestAt = at; best = w.id; }
+  }
+  return best;
+}
 /** Single source for what Reader opens (and what the left bar names beside Reader). */
-export function readerTarget(arg = null) {
-  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+export function readerTarget(arg = null, { openedOnly = false } = {}) {
+  const id = openedOnly
+    ? ([arg, openedReaderId()].find(readableId) || null)
+    : ([arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null);
   if (!id) return null;
   const obj = known(id);
   const work = obj

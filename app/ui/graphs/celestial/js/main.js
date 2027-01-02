@@ -1148,6 +1148,7 @@ function chooseSeek(k) {
   if (r.c !== undefined) goCluster(r.c); else selectNode(r.i);
 }
 seekIn.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) { e.stopPropagation(); return; }
   if (e.key === 'ArrowDown') { seekOn = Math.min(seekRes.length - 1, seekOn + 1); renderSeek(); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { seekOn = Math.max(0, seekOn - 1); renderSeek(); e.preventDefault(); }
   else if (e.key === 'Enter') { chooseSeek(seekOn); e.preventDefault(); }

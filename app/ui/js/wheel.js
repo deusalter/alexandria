@@ -213,3 +213,86 @@ export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page 
     },
   };
 }
+
+/**
+ * Recognises a deliberate macOS two-finger sideways trackpad swipe for Back / Forward
+ * without firing on vertical scroll wobble, discrete mouse-wheel clicks, or inertia tails.
+ * Returns 'back' (deltaX < 0), 'forward' (deltaX > 0), or null.
+ */
+export function makeSwipeNav({ threshold = 90, cooldown = 320 } = {}) {
+  const kindOf = makeWheelKind();
+  let acc = 0;
+  let lastAt = -1e4;
+  let lastVertAt = -1e4;
+  let lockedAt = -1e4;
+  let lockedDir = 0;
+  let lastDelta = 0;
+  let locked = false;
+
+  const reset = () => {
+    acc = 0;
+    locked = false;
+    lockedDir = 0;
+    lastDelta = 0;
+  };
+
+  return {
+    reset,
+    feed(e, now = performance.now()) {
+      if (!e || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+        reset();
+        return null;
+      }
+      const dx = e.deltaX || 0;
+      const dy = e.deltaY || 0;
+      const ax = Math.abs(dx);
+      const ay = Math.abs(dy);
+      const kind = kindOf(e, now);
+      if (ay > ax * 1.1 && ay >= 1) {
+        lastVertAt = now;
+        acc = 0;
+        lastAt = now;
+        return null;
+      }
+      if (kind !== 'trackpad' || ax < 1 || ax <= ay * 2) return null;
+      if (now - lastVertAt < 260) return null;
+
+      const gap = now - lastAt;
+      const dir = dx > 0 ? 1 : -1;
+      const reversed = lockedDir !== 0 && dir !== lockedDir;
+
+      if (gap >= 320 || (gap >= 160 && (!locked || (Math.abs(lastDelta) <= 20 && ax >= Math.abs(lastDelta) * 1.4)))) {
+        acc = 0;
+        locked = false;
+        lockedDir = 0;
+        lastDelta = 0;
+      }
+      if (reversed) {
+        acc = 0;
+        locked = false;
+        lockedDir = 0;
+      }
+      const freshPush = locked && !reversed && gap > 90 && ax > Math.abs(lastDelta) * 1.6 && ax >= 20;
+      if (freshPush) {
+        locked = false;
+        lockedDir = 0;
+        acc = 0;
+      }
+
+      lastAt = now;
+      lastDelta = dx;
+      if (locked) return null;
+
+      acc += dx;
+      if (Math.abs(acc) >= threshold && (dir !== lockedDir || now - lockedAt > cooldown)) {
+        const out = acc < 0 ? 'back' : 'forward';
+        acc = 0;
+        lockedAt = now;
+        lockedDir = dir;
+        locked = true;
+        return out;
+      }
+      return null;
+    },
+  };
+}

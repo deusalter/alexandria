@@ -2,7 +2,7 @@
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { commandOf, heldKey, keyName, keyed } from '../commands.js';
+import { commandOf, heldKey, keyLabel, keyName, keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
@@ -267,8 +267,7 @@ export function dialogue(act) {
         renderFoot();
         foot.querySelector('.dl-more')?.focus({ preventScroll: true });
         if (act.grown) act.grown();
-      } else if (running()) act.stop();
-      else { cleanupWordLook(); act.close(); }
+      } else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
@@ -294,7 +293,7 @@ export function dialogue(act) {
       return;
     }
     const quickBtn = !now.turns.length && !now.slip && !line.disabled && have?.length && act.quick
-      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: 'Quick question (Shift+A)', 'aria-label': 'Quick question' })
+      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: `Quick question (${keyLabel('Shift A')})`, 'aria-label': 'Quick question' })
       : null;
     const earlierBtn = !now.turns.length && !now.slip && empty && now.hasEarlier && act.earlier
       ? button('Earlier', () => { moreOpen = false; act.earlier(); }, { class: 'mbt dl-earlier' })
@@ -346,7 +345,7 @@ export function dialogue(act) {
     const empty = !line.value.trim();
     const writing = !!now.slip || !empty || !now.turns.length;
     const inLeaf = Boolean(el.closest('.at-leaf'));
-    who.hidden = running() || who.childElementCount < 2 || !writing;
+    who.hidden = running() || !who.childElementCount || !writing;
     if (inLeaf) {
       if (writing !== lastWriting || (!now.turns.length && empty !== lastEmpty)) renderFoot();
       send.hidden = !!now.slip;
@@ -514,6 +513,7 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
+        if (choice.length === 1) return chosenModelLabel(id, m, agentList);
         return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {

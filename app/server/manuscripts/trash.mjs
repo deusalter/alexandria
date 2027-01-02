@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { moveToTrash, safeResolve } from '../fs-atomic.mjs';
+import { acknowledgeLocalFileChange, findIdenticalWaitingCopiesForFile } from '../sync/identical-hold.mjs';
 import {
   assertManuscriptId,
   hashBytes,
@@ -48,10 +49,19 @@ function parseTrashedChapterName(trashFileName, msId) {
  * Move a chapter file into `<archive>/.trash/` using `moveToTrash` from `fs-atomic.mjs`.
  * Returns the destination trash path, or null if the file did not exist.
  */
-export async function trashChapterFile(archiveDir, msId, fileName) {
+export async function trashChapterFile(archiveDir, msId, fileName, { includeWaitingCopies = true } = {}) {
   if (!fileName) return null;
   const srcPath = safeResolve(manuscriptDir(archiveDir, msId), fileName);
-  return moveToTrash(archiveDir, srcPath);
+  const srcBuf = includeWaitingCopies ? await fs.readFile(srcPath).catch(() => null) : null;
+  const waitingCopies = srcBuf
+    ? await findIdenticalWaitingCopiesForFile(archiveDir, `manuscripts/${msId}/${fileName}`, srcBuf).catch(() => [])
+    : [];
+  const moved = await moveToTrash(archiveDir, srcPath);
+  for (const copy of waitingCopies) {
+    await moveToTrash(archiveDir, copy.abs).catch(() => null);
+  }
+  await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}/${fileName}`).catch(() => {});
+  return moved;
 }
 
 /**

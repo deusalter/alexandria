@@ -1,6 +1,7 @@
 /* Quiet hover & keyboard-focus preview for resolved [[wikilinks]] in Notes.
    Shows the target note's title, folder, and opening lines (or the targeted #Heading / #^block)
    after a short deliberate rest on hover or keyboard focus, without blocking clicks or firing while editing. */
+import { A, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { menuOpen } from '../menu.js';
@@ -14,8 +15,34 @@ const HIDE_GRACE_MS = 180;
 const CACHE_LIMIT = 40;
 const cache = new Map(); // path -> { title, folder, content }
 
+const bookCache = new Map(); // key -> { title, meta, lines }
 on('notes:changed', () => cache.clear());
-on('archive:changed', () => cache.clear());
+on('archive:changed', () => { cache.clear(); bookCache.clear(); });
+
+async function loadBookPreview(workId, textId, chapterTitle) {
+  const key = `${workId}\0${textId || ''}\0${chapterTitle || ''}`;
+  if (bookCache.has(key)) return bookCache.get(key);
+  const w = A.get(workId);
+  if (!w) return null;
+  const title = w.short || w.title || workId;
+  const meta = [w.author, chapterTitle || (w.yearLabel || (w.year ? String(w.year) : ''))].filter(Boolean).join(' · ');
+  const lines = [];
+  const chapId = textId || w.anchorTexts?.[0] || null;
+  if (chapId) {
+    const res = await api('GET', '/api/texts/' + encodeURIComponent(chapId)).catch(() => null);
+    const blocks = res?.text?.blocks || res?.blocks || [];
+    for (const b of blocks) {
+      const txt = String(b?.text || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length < 20) continue;
+      lines.push({ kind: 'p', text: txt.length > 260 ? txt.slice(0, 257).trimEnd() + '…' : txt });
+      if (lines.length >= 2) break;
+    }
+  }
+  const rec = { title, meta, lines };
+  bookCache.set(key, rec);
+  if (bookCache.size > CACHE_LIMIT) bookCache.delete(bookCache.keys().next().value);
+  return rec;
+}
 
 function parseLinkHref(href) {
   const raw = String(href || '');
@@ -139,27 +166,44 @@ export function attachLinkHover(container, scroll) {
   const showFor = async (linkEl) => {
     if (!linkEl.isConnected || !container.isConnected) return;
     if (container.querySelector('.md-edit') || menuOpen()) return;
-    const parsed = parseLinkHref(linkEl.getAttribute('href'));
-    if (!parsed) return;
+    const bookId = linkEl.getAttribute('data-book');
+    const parsed = bookId ? null : parseLinkHref(linkEl.getAttribute('href'));
+    if (!bookId && !parsed) return;
     const mine = ++seq;
-    const rec = await loadNote(parsed.path);
-    if (mine !== seq || activeLink !== linkEl || !linkEl.isConnected || container.querySelector('.md-edit') || menuOpen()) return;
-    if (!rec) return;
+    let title = '', meta = '', lines = [], emptyLabel = 'Empty note', dataAttr = {};
+    if (bookId) {
+      const rec = await loadBookPreview(bookId, linkEl.getAttribute('data-book-text') || '', linkEl.getAttribute('data-book-chapter') || '');
+      if (mine !== seq || activeLink !== linkEl || !linkEl.isConnected || container.querySelector('.md-edit') || menuOpen()) return;
+      if (!rec) return;
+      title = rec.title;
+      meta = rec.meta;
+      lines = rec.lines;
+      emptyLabel = 'Book in your library';
+      dataAttr = { 'data-book': bookId };
+    } else {
+      const rec = await loadNote(parsed.path);
+      if (mine !== seq || activeLink !== linkEl || !linkEl.isConnected || container.querySelector('.md-edit') || menuOpen()) return;
+      if (!rec) return;
+      const ex = excerptOf(rec, parsed.at);
+      title = rec.title;
+      const folderLabel = rec.folder ? rec.folder.split('/').join(' › ') : '';
+      meta = [folderLabel, ex.sub].filter(Boolean).join(' · ');
+      lines = ex.lines;
+      dataAttr = { 'data-path': parsed.path };
+    }
     const linkRect = linkEl.getBoundingClientRect();
     if (scroll) {
       const sr = scroll.getBoundingClientRect();
       if (linkRect.bottom <= sr.top || linkRect.top >= sr.bottom) return;
     }
-    const { sub, lines } = excerptOf(rec, parsed.at);
-    const folderLabel = rec.folder ? rec.folder.split('/').join(' › ') : '';
     const el = h(
       'div',
-      { id: `wl-hover-${mine}`, class: 'wl-hover ov', role: 'tooltip', 'data-path': parsed.path },
-      h('a', { class: 'wl-hover-title', href: linkEl.getAttribute('href') }, rec.title),
-      folderLabel || sub ? h('div', { class: 'wl-hover-meta' }, [folderLabel, sub].filter(Boolean).join(' · ')) : null,
+      { id: `wl-hover-${mine}`, class: 'wl-hover ov', role: 'tooltip', ...dataAttr },
+      h('a', { class: 'wl-hover-title', href: linkEl.getAttribute('href') }, title),
+      meta ? h('div', { class: 'wl-hover-meta' }, meta) : null,
       lines.length
         ? h('div', { class: 'wl-hover-body' }, ...lines.map(l => h(l.kind === 'h' ? 'div' : 'p', { class: l.kind === 'h' ? 'wl-hover-h' : null }, l.text)))
-        : h('p', { class: 'wl-hover-empty' }, 'Empty note'),
+        : h('p', { class: 'wl-hover-empty' }, emptyLabel),
     );
     el.addEventListener('pointerenter', () => { clearTimeout(hideTimer); hideTimer = 0; });
     el.addEventListener('pointerleave', scheduleHide);

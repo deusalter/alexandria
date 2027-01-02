@@ -1694,6 +1694,7 @@ function renderResults(q) {
 function goResult() { const r = results[rSel]; if (!r) return; closeSearch(); if (r.m !== undefined) { deselect(); const fr = frameMassif(r.m, null); flyTo(fr.T, fr.D, fr.N); } else select(r.n, true); }
 $('#search input').addEventListener('input', (e) => renderResults(e.target.value));
 $('#search input').addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) { e.stopPropagation(); return; }
   if (e.key === 'Enter') { e.preventDefault(); goResult(); }
   else if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); rSel = Math.max(0, Math.min(results.length - 1, rSel + (e.key === 'ArrowDown' ? 1 : -1))); $('#results').querySelectorAll('li').forEach((li, k) => li.classList.toggle('sel', k === rSel)); }

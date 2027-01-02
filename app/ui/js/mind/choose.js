@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { isMac } from '../commands.js';
 import { carry, endsOf, plain, withEnds } from './line-ends.js';
 import { linksByName } from './markdown.js';
 import { mergeText } from './merge.js';
@@ -419,11 +420,12 @@ export function chooser(page) {
     const s = getSelection(),
       whole = e.ctrlKey || e.metaKey || e.altKey,
       [node, offset] = [s.focusNode, s.focusOffset];
-    if (/^(Home|End)$/.test(e.key) && whole) {
-      s.extend(el, e.key === 'Home' ? top() : page.blocks.length);
+    if ((/^(Home|End)$/.test(e.key) && whole) || (isMac && e.metaKey && !e.altKey && !e.ctrlKey && /^Arrow(Up|Down)$/.test(e.key))) {
+      s.extend(el, /^(Home|ArrowUp)$/.test(e.key) ? top() : page.blocks.length);
       return show();
     }
-    const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
+    const lineEdge = isMac && e.metaKey && !e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key);
+    const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) || lineEdge ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
     for (let k = /^Page/.test(e.key) ? 15 : 1; k; k--) s.modify('extend', STEPS[e.key], by);
     const end = el.children[page.blocks.length];
     if (!el.contains(s.focusNode) || (end && end.contains(s.focusNode))) {

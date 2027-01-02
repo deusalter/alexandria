@@ -775,6 +775,7 @@ export function picturesPlace(main, graph) {
         autocomplete: 'off',
         oninput: () => (wish = line.value),
         onkeydown: e => {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key === 'Enter') who.querySelector('button')?.click();
           else if (e.key === 'ArrowRight' && !line.value) {
             e.preventDefault(); // or the strip goes on to the one after
