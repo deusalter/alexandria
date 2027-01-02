@@ -13,9 +13,11 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowMade, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
+import { mergeText } from './merge.js';
+import { attachLinkHover } from './link-hover.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -23,6 +25,7 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
+import { restoreRemoval } from './choose.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -139,6 +142,7 @@ export async function note(P, at) {
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
+      nowMade(made.note.path);
       lead(made.note.path);
     } catch (e) {
       failed(e);
@@ -304,13 +308,13 @@ export async function note(P, at) {
       if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
       if (same) sayName();
       now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
-      // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
-      if (now && (now.content === saved || body.text() === saved)) {
-        if (now.content !== saved) body.set(now.content);
-        saved = now.content;
-        mtime = now.mtimeMs;
-        rev = now.rev || null;
-        if (untitled && !title.value.trim()) fit();
+      // Links in it may follow the move. Lay any unsaved words over it when they touch different places.
+      if (now) {
+        const res = adopt(now);
+        if (res === 'wait' && !later) {
+          later = true;
+          afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
+        }
       }
     }
     if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
@@ -340,8 +344,41 @@ export async function note(P, at) {
     }
     nowOpen()?.redrawColumn?.(reload);
   }
+  /* Lays any unsaved edits over a newer server version when they touch different places.
+     Returns 'same', 'merged', 'wait' (pointer press/IME/property edit active), or 'conflict'. */
+  function adopt(now, { schedule = true } = {}) {
+    if (!now || now.content == null) return 'conflict';
+    if (now.content === saved) {
+      mtime = now.mtimeMs ?? mtime;
+      rev = now.rev || rev;
+      return 'same';
+    }
+    const mine = body.text();
+    if (mine === saved) {
+      if (!body.follow(now.content)) return 'wait';
+      saved = now.content;
+      mtime = now.mtimeMs ?? mtime;
+      rev = now.rev || null;
+      sameName(body.el, P);
+      if (untitled && !title.value.trim()) fit();
+      return 'merged';
+    }
+    const got = mergeText(saved, now.content, mine);
+    if (!got) return 'conflict';
+    if (!body.follow(got.text, got.shift)) return 'wait';
+    saved = now.content;
+    mtime = now.mtimeMs ?? mtime;
+    rev = now.rev || null;
+    sameName(body.el, P);
+    if (untitled && !title.value.trim()) fit();
+    if (schedule && body.text() !== saved) {
+      clearTimeout(timer);
+      timer = setTimeout(save, patience(pace));
+    }
+    return 'merged';
+  }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
-  async function write(opts = {}) {
+  async function write(opts = {}, tries = 0) {
     if (moves.any()) await shift();
     pace.since = 0;
     const text = body.text();
@@ -376,7 +413,7 @@ export async function note(P, at) {
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
-      if (e.data?.now) return calledNow(e.data.now).then(write);
+      if (e.data?.now) return calledNow(e.data.now).then(() => write(opts, tries));
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
@@ -390,7 +427,31 @@ export async function note(P, at) {
         late = false;
         return;
       }
-      if (e.status === 409 && (await meet().catch(() => false))) return;
+      if (e.status === 409) {
+        const disk = e.data?.currentContent != null
+          ? { content: e.data.currentContent, rev: e.data.currentRev || null, mtimeMs: e.data.diskMtimeMs ?? mtime }
+          : await ask('/api/notes/file', { path: P.path }).then(r => r.note, () => null);
+        const merged = disk && adopt(disk, { schedule: false });
+        if (merged === 'merged' || merged === 'same') {
+          P.work?.load();
+          if (body.text() !== saved && tries < 3) return write(opts, tries + 1);
+          if (body.text() !== saved) {
+            clearTimeout(timer);
+            timer = setTimeout(save, 300);
+          } else {
+            ask('/api/notes/file', { path: P.path }).then(({ note: full }) => {
+              if (P.path === full.path && P.page.isConnected) { learn(full); aside.say(full); }
+            }).catch(() => {});
+          }
+          return;
+        }
+        if (merged === 'wait') {
+          clearTimeout(timer);
+          timer = setTimeout(save, 300);
+          return;
+        }
+        if (await meet().catch(() => false)) return;
+      }
       try {
         const { note: mine } = await beside(text),
           naming = title.value !== called(); // the name you are giving it is asked for next
@@ -432,12 +493,12 @@ export async function note(P, at) {
     return true;
   }
   const owed = [];
-  /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
-     meets it in write(). */
+  /* The file changed somewhere else. Follow it directly when clean, or lay unsaved words over it when they touch
+     different places. Genuine conflicts on the same words meet in write(). */
   let emptied = false; // it was found empty, and is looked at once more before you see that
   let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
-    if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
+    if (!P.path || left || !P.page.isConnected) return;
     let now;
     try {
       now = (await ask('/api/notes/file', { path: P.path })).note;
@@ -452,18 +513,21 @@ export async function note(P, at) {
       return;
     }
     emptied = false;
-    if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
+    if (left || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
-    if (now.content !== saved && (chosen || !body.follow(now.content))) {
+    if (now.content !== saved && chosen) {
       if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
       later = true;
       return;
     }
-    mtime = now.mtimeMs;
-    rev = now.rev || null;
-    saved = body.text();
-    if (untitled && !title.value.trim()) fit();
+    const res = adopt(now);
+    if (res === 'wait') {
+      if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
+      later = true;
+      return;
+    }
+    if (res === 'conflict') return;
     learn(now);
     aside.say(now);
   }
@@ -633,17 +697,12 @@ export async function note(P, at) {
         P.work?.find();
         if (back.followed) refresh().catch(e => console.error(e));
         const revNow = back.note || (await ask('/api/notes/file', { path: fromPath })).note;
-        const revSame = revNow.content === saved;
-        const wasAt = body.at;
-        const delta = revNow.content.length - saved.length;
-        if (revSame || body.text() === saved) {
-          mtime = revNow.mtimeMs;
-          rev = revNow.rev || null;
-          if (!revSame) body.set(revNow.content);
-          saved = revNow.content;
+        const revRes = adopt(revNow, { schedule: P.page.isConnected });
+        if (revRes === 'wait' && !later && P.page.isConnected) {
+          later = true;
+          afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
         }
         sameName(body.el, P);
-        if (!revSame && wasAt != null) body.back(Math.max(0, wasAt + delta));
         if (P.page.isConnected) {
           title.value = called();
           nameIn();
@@ -652,7 +711,7 @@ export async function note(P, at) {
           emit('notes:changed');
           rule?.refresh()?.catch(() => {});
           ask('/api/notes/file', { path: fromPath }).then(({ note: full }) => {
-            if (P.path === fromPath && P.page.isConnected) aside.say(full);
+            if (P.path === fromPath && P.page.isConnected) { learn(full); aside.say(full); }
           }).catch(() => {});
         } else {
           nowOpen()?.redrawColumn?.(true);
@@ -681,21 +740,14 @@ export async function note(P, at) {
       untitled = false;
       sayName(asked);
       const now = done.note || (await ask('/api/notes/file', { path: to })).note;
-      const same = now.content === saved;
       // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
-      // unless you have written more since. Then the next save finds it and puts yours beside it.
-      if (same || body.text() === saved) {
-        const wasAt = body.at;
-        const delta = now.content.length - saved.length;
-        mtime = now.mtimeMs;
-        rev = now.rev || null;
-        if (!same) body.set(now.content);
-        saved = now.content;
-        sameName(body.el, P);
-        if (!same && wasAt != null) body.back(Math.max(0, wasAt + delta));
-      } else {
-        sameName(body.el, P);
+      // laying any unsaved words over it when they touch different places.
+      const res = adopt(now);
+      if (res === 'wait' && !later) {
+        later = true;
+        afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
       }
+      sameName(body.el, P);
       if (!steppedBack) {
         placed(false);
         emit('notes:changed');
@@ -712,7 +764,7 @@ export async function note(P, at) {
         // Refresh margin/backlinks and project rules without delaying the visible rename.
         rule?.refresh()?.catch(() => {});
         ask('/api/notes/file', { path: to }).then(({ note: full }) => {
-          if (P.path === to && P.page.isConnected) aside.say(full);
+          if (P.path === to && P.page.isConnected) { learn(full); aside.say(full); }
         }).catch(() => {});
       }
     } catch (e) {
@@ -1109,7 +1161,9 @@ export async function note(P, at) {
   addEventListener('beforeunload', onBeforeUnload);
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
+  const stopHover = attachLinkHover(body.el, scroll);
   function finish() {
+    stopHover();
     done();
     back?.();
     removeEventListener('beforeunload', onBeforeUnload);
@@ -1130,7 +1184,9 @@ const saverOf = P => async () => {
       failed(e);
     }
   };
-/** Anything that is not a note: a picture, or its name and a way to have it. */
+const CODE_TEXT = /\.(py|json|jsonc|js|mjs|cjs|ts|tsx|jsx|css|scss|less|html|htm|xml|yaml|yml|toml|ini|cfg|conf|sh|bash|zsh|ps1|sql|r|rb|go|rs|c|h|cc|cpp|hpp|java|kt|swift|lua|tex|bib|log|diff|patch)$/i;
+const MAX_CODE_BYTES = 512 * 1024;
+/** Anything that is not a note: a picture, a readable code/data file, or its name and a way to have it. */
 function file(P, n) {
   const name = P.path.split('/').pop(),
     save = saverOf(P);
@@ -1203,6 +1259,38 @@ function file(P, n) {
       };
     }
     else leaf.append(player(raw(P.path), name, P.stop));
-  } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
+  } else if (PICTURE.test(name)) {
+    P.leaf.append(h('div', { class: 'ns-file' }, picture(P.path, { alt: name })));
+  } else if (CODE_TEXT.test(name)) {
+    let was = '';
+    const code = h('code');
+    const pre = h('pre', { class: 'ns-code', dir: 'ltr' }, code);
+    const copy = b('Copy', () => navigator.clipboard?.writeText(was).then(() => toast('Copied.'), () => failed(new Error('Could not copy.'))));
+    const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, name), copy, b('Save a copy', save)), pre));
+    P.leaf.append(leaf);
+    const read = async () => {
+      const got = await fetch(raw(P.path), { cache: 'no-store' });
+      if (!got.ok) throw new Error();
+      const len = Number(got.headers.get('content-length') || 0);
+      if (len > MAX_CODE_BYTES) return null;
+      const text = await got.text();
+      if (text.length > MAX_CODE_BYTES || text.includes('\0')) return null;
+      return text;
+    };
+    const first = read()
+      .then(text => {
+        if (!P.page.isConnected) return;
+        if (text === null) return leaf.replaceWith(only(true));
+        code.textContent = was = text;
+      })
+      .catch(() => P.page.isConnected && leaf.replaceWith(only(true)));
+    P.follow = async () => {
+      await first;
+      if (!pre.isConnected) return;
+      const now = await read().catch(() => null);
+      if (now === null || now === was) return;
+      code.textContent = was = now;
+    };
+  } else P.leaf.append(only());
   margin(P, n, turns, null);
 }

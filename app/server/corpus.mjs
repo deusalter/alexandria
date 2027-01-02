@@ -181,12 +181,13 @@ function buildAgents(since) {
 export async function buildCorpusData(archiveDir, opts = {}) {
   const includeBlocks = opts.includeBlocks !== false;
   const includeTexts = opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks;
+  const sync = opts.sync !== false;
   const heard = lastArchiveEvent(archiveDir); // asked before anything is read: a change made meanwhile is told of again
-  const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts });
+  const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts, sync });
   const { works, texts, annotations, manuscripts, memories, summons } = archive;
 
   const today = todayIso();
-  const discoveries = await loadAllDiscoveries(archiveDir);
+  const discoveries = Array.isArray(opts.discoveries) ? opts.discoveries : await loadAllDiscoveries(archiveDir);
   const earliest = collectEarliestDate({ ...archive, discoveries }, today);
   const defaults = resolveDefaults(archive), words = await fs.promises.stat(path.join(archiveDir, WORDS)).then((s) => s.size > 0, () => false); // their page is offered to nobody who has none
   const motifs = [];
@@ -295,6 +296,13 @@ function serializeSafeJson(data) {
     .replace(/\u2029/g, '\\u2029');
 }
 
+function serializeJsonLiteral(rawJson) {
+  return JSON.stringify(rawJson)
+    .replace(/<\//g, '<\\/')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 /**
  * Build the classic browser script for GET /api/corpus.js.
  */
@@ -326,18 +334,23 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     if (graphScriptCache && graphScriptCache.dir === resolvedDir && graphScriptCache.sig === cacheSig) {
       return graphScriptCache.script;
     }
-    const data = await buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false });
+    const [data, { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts }] = await Promise.all([
+      buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false, sync: false, discoveries: rawDiscoveries }),
+      loadGraphCache(),
+    ]);
     const runtime = getRuntimeSource();
     // A fresh graph arrives as bytes. Give pending requests a turn between
-    // saving the worker result, decoding it and looking up the first openings.
-    const { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } = await loadGraphCache();
-    const built = await getCachedGraph(archiveDir, { seed: 1, encoded: true });
+    // saving the worker result and looking up the first openings; reuse the
+    // encoded JSON bytes directly without parsing/re-stringifying on SQLite hits.
+    const built = await getCachedGraph(archiveDir, { seed: 1, encoded: true, skipSync: true });
     await yieldToRequests();
-    const precomputed = Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built;
-    if (precomputed !== built) await yieldToRequests();
+    const isBuf = Buffer.isBuffer(built);
+    const precomputedJson = isBuf ? built.toString('utf8') : null;
+    let parsedGraph = isBuf ? null : built;
+    const resolveGraph = () => (parsedGraph ??= JSON.parse(precomputedJson));
     const [graphTexts, graphLinkedNotes] = await Promise.all([
-      loadGraphNodeTexts(archiveDir, precomputed),
-      loadGraphLinkedNotes(archiveDir, precomputed),
+      loadGraphNodeTexts(archiveDir, resolveGraph),
+      loadGraphLinkedNotes(archiveDir, resolveGraph),
     ]);
     await yieldToRequests();
     // Merge graph node texts (with openings & full marked blocks/footnotes) into lean data.texts
@@ -348,12 +361,12 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     data.texts = [...existingById.values()];
     data.linkedNotes = graphLinkedNotes;
     data.meta.graphOnDemand = false;
-    const graphSource = buildClientGraphSource(data, { precomputed });
+    const graphSource = buildClientGraphSource(data, precomputedJson != null ? { precomputedJson } : { precomputed: built });
     await yieldToRequests();
-    const json = serializeSafeJson(data);
+    const json = JSON.stringify(data);
     const script = `(function (root) {
   'use strict';
-  var A = ${json};
+  var A = JSON.parse(${serializeJsonLiteral(json)});
 
 ${runtime}
 ${graphSource}
