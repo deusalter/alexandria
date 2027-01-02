@@ -27,7 +27,7 @@ try {
   // scan here can finish indexing the folder before its first worker batch.
   const begin = mock.method(getActiveArchiveIndex(archiveDir), 'beginMutation');
   try {
-    const picture = await fetch(url + '/api/graph/sight?graph=planet&light=night', {
+    const picture = await fetch(url + '/api/graph/sight?graph=planet&theme=mordant&light=night', {
       method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Alexandria-Token': srv.token },
       body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]),
     });
@@ -128,7 +128,10 @@ try {
   assert.equal(await page.locator('#reading-files').isVisible(), false);
   await page.keyboard.press('Escape');
   await note.locator('.mg-from .mg-by').filter({ hasText: 'Whimbrel' }).first().waitFor({ state: 'attached' });
-  await graph.waitForSelector(ready + ' .graph-frame:not([data-before])', { state: 'attached' });
+  // The graph that was open takes the new notes in where it stands: the same frame, with them in it.
+  const map = await (await graph.waitForSelector(ready + ' .graph-frame', { state: 'attached' })).contentFrame();
+  await map.waitForFunction(() => window.graph?.atlas?.nodes.some((n) => /Whimbrel/.test(n.id)), null, { timeout: 30000 });
+  assert.equal(await graph.locator('.graph-frame[data-before=yes]').count(), 1, 'the graph you had open was not drawn anew');
   assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 242);
   console.log('PASS Search fills in while you stay where you are');
 } finally {
