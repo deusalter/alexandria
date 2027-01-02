@@ -1134,4 +1134,57 @@ await check('no whole copies or whole paragraphs are kept on disk; salted neighb
   equal(fs.existsSync(legacySnap), false, 'legacy snap-*.md file removed on startup');
 });
 
+await check('unedited repetitive texts, verse with a new paragraph beside it, and notes added at the end of a sheet or list line all step back cleanly', async () => {
+  // 1. Repetitive texts where no neighbouring line is unique: Step back works cleanly when nothing was edited.
+  for (const [label, text, words, instead] of [
+    ['identical dialogue bookends', '“No.”\n\nShe waited by the stair until it was dark.\n\n“No.”\n', 'dark', 'nightfall'],
+    ['verse between identical refrains', 'And still the bells rang over the harbour.\nThe lantern dimmed at dusk.\nAnd still the bells rang over the harbour.\n', 'dimmed', 'shone'],
+    ['repeated checklist edit', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern\n', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern', '- [ ] check lantern\n- [x] check lantern\n- [ ] check lantern'],
+    ['repeated checklist delete', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern\n', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern', '- [ ] check lantern\n- [ ] check lantern'],
+  ]) {
+    const a = await open({ texts: ['Opening.', text] });
+    says({ ref: `${MS}/02`, words, instead });
+    const r = await a.ask({ about: { n: 2 }, ask: label });
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, text], 'Step back on untouched ' + label);
+  }
+
+  // 2. Single-line-break verse/wrapped text: writing a new paragraph right under or above the changed line still steps back.
+  {
+    const verse = 'The lantern dimmed by the stair.\nAnd still the bells rang over the harbour.\n';
+    const a1 = await open({ texts: ['Opening.', verse] });
+    says({ ref: `${MS}/02`, words: 'dimmed', instead: 'shone' });
+    const r1 = await a1.ask({ about: { n: 2 }, ask: 'Shone in verse.' });
+    const under = a1.chapter(2).replace('stair.\n', 'stair.\n\nA cold wind rose from the quay.\n\n');
+    await a1.save(2, under);
+    const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal([b1.state, b1.stayed, a1.chapter(2)], ['back', undefined, under.replace('shone', 'dimmed')], 'verse steps back after adding paragraph under line 0');
+
+    const a2 = await open({ texts: ['Opening.', verse] });
+    says({ ref: `${MS}/02`, words: 'harbour', instead: 'estuary' });
+    const r2 = await a2.ask({ about: { n: 2 }, ask: 'Estuary in verse.' });
+    const above = a2.chapter(2).replace('stair.\n', 'stair.\n\nA cold wind rose from the quay.\n\n');
+    await a2.save(2, above);
+    const b2 = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([b2.state, b2.stayed, a2.chapter(2)], ['back', undefined, above.replace('estuary', 'harbour')], 'verse steps back after adding paragraph above line 1');
+  }
+
+  // 3. Adding a sentence or note to the end of a changed line on sheets and lists still steps back while keeping the person’s words.
+  for (const [label, text, words, instead, add] of [
+    ['sheet + period sentence', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', '. She squinted.'],
+    ['sheet + paren note', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', ' (like her mother).'],
+    ['sheet + em-dash note', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', ' — changed in act two.'],
+    ['list item + sentence', '## Gear\n- lantern\n- rope\n', '- lantern', '- oil lamp', '. Kept by the door.'],
+    ['Chinese sheet + sentence', '米拉\n头发：黑色的\n眼睛：灰色的\n', '头发：黑色的', '头发：红色的', '。她剪短了。'],
+  ]) {
+    const c = changeIn(text, { words, instead }, { note: true });
+    const laid = layIn(text, [{ id: 'c1', ...c }]);
+    const targetLine = laid.text.split('\n')[1];
+    const edited = laid.text.replace(targetLine, targetLine + add);
+    const back = takeOut(edited, laid.done);
+    const origLine = text.split('\n')[1];
+    equal([back.done, back.text], [['c1'], text.replace(origLine, origLine + add)], label);
+  }
+});
+
 await end();

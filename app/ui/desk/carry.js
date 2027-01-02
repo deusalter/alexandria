@@ -63,7 +63,12 @@ function parseLines(text) {
     if (nl < 0) break;
     pos = nl + 1;
   }
-  return { text, masked, lines, lineFreq, byVis };
+  return { text, masked, lines, lineFreq, byVis, docHash: null };
+}
+
+function docHashOf(parsed) {
+  if (parsed.docHash === null) parsed.docHash = snapHash(parsed.text);
+  return parsed.docHash;
 }
 
 // Two-slot transient parse cache for batched calls on the same string (never persisted).
@@ -222,7 +227,8 @@ export function isTrace(tr) {
  */
 export function buildTrace(text, from, to, otherText = null) {
   if (typeof text !== 'string' || from < 0 || to < from || to > text.length) return null;
-  const { masked, lines, lineFreq, byVis } = parsedOf(text);
+  const parsed = parsedOf(text);
+  const { masked, lines, lineFreq, byVis } = parsed;
   const salt = randomSalt();
   const l0 = lineAt(lines, from);
   const l1 = to > from ? lineAt(lines, to - 1) : l0;
@@ -359,6 +365,9 @@ export function buildTrace(text, from, to, otherText = null) {
     s: salt,
     lh,
     wh,
+    dh: sHash(salt, docHashOf(parsed)),
+    dl: text.length,
+    at: from,
     c0: vc0,
     c1: vc1,
     ...(leadNl && { nl: 1 }),
@@ -434,7 +443,7 @@ function resolveSameResult(now, hits, len, rep) {
  *   around `words` are intact and >= 60% of the line's other tokens/bigrams survive in order.
  */
 function matchEditedLine(tr, line, words, rep, now) {
-  if (!words || !tr.tk?.length) return -1;
+  if (!words || (!tr.tk?.length && !tr.pre)) return -1;
   const salt = tr.s;
   const vis = line.vis;
   const wantLeftWord = Boolean(tr.wlw);
@@ -466,20 +475,22 @@ function matchEditedLine(tr, line, words, rep, now) {
 
     // Punctuation / sentence-end guards when the change originally stood at the start or end of the line.
     if (!tr.suf && afterVis) {
-      const endOk = /^[.!?…]["”’»)\]*_]*(?:\s|$)/.test(afterVis) || (Boolean(tr.wes) && /^\s+/.test(afterVis));
+      const endOk = /^(?:[.!?…]["”’»)\]*_]*(?:\s|$)|[。！？]["”’»）」』]*|;\s+|\s+[—–]\s+|\s+\()/.test(afterVis)
+        || (Boolean(tr.wes) && /^\s+/.test(afterVis));
       if (!endOk) continue;
     }
     if (tr.rp && afterVis && sHash(salt, afterVis[0]) !== tr.rp) continue;
     if (!tr.pre && beforeVis && !/(?:^|[.!?…]["”’»)\]*_]*)\s+$/.test(beforeVis)) continue;
 
     let ok = false;
-    if (preExact && rightAdjOk && (lToks.length >= 2 || lToks.length >= tr.tk.length)) {
+    const tkLen = tr.tk?.length || 0;
+    if (preExact && rightAdjOk && (tkLen === 0 || lToks.length >= 2 || lToks.length >= tkLen)) {
       ok = true;
-    } else if (sufExact && leftAdjOk && (rToks.length >= 2 || rToks.length >= tr.tk.length)) {
+    } else if (sufExact && leftAdjOk && tkLen > 0 && (rToks.length >= 2 || rToks.length >= tkLen)) {
       ok = true;
-    } else if (leftAdjOk && rightAdjOk) {
+    } else if (tkLen > 0 && leftAdjOk && rightAdjOk) {
       const otherB = [...lToks, ...rToks].map((t) => tHash(salt, t));
-      const need = tr.tk.length <= 2 ? tr.tk.length : Math.max(2, Math.ceil(tr.tk.length * 0.6));
+      const need = tkLen <= 2 ? tkLen : Math.max(2, Math.ceil(tkLen * 0.6));
       if (lcsLen(tr.tk, otherB) >= need) ok = true;
     }
     if (ok) hits.push(line.start + p);
@@ -560,8 +571,8 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep, altTr = n
 
   const enriched = candidates.map((c) => {
     const h = hoodOf(lines, c.l0, c.l1, stopAt, salt);
-    const rawAb = useAbIn ? h.ab.slice(0, h.abIn) : h.ab;
-    const rawBl = useBlIn ? h.bl.slice(0, h.blIn) : h.bl;
+    const rawAb = (useAbIn && (h.abIn > 0 || tr.col)) ? h.ab.slice(0, h.abIn) : h.ab;
+    const rawBl = (useBlIn && (h.blIn > 0 || tr.col)) ? h.bl.slice(0, h.blIn) : h.bl;
     // Scan outward from the candidate: any distinguishing line of another original copy (`oab`/`obl`)
     // encountered before our own lines vetoes the candidate (and cuts off walking past another block).
     const abEff = [], blEff = [];
@@ -680,8 +691,15 @@ export function carryTrace(tr, words, now, rep = null, altTr = null) {
   if (!isTrace(tr) || typeof words !== 'string' || typeof now !== 'string') return -1;
   if (!traceMatchesWords(tr, words)) return -1;
 
-  const { lines } = parsedOf(now);
   const salt = tr.s;
+  const parsed = parsedOf(now);
+  // Unedited document fast path: when the salted whole-document hash still matches verbatim,
+  // the exact offset recorded with the trace is guaranteed (including in fully repetitive texts).
+  if (tr.dh && Number.isInteger(tr.at) && tr.at >= 0 && tr.at + words.length <= now.length && (!tr.dl || now.length === tr.dl) && sHash(salt, docHashOf(parsed)) === tr.dh && now.startsWith(words, tr.at)) {
+    return tr.at;
+  }
+
+  const { lines } = parsed;
   const knownNeighbours = new Set([...(tr.ab || []), ...(tr.bl || []), ...(tr.oab || []), ...(tr.obl || []), ...(tr.nlh || [])]);
 
   // ---- Non-empty span ----
