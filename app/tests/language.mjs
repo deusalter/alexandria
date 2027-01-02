@@ -50,6 +50,8 @@ const ALLOWED = [
   /^\s*mat\.push\(`Paragraph the person is on \("this" \/ /, // the same words, named to the agent
   /^const RECALL_RE = \/\\b\(\?:what did \(\?:we\|you\|i\)/, // questions about an earlier answer, in route-model.mjs
   /^const PERSON_(?:POSSESSIVE|SUBJECT)_RE = \/\\b\(\?:(?:his\|her\|their|he\|she\|they)\)/, // character-note pronouns in loose-groups.js
+  /^\s*prevBase === 'he' \|\| prevBase === 'she' \|\| prevBase === 'it'$/, // English third-person singular pronouns for dictionary POS context
+  /^\s*if \(target\.endsWith\('y'\) && \(bare === `\$\{target\.slice\(0, -1\)\}iness` \|\| bare === `\$\{target\.slice\(0, -1\)\}ily`\)\) return true;$/, // English -iness/-ily suffix derivation in dictionary example matching
 ];
 
 let failed = 0;
