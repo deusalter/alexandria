@@ -117,7 +117,6 @@ export function makePlanCards(o) {
   function onAwayWheel(e) {
     if (!e || (!e.deltaY && !e.deltaX) || loadState === 'loaded') return;
     pendingFocus.clear();
-    stopKeyCapture({ flushToKeeper: true });
     syncAwayWatch();
   }
 
@@ -808,6 +807,9 @@ export function makePlanCards(o) {
           } else if (keyCapture?.num === num) {
             stopKeyCapture({ flushToKeeper: true });
           }
+        }
+        if (keyCapture && !pendingFocus.has(keyCapture.num)) {
+          stopKeyCapture({ flushToKeeper: true });
         }
         syncAwayWatch();
         return true;
