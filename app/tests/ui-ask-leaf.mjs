@@ -192,24 +192,17 @@ try {
 
     // Left bar comes out over the left margin while the leaf stands there: leaf moves clear of #head (never half and half).
     const movedClear = await page.evaluate(async () => {
+      const { peekRail } = await import('/ui/js/rail.js');
       const head = document.getElementById('head');
-      const prevStyle = head.getAttribute('style') || '';
-      document.documentElement.dataset.nav = 'left';
-      document.documentElement.dataset.rail = 'over';
-      document.documentElement.dataset.railFolded = 'true';
-      head.style.cssText = 'position:fixed;inset:0 auto 0 0;width:220px;height:100%;opacity:1;pointer-events:auto;';
-      document.documentElement.dataset.railPeek = 'true';
-      await new Promise((r) => setTimeout(r, 40));
+      peekRail(true);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const leaf = document.querySelector('.dl-leaf');
       const lr = leaf.getBoundingClientRect();
       const hr = head.getBoundingClientRect();
       const overlapsHead = lr.left < hr.right - 1 && lr.right > hr.left + 1;
       const side = leaf.dataset.side;
-      delete document.documentElement.dataset.nav;
-      delete document.documentElement.dataset.rail;
-      delete document.documentElement.dataset.railFolded;
-      delete document.documentElement.dataset.railPeek;
-      head.setAttribute('style', prevStyle);
+      peekRail(false);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return { overlapsHead, side, leafLeft: Math.round(lr.left), headRight: Math.round(hr.right) };
     });
     assert.equal(movedClear.overlapsHead, false, `Ask leaf must move clear when left bar comes out: ${JSON.stringify(movedClear)}`);
