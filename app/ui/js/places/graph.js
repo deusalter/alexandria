@@ -14,6 +14,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
+import { partSheet } from '../loader.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
@@ -65,7 +66,8 @@ export const timelineOf = () => '/api/graph/timeline' + ((graphHost.gid || curre
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
 let pictures = null, dayByDay = null;
-const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)), daysHere = () => import('../mind/graph-days.js').then(m => (dayByDay = m));
+const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)),
+  daysHere = () => Promise.all([import('../mind/graph-days.js'), partSheet('edge')]).then(([m]) => (dayByDay = m));
 /** The place is drawn once what draws it is here. */
 function late(main, app, fetched) {
   let left = false;

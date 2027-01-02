@@ -121,7 +121,12 @@ try {
     must(!low.length, `these do: ${low.join(', ')}`);
   });
   await runner.check('in the app, Escape works as soon as you have turned the wheel, and Find keeps its keys', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=glossa#graph`);
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'graph.of.glossa', value: 'pixelfield' }),
+    });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=glossa#graph`);
     await page.waitForSelector('#graph-host[data-graph="pixelfield"][data-state="ready"]', { state: 'attached' });
     const frame = page.frames().find(f => f.url().includes('/graphs/pixelfield/')),
       at = () => frame.evaluate(() => window.__pf.state.zoom),

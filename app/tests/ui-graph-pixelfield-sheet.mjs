@@ -41,6 +41,11 @@ try {
     }
   }
   await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers });
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'graph.of.proof', value: 'pixelfield' }),
+  });
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

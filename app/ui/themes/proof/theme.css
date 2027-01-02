@@ -332,7 +332,7 @@ html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .too
   letter-spacing: 0;
   font-size-adjust: none;
 }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#rail-here .rh-label, #rail-here .rh-tabs button) {
   font-size: var(--pf-t1, 13px);
   font-size-adjust: none;
 }
