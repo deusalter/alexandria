@@ -396,12 +396,7 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       let pt = await middle(p, '.book mark.hl' + (spread ? ':not(.noted)' : ''));
       ok(pt, `${what}: a mark is in reach`);
       await p.mouse.click(pt.x, pt.y);
-      try {
-        await p.waitForFunction(() => { const b = document.querySelector('.selbar'); return b && !b.hidden && b.textContent.includes('Remove'); }, null, { timeout: 10000 });
-      } catch (e) {
-        const dbg = await p.evaluate(() => ({ selbar: document.querySelector('.selbar')?.outerHTML?.slice(0, 180), leaf: Boolean(document.querySelector('.dl-leaf')), goto: Boolean(document.querySelector('.goto-line:not([hidden])')), active: document.activeElement?.className }));
-        throw new Error(`${what} step 1 (mark) timed out: ${JSON.stringify(dbg)}`);
-      }
+      await p.waitForFunction(() => { const b = document.querySelector('.selbar'); return b && !b.hidden && b.textContent.includes('Remove'); });
       ok(await shut(p), `${what} closed by the press on a mark`);
       await p.keyboard.press('Escape');
       await still(p);
@@ -426,24 +421,14 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       ok(line, `${what}: a line of text is in reach`);
       const bars = await barsAway(p);
       await p.mouse.click(line.a, line.y);
-      try {
-        await p.waitForFunction(() => !document.querySelector('.goto-line:not([hidden]), .dl-leaf'), null, { timeout: 10000 });
-      } catch (e) {
-        const dbg = await p.evaluate(() => ({ leaf: document.querySelector('.dl-leaf')?.outerHTML?.slice(0, 180), goto: !document.querySelector('.goto-line')?.hidden }));
-        throw new Error(`${what} step 3a (text click close) timed out: ${JSON.stringify(dbg)}`);
-      }
+      await p.waitForFunction(() => !document.querySelector('.goto-line:not([hidden]), .dl-leaf'));
       await p.waitForTimeout(260); // a tap on the text waits 180 ms for a second one
       equal(await barsAway(p), bars, `${what}: a press on the text that closes it leaves the bars as they are`);
       equal(await sheetOf(p), sheet, `${what}: and the page too`);
       await open();
       line = await plainLine(p);
       await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.a + 80, line.y, { steps: 3 }); await p.mouse.move(line.z, line.y, { steps: 3 }); await p.mouse.up();
-      try {
-        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden, null, { timeout: 10000 });
-      } catch (e) {
-        const dbg = await p.evaluate(() => ({ sel: getSelection().toString(), selbarHidden: document.querySelector('.selbar')?.hidden, leaf: Boolean(document.querySelector('.dl-leaf')), active: document.activeElement?.className }));
-        throw new Error(`${what} step 3b (text drag) timed out: ${JSON.stringify(dbg)}`);
-      }
+      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
       ok(await shut(p), `${what} closed by the drag`);
       await p.keyboard.press('Escape');
       await p.evaluate(() => getSelection().removeAllRanges());
@@ -457,12 +442,7 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       await p.waitForSelector('.note .nt:focus');
       const line = await plainLine(p);
       await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.z, line.y, { steps: 5 }); await p.mouse.up();
-      try {
-        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.activeElement?.matches?.('.nt'), null, { timeout: 10000 });
-      } catch (e) {
-        const dbg = await p.evaluate(() => ({ sel: getSelection().toString(), active: document.activeElement?.className }));
-        throw new Error(`step 4 (note drag) timed out: ${JSON.stringify(dbg)}`);
-      }
+      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.activeElement?.matches?.('.nt'));
     }
     equal(await sheetOf(p), sheet, 'nothing of this turned the page');
     await p.close();
