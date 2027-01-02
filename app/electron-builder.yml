@@ -19,6 +19,7 @@ files:
   - package.json
   - desktop/**/*
   - "!desktop/launch.mjs"
+  - "!desktop/guard-helpers.ps1"
   - "!desktop/installer.nsh"
   - "!desktop/installer-art/**"
   - "!desktop/before-pack.cjs"
