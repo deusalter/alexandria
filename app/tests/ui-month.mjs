@@ -13,6 +13,7 @@ let srv = null, browser = null, book = null;
 async function open(day, o = {}) {
   const c = await browser.newContext({ viewport: { width: o.size?.[0] || 1280, height: o.size?.[1] || 800 }, reducedMotion: o.motion ? 'no-preference' : 'reduce', timezoneId: o.zone || 'Europe/London' }); await authenticateContext(c, srv); await c.clock.setFixedTime(new Date(day + 'T09:00:00Z'));
   const p = await c.newPage(); p.setDefaultTimeout(patient(20000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); p.drawings = []; p.on('request', (r) => { const m = /themes\/(\w+)\/month\.js/.exec(r.url()); if (m) p.drawings.push(m[1]); });
+  await p.route('**/api/state?meta=1', (r) => r.abort()); // each page has a day of its own: which side it lies on is not learned from the page beside it
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=${o.theme || 'mordant'}&light=${o.light || 'day'}&nohint${o.hash || '#morning'}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
 /** Drawn, and drawn again if the letters came after it. dry: Mordant's colours too, which a machine without a graphics card lays slowly. */

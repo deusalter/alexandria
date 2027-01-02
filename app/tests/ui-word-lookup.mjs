@@ -230,7 +230,7 @@ try {
     }
     // Pressing Ask in the word leaf closes the dictionary and opens Ask anchored at the looked-up word.
     await p.click(`${leaf} .lw-ask`);
-    await p.waitForSelector('.dl-line');
+    await p.waitForSelector('.dlg');   // with no agent there is no line to write in
     equal(await p.locator(leaf).count(), 0, 'Ask button closes the word leaf');
     ok(await p.locator('.asked').count() > 0, 'Ask opens anchored to the looked-up word');
     await p.keyboard.press('Escape');

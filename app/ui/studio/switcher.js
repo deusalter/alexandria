@@ -4,7 +4,7 @@ import { enc } from '../js/address.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { makeQuickThoughtBar } from './thought.js';
-import { UNTITLED } from './text.js';
+import { UNTITLED } from './basics.js';
 
 export function projectHref(p, surface = 'home') {
   if (!p) return '#studio/projects';

@@ -87,7 +87,7 @@ const slotOf = i => {
   const e = trail.entries[i];
   return typeof e?.slot === 'number' ? e.slot : i;
 };
-let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, lastPop = null;
+let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, gone = false, lastPop = null;
 const AUTO_PICK_SURFACES = new Set(['human-memory', 'studio', 'reader', 'settings']);
 const PICKED_MS = 10_000;
 let pickedTimer = 0, scrollGuardUntil = 0;
@@ -383,8 +383,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
-export function replace(hash, { state: finer = null, picked } = {}) {
-  if (unloading) return;
+export function replace(hash, { state: finer = null, picked } = {}) { // also while the window closes: it says where you read on to
   if (!hash.startsWith('#')) hash = '#' + hash;
   const onBeside = Boolean(history.state?.besideNote);
   const slot = onBeside ? slotOf(trail.at) : currentSlot();
@@ -765,9 +764,10 @@ export function startRouter({ fresh = false, first = null } = {}) {
       return e.key === 'Enter' || e.key === ' ' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End' || /^Arrow/.test(e.key);
     };
     const onTouchEvent = (e) => { if (trail.entries[trail.at]?.picked && inPageContent(e.target)) touchPicked(); };
-    addEventListener('beforeunload', () => { unloading = true; });
-    addEventListener('pagehide', () => { unloading = true; });
-    addEventListener('pageshow', () => { unloading = false; });
+    // You may stay after all, or it was only a file to be saved: then the app goes on.
+    addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { if (!gone) unloading = false; }, 400); });
+    addEventListener('pagehide', () => { gone = unloading = true; });
+    addEventListener('pageshow', () => { gone = unloading = false; });
     addEventListener('click', followBeside);
     document.addEventListener('pointerdown', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('wheel', onTouchEvent, { capture: true, passive: true });

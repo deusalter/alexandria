@@ -459,6 +459,12 @@ try {
     assert.equal((await snap(page)).hash, '#human-memory', 'history.go(-2) across a collapsed duplicate must land two trail places back');
   });
 
+  await runner.check('a window that was about to close, and stays, still goes where you press', async () => {
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => location.hash === '#library');
+    await page.evaluate(async () => { dispatchEvent(new Event('beforeunload', { cancelable: true })); await new Promise((done) => { setTimeout(done, 600); }); const r = window.__axRouter ||= await import('/ui/js/router.js'); r.go('#graph'); });
+    await page.waitForFunction(() => location.hash === '#graph');
+  });
+
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

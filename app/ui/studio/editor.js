@@ -111,7 +111,7 @@ export function makeEditor(o) {
     parent: o.parent,
     dispatchTransactions(trs, v) {
       const last = trs.at(-1), safe = last && orderSelectionAfter(last);
-      v.update(safe ? [...trs, last.state.update({ selection: safe, annotations: Transaction.addToHistory.of(false) })] : trs);
+      v.update(safe ? [...trs, last.state.update({ selection: safe, scrollIntoView: last.scrollIntoView, annotations: Transaction.addToHistory.of(false) })] : trs);
     },
   }); dressed(view, () => { const it = left; left = null; return it; }, o.cites);
   return { view, get state() { return view.state; }, dispatch: (...t) => view.dispatch(...t), setCurl: (yes) => view.dispatch({ effects: quotes.reconfigure(curl.of(yes)) }), focus: () => view.focus(), destroy: () => view.destroy() };
