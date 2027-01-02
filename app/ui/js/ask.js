@@ -2279,7 +2279,14 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     if (follows) { stopRun(name).catch(e => draw(o, e.message)); return; }
     ctrl.abort();
     o.stopping = stopRun(name).then(res => {
-      if (res?.threadId && !o.id) { o.id = res.threadId; if (open === o) draw(o); }
+      if (res?.threadId && !o.id) {
+        o.id = res.threadId;
+        for (const t of [question, turn]) if (t) delete t.unsent;
+        if (question && !o.turns.includes(question)) o.turns.unshift(question);
+        if (question && !o.skipDraft) dropAsked(o, question.text.trim());
+        if (open === o) draw(o);
+        else if (!o.removed && o.at?.P?.col?.isConnected) leave(o);
+      }
     }).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
