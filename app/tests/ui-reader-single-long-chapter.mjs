@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { measureMachinePace } from './helpers/machine-pace.mjs';
 
 const runner = createRunner();
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
@@ -181,6 +182,7 @@ try {
   }
 
   browser = await launchBrowser();
+  const pace = await measureMachinePace(browser);
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -243,22 +245,30 @@ try {
       };
     });
     must(opened.chunked && opened.mountedBlocks < 120 && opened.totalBlocks === 2000, `expected windowed mount, got ${JSON.stringify(opened)}`);
-    const openLimit = process.env.CI ? 1800 : 600;
-    must(opened.firstMs <= openLimit, `first spread took ${opened.firstMs} ms (limit ${openLimit} ms)`);
+    const openLimit = Math.max(process.env.CI ? 1800 : 600, Math.round(600 * pace.scale));
+    must(opened.firstMs <= openLimit, `first spread took ${opened.firstMs} ms (limit ${openLimit} ms, pace ${pace.scale.toFixed(2)}x, median ${pace.medianMs} ms)`);
     must(opened.pages > 350 && opened.pages < 600, `unexpected initial page estimate: ${opened.pages}`);
 
     // Immediately turn a page while background slicing is running.
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => window.AX.state.page.flow.sheetIndex === 1, null, { timeout: 5000 });
+    await page.waitForFunction(() => window.AX.state.page.flow.sheetIndex === 1 && !document.querySelector('.leaf-stage.active'), null, { timeout: 5000 });
 
     // Immediately choose words on the open spread and verify the selection bar stands.
     const selBox = await page.evaluate(() => {
       const flow = window.AX.state.page.flow;
       const colRect = flow.active.col.getBoundingClientRect();
       for (const el of flow.active.col.querySelectorAll('p.blk')) {
-        const r = el.getBoundingClientRect();
-        if (r.left >= colRect.left - 4 && r.right <= colRect.right + 4 && r.height > 20) {
-          return { x1: r.left + 12, x2: r.left + 180, y: r.top + 12 };
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let tn; (tn = w.nextNode());) {
+          if (tn.data.trim().length < 24) continue;
+          const range = document.createRange();
+          range.selectNodeContents(tn);
+          for (const r of range.getClientRects()) {
+            if (r.left >= colRect.left - 4 && r.right <= colRect.right + 4 && r.top >= colRect.top && r.bottom <= colRect.bottom && r.width > 160 && r.height > 8) {
+              const x1 = r.left + 8, x2 = Math.min(r.right - 8, r.left + 170), y = r.top + r.height / 2;
+              if (document.elementFromPoint(x1, y)?.closest('.column')) return { x1, x2, y };
+            }
+          }
         }
       }
       return null;
@@ -268,7 +278,9 @@ try {
     await page.mouse.down();
     await page.mouse.move(selBox.x2, selBox.y, { steps: 6 });
     await page.mouse.up();
-    await page.waitForSelector('.selbar:not([hidden])', { timeout: 5000 });
+    await page.waitForSelector('.selbar:not([hidden])', { timeout: 5000 }).catch((e) => {
+      throw new Error(`selection bar (.selbar) did not open after dragging on spread 2: ${e.message}`);
+    });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => {
       const bar = document.querySelector('.selbar');
@@ -277,7 +289,9 @@ try {
 
     // Immediately open and close Contents while background slicing runs.
     await page.keyboard.press('Alt+c');
-    await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 });
+    await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 }).catch((e) => {
+      throw new Error(`Contents rows (.page-panel .pp-row) did not appear after Alt+c: ${e.message}`);
+    });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('.page-panel')?.hidden === true, null, { timeout: 5000 });
 
@@ -300,9 +314,9 @@ try {
         maxAfterFirst: afterFirst.reduce((m, t) => Math.max(m, t.dur), 0),
       };
     });
-    const postTaskLimit = process.env.CI ? 180 : 100;
+    const postTaskLimit = Math.round(100 * pace.scale);
     const overLimit = settled.afterFirstOver100.filter((t) => t.dur > postTaskLimit);
-    must(overLimit.length === 0, `long tasks > ${postTaskLimit} ms after first spread: ${JSON.stringify(overLimit)}`);
+    must(overLimit.length === 0, `long tasks > ${postTaskLimit} ms (pace ${pace.scale.toFixed(2)}x, median ${pace.medianMs} ms) after first spread: ${JSON.stringify(overLimit)}`);
     must(settled.pages > 350 && settled.pages < 600, `unexpected settled pages: ${settled.pages}`);
     must(!settled.approxNow, `expected exact page count without ~ once slices complete, got "${settled.readN}"`);
     const distinctTotals = [...new Set(settled.totalHistory.map((h) => h.total))];
@@ -582,7 +596,7 @@ try {
       const name = document.querySelector('.read-name')?.textContent?.trim() || '';
       const wayBackEl = document.querySelector('.way-back');
       const wayBack = wayBackEl?.textContent?.trim() || '';
-      const wayBackFull = wayBackEl?.dataset?.full || '';
+      const wayBackFull = wayBackEl?.dataset?.full?.trim() || wayBack;
       const left = document.querySelector('.read-left')?.textContent?.trim() || '';
       const sheet = flow.sheetIndex;
       const spreadPages = flow.geo.spread ? [sheet * 2 + 1, sheet * 2 + 2] : [sheet + 1];
@@ -600,7 +614,7 @@ try {
     const listedNum = Number(listedPage.replace(/,/g, ''));
     must(atCh16.headingInView && atCh16.nextParaInView, `16 March 1884 must stand above its text, not alone on an empty opening: ${JSON.stringify(atCh16)}`);
     must(atCh16.spreadPages.includes(listedNum), `Contents listed page ${listedPage} for 16 March 1884, but jump landed on spread ${JSON.stringify(atCh16.spreadPages)} (${atCh16.readN})`);
-    must(/Back to p\. 1|1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
+    must((/1 March 1884/.test(atCh16.wayBackFull) && (/1 March 1884/.test(atCh16.wayBack) || /^Back to p\.\s*1\b/.test(atCh16.wayBack))) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
     const ch16Left = parseInt(atCh16.left, 10);
     must(Number.isFinite(ch16Left) && ch16Left > 0 && ch16Left < 60, `expected pages left in Chapter 16 (<60), got ${JSON.stringify(atCh16)}`);
 
