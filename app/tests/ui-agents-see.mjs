@@ -42,7 +42,9 @@ try {
 
   await check('one note may be opened in a private folder, and closing the folder closes it too', async () => {
     await turn('Garden', 'Private'); await reads('Garden/Beds.md', false);
-    await page.fill('.see-find', 'pond'); await row('Pond').waitFor(); equal((await shown())[0], ['Pond', 'Note in Garden / Plans', 'Private'], 'Found');
+    await page.fill('.see-find', 'pond'); await row('Pond').waitFor();
+    // Looked for in the very moment the folder was closed, the list is drawn once more when that is kept.
+    await row('Pond').getByRole('radio', { name: 'Private', checked: true }).waitFor(); equal((await shown())[0], ['Pond', 'Note in Garden / Plans', 'Private'], 'Found');
     await turn('Pond', 'Agents may read'); await reads('Garden/Plans/Pond.md', true); equal(await isNoteAllowedForAgents(dir, 'Garden/Beds.md'), false, 'The note beside it');
     await start(); await row('Pond').waitFor(); equal((await shown()).map(x => x[0]), ['Garden', 'Pond'], 'Also after a new start');
     await turn('Garden', 'Agents may read'); await reads('Garden/Beds.md', true); await turn('Garden', 'Private'); await reads('Garden/Plans/Pond.md', false);
