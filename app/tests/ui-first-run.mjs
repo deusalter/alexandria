@@ -7,9 +7,9 @@ import { act, firstRunSuite, ok, ten } from './helpers/first-run.mjs';
 await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
   let words = '';
   await check('with no book yet, every look is still shown with words set in it', async () => {
-    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = (await page.locator('.look[aria-checked=true] .look-words > span').allTextContents()).join('\n');
-    ok(await page.locator('.look').count() === await page.locator('.look .look-words').count(), 'some have none');
-    ok(await page.evaluate(() => { const b = document.querySelector('.look[aria-checked=true]'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
+    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).join('\n');
+    ok(await page.locator('.look').count() >= 11 && words.length > 40, 'some have none');
+    ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });
   const page = await open('mordant', [1280, 800]); await ten(page);
   await check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
@@ -82,7 +82,7 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
     try {
       await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await ten(other); await act(other).click(); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), await other.evaluate(() => location.hash));
       await other.keyboard.press('1'); await ten(other); ok(await other.locator('.shelf .offered').count() === 10 && await other.locator('.lib-own .primary').innerText() === 'Add your own' && await other.locator('.primary').count() === 1, 'the first shelf has gone');
-      await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
+      await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); await waitForCondition(() => other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
     } finally { await other.close(); await one.stop(); }
   });
   await check('while the list of the ten is on its way there is no button without words', async () => {

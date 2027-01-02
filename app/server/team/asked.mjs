@@ -253,6 +253,7 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [], meant = 
 const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }), begins: Set(ms/id) }
 const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
+export const isAskedRunning = (archiveDir, ms, id) => Boolean(ours(archiveDir, ms, id));
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
 async function gateNow(archiveDir, ms, novel, reach) {

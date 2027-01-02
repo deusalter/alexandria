@@ -5,12 +5,16 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
+}
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
+  --bar-h: 52px;
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
@@ -23,15 +27,26 @@ html[data-nav="left"] {
   }
 }
 
-/* Main fills the full height of the window; when docked and open it begins at --rail-w. */
+/* Main fills the window below --bar-h (0px normally; 52px on macOS when folded/peeking); when docked and open it begins at --rail-w. */
 html[data-nav="left"] #main {
-  top: 0;
+  top: var(--bar-h);
   left: var(--rail-w);
   right: 0;
   bottom: 0;
 }
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
+}
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+@media (max-width: 1199px) {
+  html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
+    left: 0;
+  }
+}
+@media (max-width: 899px) {
+  html[data-nav="left"] #main {
+    left: 0;
+  }
 }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
   overflow-x: clip;
@@ -41,10 +56,10 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
   left: min(var(--panel, 0px), max(0px, 100% - 420px));
 }
 
-/* Keep the agents' hand full-height too when navigation is at the left. */
-html[data-nav="left"] #hand { top: 0; }
+/* Keep the agents' hand aligned with #main when navigation is at the left. */
+html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -297,7 +312,8 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
-html[data-nav="left"] body.only-page #rail-edge svg {
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
@@ -323,7 +339,7 @@ html[data-nav="left"] #head > #ways {
   align-self: center;
   margin: 0 0 0 calc(var(--rail-pad) - 6 * var(--u));
   gap: 0;
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
   margin-left: calc(var(--rail-pad) - 4 * var(--u));
@@ -347,7 +363,7 @@ html[data-nav="left"] #head > #back {
   margin-left: calc(var(--rail-pad) - 6 * var(--u));
   width: calc(30 * var(--u));
   height: calc(32 * var(--u));
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"] #head > #back:disabled {
   visibility: visible;
@@ -391,7 +407,7 @@ html[data-nav="left"] #rail-fold {
   display: grid;
   place-items: center;
   color: var(--soft);
-  z-index: 2;
+  z-index: 3;
   transition: background-color var(--m-1), color var(--m-1);
 }
 html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
@@ -584,20 +600,6 @@ html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .r
 html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
-}
-/* Compact vertical rhythm on laptop heights (e.g. 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room */
-@media (max-height: 820px) {
-  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
-  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
-  html[data-nav="left"] #places .place { height: 100%; }
-  html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
-  html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
-  html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
-  html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
-  html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
-  html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
-  html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
-  html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
 /* Studio column: Chapters / Notes drawer scrolls independently while Project and Projects stay in sight */
 html[data-nav="left"] #rail-here.is-studio .rh-chapters {
@@ -1252,6 +1254,22 @@ html[data-nav="left"] #win-drag {
 }
 
 /* Every theme gives the left bar its own face in themes/<id>/theme.css (and optional slots.bar in bar.js). */
+
+/* Compact vertical rhythm on laptop heights (e.g. 1280x800, 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room.
+   Declared after .rh-group, .rh-item, .rh-foot, and #tools so these overrides win the cascade. */
+@media (max-height: 820px) {
+  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
+  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
+  html[data-nav="left"] #places .place { height: 100%; }
+  html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
+  html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
+  html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
+  html[data-nav="left"] #tools { padding-top: var(--s-2); }
+}
 
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {

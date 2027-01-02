@@ -1,4 +1,4 @@
-// Paper Engine's left bar face: engraved copperplate vernier graduation scale, a compact toothed wheel arc
+// Paper Engine's left bar face: engraved copperplate vernier graduation scale, a crisp volvelle wheel arc
 // ending strictly above Settings, compass-pivot double dividers, and a gliding gules pointer needle after the active word.
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -17,16 +17,23 @@ function buildActive(w, u, active, pal) {
   const rx = w - 4;
   const hh = Math.max(6, Math.round(active.height / 2 - 6));
   g.append(
-    el('line', { x1: 8, y1: -hh, x2: 8, y2: hh, stroke: pal.accent, 'stroke-width': '1.5' }),
-    el('line', { x1: 11, y1: -hh + 2, x2: 11, y2: hh - 2, stroke: pal.accent, 'stroke-width': '0.8', opacity: '0.7' }),
+    el('line', { x1: 8, y1: -hh, x2: 8, y2: hh, stroke: pal.accent, 'stroke-width': '1.7' }),
+    el('line', { x1: 11.2, y1: -hh + 2, x2: 11.2, y2: hh - 2, stroke: pal.accent, 'stroke-width': '0.85', opacity: '0.78' }),
   );
   const nx0 = Math.max(active.textRight + Math.round(14 * u), Math.round(114 * u));
-  const nx1 = rx - Math.round(11 * u);
-  if (nx1 > nx0 + 10) {
+  const nx1 = Math.min(rx - Math.round(11 * u), active.resumeLeft != null ? active.resumeLeft - 8 : rx);
+  if (nx1 > nx0 + 12 && active.resumeLeft == null) {
     g.append(
-      el('line', { x1: nx0, y1: 0, x2: nx1 - 6, y2: 0, stroke: pal.accent, 'stroke-width': '0.9', opacity: '0.78' }),
-      el('polygon', { points: `${rx - 1},0 ${nx1 - 7},-3.4 ${nx1 - 4.5},0 ${nx1 - 7},3.4`, fill: pal.accent }),
-      el('circle', { cx: nx0, cy: 0, r: 1.9, fill: pal.ground, stroke: pal.accent, 'stroke-width': '0.95' }),
+      el('line', { x1: nx0 + 3, y1: 0, x2: nx1 - 6, y2: 0, stroke: pal.accent, 'stroke-width': '1.1', opacity: '0.88' }),
+      el('polygon', { points: `${rx - 1},0 ${nx1 - 8},-4 ${nx1 - 5},0 ${nx1 - 8},4`, fill: pal.accent }),
+      el('circle', { cx: nx0, cy: 0, r: 2.6, fill: pal.ground, stroke: pal.accent, 'stroke-width': '1.1' }),
+      el('circle', { cx: nx0, cy: 0, r: 0.9, fill: pal.accent }),
+    );
+  } else if (nx1 > nx0 + 12) {
+    g.append(
+      el('line', { x1: nx0 + 3, y1: 0, x2: nx1 - 4, y2: 0, stroke: pal.accent, 'stroke-width': '1.1', opacity: '0.88' }),
+      el('polygon', { points: `${nx1},0 ${nx1 - 6},-3.5 ${nx1 - 3.5},0 ${nx1 - 6},3.5`, fill: pal.accent }),
+      el('circle', { cx: nx0, cy: 0, r: 2.4, fill: pal.ground, stroke: pal.accent, 'stroke-width': '1.1' }),
     );
   }
   return g;
@@ -62,7 +69,7 @@ export function bar(host, ctx) {
   const svg = el('svg', { class: 'en-bar-svg', width: w, height: h, viewBox: `0 0 ${w} ${h}`, 'aria-hidden': 'true' });
   svg.dataset.key = staticKey;
 
-  // Clip the toothed wheel strictly above #tools so it never touches or underlies Settings
+  // Clip the volvelle wheel strictly above #tools so it never touches or underlies Settings
   const wheelFloor = Math.max(places.bottom + 20, tools.top - Math.round(6 * u));
   const clipId = 'en-wheel-clip';
   svg.append(el('defs', {},
@@ -71,31 +78,47 @@ export function bar(host, ctx) {
     ),
   ));
 
-  // 1. Engraved vernier graduation scale along the right seam
+  // 1. Engraved copperplate vernier graduation scale & inner hairline track along the right seam
   const rx = w - 4;
+  svg.append(
+    el('line', { x1: rx - 9.5, y1: 16, x2: rx - 9.5, y2: h - 16, stroke: pal.ink, 'stroke-width': '0.55', opacity: night ? '0.26' : '0.22' }),
+  );
   for (let y = 20; y < h - 20; y += 6) {
     const idx = Math.round((y - 20) / 6);
-    const len = idx % 10 === 0 ? 8 : idx % 5 === 0 ? 5.5 : 3;
+    const len = idx % 10 === 0 ? 9 : idx % 5 === 0 ? 6 : 3.2;
     svg.append(el('line', {
       x1: rx - len, y1: y, x2: rx, y2: y,
-      stroke: pal.ink, 'stroke-width': idx % 10 === 0 ? '0.9' : '0.6', opacity: idx % 10 === 0 ? '0.52' : '0.28',
+      stroke: pal.ink,
+      'stroke-width': idx % 10 === 0 ? '1.05' : idx % 5 === 0 ? '0.75' : '0.55',
+      opacity: idx % 10 === 0 ? (night ? '0.68' : '0.62') : idx % 5 === 0 ? '0.44' : '0.28',
     }));
   }
 
-  // 2. Compact engraved toothed wheel arc peeking cleanly ABOVE #tools (never touching Settings)
-  const R = Math.round(36 * Math.min(1.15, u));
-  const cx = w + Math.round(14 * u);
+  // 2. Engraved copperplate volvelle / toothed wheel arc peeking cleanly ABOVE #tools (never touching Settings)
+  const R = Math.round(54 * Math.min(1.15, u));
+  const cx = w + Math.round(16 * u);
   const cy = wheelFloor;
   const wheelG = el('g', { 'clip-path': `url(#${clipId})` },
-    el('circle', { cx, cy, r: R, fill: 'none', stroke: pal.ink, 'stroke-width': '0.8', opacity: '0.24' }),
-    el('circle', { cx, cy, r: Math.max(8, R - 6), fill: 'none', stroke: pal.ink, 'stroke-width': '0.6', opacity: '0.18' }),
-    el('circle', { cx, cy, r: Math.max(4, R - 14), fill: 'none', stroke: pal.accent, 'stroke-width': '0.6', 'stroke-dasharray': '2 3', opacity: '0.28' }),
+    el('circle', { cx, cy, r: R, fill: 'none', stroke: pal.ink, 'stroke-width': '0.95', opacity: night ? '0.38' : '0.34' }),
+    el('circle', { cx, cy, r: Math.max(10, R - 7), fill: 'none', stroke: pal.ink, 'stroke-width': '0.7', opacity: night ? '0.28' : '0.25' }),
+    el('circle', { cx, cy, r: Math.max(6, R - 16), fill: 'none', stroke: pal.accent, 'stroke-width': '0.8', 'stroke-dasharray': '2.5 3', opacity: night ? '0.46' : '0.40' }),
+    el('circle', { cx, cy, r: Math.max(4, R - 25), fill: 'none', stroke: pal.ink, 'stroke-width': '0.55', opacity: '0.2' }),
   );
-  for (let deg = 186; deg <= 258; deg += 7.5) {
+  for (let deg = 184; deg <= 262; deg += 6) {
     const rad = (deg * Math.PI) / 180;
     const x1 = cx + Math.cos(rad) * R, y1 = cy + Math.sin(rad) * R;
-    const x2 = cx + Math.cos(rad) * (R + 3.8), y2 = cy + Math.sin(rad) * (R + 3.8);
-    wheelG.append(el('line', { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), stroke: pal.ink, 'stroke-width': '1.1', opacity: '0.26' }));
+    const x2 = cx + Math.cos(rad) * (R + 4.5), y2 = cy + Math.sin(rad) * (R + 4.5);
+    wheelG.append(el('line', {
+      x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1),
+      stroke: pal.ink, 'stroke-width': '1.2', opacity: night ? '0.42' : '0.36',
+    }));
+    if (deg % 18 === 0) {
+      const ix = cx + Math.cos(rad) * (R - 25), iy = cy + Math.sin(rad) * (R - 25);
+      wheelG.append(el('line', {
+        x1: ix.toFixed(1), y1: iy.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1),
+        stroke: pal.ink, 'stroke-width': '0.6', opacity: '0.24',
+      }));
+    }
   }
   svg.append(wheelG);
 
@@ -103,11 +126,11 @@ export function bar(host, ctx) {
   const engDiv = (y) => {
     const x0 = Math.round(18 * u), x1 = w - Math.round(18 * u), xm = (x0 + x1) / 2;
     svg.append(
-      el('line', { x1: x0, y1: y - 1, x2: xm - 6.5, y2: y - 1, stroke: pal.ink, 'stroke-width': '0.7', opacity: '0.32' }),
-      el('line', { x1: xm + 6.5, y1: y - 1, x2: x1, y2: y - 1, stroke: pal.ink, 'stroke-width': '0.7', opacity: '0.32' }),
-      el('line', { x1: x0, y1: y + 1.5, x2: x1, y2: y + 1.5, stroke: pal.ink, 'stroke-width': '0.5', opacity: '0.18' }),
-      el('circle', { cx: xm, cy: y, r: 3, fill: pal.ground, stroke: pal.ink, 'stroke-width': '0.8', opacity: '0.52' }),
-      el('circle', { cx: xm, cy: y, r: 1, fill: pal.accent, opacity: '0.82' }),
+      el('line', { x1: x0, y1: y - 1, x2: xm - 6.5, y2: y - 1, stroke: pal.ink, 'stroke-width': '0.75', opacity: '0.38' }),
+      el('line', { x1: xm + 6.5, y1: y - 1, x2: x1, y2: y - 1, stroke: pal.ink, 'stroke-width': '0.75', opacity: '0.38' }),
+      el('line', { x1: x0, y1: y + 1.5, x2: x1, y2: y + 1.5, stroke: pal.ink, 'stroke-width': '0.5', opacity: '0.22' }),
+      el('circle', { cx: xm, cy: y, r: 3.1, fill: pal.ground, stroke: pal.ink, 'stroke-width': '0.85', opacity: '0.58' }),
+      el('circle', { cx: xm, cy: y, r: 1.1, fill: pal.accent, opacity: '0.88' }),
     );
   };
   engDiv(places.bottom);

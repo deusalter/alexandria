@@ -63,7 +63,7 @@ export function bar(host, ctx) {
   // vermilion diamond + leader strictly after the word, and outer vermilion accent segment.
   if (active) {
     const ym = active.mid;
-    const leaderEnd = xInner - 7;
+    const leaderEnd = Math.min(xInner - 7, active.resumeLeft != null ? active.resumeLeft - 8 : xInner - 7);
     const leaderStart = Math.max(active.textRight + 14, leaderEnd - Math.round(18 * u));
     svg.append(
       el('line', { x1: 8, y1: active.top + 6, x2: 8, y2: active.bottom - 6, stroke: red, 'stroke-width': '1.4' }),
