@@ -52,7 +52,7 @@ await check('Notes link without folder opens folder chooser leaf with New folder
   // Create and attach a brand-new folder without inventing any note file
   await p.fill('.tb-new-folder-input', 'Assize Dossier');
   await p.click('.tb-new-folder-btn');
-  await p.waitForSelector('.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]', { state: 'attached' });
+  await p.waitForSelector(inRail ? '#rail-here .rh-studio-notes[href*="#human-memory/f/Assize%20Dossier"]' : '.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]');
   const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
   equal(belongs.folders, ['Assize Dossier'], 'new folder attached in belongs.json');
   equal(belongs.showFirst, true, 'existing showFirst setting preserved');
