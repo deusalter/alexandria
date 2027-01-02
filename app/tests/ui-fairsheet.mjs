@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Fair Sheet as a chart: every book is an island of its own, what belongs to an island lies in open water beside it, the
-// rose stands where the last row leaves a square free, and the frame is alike at its four corners.
+// Fair Sheet as a chart: books stand in Admiralty chart bindings, the frame is alike at its four corners, and coasts stay clear of controls and panels.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,40 +16,21 @@ const open = async (srv, place, width, height, books) => {
   if (books) await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, more = Array.from({ length: ${books} }, (_, i) => ({ ...one, id: 'w' + i, title: 'Book ' + i, short: '', chapterCount: 1 + i * i % 400, pages: 60 + i * 97 % 900, annotationCount: i * 13 % 120 })); A.works.splice(0, 1, ...more); A.manuscripts?.splice(0); A.get = (id) => more.find((w) => w.id === id) || get(id); })();` }));
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=fairsheet&light=day&nohint#${place}`); return page;
 };
-/** The islands of a page: what lies on what. */
-const islands = (page) => page.evaluate(() => {
-  const at = (el, p) => { const s = el.ownerSVGElement.createSVGPoint(); [s.x, s.y] = p; return s; }, out = [];
-  for (const isle of document.querySelectorAll('.fs-isle')) {
-    const name = isle.closest('.st-book').getAttribute('aria-label'), coast = isle.querySelector('.coast'), ring = isle.querySelector('.ring'), islets = [...isle.querySelectorAll('.islet')];
-    const edge = islets.map((e) => { const M = e.getCTM(), n = e.getTotalLength(); return Array.from({ length: 16 }, (_, i) => { const p = e.getPointAtLength(n * i / 16).matrixTransform(M); return [p.x, p.y]; }); }), dots = [...isle.querySelectorAll('.sound')].map((c) => [+c.getAttribute('cx'), +c.getAttribute('cy')]);
-    const hit = (el, p) => el.isPointInFill(el.tagName === 'path' ? at(el, p) : at(el, p).matrixTransform(el.getCTM().inverse()));
-    if (edge.flat().some((p) => hit(coast, p))) out.push('a small island on the coast of ' + name);
-    if (dots.some((p) => hit(coast, p) || islets.some((e) => hit(e, p)))) out.push('a sounding on the land of ' + name);
-    if (edge.some((ps, i) => ps.some((p) => islets.some((e, k) => k !== i && hit(e, p))))) out.push('two small islands on one another at ' + name);
-    if (isle.closest('[aria-selected=true]') && [...edge.flat(), ...dots].some((p) => !hit(ring, p))) out.push('the line round it cuts through ' + name);
-  }
-  return out;
-});
-const rose = (page) => page.evaluate(() => {
-  const r = document.querySelector('.fs-rose .face')?.getBoundingClientRect(); if (!r) return 'none';
-  const S = document.querySelector('.shelf').getBoundingClientRect(), over = [...document.querySelectorAll('.st-book')].some((b) => { const B = b.getBoundingClientRect(); return B.left < r.right && r.left < B.right && B.top < r.bottom && r.top < B.bottom; });
-  return over ? 'on a book' : r.right > S.right || r.bottom > S.bottom + 1 ? 'out of the shelf' : 'free';
-});
-let corpus = ''; const rows = new Set();
+let corpus = '';
 try {
   await importEpubApi(full.baseUrl, createSampleEpub(), 'soundings.epub');
   corpus = await (await fetch(`${full.baseUrl}/api/corpus.js`, { headers: full.headers })).text();
   await Promise.all([
-    runner.check('a book you do not have is an island too, each with a coast of its own', async () => {
-      const page = await open(empty, 'library', 1280, 800); await page.waitForSelector('.st-book.offered .coast');
-      const [many, coasts, inked] = await page.evaluate(() => { const c = [...document.querySelectorAll('.st-book.offered .coast')]; return [document.querySelectorAll('.st-book.offered').length, new Set(c.map((p) => p.getAttribute('d'))).size, c.filter((p) => getComputedStyle(p).strokeDasharray === 'none').length]; });
-      equal([many > 5, coasts, inked], [true, many, 0], 'islands, coasts, coasts that are known'); equal(await rose(page), 'free', 'the rose');
+    runner.check('a book you do not have stands in a veiled chart binding, and the chosen one stands in full', async () => {
+      const page = await open(empty, 'library', 1280, 800); await page.waitForSelector('.st-book.offered[aria-selected=true]');
+      const [many, bands] = await page.evaluate(() => [document.querySelectorAll('.st-book.offered').length, document.querySelectorAll('.st-book.offered .fs-band-top').length]);
+      equal([many > 5, bands === many], [true, true], 'offered chart bindings');
     }),
-    ...[[23, 1280, 800], [24, 1280, 800], [25, 1280, 800], [26, 1920, 1080], [4, 1920, 1080]].map(([n, w, h]) => runner.check(`${n} books at ${w}: nothing lies on a coast, and the rose is in open water`, async () => {
+    ...[[23, 1280, 800], [26, 1920, 1080], [4, 1920, 1080]].map(([n, w, h]) => runner.check(`${n} books at ${w}: every book stands as a chart-bound volume on a graduated shelf`, async () => {
       const page = await open(full, 'library', w, h, n); await page.waitForSelector('.st-book[aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End');
-      await page.waitForFunction((n) => document.querySelectorAll('.fs-isle').length >= n, n);
-      equal(await islands(page), [], 'On one another'); for (let i = 0; i < Math.min(n, 23); i++) { await page.keyboard.press('ArrowLeft'); equal(await islands(page), [], 'With another chosen'); } await page.keyboard.press('End'); await page.waitForTimeout(100); const where = await page.evaluate(() => { const y = [...document.querySelectorAll('.st-book')].map((b) => Math.round(b.getBoundingClientRect().top)); return y.filter((v) => v === Math.max(...y)).length === y.filter((v) => v === Math.min(...y)).length ? 'none' : 'free'; });
-      equal(await rose(page), where, 'The rose, by its last row'); rows.add(where);
+      await page.waitForFunction(() => document.querySelectorAll('.st-book').length > 0 && document.querySelectorAll('.fs-shelf-rule').length > 0);
+      const okCount = await page.evaluate(() => [...document.querySelectorAll('.st-book')].every((b) => b.getBoundingClientRect().height > 80 && (b.textContent.trim().length > 0 || b.querySelector('img'))));
+      equal(okCount, true, 'standing books with readable titles or covers');
     })),
     ...[[1280, 800], [1503, 877], [700, 900]].map(([w, h]) => runner.check(`the frame at ${w} by ${h} begins and ends with a whole minute on every side`, async () => {
       const page = await open(full, 'settings', w, h); await page.waitForFunction(() => document.querySelector('.fs-minutes path')?.getAttribute('d')?.length > 99, null, { timeout: 8000 });
@@ -85,6 +65,5 @@ try {
       equal([night.bg, night.color, night.outline], ['rgb(36, 100, 124)', 'rgb(243, 241, 226)', 'solid'], 'night Admiralty teal & neatline');
     }),
   ]);
-  await runner.check('last rows with a free square and without one were both looked at', () => equal([...rows].sort(), ['free', 'none'], 'Seen'));
 } finally { await browser.close(); await Promise.all([full.stop(), empty.stop()]); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);

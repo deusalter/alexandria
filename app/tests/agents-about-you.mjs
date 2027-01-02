@@ -248,7 +248,7 @@ try {
     await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile was adopted.' });
     const note = (claim) => ({ action: 'add', about: 'work', claim, evidence: [{ ref: 't-bay-1:1', quote: 'A lamp burned on the coast' }] }), anchor = { ref: 't-bay-1:1', textId: 't-bay-1', quote: 'on the coast' };
     const page = { place: 'reader', anchor, state: { supportedVerbs: ['passages.gather', 'desk.set'], openText: { id: 't-bay-1', title: 'One' } } }, bare = { place: 'reader', anchor };
-    const keeps = async (claim, more) => { const { turn } = await ask(dir, 'What does this mean?', [note(claim)], more); for (const { id } of turn.memoryUpdates || []) await retractMemoryEntry(dir, 'claude', id, 'Again.'); return Boolean(turn.memoryUpdates); };
+    const keeps = async (claim, more) => { const { turn } = await ask(dir, more === page ? 'Put my notes beside this chapter.' : 'What does this mean?', [note(claim)], more); for (const { id } of turn.memoryUpdates || []) await retractMemoryEntry(dir, 'claude', id, 'Again.'); return Boolean(turn.memoryUpdates); };
     for (const claim of ['The harbour is a threshold between the living and the dead.', 'In this passage the lamp stands for hope.', 'The image of the lamp means hope here.', 'The coast is a promise.']) for (const more of [page, bare]) assert.ok(await keeps(claim, more), claim);
     const private_ = ['The coast stands for a mother in chemo.', 'The lamp is a cancer.', 'The lamp is cancerous.', 'The coast waits for a biopsy.', 'The coast is a widowhood.', 'The coast is an orchard.', 'The coast smells of cedar.'];
     for (const claim of private_) assert.ok(!(await keeps(claim, page)), `from the page: ${claim}`);
@@ -338,7 +338,7 @@ try {
     await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
     await fs.writeFile(path.join(dir, 'memory', 'notes', 'Épilepsie.md'.normalize('NFD')), 'A névralgie, and the bi\u00ADopsy.');
     const page = { place: 'reader', anchor: { ref: 't-ile-1:1', textId: 't-ile-1', quote: 'on the' }, state: { supportedVerbs: ['desk.set'] } };
-    const keeps = async (claim, quote, more = page) => (await ask(dir, 'What is névralgie?', [{ action: 'add', about: 'work', claim, evidence: [{ ref: 't-ile-1:1', quote }] }], more)).turn.memoryUpdates;
+    const keeps = async (claim, quote, more = page) => (await ask(dir, more === page ? 'Put my notes on névralgie beside this chapter.' : 'What is névralgie?', [{ action: 'add', about: 'work', claim, evidence: [{ ref: 't-ile-1:1', quote }] }], more)).turn.memoryUpdates;
     for (const quote of ['Séverine had her névralgie', 'Séverine had her névralgie'.normalize('NFD'), 'on the île, by the lantern']) {
       const [{ id }] = await keeps('Névralgie is the prison of Séverine.', quote) || assert.fail(`not kept: ${quote}`);
       assert.ok(text.includes((await getMemoryEntry(dir, id)).evidence[0].quote), 'the quotation is as the book has it');

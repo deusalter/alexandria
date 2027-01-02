@@ -380,7 +380,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
@@ -418,7 +418,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -437,7 +438,6 @@ function agents(host) {
           'data-agent': id,
           'aria-pressed': String(onNow),
           onclick: () => {
-            if (!onNow && !usable.length) showAll = true;
             touched.add(id);
             setAgentTaken(id, !onNow, found);
             drawRows();
@@ -493,16 +493,6 @@ function agents(host) {
     }
   }
 
-  away = comingBack(async () => {
-    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
-    try {
-      const now = await fetchAgents({ force: true });
-      if (!list.isConnected) return;
-      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
-      const next = now.filter(x => x.installed).map(x => x.id).join();
-      if (prev !== next) redraw();
-    } catch {}
-  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
@@ -719,7 +709,13 @@ function shortcuts() {
       const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
-      return { row, words: (row.firstChild.textContent + ' ' + label).toLowerCase() };
+      const aliases = [
+        label.includes('⌘') && 'cmd command',
+        label.includes('⌥') && 'opt option',
+        label.includes('⌃') && 'ctrl control',
+        label.includes('⇧') && 'shift',
+      ].filter(Boolean).join(' ');
+      return { row, words: (row.firstChild.textContent + ' ' + label + ' ' + aliases).toLowerCase() };
     });
     g.section = h('section', { 'aria-label': g.name }, g.heading, h('dl', null, g.rows.map(r => r.row)));
     page.append(g.section);

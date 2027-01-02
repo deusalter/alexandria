@@ -19,7 +19,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
-import { pointedAtNow, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
+import { pointedAtNow, readOnce, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -42,6 +42,9 @@ export const QUICK_MAX_CHARS = 3_600;
 
 // Share of the 12,000-char room in priority order (a -> b -> c -> d -> e); unused room rolls forward.
 const SHARE_A_CORE = 3_600;
+const CAP_A = 5_500;
+const AFTER_BLOCKS_CAP_FULL = 900;
+const AFTER_BLOCKS_CAP_QUICK = 500;
 const SHARE_B = 3_000;
 const CAP_B = 4_200;
 const SHARE_C = 1_200;
@@ -82,7 +85,21 @@ const COMMON_CAPS = new Set(
     'within without would yes yet you your yours yourself alas ah come go listen look wait stop don didn ' +
     'doesn won wouldn couldn shouldn isn aren wasn weren haven hasn hadn chapter part book section prologue ' +
     'epilogue monday tuesday wednesday thursday friday saturday sunday january february march april may june ' +
-    'july august september october november december mr mrs ms miss dr sir lord lady explain more'
+    'july august september october november december mr mrs ms miss dr sir lord lady explain more passage page'
+  ).split(/\s+/)
+);
+
+// Meta-words common in reader questions ("Explain this passage", "Who is speaking?")
+// that should not drive book-wide search or topic matching when taken from the question itself.
+const QUESTION_META_WORDS = new Set(
+  (
+    'passage passages excerpt paragraph paragraphs sentence sentences page pages line lines ' +
+    'explain explanation explaining explained clarify summarize summary ' +
+    'speaking speaker speaks spoke talking talk talked happening happen happens happened ' +
+    'going mean meaning means meant refer refers referring referred pronoun pronouns ' +
+    'earlier previous previously mentioned mention discussed discuss question questions ' +
+    'answer answers answered book novel chapter chapters scene section text words word ' +
+    'reader deeper grammar tone'
   ).split(/\s+/)
 );
 
@@ -507,12 +524,13 @@ function extractProperNames(text) {
   return names;
 }
 
-function extractRareTerms(text) {
+function extractRareTerms(text, { ignoreMeta = false } = {}) {
   const counts = new Map();
   const words = String(text || '').toLowerCase().match(/[\p{L}]['’\p{L}]{2,27}/gu) || [];
   for (const raw of words) {
     const w = stripPossessive(raw).replace(/^['’]+|['’]+$/g, '');
     if (w.length < 4 || STOP_WORDS.has(w) || COMMON_CAPS.has(w)) continue;
+    if (ignoreMeta && QUESTION_META_WORDS.has(w)) continue;
     counts.set(w, (counts.get(w) || 0) + 1);
   }
   return [...counts.entries()]
@@ -571,7 +589,8 @@ function scoreThreadTopic(hay, searchTerms, promptNames, promptTerms, askHay = '
 
 export function extractSearchTerms(passageText, precedingText = '', promptText = '', anchorQuote = '') {
   // Chosen words (anchorQuote, or the whole anchored passage when no sub-quote is given)
-  // count equally with the typed prompt.
+  // count equally with the typed prompt. Meta-words from the prompt ("passage", "speaking")
+  // are filtered so they never pollute book-wide search or topic matching.
   const hasQuote = Boolean(String(anchorQuote || '').trim());
   const focus = hasQuote
     ? [promptText, anchorQuote].filter(Boolean).join('\n')
@@ -592,7 +611,9 @@ export function extractSearchTerms(passageText, precedingText = '', promptText =
       }
     }
   }
-  const focusRare = extractRareTerms(focus);
+  const promptRare = extractRareTerms(promptText, { ignoreMeta: true });
+  const quoteRare = extractRareTerms(hasQuote ? anchorQuote : passageText);
+  const focusRare = [...new Set([...promptRare, ...quoteRare])];
   const restRare = extractRareTerms(passageText);
   const rare = [...new Set([...focusRare, ...restRare])];
 
@@ -679,7 +700,7 @@ async function loadPartB(archiveDir, {
     if (b?.id) horizonBlockIdxById.set(b.id, i);
   });
   const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
-  const promptTerms = new Set(extractRareTerms(promptText));
+  const promptTerms = new Set(extractRareTerms(promptText, { ignoreMeta: true }));
   const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
 
   const candidates = [];
@@ -735,14 +756,24 @@ async function loadPartB(archiveDir, {
 
     const rawPrompt = given(String(row.prompt || data.prompt || '')).trim();
     const rawResp = Array.isArray(data.response) ? data.response.join(' ') : String(data.response || '');
-    const followupText = Array.isArray(data.followups)
+    const allFollowupText = Array.isArray(data.followups)
       ? data.followups.map((f) => (f && typeof f.text === 'string' ? f.text : '')).filter(Boolean).join(' ')
       : '';
+    // Keep only agent replies in the rendered answer (never mash human "More" or follow-up questions into the agent's voice).
+    const agentFollowups = Array.isArray(data.turns) && data.turns.length > 2
+      ? data.turns.slice(2)
+          .filter((t) => t && t.by !== 'you' && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim())
+          .map((t) => t.text.trim())
+      : (Array.isArray(data.followups)
+          ? data.followups
+              .filter((f) => f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim())
+              .map((f) => f.text.trim())
+          : []);
     const answerText = firstSentences(rawResp || data.residue?.gloss || '', 240);
     if (!rawPrompt && !answerText) continue;
 
-    // Reject if prompt, answer, or follow-ups cite a later chapter/block of this book.
-    if (textCitesAfterHorizon(`${rawPrompt}\n${rawResp}\n${followupText}`, chapterIdxById, horizon, horizonBlocks)) continue;
+    // Reject if prompt, answer, or any follow-up cites a later chapter/block of this book.
+    if (textCitesAfterHorizon(`${rawPrompt}\n${rawResp}\n${allFollowupText}`, chapterIdxById, horizon, horizonBlocks)) continue;
 
     // Distance & topical overlap scoring.
     const chapDist = Math.abs(cIdx - anchorPos.chapterIdx);
@@ -751,7 +782,7 @@ async function loadPartB(archiveDir, {
       ? (blockDist <= 5 ? 10 : (blockDist <= 20 ? 6 : 3))
       : (chapDist === 1 ? 2.5 : (chapDist <= 3 ? 1 : 0));
 
-    const hay = `${rawPrompt} ${row.anchor_quote || ''} ${rawResp} ${followupText}`.toLowerCase();
+    const hay = `${rawPrompt} ${row.anchor_quote || ''} ${rawResp} ${allFollowupText}`.toLowerCase();
     const askHay = `${rawPrompt} ${row.anchor_quote || ''}`.toLowerCase();
     const topicScore = scoreThreadTopic(hay, searchTerms, promptNames, promptTerms, askHay);
 
@@ -761,7 +792,7 @@ async function loadPartB(archiveDir, {
       : (AGENT_DISPLAY_NAME[agentId] || agentId);
     const chTitle = titleById.get(textId) || textId;
     const place = `${chTitle} · ¶${bIdx + 1}`;
-    const fullResp = [rawResp, followupText].filter(Boolean).join(' ');
+    const fullResp = [rawResp, ...agentFollowups].filter(Boolean).join(' ');
 
     candidates.push({
       id: row.id,
@@ -890,7 +921,11 @@ async function loadPartB(archiveDir, {
       if (otherQuestions.length >= MAX_OTHER_QUESTIONS) break;
       const cand = await verifyThreadPrivacy(rawCand);
       if (!cand) continue;
-      const line = `[${cand.date ? `${cand.date} · ` : ''}${cand.place} · ${cand.agentLabel}] ${clipText(cand.question, 120)}`;
+      const isGenericExplain = cand.kind === 'explain' && /^explain\s+this\s+(?:passage|page)\.?$/i.test(cand.question);
+      const displayQuestion = isGenericExplain && cand.quote
+        ? `Explain: "${clipText(cand.quote, 80)}"`
+        : clipText(cand.question, 120);
+      const line = `[${cand.date ? `${cand.date} · ` : ''}${cand.place} · ${cand.agentLabel}] ${displayQuestion}`;
       if (usedChars + line.length + 1 > budget) break;
       usedChars += line.length + 1;
       otherQuestions.push({
@@ -904,7 +939,7 @@ async function loadPartB(archiveDir, {
         byName: cand.agentLabel,
         date: cand.date,
         place: cand.place,
-        question: cand.question,
+        question: displayQuestion,
         title: `Earlier question (${cand.place}, ${cand.agentLabel})`,
         text: line,
       });
@@ -1263,7 +1298,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
     return { relevant: [], otherQuestions: [], chars: 0 };
   }
   const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
-  const promptTerms = new Set(extractRareTerms(promptText));
+  const promptTerms = new Set(extractRareTerms(promptText, { ignoreMeta: true }));
   const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
   const candidates = [];
 
@@ -1367,6 +1402,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
 
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
+  const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
     if (out.rawQuote) {
@@ -1381,7 +1417,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
       out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
     // The question and the answer may speak of other words of it than the ones you chose.
-    if (await tellsWithheld(archiveDir, out.ref, [out.question, out.rawAnswer]).catch(() => true)) return null;
+    const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
+    if (await tells(out.question, out.rawAnswer)) return null;
     if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
     const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
@@ -1390,7 +1427,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
     if (checked.excludedIds.size === 0) return out;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman) return null;
+    if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
     return {
       ...out,
       question: given(safeHuman.text).trim(),
@@ -2204,6 +2241,10 @@ export async function gatherContext(
   const bookAuthor = metaDisplay?.author || work.author || '';
   const anchorChapDisplay = displayChapter(anchorChap, work);
   const anchorChapTitle = anchorChapDisplay.title || anchorChap.id;
+  const anchorParagraphN = anchorChap.blocks?.[anchorStartPos.blockIdx]?.n ?? (anchorStartPos.blockIdx + 1);
+  const horizonChapDisplay = horizonChapter ? displayChapter(horizonChapter, work) : null;
+  const horizonChapTitle = horizonChapDisplay?.title || horizon.textId;
+  const horizonParagraphN = horizonChapter?.blocks?.[horizon.blockIdx]?.n ?? (horizon.blockIdx + 1);
 
   // Short-circuit if book or anchored passage is private (previewOutbound produces standard 403).
   if (
@@ -2217,6 +2258,10 @@ export async function gatherContext(
       workId,
       bookTitle,
       bookAuthor,
+      anchorChapTitle,
+      anchorParagraphN,
+      horizonChapTitle,
+      horizonParagraphN,
       title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
       spec: explainSpec,
       horizon,
@@ -2225,6 +2270,7 @@ export async function gatherContext(
       chaptersUpToHorizon: [],
       beforeBlocks: [],
       passageBlocks: [],
+      afterBlocks: [],
       earlierThreads: [],
       otherQuestions: [],
       storySoFar: '',
@@ -2366,6 +2412,54 @@ export async function gatherContext(
   };
   pullBeforeInAnchorChap(passageStartPos.blockIdx - 2, aCoreShare);
 
+  // Immediate lines right AFTER the passage that are strictly <= horizon (already read or in view).
+  const afterBlocks = [];
+  if (comparePos(passageEndPos, horizon) < 0) {
+    const endDoc = passageEndPos.textId === anchorChap.id
+      ? anchorChap
+      : (passageChapters.find((d) => d && d.id === passageEndPos.textId) || null);
+    if (endDoc && !isRefExcluded(endDoc.id, { textId: endDoc.id, kind: 'text' }) && !leftOutSet.has(endDoc.id)) {
+      const endChapIdx = chapterIdxById.get(endDoc.id);
+      const endChapTitle = displayChapter(endDoc, work).title || endDoc.id;
+      const endBlocksArr = Array.isArray(endDoc.blocks) ? endDoc.blocks : [];
+      const maxAfterIdx = endChapIdx === horizon.chapterIdx
+        ? Math.min(endBlocksArr.length - 1, horizon.blockIdx, passageEndPos.blockIdx + 2)
+        : Math.min(endBlocksArr.length - 1, passageEndPos.blockIdx + 2);
+      const afterCap = isQuick ? AFTER_BLOCKS_CAP_QUICK : AFTER_BLOCKS_CAP_FULL;
+      let afterChars = 0;
+      for (let i = passageEndPos.blockIdx + 1; i <= maxAfterIdx; i++) {
+        if (endChapIdx === horizon.chapterIdx && i > horizon.blockIdx) break;
+        const b = endBlocksArr[i];
+        const ref = b?.id || `${endDoc.id}:${b?.n ?? i + 1}`;
+        if (passageBlockRefs.has(ref) || leftOutSet.has(ref) || isRefExcluded(ref, { textId: endDoc.id, kind: 'block' })) continue;
+        const rawText = extractBlockText(b, { withEmphasis: true });
+        if (!rawText) continue;
+        let text = clipBlock(rawText);
+        const room = Math.min(afterCap - afterChars, maxTotalChars - aChars);
+        if (text.length > room) {
+          if (afterBlocks.length === 0 && room >= 240) {
+            text = clipText(text, room);
+          } else {
+            break;
+          }
+        }
+        afterChars += text.length;
+        aChars += text.length;
+        afterBlocks.push({
+          ref,
+          workId,
+          textId: endDoc.id,
+          kind: 'block',
+          title: `${bookTitle} · ${endChapTitle} · ¶${b?.n ?? i + 1}`,
+          chapterTitle: endChapTitle,
+          paragraphN: b?.n ?? i + 1,
+          isAnchored: false,
+          text,
+        });
+      }
+    }
+  }
+
   let rollover = Math.max(0, aCoreShare - aChars);
 
   // Preceding 8 blocks plain text (for pronoun-owner search term extraction).
@@ -2388,7 +2482,9 @@ export async function gatherContext(
     }
   }
   const passageCombinedText = passageBlocks.map((b) => b.text).join('\n');
-  const searchTerms = extractSearchTerms(passageCombinedText, immediatePrevTexts.join('\n'), prompt, anchorQuote);
+  // For default Explain brief/more prompts ("Explain this passage"), search by the passage itself, not the generic prompt words.
+  const searchPrompt = (isExplain && (explainSpec?.depth === 'brief' || explainSpec?.depth === 'more')) ? '' : prompt;
+  const searchTerms = extractSearchTerms(passageCombinedText, immediatePrevTexts.join('\n'), searchPrompt, anchorQuote);
 
   // =========================================================================
   // PART B: Earlier questions & answers in this book (<= horizon)
@@ -2411,7 +2507,7 @@ export async function gatherContext(
     leftOutSet,
     filterPriorTurns,
     searchTerms,
-    promptText: prompt,
+    promptText: searchPrompt,
     budget: bBudget,
     quick: isQuick,
   });
@@ -2421,7 +2517,7 @@ export async function gatherContext(
   // Quick mode stops right here: ONLY a, the thread, and the 2 nearest of b!
   if (isQuick) {
     const beforeBlocks = beforeBlocksReversed.reverse();
-    const contextItems = [...beforeBlocks, ...passageBlocks, ...partB.relevant];
+    const contextItems = [...beforeBlocks, ...passageBlocks, ...afterBlocks, ...partB.relevant];
     const sizes = { a: aChars, b: bChars, c: 0, d: 0, e: 0, total: aChars + bChars };
     const knows = buildKnowsReceipt({
       workId,
@@ -2443,6 +2539,10 @@ export async function gatherContext(
       workId,
       bookTitle,
       bookAuthor,
+      anchorChapTitle,
+      anchorParagraphN,
+      horizonChapTitle,
+      horizonParagraphN,
       title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
       spec: null,
       horizon,
@@ -2451,13 +2551,14 @@ export async function gatherContext(
       chaptersUpToHorizon,
       beforeBlocks,
       passageBlocks,
+      afterBlocks,
       earlierThreads: partB.relevant,
       otherQuestions: [],
       storySoFar: '',
       storyMatchesHorizon: false,
       bookNotes: [],
       earlierHits: [],
-      blocks: [...beforeBlocks, ...passageBlocks],
+      blocks: [...beforeBlocks, ...passageBlocks, ...afterBlocks],
       contextItems,
       searchTerms,
       anchorRef: anchorStartPos.blockId || anchorChap.id,
@@ -2507,11 +2608,11 @@ export async function gatherContext(
   rollover = Math.max(0, dBudget - dChars);
 
   // =========================================================================
-  // Expand PART A backwards through chapter so far (leaving room for Part E)
+  // Expand PART A backwards through chapter so far (leaving room for Part E, capped at CAP_A)
   // =========================================================================
   const hasEarlierMaterial = !leftOutSet.has('kind:earlier-places') && (anchorChapIdx > 0 || passageStartPos.blockIdx > 8);
   const eReserve = hasEarlierMaterial && searchTerms.query ? Math.min(SHARE_E, Math.max(0, maxTotalChars - aChars - bChars - cChars - dChars)) : 0;
-  const aExpandedCap = Math.max(aChars, maxTotalChars - bChars - cChars - dChars - eReserve);
+  const aExpandedCap = Math.min(CAP_A, Math.max(aChars, maxTotalChars - bChars - cChars - dChars - eReserve));
 
   pullBeforeInAnchorChap(0, aExpandedCap);
 
@@ -2547,7 +2648,11 @@ export async function gatherContext(
   };
   pullFromPrevChap(aExpandedCap);
 
-  const includedRefs = new Set([...beforeBlocksReversed.map((b) => b.ref), ...passageBlocks.map((b) => b.ref)]);
+  const includedRefs = new Set([
+    ...beforeBlocksReversed.map((b) => b.ref),
+    ...passageBlocks.map((b) => b.ref),
+    ...afterBlocks.map((b) => b.ref),
+  ]);
 
   // =========================================================================
   // PART E: Earlier places with the same names, pronoun owners, or rare words
@@ -2655,8 +2760,8 @@ export async function gatherContext(
     earlierHits.sort(comparePos);
   }
 
-  // If Part E left unused room, let Part A pull additional chapter-so-far lines (without colliding with Part E hits).
-  const finalRoom = maxTotalChars - (aChars + bChars + cChars + dChars + eChars);
+  // If Part E left unused room, let Part A pull additional chapter-so-far lines up to CAP_A (without colliding with Part E hits).
+  const finalRoom = Math.min(Math.max(0, CAP_A - aChars), maxTotalChars - (aChars + bChars + cChars + dChars + eChars));
   if (finalRoom > 200) {
     const earlierRefSet = new Set(earlierHits.map((h) => h.ref));
     const cap = aChars + finalRoom;
@@ -2694,6 +2799,7 @@ export async function gatherContext(
   const contextItems = [
     ...beforeBlocks,
     ...passageBlocks,
+    ...afterBlocks,
     ...partB.relevant,
     ...partB.otherQuestions,
     ...(storySoFar ? [{
@@ -2737,6 +2843,10 @@ export async function gatherContext(
     workId,
     bookTitle,
     bookAuthor,
+    anchorChapTitle,
+    anchorParagraphN,
+    horizonChapTitle,
+    horizonParagraphN,
     title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
     spec: explainSpec,
     horizon,
@@ -2745,13 +2855,14 @@ export async function gatherContext(
     chaptersUpToHorizon,
     beforeBlocks,
     passageBlocks,
+    afterBlocks,
     earlierThreads: partB.relevant,
     otherQuestions: partB.otherQuestions,
     storySoFar,
     storyMatchesHorizon,
     bookNotes,
     earlierHits,
-    blocks: [...beforeBlocks, ...passageBlocks],
+    blocks: [...beforeBlocks, ...passageBlocks, ...afterBlocks],
     contextItems,
     searchTerms,
     anchorRef: anchorStartPos.blockId || anchorChap.id,

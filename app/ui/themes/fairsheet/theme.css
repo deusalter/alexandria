@@ -250,27 +250,85 @@ html[data-theme=fairsheet] .shelf {
   margin: 0;
 }
 
-/* Slot: shelf — islands */
-html[data-theme=fairsheet] .st-book { text-align: center; }
-.fs-isle { display: block; overflow: visible; } .fs-isle path { stroke-linejoin: round; }
-.fs-isle .sh1 { fill: var(--fs-shoal2); } .fs-isle .sh2 { fill: var(--fs-shoal); stroke: var(--fs-isob); stroke-width: .6; } .fs-isle .land { fill: var(--fs-land); }
-.fs-isle .islet { stroke: var(--ink); stroke-width: 1; } .fs-isle .hill { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .5; } .fs-isle .coast { fill: none; stroke: var(--ink); stroke-width: 1.7; } .fs-isle .coast.pecked { stroke-width: 1.2; stroke-dasharray: 2.5 3; }
-.fs-isle .sound { fill: var(--ink); }
-/* One you may add is paler, and not seen through: no bearing crosses the land. */
-html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .land { fill: color-mix(in srgb, var(--fs-land) 50%, var(--leaf)); } html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .sh1 { fill: color-mix(in srgb, var(--fs-shoal2) 50%, var(--leaf)); } html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .sh2 { fill: color-mix(in srgb, var(--fs-shoal) 50%, var(--leaf)); stroke: color-mix(in srgb, var(--fs-isob) 50%, var(--leaf)); }
-html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.coast, .islet) { stroke: color-mix(in srgb, var(--ink) 50%, var(--leaf)); } html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .hill { opacity: .25; } html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .sound { fill: color-mix(in srgb, var(--ink) 50%, var(--leaf)); }
-/* A book nobody knows: its coast is guessed at, and nothing in it is known */
-.fs-isle.guessed .land { fill: var(--leaf); } .fs-isle.guessed .sh1 { fill: var(--leaf); } .fs-isle.guessed .sh2 { fill: var(--fs-shoal2); stroke: none; }
-/* The rose, and its bearings, which stop at every name */
-.fs-rose { overflow: hidden; color: var(--ink); --thin: calc(.8 * var(--u)); } .fs-rose .ray { fill: none; stroke: url(#fs-far); stroke-width: var(--thin); } .fs-rose .half { stroke-dasharray: 7 6; }
-.fs-rose .turn { fill: none; stroke: var(--ink); stroke-width: var(--thin); } .fs-rose .face { fill: var(--leaf); } .fs-rose .dark, .fs-rose .light { fill: var(--ink); stroke: var(--ink); stroke-width: var(--thin); stroke-linejoin: round; } .fs-rose .light { fill: var(--leaf); }
-.fs-title, .fs-author { display: block; width: fit-content; max-width: 100%; box-sizing: border-box; margin-inline: auto; background: var(--leaf); }
-.fs-title { padding: 0 calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.16; text-wrap: balance; }
-.fs-author { padding: 0 calc(4 * var(--u)); margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
-html[data-theme=fairsheet] .st-book:hover .fs-title { color: var(--accent); }
-html[data-theme=fairsheet] .st-book[aria-selected=true] .fs-title { color: var(--accent); text-decoration: underline; text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .22em; }
-.fs-isle .ring { fill: none; stroke: none; } html[data-theme=fairsheet] .st-book[aria-selected=true] .ring { stroke: var(--accent); stroke-width: calc(2.6 * var(--u)); }
-html[data-theme=fairsheet] .st-book.yours .fs-title { font-family: var(--f-you); }
+/* Slot: shelf — Admiralty chart-bound volumes */
+html[data-theme=fairsheet] .st-book {
+  background-color: var(--fs-bg, var(--leaf));
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, .10) 0, transparent 14%, rgba(0, 0, 0, .14) 100%);
+  color: var(--fs-ink, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--fs-frame) 65%, transparent);
+  box-shadow: 2px 3px 6px rgba(15, 24, 34, .14);
+  transition: translate var(--m-2);
+}
+html[data-theme=fairsheet][data-light=night] .st-book {
+  border-color: rgba(150, 164, 170, .28);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, .42);
+}
+html[data-theme=fairsheet] .stand.live .st-stage > .st-book {
+  transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
+}
+html[data-theme=fairsheet] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=fairsheet] .fs-band-top,
+html[data-theme=fairsheet] .fs-band-bot {
+  position: absolute; left: 0; right: 0; height: calc(4 * var(--u)); pointer-events: none;
+  background: var(--fs-trim, var(--fs-shoal)); opacity: .72;
+}
+html[data-theme=fairsheet] .fs-band-top { top: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+html[data-theme=fairsheet] .fs-band-bot { bottom: 0; border-top: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+html[data-theme=fairsheet] .fs-neat-cover {
+  position: absolute; inset: calc(9 * var(--u)); pointer-events: none;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  outline: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  outline-offset: calc(-3 * var(--u));
+}
+html[data-theme=fairsheet] .st-spine { font-family: var(--f-text); font-weight: 500; }
+html[data-theme=fairsheet] .st-title { font-family: var(--f-text); font-style: italic; font-weight: 500; line-height: 1.12; }
+html[data-theme=fairsheet] .st-author { font-family: var(--f-label); opacity: .88; }
+html[data-theme=fairsheet] .st-book.yours .st-spine,
+html[data-theme=fairsheet] .st-book.yours .st-title { font-family: var(--f-you); }
+html[data-theme=fairsheet] .fs-far {
+  position: absolute; left: 0; bottom: 0; height: calc(4 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2;
+}
+html[data-theme=fairsheet] .fs-now {
+  position: absolute; left: 50%; bottom: calc(-8 * var(--u)); margin-left: calc(-3.5 * var(--u));
+  width: calc(7 * var(--u)); height: calc(8 * var(--u)); pointer-events: none;
+  background: var(--p-claude);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+html[data-theme=fairsheet] .st-row .fs-now { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
+html[data-theme=fairsheet] .lib-stack :is(.fs-band-top, .fs-band-bot, .fs-now) { display: none; }
+html[data-theme=fairsheet] .fs-shelf-rule {
+  position: absolute; left: 0; right: 0; height: calc(4 * var(--u));
+  border-top: 1.5px solid var(--fs-frame);
+  border-bottom: 1px solid var(--rule);
+  background: repeating-linear-gradient(90deg, var(--fs-frame) 0 1px, transparent 1px 16px);
+  opacity: .75;
+}
+html[data-theme=fairsheet] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
+html[data-theme=fairsheet] .st-book[aria-selected=true] {
+  translate: 0 calc(-12 * var(--u)); z-index: 2;
+  outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u));
+}
+html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) {
+  background-color: color-mix(in srgb, var(--fs-bg, var(--leaf)) 26%, var(--ground));
+  background-image: none;
+  color: var(--ground-ink);
+  border-color: color-mix(in srgb, var(--ground-soft) 50%, transparent);
+  box-shadow: none;
+}
+html[data-theme=fairsheet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.fs-band-top, .fs-band-bot) { opacity: .3; }
+html[data-theme=fairsheet] .st-book.offered:is([aria-selected=true], :hover):not(.unknown) {
+  background-color: var(--fs-bg, var(--leaf));
+  color: var(--fs-ink, var(--ink));
+}
+html[data-theme=fairsheet] .st-book.unknown {
+  background: transparent;
+  color: var(--ground-ink);
+  border: 1.5px dashed var(--ground-soft);
+  box-shadow: none;
+}
+html[data-theme=fairsheet] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
+html[data-theme=fairsheet] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-label); }
 
 /* ── Reader & Studio: The Plan & The Fair Sheet ─────────────────────────── */
 html[data-theme=fairsheet] .reading-body {

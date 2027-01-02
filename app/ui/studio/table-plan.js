@@ -357,33 +357,3 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
   }
   return buildOrderPayload(liveParts, restored);
 }
-
-let pendingTyping = null;
-
-export function queueTableTyping(msId, n, ch) {
-  if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n)) {
-    pendingTyping.text += ch;
-  } else {
-    pendingTyping = { msId, n: Number(n), text: ch };
-  }
-}
-
-export function clearTableTyping() {
-  pendingTyping = null;
-}
-
-export const hasTableTyping = () => Boolean(pendingTyping);
-
-export function consumeTableTyping(view, msId, currentN) {
-  if (!pendingTyping || !view) return false;
-  if (pendingTyping.msId !== msId || (currentN != null && Number(currentN) !== pendingTyping.n)) {
-    pendingTyping = null;
-    return false;
-  }
-  const { text } = pendingTyping;
-  pendingTyping = null;
-  const pos = view.state.selection.main.head;
-  view.dispatch({ changes: { from: pos, to: pos, insert: text }, selection: { anchor: pos + text.length }, userEvent: 'input.type' });
-  view.focus();
-  return true;
-}
