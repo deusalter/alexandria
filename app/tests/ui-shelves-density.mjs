@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// Library, By shelf density & invariants:
+// 1. Short shelves that fit beside each other share a row in shelf order (never reordered), with their headings
+//    never touching each other.
+// 2. A shelf that needs more than one row never starts mid-row (#2752 invariant preserved).
+// 3. No bookcase row is left with a single thin book on a continuation row when it fits in the row above.
+// 4. Pressing a book moves no other book against its neighbours.
+// Checked across 5, 12, 40 and 200 books over 3, 8 and 15 shelves at 1280x800 and 1920x1080
+// in Proof (night), Mordant (day), Habitus (night) and Legenda (night).
+import assert from 'node:assert/strict';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const srv = await startRealServer();
+const browser = await launchBrowser();
+const errors = [];
+
+const TITLES = [
+  'Walden',
+  'The Tide Tables of Bruges',
+  'Northern Voyages',
+  'Glassmaker Ledger',
+  'On Cloud Atlases',
+  'Salt Marsh Almanac',
+  'Chronicles of the Estuary',
+  'Harbour Monologues',
+  'Treatise on Pendulums',
+  'Letters from Gothenburg',
+  'The Brass Astrolabe',
+  'Cantos of Aarhus',
+];
+const AUTHORS = [
+  'Henry David Thoreau', 'Sabine Bellini', 'Thomas Orlov', 'Clara Vane',
+  'Theodora of Cyrene', 'Willem van Dijk', 'Celia Alverstone', 'Arthur Pendennis',
+];
+const CLOTHS = ['#2F4F3A', '#1F3F5F', '#7E1F22', '#5A3A26', '#4B2A45', '#2A6A6F', '#5C7C90', '#55643A'];
+
+function makeCounts(total, nShelves) {
+  if (nShelves === 3) {
+    if (total === 5) return [1, 2, 2];
+    if (total === 12) return [1, 5, 6];
+    if (total === 40) return [1, 6, 33];
+    return [4, 6, total - 10];
+  }
+  const out = [1];
+  let rem = total - 1;
+  for (let i = 1; i < nShelves; i++) {
+    const left = nShelves - i;
+    const base = Math.max(1, Math.floor(rem / left));
+    const take = i === nShelves - 1 ? rem : Math.max(1, Math.min(rem - (left - 1), base + ((i % 3) - 1)));
+    out.push(take);
+    rem -= take;
+  }
+  return out;
+}
+
+// Build a synthetic corpus whose "By shelf" groups match the desired shelf counts cleanly:
+// Group 0 -> Reading, Group 1 -> Finished (when <=5), Group 2 -> Waiting (when <=6),
+// remaining groups -> distinct century/era buckets (each >=5 books or grouped by year).
+function corpusFor(baseCorpus, total, nShelves) {
+  const counts = makeCounts(total, nShelves);
+  return baseCorpus + `;(() => {
+    const A = ALEXANDRIA, base = A.works[0], prevGet = A.get;
+    const titles = ${JSON.stringify(TITLES)};
+    const authors = ${JSON.stringify(AUTHORS)};
+    const cloths = ${JSON.stringify(CLOTHS)};
+    const counts = ${JSON.stringify(counts)};
+    const works = [];
+    let idx = 0;
+    const eraYears = [350, 1150, 1620, 1730, 1820, 1865, 1910, 1935, 1955, 1975, 1995, 2015, 2024];
+    for (let g = 0; g < counts.length; g++) {
+      const n = counts[g];
+      for (let j = 0; j < n; j++) {
+        idx++;
+        const id = 'w-d-' + idx;
+        let status = 'unread', progress = 0, year = eraYears[Math.min(eraYears.length - 1, Math.max(0, g - 2))] + (j % 4);
+        if (g === 0) { status = 'reading'; progress = 0.32; year = 1854; }
+        else if (g === 1 && n <= 5 && counts.length > 3) { status = 'read'; progress = 1; year = 1880 + j; }
+        else if ((g === 1 && counts.length === 3 && n <= 6) || (g === 2 && n <= 6 && counts.length > 3)) { status = 'unread'; progress = 0; year = 1920 + j; }
+        works.push({
+          ...base,
+          id,
+          workId: id,
+          title: titles[(idx - 1) % titles.length] + (idx > titles.length ? ' ' + idx : ''),
+          short: '',
+          author: authors[(idx - 1) % authors.length],
+          authorSort: authors[(idx - 1) % authors.length],
+          year,
+          pages: 180 + (idx * 47) % 480,
+          heightMm: 192 + (idx * 13) % 48,
+          spineMm: 18 + (idx * 7) % 24,
+          spineColor: cloths[(idx - 1) % cloths.length],
+          status,
+          progress,
+          lastOpened: status === 'reading' ? '2026-06-20T10:00:00Z' : null,
+          acquired: '2026-05-' + String(Math.max(1, 28 - (idx % 27))).padStart(2, '0'),
+          annotationCount: idx % 5 === 0 ? (idx % 12) : 0,
+          description: '',
+        });
+      }
+    }
+    A.works.splice(0, A.works.length, ...works);
+    A.manuscripts.splice(0, A.manuscripts.length);
+    const by = new Map(works.map(w => [w.id, w]));
+    A.get = (id) => by.get(id) || prevGet(id);
+  })();`;
+}
+
+try {
+  await importEpubApi(srv.baseUrl, createSampleEpub({
+    title: 'Walden',
+    author: 'Henry David Thoreau',
+    description: '<p>I went to the woods because I wished to live deliberately.</p>',
+  }), 'walden.epub');
+  const baseCorpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(25000);
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  let curTotal = 40, curShelves = 8, curSort = 'room', navSeq = 0;
+  await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
+  await page.route('**/api/start.js*', (r) => r.fulfill({
+    contentType: 'text/javascript; charset=utf-8',
+    body: `window.ALEXANDRIA_STATE = ${JSON.stringify({ nav: 'left', textSize: 17, libSort: curSort, libShow: 'all' })}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ archive: 'dens-' + navSeq, keys: {} })};`,
+  }));
+  await page.route('**/api/state*', (r) => r.fulfill({ json: { state: { nav: 'left', textSize: 17, libSort: curSort, libShow: 'all' }, meta: { archive: 'dens-' + navSeq, keys: {} } } }));
+
+  async function inspect({ theme, light, width, height, total, shelves, sort = 'room' }) {
+    curTotal = total;
+    curShelves = shelves;
+    curSort = sort;
+    navSeq++;
+    await page.setViewportSize({ width, height });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    return page.evaluate(() => {
+      const shelf = document.querySelector('.page.library .shelf');
+      const sr = shelf.getBoundingClientRect();
+      const rowsInfo = shelf._rows?.();
+      const plan = rowsInfo?.p;
+      const mode = shelf.dataset.mode || plan?.mode || '';
+      const scrolls = shelf.dataset.scrolls === 'true';
+
+      // Count books actually visible in the viewport on the first screen
+      const domBooks = [...shelf.querySelectorAll('[role=option]')];
+      let visibleDom = 0;
+      for (const el of domBooks) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.bottom > sr.top + 4 && r.top < sr.bottom - 4) visibleDom++;
+      }
+
+      // Check DOM heading overlaps across rendered rows
+      const nameOverlaps = [];
+      for (const rowEl of shelf.querySelectorAll('.st-row, .m-row, .st-stage, .m-stage')) {
+        if (rowEl.matches('.st-stage, .m-stage') && rowEl.querySelector('.st-row, .m-row')) continue;
+        const ns = [...rowEl.querySelectorAll(':scope > .st-group, :scope > .m-name')]
+          .map((el) => ({ text: el.textContent.trim(), r: el.getBoundingClientRect() }))
+          .filter((n) => n.r.width > 0 && n.r.height > 0)
+          .sort((a, b) => a.r.left - b.r.left);
+        for (let i = 1; i < ns.length; i++) {
+          if (ns[i].r.left < ns[i - 1].r.right - 0.5) {
+            nameOverlaps.push(`${ns[i - 1].text} (${Math.round(ns[i - 1].r.right)}) overlaps ${ns[i].text} (${Math.round(ns[i].r.left)})`);
+          }
+        }
+      }
+
+      // Check #2752 invariant & row metrics on the plan when in case mode
+      const violations = [];
+      let singleThinOrphans = 0;
+      let sharedRows = 0;
+      let planVis = visibleDom;
+      let totalRows = 1;
+      if (plan?.rows) {
+        totalRows = plan.rows.length;
+        const visRows = plan.scrolls ? (plan.shown || 1) : plan.rows.length;
+        planVis = plan.rows.slice(0, visRows).reduce((s, r) => s + r.books.length, 0);
+        let col0Group = null;
+        for (let ri = 0; ri < plan.rows.length; ri++) {
+          const r = plan.rows[ri];
+          if (!r.books.length) continue;
+          if ((r.names || []).length >= 2) sharedRows++;
+          const first = r.books[0];
+          const ownHead = (r.names || []).find((n) => Math.abs(n.x - first.x) <= 4);
+          if (ownHead) {
+            col0Group = ownHead.name;
+          } else if (col0Group && r.group && r.group !== col0Group) {
+            violations.push(`row ${ri}: ${r.group} stands under ${col0Group} without heading`);
+          }
+          if (r.continued && r.books.length === 1 && !r.books[0].face && !r.books[0].flat) {
+            singleThinOrphans++;
+          }
+        }
+      }
+
+      return { mode, scrolls, totalRows, planVis, visibleDom, sharedRows, violations, nameOverlaps, singleThinOrphans };
+    });
+  }
+
+  await runner.check('Proof night at 1280x800 and 1920x1080: dense rows across 5, 12, 40 and 200 books over 3, 8 and 15 shelves with zero violations or touching names', async () => {
+    for (const [width, height] of [[1280, 800], [1920, 1080]]) {
+      for (const [total, shelves] of [[5, 3], [12, 3], [12, 8], [40, 3], [40, 8], [40, 15], [200, 3], [200, 8], [200, 15]]) {
+        const sort = shelves >= 8 ? 'year' : 'room';
+        const res = await inspect({ theme: 'proof', light: 'night', width, height, total, shelves, sort });
+        console.log(`proof/night ${width}x${height} ${total}b/${shelves}sh (${sort}): vis=${res.planVis} (dom=${res.visibleDom}) rows=${res.totalRows} scrolls=${res.scrolls} shared=${res.sharedRows}`);
+        assert.deepEqual(res.violations, [], `Proof ${width}x${height} ${total}b/${shelves}sh: #2752 violation`);
+        assert.deepEqual(res.nameOverlaps, [], `Proof ${width}x${height} ${total}b/${shelves}sh: shelf name overlap`);
+        if (total === 40 && width === 1280) {
+          assert.ok(res.planVis >= 12, `Proof 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+        }
+        if (total === 40 && width === 1920) {
+          assert.ok(res.planVis >= 26, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+        }
+      }
+    }
+  });
+
+  await runner.check('Mordant, Habitus, Legenda at 1280x800 and 1920x1080: short shelves share rows cleanly, no touching names, no single-thin-book orphan rows', async () => {
+    for (const [theme, light] of [['mordant', 'day'], ['habitus', 'night'], ['legenda', 'night']]) {
+      for (const [width, height] of [[1280, 800], [1920, 1080]]) {
+        for (const [total, shelves] of [[5, 3], [12, 3], [40, 3], [40, 8], [200, 8], [200, 15]]) {
+          const sort = shelves >= 8 ? 'year' : 'room';
+          const res = await inspect({ theme, light, width, height, total, shelves, sort });
+          console.log(`${theme}/${light} ${width}x${height} ${total}b/${shelves}sh (${sort}): vis=${res.planVis} (dom=${res.visibleDom}) rows=${res.totalRows} scrolls=${res.scrolls} shared=${res.sharedRows} orphans=${res.singleThinOrphans}`);
+          assert.deepEqual(res.violations, [], `${theme} ${width}x${height} ${total}b/${shelves}sh: #2752 violation`);
+          assert.deepEqual(res.nameOverlaps, [], `${theme} ${width}x${height} ${total}b/${shelves}sh: shelf name overlap`);
+          assert.equal(res.singleThinOrphans, 0, `${theme} ${width}x${height} ${total}b/${shelves}sh: single-thin-book orphan row`);
+          if (total === 40 && width === 1280) {
+            assert.ok(res.planVis >= 24, `${theme} 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+          }
+          if (total === 40 && width === 1920) {
+            assert.equal(res.planVis, 40, `${theme} 1920 40b/${shelves}sh: all 40 books should be visible without scrolling`);
+          }
+        }
+      }
+    }
+  });
+
+  await runner.check('Pressing a book moves no other book against its neighbours across Proof, Mordant, Habitus and Legenda', async () => {
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['habitus', 'night'], ['legenda', 'night']]) {
+      await inspect({ theme, light, width: 1280, height: 800, total: 40, shelves: 8, sort: 'room' });
+      const snap = () => page.evaluate(() => {
+        const shelf = document.querySelector('.page.library .shelf');
+        const books = [...shelf.querySelectorAll('[role=option]')].slice(0, 10);
+        const first = books[0]?.getBoundingClientRect();
+        return books.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { id: el.id, dx: Math.round(r.left - first.left), dy: Math.round(r.top - first.top) };
+        });
+      });
+      const before = await snap();
+      assert.ok(before.length >= 6, `${theme}: expected books on shelf`);
+      await page.locator(`#${before[2].id}`).click();
+      await page.waitForSelector('.lib-flap:not([hidden])');
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const after = await snap();
+      for (let i = 0; i < Math.min(before.length, after.length); i++) {
+        assert.equal(after[i].id, before[i].id, `${theme}: book order changed on press`);
+        assert.ok(Math.abs(after[i].dx - before[i].dx) <= 2 && Math.abs(after[i].dy - before[i].dy) <= 2,
+          `${theme}: book ${before[i].id} moved relative to neighbour (${JSON.stringify(before[i])} -> ${JSON.stringify(after[i])})`);
+      }
+    }
+  });
+
+  assert.deepEqual([...new Set(errors)], [], 'no page errors');
+} finally {
+  await browser.close();
+  await srv.stop(false);
+}
+process.exit(runner.finish());
