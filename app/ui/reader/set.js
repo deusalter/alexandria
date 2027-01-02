@@ -258,7 +258,7 @@ export function setBlock(b, o = {}) {
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
-  if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
+  if (!o.measure && o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
   return el;
 }
 

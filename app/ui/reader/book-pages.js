@@ -473,8 +473,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
   let lastChapterId = null;
   let lastTurned = null;
   let idleTimer = 0;
+  let idleFast = false;
   let idleHandle = 0;
   let idleUsingRic = false;
+  let idleChan = null;
   let removeBoxTimer = 0;
   let measuredTimer = 0;
   let measureBox = null;
@@ -634,10 +636,17 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     refineGen++;
     clearTimeout(idleTimer);
     idleTimer = 0;
+    idleFast = false;
     if (idleHandle) {
       if (idleUsingRic && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleHandle);
       else clearTimeout(idleHandle);
       idleHandle = 0;
+    }
+    if (idleChan) {
+      idleChan.port1.onmessage = null;
+      idleChan.port1.close();
+      idleChan.port2.close();
+      idleChan = null;
     }
     if (currentLongJob) {
       currentLongJob.stepper?.abort?.();
@@ -1111,11 +1120,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
 
   function scheduleIdle(fast = false) {
     if (dead || refining || model.complete || !hasIdleWork()) return;
+    if (idleTimer && idleFast && !fast) return;
     clearTimeout(idleTimer);
+    idleFast = Boolean(fast);
     const delay = fast ? RESIZE_IDLE_DELAY : IDLE_DELAY;
     const wait = (ms) => {
       idleTimer = setTimeout(() => {
         idleTimer = 0;
+        idleFast = false;
         if (dead || refining || model.complete || !hasIdleWork()) return;
         if (isBusy?.()) { wait(400); return; }
         if (typeof window.requestIdleCallback === 'function') {
@@ -1167,7 +1179,16 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
 
     const scheduleStep = (fn) => {
       idleUsingRic = false;
-      idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 0);
+      if (typeof MessageChannel === 'function') {
+        if (!idleChan) idleChan = new MessageChannel();
+        idleChan.port1.onmessage = () => {
+          if (idleChan) idleChan.port1.onmessage = null;
+          fn({ timeRemaining: () => SLICE_BUDGET_MS });
+        };
+        idleChan.port2.postMessage(null);
+      } else {
+        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 0);
+      }
     };
 
     const recordIdleResult = (idx, res) => {
@@ -1440,7 +1461,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
-    if (!model.complete) scheduleIdle(layoutChanged && pendingLayoutReconcile);
+    if (!model.complete) scheduleIdle(pendingLayoutReconcile);
   }
 
   function rawTruePage(P) {

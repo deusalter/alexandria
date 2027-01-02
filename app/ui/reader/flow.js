@@ -3935,17 +3935,17 @@ export function makeFlow(scroller, o) {
     };
 
     let phase = 'build', bi = 0, gen = null, count = 1, outBreaks = null, breakIdx = 0, nextPage = 1, one = mg.measure + mg.fold, cRect = null, isRtl = false;
+    const setSingleCol = () => {
+      col.style.columnWidth = 'auto';
+      col.style.width = mg.measure + 'px';
+      col.style.height = 'auto';
+    };
     const restoreCol = () => {
       col.style.columnWidth = '';
       col.style.width = '';
       col.style.height = mg.pageH + 'px';
     };
-    const afreshCol = () => {
-      col.style.display = 'none';
-      void col.offsetHeight;
-      col.style.display = '';
-    };
-    const needsFullLines = (c, isRtlNow) => {
+    const needsFullLines = (c) => {
       if (wantBreaks) return true;
       if (col.querySelector(':scope > .plate.sized')) return true;
       let lastRect = null;
@@ -3960,7 +3960,7 @@ export function makeFlow(scroller, o) {
       const usedLines = (lastRect.bottom - colTop) / Math.max(1, mg.line);
       const totalLines = mg.pageH / Math.max(1, mg.line);
       const freeLines = totalLines - usedLines;
-      const band = Math.min(7, Math.max(3, Math.ceil(c * 0.25)));
+      const band = Math.min(4, Math.max(2, Math.ceil(c * 0.12)));
       return (c > 1 && usedLines <= band) || freeLines <= band;
     };
     const abort = () => {
@@ -3977,7 +3977,7 @@ export function makeFlow(scroller, o) {
         const over = () => performance.now() - sliceStart >= budget;
         if (phase === 'build') {
           if (bi === 0) {
-            restoreCol();
+            setSingleCol();
             pageEl.lang = own.lang || 'en';
             pageEl.dir = own.dir || 'ltr';
             pageEl.classList.toggle('title-leaf', Boolean(chapter.titlePage));
@@ -4004,9 +4004,11 @@ export function makeFlow(scroller, o) {
               col.append(h('div', { class: 'under' }, setNote(f, { soften: softenBase, lang: chapter.lang, page: own })));
             }
           }
+          // Measure verse indent and heading baseline snap in single-column mode, then switch once to multi-column
+          // so Chromium lays out column breaks cleanly from scratch in a single pass.
           placeVerse(M, mg);
           evenHead(M, mg, true);
-          afreshCol();
+          restoreCol();
           const setting = type.edge === 'ragged' || rtl(M) ? '' : mg.letters + mg.measure;
           const pEls = setting && lines?.steps
             ? prose([...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')))
@@ -4021,20 +4023,17 @@ export function makeFlow(scroller, o) {
             large(M);
             filled(M, mg, () => {});
             pictures(M, false, mg);
-            level(M, mg);
             pictures(M, true, mg);
             isRtl = rtl(M);
             count = measureTotalCols(col, isRtl, mg);
-            if (!needsFullLines(count, isRtl)) {
+            if (!needsFullLines(count)) {
               phase = 'done';
               return { done: true, count, exact: true, breaks: null };
             }
             M.setting = setting;
             pageEl.classList.remove('close');
             pageEl.style.removeProperty('--sink');
-            col.style.columnWidth = 'auto';
-            col.style.width = mg.measure + 'px';
-            col.style.height = 'auto';
+            setSingleCol();
             gen = lines.steps(col, pEls, mg.letters + ',' + fontGen);
             phase = 'lines';
           }
@@ -4046,7 +4045,6 @@ export function makeFlow(scroller, o) {
             if (n.done) {
               gen = null;
               restoreCol();
-              afreshCol();
               phase = 'finish';
               break;
             }
@@ -4059,7 +4057,7 @@ export function makeFlow(scroller, o) {
           filled(M, mg, composeM);
           pictures(M, false, mg);
           keepWhole(M, mg, composeM, setM);
-          level(M, mg);
+          if (wantBreaks) level(M, mg);
           pictures(M, true, mg);
           isRtl = rtl(M);
           count = measureTotalCols(col, isRtl, mg);
