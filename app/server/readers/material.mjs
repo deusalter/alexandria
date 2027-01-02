@@ -118,7 +118,8 @@ function meantNow(ms, at, hits, entries) {
  */
 export async function afterNow(archiveDir, ms, n = null) {
   const [entries, letters] = await Promise.all([getPoetics(archiveDir, ms), n ? listLetters(archiveDir, ms) : []]);
-  const meant = entries.filter((e) => e.kind === MEANT && (!e.n || e.n === n)), left = letters.flatMap((l) => (l.state === 'done' && l.reading?.remarks || []).filter((r) => r.state === 'left' && r.n === n).map((r) => ({ l, r })));
+  // What you said of this chapter first, and the newest before the older, for there may not be room for all.
+  const meant = entries.filter((e) => e.kind === MEANT && (!e.n || e.n === n)).reverse().sort((a, b) => Boolean(b.n) - Boolean(a.n)), left = letters.flatMap((l) => (l.state === 'done' && l.reading?.remarks || []).filter((r) => r.state === 'left' && r.n === n).map((r) => ({ l, r })));
   if (!meant.length && !left.length) return null;
   const at = await look(archiveDir, ms), c = at.list.find((x) => x.n === n);
   if (!at.allow.mayGo(afterIt(ms).ref, 'after') || (n && !(c && at.readable(c)))) return null;
