@@ -6,6 +6,7 @@ import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setExclusion } from '../server/memory/index.mjs';
 import { bothPoetics, oneLetter } from '../server/readers/both.mjs';
 import { countOf, inWords, measure } from '../server/readers/measure.mjs';
+import { letterPrompt } from '../server/readers/prompts.mjs';
 import { answerFrom, byWords, corrected, notInPages, placeOf, readingFrom, settled, sides, trials, tried } from '../server/readers/reading.mjs';
 import { nearAndFar, OLD_ONES } from '../server/readers/touchstones.mjs';
 import { ONE, LOVED, READING, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
@@ -22,6 +23,13 @@ await check('what the doubter drops is gone, what it missed is added, and what a
   const P = [{ n: 1, text: 'One two three four five six.' }], r = { remarks: [{ p: 1, from: 0, to: 3, quote: 'One', kind: 'works', says: 'a' }, { p: 1, from: 4, to: 7, quote: 'two', kind: 'less', says: 'b' }], possibility: { says: 'p', cost: 'c' }, kin: { work: 'w', says: 's' }, bet: 'old', standing: 'old' };
   const s = settled(r, { remarks: [{ id: 1, verdict: 'dropped', why: 'no' }, { id: 2, verdict: 'sharper', says: 'B' }], possibility: { verdict: 'dropped' }, kin: 'dropped', bet: 'new', missed: { p: 1, quote: 'five six', kind: 'more', says: 'd' } }, P);
   equal([s.remarks.map((x) => x.says), s.dropped.map((x) => x.why), s.possibility, s.kin, s.bet, s.standing], [['B', 'd'], ['no'], { says: 'p', cost: 'c' }, null, 'new', 'old']);
+});
+await check('what the doubter threw out does not come back as the chief thing, and a letter asks for nothing no note asks for', () => {
+  const P = [{ n: 1, text: 'One two three.' }], r = { remarks: [{ p: 1, from: 0, to: 3, quote: 'One', kind: 'fails', says: 'a' }, { p: 1, from: 4, to: 7, quote: 'two', kind: 'works', says: 'b' }], chief: 'Mend one.', bet: 'b', standing: 's', possibility: null, kin: null };
+  const won = settled(r, { remarks: [{ id: 1, verdict: 'dropped', why: 'no' }], chief: 'It lives by two.' }, P), not = settled(r, { remarks: [], chief: null }, P);
+  equal([won.chief, not.chief], ['It lives by two.', 'Mend one.']);
+  const asked = (reading) => /the letter asks for none/.test(letterPrompt({ paragraphs: P, reading }));
+  equal([asked(won), asked(not), ...['works', 'open', 'more', 'less', 'fails'].map((kind) => asked({ remarks: [{ kind }] }))], [true, false, true, true, false, false, false]);
 });
 await check('the letter is put right only where its words stand once, and what it quotes is looked up', () => {
   const c = corrected('The sea is red. The sea is wide.\n\nIt is over now.', { places: [{ words: 'The sea is red.', instead: 'The sea is grey.', why: 'w' }, { words: 'The sea is', instead: 'x', why: 'twice' }, { words: 'It is over now.', instead: '', why: 'gone' }] });
