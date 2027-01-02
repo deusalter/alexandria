@@ -61,12 +61,28 @@ export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
 /** The largest of the sizes at which every word of a title fits a width and it takes three lines at most; a very long one is smaller. */
-export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3) {
+export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3, breakLong = false) {
   const words = title.split(/\s+/); room *= .97; // letters are cut a little differently at every size
   for (const px of sizes) {
     let x = 0, lines = 1;
     for (const w of words) { const m = measure(w, px * u), gap = .26 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
     if ((lines <= most || px < 21) && lines * px * leading * u <= height && words.every(w => measure(w, px * u) <= room)) return px * u;
+  }
+  if (breakLong) {
+    for (const px of sizes) {
+      let x = 0, lines = 1;
+      for (const w of words) {
+        const m = measure(w, px * u), gap = .26 * px * u;
+        if (m > room) {
+          if (x) { lines++; x = 0; }
+          const extra = Math.max(1, Math.ceil(m / room));
+          lines += extra - 1;
+          x = m - (extra - 1) * room;
+        } else if (x && x + gap + m > room) { lines++; x = m; }
+        else x += m + (x ? gap : 0);
+      }
+      if ((lines <= most || px < 21) && lines * px * leading * u <= height) return px * u;
+    }
   }
   return sizes.at(-1) * u;
 }
@@ -85,10 +101,13 @@ export const onBoard = (title, room, height, u, px, measure) => (px > 14 * u ? t
 export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
   // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
   const sizing = (p, look, all) => {
-    const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), own = w => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, at.sizes || sizesFor(b.w / u), at.leading, at.lines);
-    const sizes = all.map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
+    const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), list = at.sizes || sizesFor(b.w / u), least = list.at(-1) * u;
+    const fit = (w, brk) => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, list, at.leading, at.lines, brk);
+    const own = w => fit(w, at.breakLong);
+    const pool = at.each ? all.filter(w => titleOf(w).split(/\s+/).every(wd => look.measure(wd, least) <= at.wide * u * .97)) : all;
+    const sizes = (pool.length ? pool : all).map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
     look.size = w => Math.min(usual, own(w));
-    const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
+    look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
   const low = o => (ctx.close ? { least: least * .84 } : ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });

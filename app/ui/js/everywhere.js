@@ -23,7 +23,7 @@ export function addEverywhere() {
   const all = [
     { id: 'search', name: 'Search', get keys() { return state.route?.surface === 'reader' ? ['/', 'Ctrl K'] : ['/', 'G', 'Ctrl K']; }, group: 'Go', run: () => searchFor(true) },
     { id: 'open-note', name: 'Open a note', keys: ['Ctrl O'], group: 'Go', run: () => openNoteFinder() },
-    { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
+    { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => goPlace('settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'print-chapter', name: 'Print this chapter', keys: ['Ctrl P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => { const n = Number((state.route.arg || lastText('studio') || '').split('/')[1]); go('#export/' + piece() + (n ? '?chapter=' + n : '')); } },
     { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page:not(.blank-sheet) .cm-content'), run: () => emit('studio:only') },
@@ -38,7 +38,7 @@ export function addEverywhere() {
     { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: isMac ? ['Ctrl [', 'Alt ←'] : ['Alt ←'], group: 'Go', when: () => !!history.state?.besideNote || !!behind(), run: back },
     { id: 'forward', name: 'Forward', keys: isMac ? ['Ctrl ]', 'Alt →'] : ['Alt →'], group: 'Go', when: () => !!ahead(), run: forward },
-    { id: 'toggle-rail', name: 'Navigation bar', keys: ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
+    { id: 'toggle-rail', name: 'Navigation bar', keys: isMac ? ['Ctrl \\'] : ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'quick-ask', name: 'Quick question', keys: ['Alt Shift A'], group: 'Everywhere', run: () => openQuickAsk() },

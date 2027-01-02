@@ -23,9 +23,10 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -820,13 +821,15 @@ async function calledOtherwise(root, dir) {
 
 async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   const results = [];
+  const archiveDir = path.resolve(notesRoot, '..', '..');
+  const peers = await knownPeerMachines(archiveDir);
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || copyOfNote(ent.name, siblingNames))) {
+      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingNames, { peers })))) {
         continue;
       }
       const abs = path.join(absDir, ent.name);
@@ -900,11 +903,15 @@ function toldOf(rel) {
 }
 
 /** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
-const maybeSecond = (rel) => surelySecond(rel) ||
-  / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(path.posix.basename(rel));
+const maybeSecond = (rel) => {
+  if (surelySecond(rel)) return true;
+  const base = path.posix.basename(rel);
+  return / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
+    || /-(?=[A-Z0-9_-]*[A-Z][A-Z0-9_-]*[A-Z])[A-Z][A-Z0-9_-]{2,24}\./.test(base);
+};
 /** The names among them that no person gives. */
 const surelySecond = (rel) => /^privacy\/exclusions.+\.json$/i.test(rel) ||
-  /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
+  /sync-conflict-|conflicted copy|\.conflict-|\.(?:icloud|onedrive)$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
 
 function isIgnoredWatchPath(relPosix) {
   if (!relPosix) return true;
@@ -1342,6 +1349,9 @@ export class ArchiveIndex extends EventEmitter {
   open() {
     if (this.db && !this.closed) return this;
     this.closed = false;
+    if (!this.inMemory && this.archiveDir) {
+      noteArchiveOpeningSync(this.archiveDir);
+    }
 
     const initDb = (dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -5283,7 +5293,7 @@ export class ArchiveIndex extends EventEmitter {
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
       }
