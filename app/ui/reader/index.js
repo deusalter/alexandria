@@ -462,7 +462,8 @@ export function mount(host, route, ctx) {
       const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
       const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.25)) : 0;
       const wantYear = Boolean(ps.hasYear || (ps.keep && !ps.answered));
-      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
+      // Beside a time not yet given, the candle may come or not: the line is placed once, so half of it is allowed for.
+      const yearW = wantYear ? (wantTime ? (ps.hasYear ? candleW : Math.ceil(candleW / 2)) : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
       const estAllW = wantTime ? ((timeObj?.merged ? timeBtnW : leftW + timeBtnW) + yearW) : (leftW + yearW);
       const estNoYearW = wantTime ? (timeObj?.merged ? timeBtnW : leftW + timeBtnW) : leftW;
       const liveW = () => (tailEl.isConnected ? tailEl.offsetWidth : 0);
