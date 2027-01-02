@@ -46,6 +46,7 @@ export function mountLetters(host, route, ctx) {
   let marks = new Map(); // id -> { els, el (beside the page), what }
   function drawSheet() {
     const keep = sheet.scrollTop, ns = tab === 'after' ? [shown && byN(shown) ? shown : nowN()] : asking ? [asking.chapters[0] || nowN()] : it?.about.chapters || [nowN()], flow = h('div', { class: 'lt-flow' }), text = h('div', { class: 'lt-text' }), margin = h('div', { class: 'lt-margin' });
+    const at2 = sheet.contains(document.activeElement) ? document.activeElement.closest('[data-id], [data-of]') : null, held = at2?.dataset.of || at2?.dataset.id, knot = at2?.matches('.lt-knot'); // drawn anew, the place you are at stays
     marks = new Map(); sheet.dataset.agent = agentNow();
     for (const n of (asking ? asking.chapters : ns).filter((x) => byN(x))) {
       const c = byN(n), i = chapters().indexOf(c), raw = textOf(n);
@@ -55,7 +56,8 @@ export function mountLetters(host, route, ctx) {
     flow.append(text, margin); sheet.replaceChildren(flow);
     if (tab === 'letter' && !asking && it) for (const [x, kind] of [...remarks().map((r) => [r, 'r']), ...moments().map((m) => [m, 'm'])].sort(([a], [b]) => ns.indexOf(a.n) - ns.indexOf(b.n) || a.place.at - b.place.at)) mark(text, margin, x, kind); // in the order of the page, for whoever goes by keys
     if (tab === 'after') for (const e of entries.filter((y) => y.place && ns.includes(y.n))) mark(text, margin, { id: e.id, n: e.n, place: e.place, kind: 'works', state: 'meant' }, 'e');
-    sheet.scrollTop = keep; lay(); requestAnimationFrame(() => { if (!dead) lay(); });
+    sheet.scrollTop = keep; lay(); if (held) { if (knot) knotOf(held)?.focus({ preventScroll: true }); else focusOn(held); }
+    requestAnimationFrame(() => { if (!dead) lay(); });
   }
   const paragraphAt = (text, n, where) => [...text.querySelectorAll(`.sf-p[data-n="${n}"]`)].find((p) => where >= Number(p.dataset.from) && where < Number(p.dataset.to) + 1);
   function mark(text, margin, x, kind) {
@@ -245,7 +247,7 @@ export function mountLetters(host, route, ctx) {
   async function follow() {
     clearTimeout(timer); if (dead || !draft) return;
     try {
-      const all = () => JSON.stringify([it, letters, entries]), was = all(), [list, one] = await Promise.all([get(`${at}/letters`), it ? get(`${at}/letters/${it.id}`) : null, readEntries()]);
+      const all = () => JSON.stringify([it, letters, entries], (k, v) => (k === 'seen' ? undefined : v)), was = all(), [list, one] = await Promise.all([get(`${at}/letters`), it ? get(`${at}/letters/${it.id}`) : null, readEntries()]);
       if (dead) return; letters = list.letters || []; if (one?.letter && one.letter.id === it?.id) it = one.letter;
       if (all() !== was) { const at2 = document.activeElement, mine = (s) => root.contains(at2) && at2.matches(s); if (mine('.lt-says')) { behind = true; drawSheet(); } else if (mine('.lt-meant')) drawSide(); else drawAll(); seen(); }
     } catch (e) { if (e?.status === 404 && it) { it = null; asking = begun(); drawAll(); plan(); } }
