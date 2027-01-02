@@ -802,11 +802,12 @@ function standAt(scroll, row) {
 }
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. Returns what draws it again. */
 function foreEdge(P, scroll, days) {
-  let first = null; // the newest day with a line
+  let first = null, lastH = -1; // the newest day with a line, and the last edge height drawn
   const to = row => (scroll.scrollTop = row === first ? 0 : row.offsetTop - 60),
     edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
+      lastH = edge.clientHeight;
       edge.replaceChildren();
       P.lines = [];
       const at = days.map(x => ({ ...x, size: x.size() })).filter(x => x.size); // a day with nothing on it yet has no line
@@ -893,7 +894,7 @@ function foreEdge(P, scroll, days) {
   });
   scroll.addEventListener('scroll', where, { passive: true });
   P.side.append(edge, tip);
-  const watch = new ResizeObserver(draw);
+  const watch = new ResizeObserver(() => { if (edge.clientHeight !== lastH) draw(); });
   watch.observe(edge);
   let soon = 0;
   const later = (grew = () => {
