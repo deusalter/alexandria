@@ -8,11 +8,14 @@ import { exclusionsForAgents } from './memory/privacy.mjs';
 import { httpError } from './http.mjs';
 import { todayIso } from './fs-atomic.mjs';
 import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
+import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile } from './sync/names.mjs';
+import { copyOfNote } from './sync/pages.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedSourcesMap } from './scholar/sources.mjs';
 import { parseCitations } from './scholar/citations.mjs';
 import { computeNoteMentionLinks } from './graph-mentions.mjs';
 import {
+  GRAPH_CACHE_VERSION,
   STOP_WORDS,
   BOILERPLATE_RE,
   buildRealGraph,
@@ -22,14 +25,16 @@ import {
 } from './graph-real.mjs';
 
 const TERMS_BATCH_SIZE = 8;
-const WORKER_TERMS_BATCH_SIZE = 32;
-const SQLITE_WRITE_SLICE = 16;
+const WORKER_TERMS_BATCH_SIZE = 128;
+const SQLITE_WRITE_SLICE = 64;
 const LARGE_ARCHIVE_THRESHOLD = 2000;
 const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 23;
+export { GRAPH_CACHE_VERSION };
+const COLD_SKELETON_NOTE_THRESHOLD = 150;
+const COLD_SKELETON_BOOK_THRESHOLD = 5;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -1198,7 +1203,7 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false, allowStale = false, withMeta = false } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false, allowStale = false, allowSkeleton = false, withMeta = false } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const normShape = shape === 'atlas' ? 'atlas' : null;
   const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
@@ -1217,44 +1222,61 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     const out = (encoded && normSeed === 1 && Buffer.isBuffer(built))
       ? built
       : applySeedRotation(Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built, normSeed);
-    return withMeta ? { graph: out, stale: Boolean(meta?.stale), revision: meta?.revision ?? 0 } : out;
+    return withMeta ? { graph: out, stale: Boolean(meta?.stale), skeleton: Boolean(meta?.skeleton), revision: meta?.revision ?? 0 } : out;
   };
 
   // Fast stale-while-revalidate path for the Atlas UI: returns the last start's disk cache from
   // `<archive>/.alexandria/index.db` immediately (only when privacy/exclusion rules match) and
   // triggers a non-blocking fresh build in the background when the archive may have changed.
+  // When no cached Atlas exists yet on a cold or large archive (e.g. right after an app update
+  // while indexing is running), return a zero-file-read folder/lands skeleton in ~15 ms so the
+  // true lands stand on screen at once and full notes + ties flow into the same places afterwards.
   if (allowStale && normShape === 'atlas' && normSeed === 1) {
     const fast = await withArchiveIndex(archiveDir, async (idx) => {
       ensureGraphTables(idx);
       const rules = await privacyVersion(archiveDir);
       const savedPrivacy = idx.getMeta('graph_atlas_privacy');
-      if (!savedPrivacy || savedPrivacy !== rules) return null;
-      const indexFresh = !idx.isColdIndexing()
-        && !idx._warmBgTimer
-        && !idx._warmReconciling
-        && Boolean(idx._hasSyncedOnce)
-        && !idx._watchNeedsFullScan
-        && (!idx._watchDirtyPaths || idx._watchDirtyPaths.size === 0);
-      if (indexFresh) {
-        const [discoveries, { version: sourcesVersion }] = await Promise.all([
-          loadAllDiscoveries(archiveDir),
-          getCachedSourcesMap(archiveDir).catch(() => ({ sourceMap: null, version: '' })),
-        ]);
-        const activeDiscSig = discoveries
-          .filter((d) => d && d.status !== 'dismissed')
-          .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
-          .join('|');
-        const sigSource = `${activeDiscSig}::src:${sourcesVersion || ''}`;
-        const discHash = (activeDiscSig || sourcesVersion)
-          ? crypto.createHash('sha1').update(sigSource).digest('hex').slice(0, 12)
-          : '';
-        const exactKey = discHash ? `shape:atlas:d:${discHash}` : 'shape:atlas';
-        const exact = readCachedBytes(idx, exactKey, idx.getRevision());
-        if (exact) return { bytes: exact.bytes, stale: false, revision: exact.revision };
+      const privacyInvalidated = Boolean(savedPrivacy && savedPrivacy !== rules);
+      if (savedPrivacy && savedPrivacy === rules) {
+        const indexFresh = !idx.isColdIndexing()
+          && !idx._warmBgTimer
+          && !idx._warmReconciling
+          && Boolean(idx._hasSyncedOnce)
+          && !idx._watchNeedsFullScan
+          && (!idx._watchDirtyPaths || idx._watchDirtyPaths.size === 0);
+        if (indexFresh) {
+          const [discoveries, { version: sourcesVersion }] = await Promise.all([
+            loadAllDiscoveries(archiveDir),
+            getCachedSourcesMap(archiveDir).catch(() => ({ sourceMap: null, version: '' })),
+          ]);
+          const activeDiscSig = discoveries
+            .filter((d) => d && d.status !== 'dismissed')
+            .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
+            .join('|');
+          const sigSource = `${activeDiscSig}::src:${sourcesVersion || ''}`;
+          const discHash = (activeDiscSig || sourcesVersion)
+            ? crypto.createHash('sha1').update(sigSource).digest('hex').slice(0, 12)
+            : '';
+          const exactKey = discHash ? `shape:atlas:d:${discHash}` : 'shape:atlas';
+          const exact = readCachedBytes(idx, exactKey, idx.getRevision());
+          if (exact) return { bytes: exact.bytes, stale: false, skeleton: false, revision: exact.revision };
+        }
+        const latest = readLatestCachedAtlas(idx);
+        if (latest) return { bytes: latest.bytes, stale: true, skeleton: false, revision: latest.revision };
       }
-      const latest = readLatestCachedAtlas(idx);
-      if (!latest) return null;
-      return { bytes: latest.bytes, stale: true, revision: latest.revision };
+      if (allowSkeleton && !privacyInvalidated) {
+        const coldOrBusy = idx.isColdIndexing() || _inflightGraphBuilds.has(inflightKey);
+        const skel = await buildColdAtlasSkeleton(archiveDir, idx, { force: coldOrBusy });
+        if (skel) {
+          return {
+            bytes: Buffer.from(JSON.stringify(skel), 'utf8'),
+            stale: true,
+            skeleton: true,
+            revision: 0,
+          };
+        }
+      }
+      return null;
     }).catch(() => null);
 
     if (fast) {
@@ -1345,8 +1367,14 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       error.code = 'GRAPH_SNAPSHOT_CHANGED';
       throw error;
     }
-    for (const [key, bytes] of result.parts) saveGraphPart(idx, plan, key, bytes);
-    return result.graph && Buffer.from(result.graph.buffer);
+    let partIdx = 0;
+    for (const [key, bytes] of result.parts) {
+      if (partIdx++ > 0) await yieldEventLoop();
+      if (idx.closed || getActiveArchiveIndex(archiveDir) !== idx) break;
+      saveGraphPart(idx, plan, key, bytes);
+    }
+    const outBytes = result.parts.get(plan.cacheKey) || result.graph;
+    return outBytes && Buffer.from(outBytes.buffer, outBytes.byteOffset, outBytes.byteLength);
   });
 
   const runPromise = build(true);
@@ -1377,7 +1405,247 @@ export async function graphFromSnapshot(db, { plan, prepared }) {
   const keep = (key, value) => parts.set(key, new TextEncoder().encode(JSON.stringify(value)));
   const graph = await assembleGraph(idx, plan, prepared, keep);
   if (graph && !parts.has(plan.cacheKey)) keep(plan.cacheKey, graph);
-  return { graph: graph ? parts.get(plan.cacheKey) : null, parts };
+  return { parts };
+}
+
+/**
+ * Fast, zero-file-read folder & filename skeleton for cold Atlas opening (e.g. right after an update
+ * while `index.db` or `graph_cache` is still building). Walks `memory/notes` directory entries only
+ * (no `readFile`) and combines with already-seeded `works` / `manuscripts` / `memories` rows so the
+ * exact Atlas lands, hierarchy, and sizes appear in tens of milliseconds and never jump when full
+ * notes and ties arrive.
+ */
+async function buildColdAtlasSkeleton(archiveDir, idx, { force = false } = {}) {
+  const notesRoot = path.join(archiveDir, 'memory', 'notes');
+  const noteEntries = [];
+  async function walk(absDir, relPrefix) {
+    let entries;
+    try {
+      entries = await fsp.readdir(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const fileNames = [];
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].isFile()) fileNames.push(entries[i].name);
+    }
+    const siblingLookup = fileNames.length > 1 ? buildSiblingLookup(fileNames) : fileNames;
+    for (let i = 0; i < entries.length; i++) {
+      const ent = entries[i];
+      const name = ent.name;
+      if (!name || name.startsWith('.')) continue;
+      if (ent.isDirectory()) {
+        await walk(path.join(absDir, name), relPrefix ? `${relPrefix}/${name}` : name);
+      } else if (ent.isFile()) {
+        const ext = path.extname(name).toLowerCase();
+        if (ext !== '.md' && ext !== '.txt') continue;
+        if (isSyncTempFile(name) || detectCloudPlaceholder(name) || copyOfNote(name, siblingLookup)) continue;
+        const rel = relPrefix ? `${relPrefix}/${name}` : name;
+        const stem = name.slice(0, -ext.length);
+        noteEntries.push({ rel, folder: relPrefix, stem });
+      }
+    }
+  }
+  await walk(notesRoot, '');
+
+  const works = [];
+  const manuscripts = [];
+  const memories = [];
+  if (idx && !idx.closed && idx.db) {
+    try {
+      const marked = idx.db.prepare('SELECT 1 FROM annotations WHERE work_id = ? LIMIT 1');
+      for (const r of idx.db.prepare('SELECT id, title, short, meta_json FROM works ORDER BY dir_name ASC').all()) {
+        if (r.meta_json) {
+          try {
+            const m = JSON.parse(r.meta_json);
+            if (m.guide && !marked.get(r.id)) continue;
+          } catch {}
+        }
+        works.push({ id: r.id, title: r.title, short: r.short });
+      }
+    } catch {}
+    try {
+      for (const r of idx.db.prepare('SELECT data_json FROM manuscripts ORDER BY dir_name ASC').all()) {
+        try {
+          const m = cachedManuscript(r.data_json);
+          if (m && m.id) manuscripts.push({ id: m.id, title: m.title || m.id });
+        } catch {}
+      }
+    } catch {}
+    try {
+      for (const r of idx.db.prepare('SELECT id, title FROM memories ORDER BY date ASC, id ASC').all()) {
+        if (r && r.id) memories.push({ id: r.id, title: r.title || r.id });
+      }
+    } catch {}
+  }
+
+  const totalItems = noteEntries.length + works.length + manuscripts.length + memories.length;
+  if (totalItems === 0) return null;
+  if (!force && noteEntries.length <= COLD_SKELETON_NOTE_THRESHOLD && works.length <= COLD_SKELETON_BOOK_THRESHOLD) {
+    return null;
+  }
+
+  noteEntries.sort((a, b) => naturalSort(a.rel, b.rel));
+
+  const cleanFolder = (raw) =>
+    typeof raw === 'string'
+      ? raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/')
+      : '';
+
+  const landById = new Map();
+  const realTops = new Set();
+  for (let i = 0; i < noteEntries.length; i++) {
+    const fp = cleanFolder(noteEntries[i].folder);
+    if (fp) {
+      const top = fp.split('/')[0];
+      if (top) realTops.add(top);
+    }
+  }
+  const ensureLand = (id, name, parent, depth) => {
+    let rec = landById.get(id);
+    if (!rec) {
+      rec = { id, name, parent, notes: 0, depth };
+      landById.set(id, rec);
+    }
+    return rec;
+  };
+  const ensureFolderTree = (fp) => {
+    if (!fp) {
+      ensureLand('.', 'Notes', null, 0);
+      return '.';
+    }
+    const segs = fp.split('/').filter(Boolean);
+    let acc = '';
+    let parent = null;
+    for (let i = 0; i < segs.length; i++) {
+      acc = acc ? `${acc}/${segs[i]}` : segs[i];
+      ensureLand(acc, segs[i], parent, i);
+      parent = acc;
+    }
+    return acc;
+  };
+  const countLand = (landId, fallbackName = null) => {
+    const id = landId || '.';
+    if (!landById.has(id)) ensureLand(id, fallbackName || (id === '.' ? 'Notes' : id), null, 0);
+    let cur = id;
+    while (cur !== null && cur !== undefined) {
+      const rec = landById.get(cur);
+      if (!rec) break;
+      rec.notes += 1;
+      cur = rec.parent;
+    }
+    return id;
+  };
+
+  const atlasBooksLandId = realTops.has('Books') ? '::books' : 'Books';
+  const atlasDraftsLandId = realTops.has('Drafts') ? '::drafts' : 'Drafts';
+  const atlasDaybookLandId = realTops.has('Daybook') ? '::daybook' : 'Daybook';
+
+  const nodes = [];
+  for (let i = 0; i < noteEntries.length; i++) {
+    const n = noteEntries[i];
+    const landId = countLand(ensureFolderTree(cleanFolder(n.folder)));
+    nodes.push({
+      id: `note:${n.rel}`,
+      label: n.stem || n.rel,
+      type: 'note',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'human',
+    });
+  }
+  for (let i = 0; i < works.length; i++) {
+    const w = works[i];
+    const landId = countLand(atlasBooksLandId, 'Books');
+    nodes.push({
+      id: w.id,
+      label: w.short || w.title || w.id,
+      type: 'work',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 2,
+      degree: 0,
+      provenance: 'book',
+    });
+  }
+  for (let i = 0; i < manuscripts.length; i++) {
+    const m = manuscripts[i];
+    const landId = countLand(atlasDraftsLandId, 'Drafts');
+    nodes.push({
+      id: m.id,
+      label: m.title || m.id,
+      type: 'manuscript',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 2,
+      degree: 0,
+      provenance: 'human',
+    });
+  }
+  for (let i = 0; i < memories.length; i++) {
+    const mem = memories[i];
+    const landId = countLand(atlasDaybookLandId, 'Daybook');
+    nodes.push({
+      id: mem.id,
+      label: mem.title || mem.id,
+      type: 'memory',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'human',
+    });
+  }
+
+  const lands = [...landById.values()].sort((a, b) => a.depth - b.depth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return {
+    shape: 'atlas',
+    skeleton: true,
+    nodes,
+    edges: [],
+    clusters: [],
+    lands,
+    meta: {
+      today: todayIso(),
+      skeleton: true,
+      totalLinkedNotes: noteEntries.length,
+    },
+  };
+}
+
+/**
+ * Quietly prepare the Atlas graph cache in the background worker after startup / update once
+ * cold indexing finishes and the server is at rest, so opening Graph later is immediate.
+ */
+export async function warmAtlasGraphInBackground(archiveDir, { shouldPause = null } = {}) {
+  if (typeof shouldPause === 'function' && shouldPause()) return false;
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (!idx || idx.closed || idx.inMemory || idx.readOnly || idx.isColdIndexing()) return false;
+  ensureGraphTables(idx);
+  // Only warm up after an update or fresh start when no cached Atlas exists on disk yet;
+  // when a previous session's Atlas is already cached, opening Graph is already instant.
+  if (readLatestCachedAtlas(idx)) return false;
+  try {
+    const hasAny = idx.db.prepare(
+      'SELECT 1 FROM linked_notes UNION ALL SELECT 1 FROM works UNION ALL SELECT 1 FROM manuscripts UNION ALL SELECT 1 FROM memories LIMIT 1'
+    ).get();
+    if (!hasAny) return false;
+  } catch {
+    return false;
+  }
+  if (typeof shouldPause === 'function' && shouldPause()) return false;
+  await getCachedGraph(archiveDir, { encoded: true, seed: 1, shape: 'atlas', skipSync: true });
+  return true;
 }
 
 async function assembleGraph(idx, plan, prepared, keep) {
@@ -1450,23 +1718,22 @@ async function assembleGraph(idx, plan, prepared, keep) {
         };
         keep('relations', cachedRelations);
       }
-      return { corpus, rel, noteTermLinks, noteMentionLinks, isLarge };
+      return { corpus, rel, noteTermLinks, isLarge };
     };
 
     if (shape === 'atlas') {
       const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
       const prevPositions = extractPrevPositions(prevAtlas);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       const atlasGraph = buildRealGraph(corpus, {
         shape: 'atlas',
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
-        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
-        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + noteMentionLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
         sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
       keep(cacheKey, atlasGraph);
@@ -1478,7 +1745,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,

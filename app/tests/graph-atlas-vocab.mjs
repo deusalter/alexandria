@@ -392,10 +392,7 @@ await check('unified timeline: later wins, agent Step back preserves user change
     [0.7, 0.5, 0.2], [0.2, 0.6, 0.5], [0.2, 0.4, 0.8],
     [0.7, 0.2, 0.3], [0.5, 0.5, 0.6], [0.6, 0.3, 0.6], [0.4, 0.6, 0.2],
   ];
-  // A colour is chosen by its family, as Legend does it; its number goes along for an earlier version.
-  const families = ['ochre', 'teal', 'blue', 'red', 'rose', 'violet', 'green'];
-  const byFamily = Object.fromEntries(families.map((name, i) => [name, hues[i]]));
-  const look = { night: false, hues, families, byFamily, ground: [0.95, 0.93, 0.88], ink: [0.14, 0.12, 0.1], accent: [0.65, 0.25, 0.12] };
+  const look = { night: false, hues, ground: [0.95, 0.93, 0.88], ink: [0.14, 0.12, 0.1], accent: [0.65, 0.25, 0.12] };
   const make = () => createArranged({
     nodes, edges, lands, landOf, tied, membersOf,
     getAt: () => at, getLook: () => look, getView: () => ({ x: 0, y: 0, k: 1 }),
@@ -412,7 +409,7 @@ await check('unified timeline: later wins, agent Step back preserves user change
 
   // User opens Harbor and colours Quarry hue 2 (later wins over agent!)
   arr.recordUser({ kind: 'open', land: 'Harbor' });
-  arr.recordUser({ kind: 'colour', land: 'Quarry', family: 'blue', hue: 2 });
+  arr.recordUser({ kind: 'colour', land: 'Quarry', hue: 2 });
   assert.equal(arr.isLandShut(1), false, 'user Open must open agent-shut land');
   assert.deepEqual(arr.colorOfLand(0), hues[2], 'user colour must override earlier agent colour');
   assert.equal(arr.exportUserState().shut.Harbor, undefined, 'user Open must not save Harbor as shut');

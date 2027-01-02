@@ -1083,6 +1083,13 @@ export function makeFlow(scroller, o) {
     recomputeChunkTotals(P);
     return true;
   }
+  const releaseBlockFocus = (P) => {
+    if (!type.turned || !P?.col) return;
+    const ae = document.activeElement;
+    if (ae && ae !== P.col && P.col.contains(ae) && ae.matches?.('[data-block], .text-title')) {
+      P.col.focus({ preventScroll: true });
+    }
+  };
   function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0 } = {}) {
     if (!P?._chunked || ci < 0 || ci >= P._chunks.length) return;
     stopSteps(P);
@@ -1110,6 +1117,7 @@ export function makeFlow(scroller, o) {
       }
       P.col.scrollLeft = to(P, sheet);
       leafBed.invalidate();
+      releaseBlockFocus(P);
       if (!quiet) { settle(P); tellNow(); }
       else { settle(P); tellNow(); }
       const activeId = P.id;
@@ -1357,7 +1365,7 @@ export function makeFlow(scroller, o) {
       clearQuiet(at);
       if (quiet) {
         at.dataset.quietFocus = '';
-        const wake = (e) => { if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta)$/.test(e.key)) return; clearQuiet(at); };
+        const wake = (e) => { if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta|ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) return; clearQuiet(at); };
         at._quietWake = wake;
         at.addEventListener('focusout', wake);
         at.addEventListener('keydown', wake);
@@ -2273,7 +2281,7 @@ export function makeFlow(scroller, o) {
       if (P._provisional) {
         if (next > maxS && P._provisional.end < P.chapter.blocks.length) {
           lastTurnAt = performance.now();
-          if (extendChunkForward(P)) { sheet = next; P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); settle(P); tellNow(); return; }
+          if (extendChunkForward(P)) { sheet = next; P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); releaseBlockFocus(P); settle(P); tellNow(); return; }
         }
         if (next < minS && P._provisional.start > 0) {
           lastTurnAt = performance.now();
@@ -2345,7 +2353,7 @@ export function makeFlow(scroller, o) {
       o.onTurn?.(P);
     },
     onFinish(P, committed = true) {
-      if (committed) { held = null; known = null; endCarry(); }
+      if (committed) { held = null; known = null; endCarry(); releaseBlockFocus(P); }
       settle(P); tellNow();
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);

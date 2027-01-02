@@ -389,7 +389,7 @@ try {
         // 3. Ctrl+Z to step back the gather (after the live update!)
         await p2.keyboard.press('Control+z');
         await f2.waitForFunction(
-          () => window.graph.atlas.arranged.state().gathers.length === 0 && !window.graph.atlas.moving,
+          () => window.graph.atlas.arranged.state().gathers.length === 0 && !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.tidied,
           null,
           { timeout: 20000 },
         );

@@ -147,7 +147,7 @@ try {
   await runner.check('While notes are read the Atlas says how far, and news does not begin it anew', async () => {
     const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: false, delayAtlasData: true });
     let asked = 0;
-    o.page.on('request', r => { if (/\/api\/graph\?shape=atlas/.test(r.url()) && r.frame() !== o.page.mainFrame()) asked++; }); // the page itself asks once more after a kept picture
+    o.page.on('request', r => { if (/\/api\/graph\?shape=atlas/.test(r.url())) asked++; });
     await o.page.waitForSelector('.graph-frame', { state: 'attached' });
     const read = (done, total) => o.page.evaluate(async ([d, t]) => {
       const slot = document.getElementById('reading-files');
@@ -231,7 +231,7 @@ try {
       const topAlphas = a.lands.map((l, k) => (l.parent < 0 && l.name ? shownLands[k] : null)).filter(v => v !== null);
       return { minAlpha: Math.min(...topAlphas) };
     });
-    must(after300.minAlpha >= 0.95, `expected all top-level land names at full opacity within ~300 ms, got ${after300.minAlpha}`);
+    must(after300.minAlpha >= 0.99, `expected all top-level land names at full opacity within ~300 ms, got ${after300.minAlpha}`);
     must(!o.errors.length, o.errors.join('; '));
     await o.close();
   });
@@ -255,8 +255,9 @@ try {
   });
 
   await runner.check('pressing a land on the Atlas pencil sketch frames that land once Atlas stands and follows it to rest when unsettled', async () => {
-    // Delete any kept places so Atlas starts unsettled (layout must settle from scratch).
+    // Delete any kept places and cached sight pictures so Atlas starts unsettled from its pencil sketch.
     fs.rmSync(path.join(tmpArchive, '.alexandria', 'graph', 'atlas-places.json'), { force: true });
+    fs.rmSync(path.join(tmpArchive, '.alexandria', 'graph', 'sight'), { recursive: true, force: true });
     const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: true });
     await o.page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land="Harbours"]');
     // Verify nested child land Soundings sits inside its parent Harbours in the unsettled sketch!
@@ -282,7 +283,7 @@ try {
     await o.page.waitForFunction(
       () => {
         const a = document.querySelector('#graph-host iframe')?.contentWindow?.graph?.atlas;
-        return a && !a.moving && !a.travels;
+        return a && !a.moving && !a.travels && a.tidied;
       },
       null,
       { timeout: 20000 },

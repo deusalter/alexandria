@@ -95,9 +95,7 @@ try {
     assert.equal(cue.visible, true, `Unfold sign must be visible when folded on Scrolled Reader: ${JSON.stringify(cue)}`);
     assert.ok(cue.left >= 92 || cue.top >= 40, `Unfold sign must clear macOS traffic lights (left >= 92 or top >= 40), got ${JSON.stringify(cue)}`);
 
-    // The first press on the sign lets the bar float over the page, the next one keeps it open
-    await page.locator('#rail-fold').click();
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 4000 });
+    // Clicking the unfold sign keeps the left bar open
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 4000 });
 

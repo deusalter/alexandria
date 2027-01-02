@@ -172,8 +172,9 @@ export function fitTitle(strip) {
 const U = () => scale * textZoom(); // one unit, as the styles have it (--u)
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false } = {}) {
+export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false, hasFlap = false } = {}) {
   const { groups } = ctx;
+  const hasWordGroups = groups.some(g => [...(g.name || '')].length > 2);
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   indexHost.append(index);
   index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
@@ -227,7 +228,7 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
       return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) };
     },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
-    index(on) { return showIndex(on && groups.length > 2); },
+    index(on) { return showIndex(on && groups.length > 2 && !(hasFlap && ctx.selected && hasWordGroups)); },
   });
   const waitShelf = coming('shelf');
   if (waitShelf) {
@@ -287,6 +288,10 @@ function later(name, load, make) {
 
 // Keep the shelf in view until the next page can be drawn in full. A direct
 // address waits for the same code and sheet before its first paint.
+let flapLoad = null;
+const loadFlap = () => (come.flap
+  ? Promise.resolve(come.flap)
+  : (flapLoad ||= import('../library-details.js').then(m => (come.flap = m)).catch(e => { flapLoad = null; throw e; })));
 const classics = r => r.arg === 'classics' || everything().every(x => x.guide);
 export function prepare(r) {
   if (r.arg === 'waiting' || r.arg === 'calibre') return;
@@ -295,7 +300,7 @@ export function prepare(r) {
   } else if (!come.details && r.arg?.split('/')[1] === 'details') {
     return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
   } else if (!come.flap && r.arg && !r.arg.includes('/') && A.get(r.arg)) {
-    return import('../library-details.js').then(m => { come.flap = m; });
+    return loadFlap();
   }
 }
 
@@ -303,10 +308,25 @@ let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 let keepChosenOnRedraw = undefined; // preserves chosen state across Library redraws (sort/filter/theme)
 let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (archive refresh/sort/filter)
+let keepFlapLockOnRedraw = null; // preserves flap column/row lock across background Library redraws
+let keepPreFlapOnRedraw = null; // preserves pre-flap scroll position across background Library redraws
+let keepStillPressOnRedraw = null; // preserves still-hand second press across background Library redraws
 
-on('library:choose', id => { keepChosenOnRedraw = id; keepCursorOnRedraw = id; });
+on('library:choose', id => {
+  keepChosenOnRedraw = id;
+  keepCursorOnRedraw = id;
+  keepFlapLockOnRedraw = null;
+  keepPreFlapOnRedraw = null;
+  keepStillPressOnRedraw = null;
+});
 on('route', () => {
-  if (state.route?.surface !== 'library') { keepChosenOnRedraw = undefined; keepCursorOnRedraw = undefined; }
+  if (state.route?.surface !== 'library') {
+    keepChosenOnRedraw = undefined;
+    keepCursorOnRedraw = undefined;
+    keepFlapLockOnRedraw = null;
+    keepPreFlapOnRedraw = null;
+    keepStillPressOnRedraw = null;
+  }
 });
 
 function bookFromPrevRoute() {
@@ -381,11 +401,17 @@ export function mount(main, r, app) {
   }
   keepChosenOnRedraw = undefined;
   keepCursorOnRedraw = undefined;
+  const restoredFlapLock = keepFlapLockOnRedraw;
+  const restoredPreFlap = keepPreFlapOnRedraw;
+  const restoredStillPress = keepStillPressOnRedraw;
+  keepFlapLockOnRedraw = null;
+  keepPreFlapOnRedraw = null;
+  keepStillPressOnRedraw = null;
   if (initialChosen) store.set('libSel', initialChosen);
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
-  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); keepChosenOnRedraw = ctx.selected; was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
+  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); keepChosenOnRedraw = ctx.selected; keepFlapLockOnRedraw = null; keepPreFlapOnRedraw = null; keepStillPressOnRedraw = null; ctx.flapLock = null; preFlap = null; clearStillPress(); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
   const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
@@ -400,33 +426,93 @@ export function mount(main, r, app) {
   const shelf = h('div', { class: 'shelf' });
   const shelfPane = h('div', { class: 'lib-shelf-pane' }, shelf);
   const flapEl = h('aside', { class: 'lib-flap', 'aria-label': 'Book details', hidden: true });
-  const body = h('div', { class: 'lib-body' + (initialChosen ? ' has-flap' : '') }, shelfPane, flapEl);
+  const body = h('div', { class: 'lib-body' + (initialChosen && come.flap ? ' has-flap' : '') }, shelfPane, flapEl);
   page.append(lead, web.el, body);
   emit('library:strip', body);
 
   // ----- the shelf -----
-  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
+  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|');
+  const sameShelf = as === laid;
+  if (!sameShelf) { leaveShelf(); laid = as; unseen = null; }
   let rules;
+  const STILL_TOL = 8;
   let stillPress = null; // keeps second press opening the shown book while the pointer stays still, however long after
+  let preFlap = sameShelf && initialChosen && restoredPreFlap ? restoredPreFlap : null; // { id, scrollTop } remembered when opening the flap from closed state so closing restores the shelf
+  const stillPatch = h('div', {
+    class: 'lib-still-patch',
+    'aria-hidden': 'true',
+    hidden: true,
+    oncontextmenu: e => {
+      if (!stillPress) return;
+      const id = stillPress.id;
+      clearStillPress();
+      ctx.menu(id, e);
+    },
+  });
+  page.append(stillPatch);
+  const clearStillPress = () => {
+    stillPress = null;
+    stillPatch.hidden = true;
+  };
+  const syncStillPatch = () => {
+    if (!stillPress || ctx.selected !== stillPress.id) {
+      stillPatch.hidden = true;
+      return;
+    }
+    const bookEl = document.getElementById('book-' + stillPress.id);
+    if (bookEl && bookEl.isConnected) {
+      const r = bookEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0
+        && stillPress.x >= r.left && stillPress.x <= r.right
+        && stillPress.y >= r.top && stillPress.y <= r.bottom) {
+        stillPatch.hidden = true;
+        return;
+      }
+    }
+    stillPatch.style.left = Math.round(stillPress.x) + 'px';
+    stillPatch.style.top = Math.round(stillPress.y) + 'px';
+    stillPatch.hidden = false;
+  };
+  const armStillPress = (id, x, y) => {
+    stillPress = { id, x, y, scrollTop: shelf.scrollTop };
+  };
+  if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
+    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop };
+  }
+  const captureFlapOpen = id => {
+    if (!shelf.isConnected) return;
+    const rowsInfo = shelf._rows?.();
+    const isGrid = shelf.classList.contains('cells');
+    const firstBook = isGrid ? rowsInfo?.p?.rows?.[0]?.books?.[0] : null;
+    const cols = isGrid ? (rowsInfo?.p?.rows?.[0]?.books?.length || 0) : 0;
+    const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : 0;
+    const cellW = firstBook?.w || 0;
+    const cellH = firstBook?.h || 0;
+    preFlap = { id, scrollTop: shelf.scrollTop };
+    ctx.flapLock = { mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
+    const bookEl = document.getElementById('book-' + id);
+    if (bookEl) {
+      ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
+    }
+  };
   const access = () => rules ||= shelfAccess();
   const aboutHref = id => '#library/' + id + '/details';
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort,
     selected: initialChosen,
     cursor: initialChosen || cursorInit,
+    flapLock: sameShelf && initialChosen && restoredFlapLock?.theme === state.theme ? restoredFlapLock : null,
     still: true,
     unseen: cameFromBook ? null : unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
     select(id, { keepStillPress = false } = {}) {
       if (!A.get(id)) return;
-      if (!keepStillPress) stillPress = null;
+      if (!keepStillPress) clearStillPress();
       if (id !== named) unname();
       const other = id !== ctx.selected;
       const openedSame = !ctx.selected && id === ctx.cursor;
       ctx.selected = id;
       ctx.cursor = id;
       store.set('libSel', id);
-      body.classList.add('has-flap');
-      flapEl.hidden = false;
       draw();
       const w = A.get(id);
       if (openedSame && shelf.contains(document.activeElement)) announce(`${w.title || w.id}, chosen.`);
@@ -434,7 +520,7 @@ export function mount(main, r, app) {
     },
     moveCursor(id) {
       if (!A.get(id)) return;
-      stillPress = null;
+      clearStillPress();
       ctx.cursor = id;
       if (ctx.selected) {
         ctx.select(id);
@@ -446,16 +532,29 @@ export function mount(main, r, app) {
     },
     clear() {
       if (!ctx.selected) return;
-      stillPress = null;
+      clearStillPress();
       unname();
+      const closingId = ctx.selected;
+      if (preFlap && preFlap.id === closingId) {
+        ctx.restoreScrollTop = preFlap.scrollTop;
+      } else {
+        const bookEl = document.getElementById('book-' + closingId);
+        if (bookEl && shelf.isConnected) {
+          ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
+        }
+      }
+      preFlap = null;
+      ctx.flapLock = null;
       ctx.selected = null;
       body.classList.remove('has-flap');
       draw();
+      ctx.restoreScrollTop = null;
+      ctx.anchorY = null;
     },
     open(id) {
       const targetId = id || ctx.selected || ctx.cursor;
       if (!targetId) return;
-      stillPress = null;
+      clearStillPress();
       store.set('libSel', targetId);
       const to = openTarget(targetId);
       if (to) opens(document.getElementById('book-' + targetId), () => app.go(to));
@@ -463,33 +562,31 @@ export function mount(main, r, app) {
     enter() {
       const id = ctx.selected || ctx.cursor;
       if (!id || !A.get(id)) return;
-      if (ctx.selected === id) ctx.open(id);
-      else ctx.select(id);
+      if (ctx.selected === id) { ctx.open(id); return; }
+      const wasClosed = !ctx.selected;
+      if (wasClosed) captureFlapOpen(id);
+      ctx.select(id);
+      if (come.flap) ctx.anchorY = null;
     },
     press(id, e) {
       if (!A.get(id)) return;
-      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { stillPress = null; ctx.select(id); return; }
-      if (e && e.detail >= 2) { stillPress = null; ctx.open(id); return; }
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { clearStillPress(); ctx.select(id); return; }
+      if (e && e.detail >= 2) { clearStillPress(); ctx.open(id); return; }
       if (ctx.selected === id) {
-        stillPress = null;
+        clearStillPress();
         ctx.open(id);
         return;
       }
       const wasClosed = !ctx.selected;
-      if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
-        stillPress = { id, x: e.clientX, y: e.clientY, t: performance.now() };
-      } else {
-        stillPress = null;
-      }
-      if (wasClosed) {
-        const bookEl = document.getElementById('book-' + id);
-        if (bookEl && shelf.isConnected) {
-          ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
-        }
-      }
+      if (wasClosed) captureFlapOpen(id);
       ctx.select(id, { keepStillPress: true });
-      ctx.anchorY = null;
-      if (stillPress && stillPress.id === id) stillPress.t = performance.now();
+      if (come.flap) ctx.anchorY = null;
+      if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
+        armStillPress(id, e.clientX, e.clientY);
+      } else {
+        clearStillPress();
+      }
+      syncStillPatch();
     },
     menu(id, e) {
       const w = A.get(id);
@@ -506,33 +603,50 @@ export function mount(main, r, app) {
   };
 
   // As long as the pointer stays still after the first press, the next press opens the shown book,
-  // even if narrowing the shelf moved books or slid the details flap beneath the cursor.
+  // whenever it comes and whatever now lies under the pointer; moving away ends that.
   const onPointerMove = e => {
     if (!stillPress) return;
-    if (Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y) > 8) stillPress = null;
+    if (Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y) > STILL_TOL) clearStillPress();
   };
-  const onStillClear = () => { stillPress = null; };
+  const onStillWheel = e => {
+    if (!stillPress) return;
+    const hitPatch = e.target === stillPatch;
+    clearStillPress();
+    if (hitPatch && e.deltaY) {
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const sc = under?.closest?.('.shelf, .lib-flap');
+      if (sc) sc.scrollBy(0, e.deltaY);
+    }
+  };
+  const onLayoutShift = () => {
+    ctx.flapLock = null;
+    preFlap = null;
+    clearStillPress();
+  };
   window.addEventListener('pointermove', onPointerMove, { passive: true });
-  window.addEventListener('keydown', onStillClear, { capture: true });
-  shelf.addEventListener('wheel', onStillClear, { passive: true });
+  window.addEventListener('keydown', clearStillPress, { capture: true });
+  window.addEventListener('blur', clearStillPress);
+  window.addEventListener('resize', onLayoutShift, { passive: true });
+  const offRailShift = on('rail:layout', onLayoutShift);
+  const onShelfScroll = () => {
+    if (!stillPress) return;
+    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2) clearStillPress();
+  };
+  shelf.addEventListener('scroll', onShelfScroll, { passive: true });
+  page.addEventListener('wheel', onStillWheel, { passive: true });
   page.addEventListener('click', e => {
     if (!stillPress || ctx.selected !== stillPress.id) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) { stillPress = null; return; }
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) { clearStillPress(); return; }
     if (e.clientX === 0 && e.clientY === 0 && e.detail === 0) return;
     const dist = Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y);
-    if (dist <= 8) {
-      const onFlapControl = Boolean(e.target.closest?.('.lib-flap button, .lib-flap a, .lib-flap input, .lib-flap [role="button"]'));
-      if (onFlapControl && performance.now() - stillPress.t >= 500) {
-        stillPress = null;
-        return;
-      }
+    if (dist <= STILL_TOL) {
       const id = stillPress.id;
-      stillPress = null;
+      clearStillPress();
       e.preventDefault();
       e.stopPropagation();
       ctx.open(id);
     } else {
-      stillPress = null;
+      clearStillPress();
     }
   }, true);
 
@@ -554,20 +668,33 @@ export function mount(main, r, app) {
   const flap = {
     show(w, opts) {
       flapPending = { w, opts };
-      flapEl.hidden = false;
-      if (flapInstance) { flapInstance.show(w, opts); return; }
-      import('../library-details.js').then(m => {
-        come.flap = m;
-        if (flapDead) return;
+      if (come.flap && !flapInstance) flapInstance = come.flap.createBookFlap(flapEl, flapOpts);
+      if (flapInstance) {
+        flapInstance.show(w, opts);
+        body.classList.add('has-flap');
+        flapEl.hidden = false;
+        return;
+      }
+      // Keep the column hidden until library-details.js has loaded so the column and its words arrive together.
+      loadFlap().then(m => {
+        if (flapDead || !flapPending || ctx.selected !== flapPending.w?.id) return;
         if (!flapInstance) flapInstance = m.createBookFlap(flapEl, flapOpts);
-        if (flapPending) {
-          flapInstance.show(flapPending.w, flapPending.opts);
-          if (shelf.isConnected) shelf._update?.({ ...ctx });
+        flapInstance.show(flapPending.w, flapPending.opts);
+        body.classList.add('has-flap');
+        flapEl.hidden = false;
+        if (shelf.isConnected) {
+          draw();
+          ctx.anchorY = null;
+          if (stillPress) {
+            stillPress.scrollTop = shelf.scrollTop;
+            syncStillPatch();
+          }
         }
       }).catch(e => console.error(e));
     },
     hide() {
       flapPending = null;
+      body.classList.remove('has-flap');
       if (flapInstance) flapInstance.hide();
       else { flapEl.hidden = true; flapEl.replaceChildren(); }
     },
@@ -584,17 +711,22 @@ export function mount(main, r, app) {
     const w = ctx.selected ? A.get(ctx.selected) : null;
     if (w) {
       state.about = { ref: w.id, title: A.label(w.id) };
-      body.classList.add('has-flap');
       flap.show(w);
     } else {
       const fallback = ctx.cursor ? A.get(ctx.cursor) : null;
       state.about = fallback ? { ref: fallback.id, title: A.label(fallback.id) } : null;
-      body.classList.remove('has-flap');
       flap.hide();
     }
   };
 
-  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true });
+  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true, hasFlap: true });
+  let warmIdle = 0, warmTimer = 0;
+  if (!come.flap) {
+    const warm = () => { warmIdle = 0; warmTimer = 0; if (!flapDead) loadFlap().catch(() => {}); };
+    if (typeof window.requestIdleCallback === 'function') warmIdle = window.requestIdleCallback(warm, { timeout: 600 });
+    else warmTimer = setTimeout(warm, 80);
+  }
+  if (stillPress) { syncStillPatch(); requestAnimationFrame(syncStillPatch); }
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0 && !cameFromBook && !closedBook && !named) {
     const savedTop = r.state.shelfTop;
@@ -620,12 +752,24 @@ export function mount(main, r, app) {
       return false;
     },
     destroy: () => {
+      if (warmIdle && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(warmIdle);
+      clearTimeout(warmTimer);
+      const savedStill = stillPress;
+      clearStillPress();
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('keydown', onStillClear, { capture: true });
+      window.removeEventListener('keydown', clearStillPress, { capture: true });
+      window.removeEventListener('blur', clearStillPress);
+      window.removeEventListener('resize', onLayoutShift);
+      offRailShift();
       const nextArg = state.route?.arg || '';
       const stayingOnShelf = state.route?.surface === 'library' && !nextArg.includes('/') && !['waiting', 'calibre', 'classics'].includes(nextArg);
       if (stayingOnShelf && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;
       if (stayingOnShelf && keepCursorOnRedraw === undefined) keepCursorOnRedraw = ctx.cursor;
+      if (stayingOnShelf && ctx.selected) {
+        if (!keepFlapLockOnRedraw && ctx.flapLock) keepFlapLockOnRedraw = ctx.flapLock;
+        if (!keepPreFlapOnRedraw && preFlap) keepPreFlapOnRedraw = preFlap;
+        if (!keepStillPressOnRedraw && savedStill && savedStill.id === ctx.selected) keepStillPressOnRedraw = savedStill;
+      }
       flap.destroy();
       const focusId = ctx.selected || ctx.cursor;
       unseen = !shelf.dataset.mode ? ctx.unseen : (focusId && movedOn(shelf, focusId) ? focusId : null);
