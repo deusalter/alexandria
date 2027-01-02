@@ -543,6 +543,7 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     outside(P);
     if (!geo.narrow) {
+      P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
@@ -590,13 +591,6 @@ export function makeFlow(scroller, o) {
     }
     else {
       P._narrowOverlay = false;
-      for (const side of ['left', 'right']) for (const it of P.items[side]) {
-        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
-        it.el.classList.remove('is-sign-open');
-      }
-      P.tethers.replaceChildren();
-    }
-    else {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         it.el.querySelector(':scope > .edge-sign-btn')?.remove();
         it.el.classList.remove('is-sign-open');
@@ -821,7 +815,7 @@ export function makeFlow(scroller, o) {
     if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
     const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, ...leaf(), book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
-    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top);
+    const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8);
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
     const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
@@ -831,9 +825,9 @@ export function makeFlow(scroller, o) {
     for (; i < all.length; i++) if ([...all[i].el.getClientRects()].some(under)) { block = all[i].el; active.near = i; break; }
     // Find the first visible words geometrically (never caretPositionFromPoint), so overlays such as the left rail or
     // panels never mask the page and fall back to offset 0 of a continuing paragraph.
-    // Pick the first line whose own box overlaps the page's top (at least half visible), rather than guessing a fraction of line-height.
+    // Of a paragraph that is all but gone at the top in scrolled mode the next one is told.
     if (block) {
-      const w = wordsFrom(all, i, y, { onSheet: type.turned });
+      const w = wordsFrom(all, i, type.turned ? y : Math.max(y, 0) + geo.line * .6, { onSheet: type.turned });
       if (w) { block = w.el; at = w.at; }
     }
     if (!block && active.end) { const last = all.findLast((b) => b.el._text); if (last) return { ...told, block: last.el.dataset.block, at: Math.max(0, last.el._text.length - 1), behind: true }; }   // behind the last words you are still at them
@@ -872,17 +866,14 @@ export function makeFlow(scroller, o) {
   };
   const wordsFrom = (all, fromIdx, targetY, { onSheet = false } = {}) => {
     const firstCol = geo.spread ? sheet * 2 : sheet;
-    const blockPast = type.turned
+    const past = type.turned
       ? (q) => { const c = colOf(active, q); return c > firstCol || (c === firstCol && q.bottom > targetY); }
       : (q) => q.bottom > targetY;
-    const charPast = type.turned
-      ? blockPast
-      : (q) => (q.top + q.bottom) / 2 >= targetY;
     for (let k = fromIdx; k < all.length; k++) {
       const el = all[k].el;
-      if (![...el.getClientRects()].some(blockPast)) continue;
+      if (![...el.getClientRects()].some(past)) continue;
       if (!el._text) return { el, block: el.dataset.block, at: 0 };
-      const off = firstOffset(el, charPast);
+      const off = firstOffset(el, past);
       if (off < 0) continue;
       if (onSheet) {
         const rg = rangeOf(el, off, off + 1), q = rg && headOf(rg);

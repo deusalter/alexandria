@@ -98,6 +98,7 @@ export async function picturesSuite(checks) {
     /** The painted graph as it is with nothing worn. */
     const byName = async () => {
       await nav.graph(page, 'Cloisonné');
+      await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       await page.waitForFunction(() => !document.querySelector('.gfoot-which'));
       await page.waitForTimeout(700); // the picture that stood there until then has gone

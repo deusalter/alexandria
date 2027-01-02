@@ -323,7 +323,13 @@ try {
   await check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
     // The two pages of the discovery are here already: where they take more than a moment, the card says meanwhile why.
     await page.evaluate(async ids => { const { openChapter } = await import('/ui/js/archive.js'); for (const id of ids) await openChapter(id); }, [t1, t2]);
-    await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
+    if (await page.locator('.gfoot-which').isVisible()) {
+      await page.locator('.gfoot-which').click(); // its menu, opened once, does not take the arrows from then on
+      await page.keyboard.press('Escape');
+      await page.locator('.gfoot-which').focus();
+    } else {
+      await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
+    }
     await ear.said();
     ear.kept.length = 0;
     const node = await ear.press('ArrowDown', { some: true });

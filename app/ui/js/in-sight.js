@@ -52,12 +52,7 @@ export function putBack(box, at, rows = ROWS, name = nameOf) {
 /* A place that is drawn again whole may have more boxes that scroll than its page, and some are filled only later. Those that say
    data-held="<a name>" are remembered before it goes, and each is put back by the place itself, once its rows are there. */
 let held = new Map();
-/** What belongs to the page: with the page itself also what stands in the left bar for it. */
-const rootsOf = (root) => {
-  const all = !root ? [] : Array.isArray(root) ? root : [root];
-  const rail = all.some((r) => r.id === 'main') ? document.getElementById('rail-here') : null;
-  return rail && !all.some((r) => r.contains(rail)) ? [...all, rail] : all;
-};
+const rootsOf = root => (!root ? [] : Array.isArray(root) ? root : [root]);
 export function remember(root) {
   if (!root) return void (held = new Map());
   for (const r of rootsOf(root)) for (const x of r.querySelectorAll('[data-held]')) {

@@ -2415,7 +2415,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
   return newestNotes(P, got);
 }
 

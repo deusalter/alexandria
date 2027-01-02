@@ -248,7 +248,7 @@ try {
       for (const item of created) {
         const found = rows.find(r => r.note === item.noteText);
         ok(found, `${phase}: found "${item.noteText}" on book page (${JSON.stringify(rows)})`);
-        equal(found.pg, `p. ${item.readerPage}`, `${phase}: "${item.noteText}" lists exact Reader page p. ${item.readerPage} (got ${found.pg})`);
+        equal(found.pg.replace(/\u00a0/g, ' '), `p. ${item.readerPage}`, `${phase}: "${item.noteText}" lists exact Reader page p. ${item.readerPage} (got ${found.pg})`);
       }
       // Also verify the unvisited Chapter 2 seeded note uses offscreen measurement (not stuck at p. 1)
       const ch2Row = rows.find(r => r.note === 'Written on 28 December.');

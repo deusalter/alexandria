@@ -156,6 +156,12 @@ function isHomeRoute(route, manuscripts) {
   return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
+const homeManuscriptId = () => {
+  const ids = (A.manuscripts || []).map(m => m.id);
+  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
+  return (lastId && ids.includes(lastId) && lastId) || ids[0] || '';
+};
+
 const targetMsId = (route) => {
   const arg = String(route.arg || '');
   if (!arg) return String(store.get('last.studio', '') || '').split('/')[0] || (A.manuscripts || [])[0]?.id || '';
@@ -215,7 +221,6 @@ function scheduleWarm(it, msId, shell) {
     ? window.requestIdleCallback(run, { timeout: 600 })
     : setTimeout(run, 200);
 }
-
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
   const wantProjects = isProjectsRoute(route);

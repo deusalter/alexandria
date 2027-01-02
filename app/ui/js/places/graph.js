@@ -17,7 +17,7 @@ import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, goPlace, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';

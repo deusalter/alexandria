@@ -80,10 +80,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -346,14 +342,24 @@ export function makeContents(o) {
       openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
   }
+  let postShowFrame = 0;
   function show(by, at) {
     from = by || null; was = o.spot(); openedAt = st().selection.main.head; trail = []; editingKey = null; setSwitching(at === 'projects'); setBookEdit(at === 'title');
-    open = true; el.hidden = false; if (!embedded) reg.open({ from, trigger: o.triggers?.()?.[0] || by || null }); resize(); o.onLayout?.(); rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
-    if (at === 'notes') setTab('notes', false); else { setTab('chapters', false); rows[on]?.el.scrollIntoView({ block: 'center' }); }
+    open = true; resize(); rows = []; draw();
+    if (at === 'notes') { notes.ensure(); setTab('notes', false); } else setTab('chapters', false);
+    el.hidden = false; if (!embedded) reg.open({ from, trigger: o.triggers?.()?.[0] || by || null }); o.onLayout?.();
     (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
+    cancelAnimationFrame(postShowFrame);
+    postShowFrame = requestAnimationFrame(() => {
+      postShowFrame = 0;
+      if (dead || !open) return;
+      if (at !== 'notes') rows[on]?.el.scrollIntoView({ block: 'center' });
+      o.noteDay(); probeTools(); if (at !== 'notes') notes.ensure();
+    });
   }
   function close(quiet, { reason = 'program', restoreFocus } = {}) {
     if (!open) return;
+    cancelAnimationFrame(postShowFrame); postShowFrame = 0;
     if (embedded) {
       if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur();
       commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard();
@@ -365,5 +371,5 @@ export function makeContents(o) {
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); names.fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; reg.destroy(); clearTimeout(wait); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); notes.destroy(); el.remove(); } };
 }

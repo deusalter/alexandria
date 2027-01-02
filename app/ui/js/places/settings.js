@@ -628,7 +628,7 @@ export function mount(main, route, ctx) {
   const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
   const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
   const showKeys = route.arg === 'keys';
-  if (!showKeys && route.arg !== 'backup' && route.arg !== id) ctx.replace('#settings/' + id);
+  if (!showKeys && (!route.arg || route.arg === 'backup')) ctx.replace('#settings/' + id);
   const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
   if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
@@ -650,5 +650,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.metaKey) return; const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { if (underRaf) cancelAnimationFrame(underRaf); unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
+  return { destroy: () => { if (underRaf) cancelAnimationFrame(underRaf); unlined(); if (stop) stop(); }, focus: () => activeNavItem(), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }

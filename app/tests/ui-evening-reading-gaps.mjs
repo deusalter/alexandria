@@ -174,6 +174,7 @@ try {
 
     // (2) Click today's live-only candle to open Edit popover: must render the live row, not an empty box,
     // and stay strictly inside the window and clear of today's caption at 1920x1080 (Proof night) and 1280x800 (Mordant day & Legenda night).
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const checkPopoverGeometry = async (label) => {
       const todayBtn = page.locator(`.cd-hit[data-date="${todayKey}"]`);
       await todayBtn.waitFor({ timeout: 6000 });
