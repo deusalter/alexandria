@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// Shared navigation check (part A): Uranographia, Cloisonné, hosted < 6 px contract, and keyboard walk.
+// Shared navigation check (part A): Uranographia, hosted < 6 px contract, and keyboard walk. Cloisonné is in ui-graph-nav-e.mjs.
 import { runGraphNavSuite } from './helpers/graph-nav.mjs';
 
 const failed = await runGraphNavSuite(
   [
     ['Uranographia', 'celestial'],
-    ['Cloisonné', 'cloisonne'],
   ],
   { includeContract: true, includeKeyboard: true },
 );

@@ -115,12 +115,15 @@ try {
     }
   });
 
-  await runner.check('Notes folder tree .nc-more button is at least 24px wide', async () => {
+  await runner.check('Notes folder tree .nc-more and row action buttons are at least 24px wide', async () => {
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
       await open(theme, light, 'human-memory/f/Field', { width: 1280, height: 800 });
-      await page.waitForSelector('.nc-row > .nc-more');
-      const w = await page.evaluate(() => document.querySelector('.nc-row > .nc-more').getBoundingClientRect().width);
-      assert.ok(w >= 23.5, `${theme}/${light}: .nc-more width is ${w.toFixed(1)}px (< 24px)`);
+      await page.waitForSelector('.nc-here-row > .nc-here-acts > .nc-more');
+      const hereW = await page.evaluate(() => document.querySelector('.nc-here-row > .nc-here-acts > .nc-more').getBoundingClientRect().width);
+      assert.ok(hereW >= 23.5, `${theme}/${light}: .nc-more width is ${hereW.toFixed(1)}px (< 24px)`);
+      await page.waitForSelector('.nc-note-row > .nc-row-act');
+      const actW = await page.evaluate(() => document.querySelector('.nc-note-row > .nc-row-act').getBoundingClientRect().width);
+      assert.ok(actW >= 23.5, `${theme}/${light}: .nc-row-act width is ${actW.toFixed(1)}px (< 24px)`);
     }
   });
 
