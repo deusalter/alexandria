@@ -562,7 +562,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 /* Contents, bookmarks, notes and finding: one list over the left margin. */
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; contain: layout style; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); --edge: var(--s-6); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
-.reading-host.has-panel :is(.margin.left, .tether.on-left) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
+:is(.reading-host.has-panel, .desk-host:has(> .page-panel:not([hidden]))) :is(.margin.left, .tether.on-left) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) { display: flex; align-items: center; gap: var(--s-1); }
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-find { flex: 1; min-width: 0; }
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-count { position: static; flex: none; padding-inline-start: var(--s-1); background: none; }

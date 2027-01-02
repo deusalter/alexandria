@@ -868,7 +868,7 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
   background: linear-gradient(180deg, rgba(28, 32, 48, .48) 0 1px, var(--pick-col, #E88800) 1px 3px);
 }
 html[data-theme=selvedge].contents-open :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)),
-html[data-theme=selvedge] body[data-surface="studio"]:has(.desk-panel:not([hidden])) :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)) { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
+html[data-theme=selvedge] body[data-surface="studio"]:has(:is(.page-panel, .desk-panel):not([hidden])) :is(.sv-orn-warp, .sv-loom-rail:not(.sv-rail-you)) { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .sv-loom-rail.sv-rail-you { left: auto; right: 0; width: 10px; }
 .sv-rail-you .sv-weft-pick { left: -6px; right: 0; }
 .sv-weft-pick.pick-you {

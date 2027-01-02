@@ -84,6 +84,7 @@ export function leaveAndRemove(el, onDone) {
     clearTimeout(timer);
     el.removeEventListener('transitionend', onEnd);
     el.remove();
+    window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
     onDone?.();
   };
   const onEnd = (e) => {

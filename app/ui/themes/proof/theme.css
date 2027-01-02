@@ -517,13 +517,14 @@ html[data-theme=proof] .st-book.unknown:not([aria-selected=true]) :is(.p-pages, 
 .p-reg { position: absolute; width: 10px; height: 10px; opacity: .45; }
 .p-reg::before, .p-reg::after { content: ""; position: absolute; background: var(--ink); }
 .p-reg::before { left: 4px; top: 0; width: 1px; height: 10px; } .p-reg::after { top: 4px; left: 0; height: 1px; width: 10px; }
-html[data-theme=proof]:is([data-surface="reader"], [data-surface="studio"]) .p-reg.b { display: none; } /* the words at the foot take the whole edge then */
+html[data-theme=proof]:has(.read-foot) .p-reg.b,
+html[data-theme=proof] body.has-desk-beside .p-reg.b { display: none; } /* the words at the foot take the whole edge then */
 .p-bar { --patch-w: 11px; position: fixed; right: 20px; top: calc(50% + var(--bar-h) / 2 - 24px); transform: translateY(-50%); display: grid; gap: 3px; pointer-events: none; }
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
 @media (prefers-reduced-motion: reduce) { .p-bar i { transition: none; } }
 @media (max-width: 74.9375em) {
-  html[data-theme=proof]:not([data-surface="reader"], [data-surface="studio"]) .p-reg.t { display: none; }
+  html[data-theme=proof]:not(:has(.reading-host)) .p-reg.t { display: none; }
   .p-reg.b { display: none; }
 }
 @media (max-width: 73.75em) {

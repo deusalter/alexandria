@@ -34,6 +34,8 @@ export function blankSheet(host, { ctx, open, table }) {
   const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), body = h('div', { class: 'reading-body desk-sides' }, layer, left, col, right);
   const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, h('div', { class: 'blank-paper', 'aria-hidden': 'true' }), furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, name, h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
   const root = h('div', { class: 'reading-host desk-host blank-table' }, h('h1', { class: 'sr-only' }, 'Studio'), page, beside); host.append(root);
+  host.classList.add('has-blank-table');
+  const removeRoot = () => { root.remove(); if (!host.querySelector(':scope > .blank-table')) host.classList.remove('has-blank-table'); };
   const kept = ctx.store.get(WORDS, null); if (kept) { title.value = kept.title || ''; text.value = kept.text || ''; }
 
   function dress() {
@@ -78,7 +80,7 @@ export function blankSheet(host, { ctx, open, table }) {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
     dead = true; setHanding(false); off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); inText(view); view.focus(); if (late()) under.entitle(late());   // in this order: the name of the chapter is said when the keyboard comes to it
     const parts = all(), last = parts.at(-1), to = text.value.startsWith(shown) ? text.selectionStart - shown.length : -1; if (to < 0 || to >= last.length) for (const x of parts) write(view, x); else { for (const x of [...parts.slice(0, -1), last.slice(0, to)]) write(view, x); const { head } = view.state.selection.main; write(view, last.slice(to)); view.dispatch({ selection: { anchor: head } }); }   // the caret where you had put it
-    ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
+    ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(removeRoot, 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
   text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', () => { if (/[\r\n]/.test(title.value)) { const at = title.selectionStart; title.value = title.value.replace(/[\r\n]+/g, ' '); title.setSelectionRange(at, at); } tall(); high(); keep(); }); title.addEventListener('blur', () => { sized(); high(); });
@@ -112,10 +114,10 @@ export function blankSheet(host, { ctx, open, table }) {
   return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again: () => requestAnimationFrame(() => { if (!dead) dress(); }), retune: dress, focus: () => text.focus(),
     save: () => { hurry?.(); return going ? going.then(() => under?.save?.()) : null; },
     // One came from elsewhere: it lies on the table with the others, unless you have begun here.
-    follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; off(); root.remove(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
+    follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; off(); removeRoot(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
     // You left before the Studio had them: they go into the archive all the same.
     destroy() {
-      if (dead) return under ? under.destroy() : null; dead = true; setHanding(false); off(); root.remove(); hurry?.(); const last = text.value, title = late(); if (!going) return null;
+      if (dead) return under ? under.destroy() : null; dead = true; setHanding(false); off(); removeRoot(); hurry?.(); const last = text.value, title = late(); if (!going) return null;
       return making.then(async (r) => { made ||= r.manuscript; const closed = await under?.destroy(), its = '/api/manuscripts/' + encodeURIComponent(made.id), url = its + '/draft'; if (title) await ctx.api('PATCH', its, { title }); if (!last.trim()) return closed; const got = await ctx.api('GET', url), k = nn(got.manuscript.chapters[0]?.n ?? 1), rev = got.texts[k]?.rev;
         await ctx.api('PUT', url, { base: rev ? { [k]: rev } : {}, order: [{ n: Number(k), title: '' }], texts: { [k]: last.trim().replace(/\r\n?/g, '\n').replace(/\n+/g, '\n\n') + '\n' } }); ctx.store.set(WORDS, null); await ctx.made?.(made); return true; }).catch(() => false);   // then they are kept here
     } };

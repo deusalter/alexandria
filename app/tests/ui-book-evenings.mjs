@@ -28,6 +28,13 @@ await t.runner.check('a twenty-second return after six evenings changes neither 
   equal(await p.locator('.book-end a').count(), 3);
   equal(await p.locator('.read-time:visible').count(), 0, 'no countdown beside the last line');
   ok(await line.evaluate(el => el.getBoundingClientRect().bottom <= el.parentNode.querySelector('.be-book').getBoundingClientRect().top), 'above the next books');
+  await p.evaluate(() => { location.hash = '#reader/t-heart-of-darkness-1'; });
+  await p.waitForFunction(() => AX.state.page?.flow?.active?.id === 't-heart-of-darkness-1');
+  await p.waitForFunction(() => !document.querySelector('.reading-host')?.classList.contains('has-end-time'));
+  ok(await p.evaluate(() => {
+    const rt = document.querySelector('.read-foot .read-time');
+    return rt && getComputedStyle(rt).display !== 'none';
+  }), 'time left returns when leaving the end of the book');
 });
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
   const p = await open();

@@ -218,7 +218,18 @@ export function makeBeside(o) {
   function take(x) { prior = null; el.focus({ preventScroll: true }); const still = watch(); if (x.question) { o.set({ question: x.question }); question(x.question).then(() => focus(still)); } else if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter).then(() => focus(still)); } else if (x.note || x.called != null) { const freshNote = !x.note; note(x.note || null, { called: x.called }).then(() => focus(still)); if (freshNote) startPending(); } else { o.set({ work: x.work }); read(x.work, null, still).then((ok) => ok && focus(still)); } }
 
   // ---- the room it takes ----
-  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44), nextMargin = whole ? '' : w + 'px'; if (o.root.style.marginInlineEnd !== nextMargin) o.onBeforeResize?.(); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = nextMargin; second?.dress(); }
+  let lastMain = null;
+  const syncOpen = () => {
+    const wholeOn = open && el.classList.contains('whole');
+    o.host.classList.toggle('has-beside', open);
+    const main = document.getElementById('main');
+    if (lastMain && lastMain !== main) lastMain.classList.remove('has-desk-beside');
+    lastMain = open ? main : null;
+    main?.classList.toggle('has-desk-beside', open);
+    document.body.classList.toggle('has-desk-beside', open);
+    document.body.classList.toggle('has-desk-beside-whole', wholeOn);
+  };
+  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44), nextMargin = whole ? '' : w + 'px'; if (o.root.style.marginInlineEnd !== nextMargin) o.onBeforeResize?.(); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = nextMargin; syncOpen(); second?.dress(); }
   const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
   const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
   const whole = () => o.host.clientWidth < 1000 * o.scale();
@@ -236,10 +247,6 @@ export function makeBeside(o) {
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
-  const syncOpen = () => {
-    o.host.classList.toggle('has-beside', open);
-    document.getElementById('main')?.classList.toggle('has-desk-beside', open);
-  };
   function show(by, to = true, { fresh = false } = {}) { from = by || null; open = true; syncOpen(); resize(); el.hidden = false; if (fresh) { choose(to, { kind: 'notes' }); return; } if (to) el.focus({ preventScroll: true }); const still = to ? watch() : () => false; const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {

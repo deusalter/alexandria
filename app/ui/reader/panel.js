@@ -372,7 +372,7 @@ export function makePanel(o) {
     }
     const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true; o.host.classList.remove('has-panel', 'panel-searching'); document.documentElement.classList.remove('contents-open');
+    open = false; el.hidden = true; o.host.classList.remove('has-panel', 'panel-searching'); if (!document.querySelector('.reading-host:not(.desk-host) > .page-panel:not([hidden])')) document.documentElement.classList.remove('contents-open');
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
@@ -412,5 +412,5 @@ export function makePanel(o) {
   }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); o.host.classList.remove('has-panel', 'panel-searching'); if (open) document.documentElement.classList.remove('contents-open'); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); o.host.classList.remove('has-panel', 'panel-searching'); if (open && !document.querySelector('.reading-host:not(.desk-host) > .page-panel:not([hidden])')) document.documentElement.classList.remove('contents-open'); } };
 }

@@ -113,7 +113,7 @@ export function makeTypeLine(o) {
     const keep = o.beforeClose?.() || null;
     open = false;
     el.hidden = true;
-    if (o.sheet) document.body.classList.remove('type-sheet-open');
+    if (o.sheet && !document.querySelector('.type-sheet:not([hidden])')) document.body.classList.remove('type-sheet-open');
     if (list) {
       const l = list, opts = sheetOpts;
       list = null; sheetOpts = null;
@@ -170,7 +170,7 @@ export function makeTypeLine(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); if (o.sheet) document.body.classList.remove('type-sheet-open'); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); if (o.sheet && !document.querySelector('.type-sheet:not([hidden])')) document.body.classList.remove('type-sheet-open'); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.

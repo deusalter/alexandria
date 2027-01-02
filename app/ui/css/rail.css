@@ -393,7 +393,7 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]).reader-full #rail-corner,
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):is(.contents-open, .has-dl-out, .plate-open) #rail-corner,
 html[data-nav="left"][data-surface="studio"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(.desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden])) #rail-corner,
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body[data-surface="studio"]:has(.desk-beside.whole:not([hidden])) #rail-corner {
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.has-desk-beside-whole #rail-corner {
   display: none;
 }
 /* Pure paper while reading/writing quietly (folded & not peeking); visible whenever .read-foot is visible or anything is chosen, looked up, explained, asked, or noted. */
@@ -1529,32 +1529,32 @@ html[data-nav="left"] body > #stamp.stamp-floating {
   box-shadow: 0 calc(4 * var(--u)) calc(18 * var(--u)) color-mix(in srgb, #000 14%, transparent);
 }
 /* Keep the floating stamp clear of right-hand panes and top-right close buttons. */
-html[data-nav="left"] body.type-sheet-open > #stamp.stamp-floating,
+html[data-nav="left"] body:where(.type-sheet-open) > #stamp.stamp-floating,
 html[data-nav="left"] body[data-surface="studio"]:where(:has(.people-page:not([hidden]))) > #stamp.stamp-floating {
   right: calc(var(--s-4) + var(--control-h, 36px) + var(--s-2));
 }
-html[data-nav="left"] body[data-surface="studio"].on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+html[data-nav="left"] body.on-desk:where(:not(.has-desk-beside)) > #stamp.stamp-floating {
   right: calc(clamp(330 * var(--u), 30vw, 520 * var(--u)) + var(--s-4));
   max-width: min(calc(460 * var(--u)), calc(100vw - clamp(330 * var(--u), 30vw, 520 * var(--u)) - 2 * var(--s-4)));
 }
 @media (max-width: 53.6875em) {
-  html[data-nav="left"] body[data-surface="studio"].on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+  html[data-nav="left"] body.on-desk:where(:not(.has-desk-beside)) > #stamp.stamp-floating {
     right: var(--s-4);
     max-width: min(calc(460 * var(--u)), calc(100vw - 2 * var(--s-4)));
   }
 }
-html[data-nav="left"] body[data-surface="studio"]:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+html[data-nav="left"] body:where(.has-desk-beside:not(.has-desk-beside-whole)) > #stamp.stamp-floating {
   right: calc(44vw + var(--s-4));
   max-width: min(calc(460 * var(--u)), calc(56vw - 2 * var(--s-4)));
 }
-html[data-nav="left"] body[data-surface="studio"]:where(:has(.desk-beside.whole:not([hidden]))) > #stamp.stamp-floating {
+html[data-nav="left"] body:where(.has-desk-beside-whole) > #stamp.stamp-floating {
   top: auto;
   bottom: calc(48 * var(--u, 1px) + var(--s-3) + var(--path-h, 0px));
 }
 html[data-nav="left"] body.hand-open > #stamp.stamp-floating {
   right: calc(var(--hand-w) + var(--s-4));
 }
-html[data-nav="left"] body[data-surface="studio"].hand-open:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+html[data-nav="left"] body.hand-open:where(.has-desk-beside:not(.has-desk-beside-whole)) > #stamp.stamp-floating {
   right: calc(max(var(--hand-w), 44vw) + var(--s-4));
 }
 
