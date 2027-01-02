@@ -678,6 +678,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     equal(planBoxNow, 'Hold the sluice until slack tide. Check the chain.', 'plan box holds loaded plan plus earlier typed note, without manuscript words');
     ok(!planBoxNow.includes('After answer.'), 'manuscript typing did not leak into plan box');
     await within(() => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain.'), 'earlier plan note saved to disk while writing in manuscript');
+    await pStay.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pStay.close();
 
     // 2. Letters typed while waiting survive leaving Studio to Library before GET /plans answers
@@ -794,7 +795,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     fs.mkdirSync(longPlansDir, { recursive: true });
     fs.writeFileSync(path.join(longPlansDir, '01-the-weir.md'), '---\nstatus: planned\n---\nKeep the lamps lit.\n', 'utf8');
 
-    const pWheel = t.watch(await ctx.newPage());
+    const ctxWheel = await t.context({ viewport: { width: 1440, height: 900 } });
+    const pWheel = t.watch(await ctxWheel.newPage());
     let releaseWheel;
     let wheelSeen;
     const wheelRequested = new Promise((r) => { wheelSeen = r; });
@@ -826,6 +828,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     ok(afterY > 400 && Math.abs(afterY - scrolledY) < 200, `wheel scroll stayed down after slow plan read (was ${scrolledY}, now ${afterY})`);
     equal(await pWheel.evaluate(() => Boolean(document.activeElement?.matches('.ch-plan-text'))), false, 'answering plan read did not focus plan box after wheel scroll');
     await pWheel.close();
+    await ctxWheel.close();
 
     await ctx.close();
   }),
