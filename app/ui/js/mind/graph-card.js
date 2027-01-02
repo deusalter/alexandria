@@ -1,6 +1,6 @@
 /* What the app writes around a graph: Find, at its foot, and the card of the thing or the link you chose.
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
-import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
+import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { hrefFor, openTarget } from '../router.js';
@@ -348,9 +348,68 @@ export function graphCard(stage, tell, opts = {}) {
 }
 
 /** Find: opens at the foot of the graph. What you type lights up in the drawing and is listed above. */
+const RECENT_DAYS = {
+  today: 1,
+  yesterday: 2,
+  'last week': 7,
+  'this week': 7,
+  'past week': 7,
+  recent: 7,
+  '7 days': 7,
+  'last month': 30,
+  'this month': 30,
+  'past month': 30,
+  '30 days': 30,
+};
+const ALONE_PHRASE = /^(?:alone|standing alone|stand alone|unlinked|orphans?|isolated|no links?|no ties?)$/;
+const normQuery = s =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+function recentIdsFrom(timeline, days) {
+  const allDays = timeline?.timeline?.days || [];
+  if (!allDays.length) return [];
+  const today = new Date().toISOString().slice(0, 10);
+  const latest = allDays[allDays.length - 1];
+  const anchorStr = latest > today ? latest : today;
+  const anchor = new Date(`${anchorStr}T00:00:00Z`);
+  anchor.setUTCDate(anchor.getUTCDate() - Math.max(0, days - 1));
+  const cutoff = anchor.toISOString().slice(0, 10);
+  const nodeDay = new Map();
+  const nodeOwn = new Map();
+  const isOwn = n => n && (n.type === 'note' || n.type === 'memory' || n.type === 'scene');
+  for (const n of timeline.nodes || []) {
+    if (n.day && n.day >= cutoff) {
+      nodeDay.set(n.id, n.day);
+      nodeOwn.set(n.id, isOwn(n) ? 1 : 0);
+    }
+  }
+  const nodes = timeline.nodes || [];
+  for (const e of timeline.edges || []) {
+    if (!e.day || e.day < cutoff) continue;
+    for (const idx of [e.source, e.target]) {
+      const n = nodes[idx];
+      if (!n?.id) continue;
+      const prev = nodeDay.get(n.id);
+      if (!prev || e.day > prev) nodeDay.set(n.id, e.day);
+      if (!nodeOwn.has(n.id)) nodeOwn.set(n.id, isOwn(n) ? 1 : 0);
+    }
+  }
+  return [...nodeDay.entries()]
+    .sort((a, b) => (nodeOwn.get(b[0]) || 0) - (nodeOwn.get(a[0]) || 0) || (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0))
+    .map(([id]) => id);
+}
+
 export function graphFind(foot, tell) {
   let q = '',
-    rows = [];
+    rows = [],
+    reqSeq = 0,
+    bodyTimer = null,
+    pendingAsync = false,
+    announcedEmpty = false,
+    timelineCache = null;
   const list = h('ul', { class: 'gfoot-hits', hidden: true });
   const box = h('input', {
     type: 'search',
@@ -360,16 +419,76 @@ export function graphFind(foot, tell) {
     autocomplete: 'off',
     spellcheck: 'false',
   });
-  const ask = () => tell({ op: 'find', text: q });
+  const cancelAsync = () => {
+    reqSeq++;
+    pendingAsync = false;
+    if (bodyTimer) {
+      clearTimeout(bodyTimer);
+      bodyTimer = null;
+    }
+  };
+  const ask = (extraIds = null) => tell(extraIds ? { op: 'find', text: q, extraIds } : { op: 'find', text: q });
   box.addEventListener('input', () => {
+    cancelAsync();
     q = box.value.trim();
+    if (!q) {
+      announcedEmpty = false;
+      ask();
+      list.hidden = true;
+      return;
+    }
+    const norm = normQuery(q);
+    const windowDays = RECENT_DAYS[norm] || 0;
+    if (windowDays > 0) {
+      if (timelineCache) {
+        ask(recentIdsFrom(timelineCache, windowDays));
+      } else {
+        const mySeq = ++reqSeq;
+        pendingAsync = true;
+        api('GET', '/api/graph/timeline')
+          .then(data => {
+            timelineCache = data;
+            if (mySeq !== reqSeq || q !== box.value.trim()) return;
+            pendingAsync = false;
+            ask(recentIdsFrom(data, windowDays));
+          })
+          .catch(() => {
+            if (mySeq !== reqSeq) return;
+            pendingAsync = false;
+            ask();
+          });
+      }
+      return;
+    }
     ask();
-    if (!q) list.hidden = true;
+    if (norm.length >= 3 && !ALONE_PHRASE.test(norm)) {
+      const mySeq = ++reqSeq;
+      pendingAsync = true;
+      bodyTimer = setTimeout(() => {
+        bodyTimer = null;
+        api('GET', `/api/notes/list?limit=30&finder=notes&q=${encodeURIComponent(q)}`)
+          .then(res => {
+            if (mySeq !== reqSeq || q !== box.value.trim()) return;
+            pendingAsync = false;
+            const ids = (res?.notes || []).filter(n => n?.path).map(n => `note:${n.path}`);
+            if (ids.length) ask(ids);
+            else if (!rows.length && !list.hidden && !announcedEmpty) {
+              announcedEmpty = true;
+              announce('Nothing by that name');
+            }
+          })
+          .catch(() => {
+            if (mySeq !== reqSeq) return;
+            pendingAsync = false;
+          });
+      }, 150);
+    }
   });
   // Into the drawing: the list goes, what it lit stays lit. Back in the field, the list is there again.
   box.addEventListener('blur', () => setTimeout(() => (list.hidden ||= document.activeElement.tagName === 'IFRAME')));
   box.addEventListener('focus', () => (list.hidden = !q || !list.children.length));
   const choose = n => {
+    cancelAsync();
     list.hidden = true;
     q = box.value = '';
     ask();
@@ -401,6 +520,7 @@ export function graphFind(foot, tell) {
     find.close();
   });
   foot.prepend(finding);
+  const subLabel = n => (n.kind === 'note' && n.folder ? n.folder.replaceAll('/', ' · ') : kindOf(n));
   const find = {
     focus: () => box.focus(),
     found(m) {
@@ -409,26 +529,34 @@ export function graphFind(foot, tell) {
         at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
       rows = m.nodes;
       const shown = rows.slice(0, 9);
-      if (had && !shown.length) announce('Nothing by that name');
+      if (shown.length) announcedEmpty = false;
+      else if (had && !pendingAsync && !announcedEmpty) {
+        announcedEmpty = true;
+        announce('Nothing by that name');
+      }
       const titleOf = n => {
         const at = n.kind === 'folder' ? n.title.indexOf(' · ') : -1;
         if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, n.title.slice(0, at + 3)), n.title.slice(at + 3));
         return h('span', { class: 'gc-to' }, n.title);
       };
+      const more = m.total > shown.length ? h('li', { class: 'gc-kind' }, `and ${m.total - shown.length} more`) : null;
       list.replaceChildren(
         ...(shown.length
-          ? shown.map(n =>
-              h(
-                'li',
-                null,
+          ? [
+              ...shown.map(n =>
                 h(
-                  'button',
-                  { type: 'button', onclick: () => choose(n) },
-                  titleOf(n),
-                  h('span', { class: 'gc-kind' }, kindOf(n)),
+                  'li',
+                  null,
+                  h(
+                    'button',
+                    { type: 'button', onclick: () => choose(n) },
+                    titleOf(n),
+                    h('span', { class: 'gc-kind' }, subLabel(n)),
+                  ),
                 ),
               ),
-            )
+              ...(more ? [more] : []),
+            ]
           : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
       );
       list.hidden = false;
@@ -436,6 +564,9 @@ export function graphFind(foot, tell) {
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {
+      cancelAsync();
+      announcedEmpty = false;
+      timelineCache = null;
       const was = !!q || !list.hidden || document.activeElement === box;
       list.hidden = true;
       box.value = '';
