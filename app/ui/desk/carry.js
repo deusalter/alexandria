@@ -252,10 +252,11 @@ export function buildTrace(text, from, to, otherText = null) {
     if (rv !== singleVis) revVis = rv;
   }
 
+  const revAdjacentUnique = revVis !== null && lineFreq.get(revVis) === 1;
   const isLikeLine = (line, idx) => {
     if (idx >= anchorL0 && idx <= anchorL1) return false;
     if (line.vis === anchorVis0) return true;
-    return revVis !== null && line.vis === revVis && idx !== anchorL0 - 1 && idx !== anchorL1 + 1;
+    return revVis !== null && line.vis === revVis && !(revAdjacentUnique && (idx === anchorL0 - 1 || idx === anchorL1 + 1));
   };
 
   const { ab, bl, abIn, blIn, abUniq, blUniq } = hoodOf(lines, anchorL0, anchorL1, isLikeLine, salt, lineFreq);
@@ -280,7 +281,7 @@ export function buildTrace(text, from, to, otherText = null) {
   }
   if (revVis !== null && spanLen === 1) {
     for (const i of byVis.get(revVis) || []) {
-      if (i !== anchorL0 && i !== anchorL0 - 1 && i !== anchorL0 + 1) otherStarts.push(i);
+      if (i !== anchorL0 && !(revAdjacentUnique && (i === anchorL0 - 1 || i === anchorL0 + 1))) otherStarts.push(i);
     }
   }
   for (const i of otherStarts) {
@@ -308,16 +309,17 @@ export function buildTrace(text, from, to, otherText = null) {
     }
   }
 
-  // Filter shared/repeated non-distinguishing lines out of `ab`/`bl` while keeping `abIn`/`blIn` accurate.
+  // Filter shared/repeated non-distinguishing lines (and `revVis` itself) out of `ab`/`bl` while keeping `abIn`/`blIn` accurate.
+  const revHash = revVis !== null ? sHash(salt, revVis) : null;
   const keepAb = [], keepBl = [];
   let keepAbIn = 0, keepBlIn = 0;
   for (let i = 0; i < ab.length; i++) {
-    if (sharedAb.has(ab[i]) || !abUniq[i]) continue;
+    if (sharedAb.has(ab[i]) || !abUniq[i] || ab[i] === revHash) continue;
     keepAb.push(ab[i]);
     if (i < abIn) keepAbIn++;
   }
   for (let i = 0; i < bl.length; i++) {
-    if (sharedBl.has(bl[i]) || !blUniq[i]) continue;
+    if (sharedBl.has(bl[i]) || !blUniq[i] || bl[i] === revHash) continue;
     keepBl.push(bl[i]);
     if (i < blIn) keepBlIn++;
   }
