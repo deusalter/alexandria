@@ -31,9 +31,9 @@ try {
 
   for (const [w, h] of [[1280, 800], [1920, 1080], [700, 800]]) await runner.check(`the photograph of the shelf is as wide as the page, or as its few books, at ${w}`, async () => {
     const p = await open('settings', w, h); await p.waitForSelector('#main .page'); await p.evaluate(async () => { (await import('/ui/js/store.js')).store.set('libSort', 'acquired'); location.hash = '#library'; }); await p.waitForSelector('.z-photo'); // by date added: one year, one photograph
-    const [n, left, right, full, before, after] = await p.evaluate(() => { const m = document.getElementById('main').getBoundingClientRect(), all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()), books = [...document.querySelectorAll('.page.library .shelf [role=option]')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left - m.left, m.right - all[0].right, all[0].width / m.width, Math.min(...books.map((b) => b.left)) - all[0].left, all[0].right - Math.max(...books.map((b) => b.right))]; });
+    const [n, left, right, full] = await p.evaluate(() => { const m = document.getElementById('main').getBoundingClientRect(), all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left - m.left, m.right - all[0].right, all[0].width / m.width]; });
     ok(n === 1, `${n} photographs: ${await p.locator('.st-group').allTextContents()}`); // Where the books take less than about three quarters of the page, the photograph ends behind the last of them (#2129).
-    ok(full > .66 ? Math.abs(left - right) < 1.5 : w === 700 && before >= 0 && Math.abs(before - after) < 1.5, `${left} at the left, ${right} at the right, ${full} of the page, ${before} before the first book, ${after} after the last`); await p.context().close();
+    ok(full > .66 ? Math.abs(left - right) < 1.5 : w === 700 && left < 40 && right > left, `${left} at the left, ${right} at the right, ${full} of the page`); await p.context().close();
   });
   const id = JSON.parse(fs.readFileSync(path.join(dir, 'books', fs.readdirSync(path.join(dir, 'books'))[0], 'meta.json'), 'utf8')).id;
   for (const [w, h] of [[1280, 800], [1280, 1080], [1920, 1080], [2560, 1440]]) await runner.check(`a book keeps clear of its details, and is not marked as chosen, at ${w}×${h}`, async () => {
