@@ -15,8 +15,9 @@ export function idleLimit(words, rate, kind = 'read') {
 }
 
 function duration(words, rate) {
+  if (!Number.isFinite(words) || !Number.isFinite(rate) || words <= 0 || rate <= 0) return '';
   const minutes = Math.ceil(words / rate);
-  if (minutes < 1) return '';
+  if (!Number.isFinite(minutes) || minutes < 1) return '';
   if (minutes < 60) return minutes + ' min';
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
@@ -69,8 +70,27 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       }
       if (hi < 0) return '';
       const hd = book.headings[hi];
-      const nextOffset = hi + 1 < book.headings.length ? book.headings[hi + 1].wordOffset : (hd.wordOffset + hd.words);
-      words = Math.max(0, nextOffset - curWord);
+      const nextHd = hi + 1 < book.headings.length ? book.headings[hi + 1] : null;
+      if (hd.trailingText) {
+        // A trailing named text stands as its own whole chapter: remaining words come directly from the active chapter.
+        words = Math.max(0, shown.length - shown.from);
+      } else if (nextHd?.trailingText) {
+        // The last found chapter ends where the first trailing named text begins.
+        words = Math.max(0, shown.length - shown.from);
+        const curIdx = book.chapters.findIndex(c => c.id === shown.chapter);
+        const nextIdx = book.chapters.findIndex(c => c.id === nextHd.textId);
+        if (curIdx >= 0 && nextIdx > curIdx + 1) {
+          for (let ci = curIdx + 1; ci < nextIdx; ci++) {
+            const n = ctx.A.get(book.chapters[ci].id)?.words;
+            if (!Number.isFinite(n)) return '';
+            words += n;
+          }
+        }
+      } else {
+        const nextOffset = nextHd ? nextHd.wordOffset : (hd.wordOffset + hd.words);
+        if (!Number.isFinite(nextOffset)) return '';
+        words = Math.max(0, nextOffset - curWord);
+      }
       if (words <= 0) return '';
     }
     if (which === 'page') words = shown.to - shown.from;

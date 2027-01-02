@@ -26,13 +26,26 @@ async function metaOf(archiveDir, id) {
 export const everyNote = async (archiveDir) => (await listNotes(archiveDir, { limit: 5000 })).notes.filter((n) => n.kind === 'markdown');
 export const foldersOf = (notes) => { const all = new Set(); for (const n of notes) { const p = (n.folder || '').split('/').filter(Boolean); p.forEach((_, i) => all.add(p.slice(0, i + 1).join('/'))); } return [...all]; };
 const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
+const RESERVED_FOLDER = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+export function safeBookFolder(raw) {
+  let s = String(raw || '').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^\.+/, '').replace(/[. ]+$/, '').trim();
+  return !s || RESERVED_FOLDER.test(s) ? '' : s;
+}
+export function titleMatchesFolder(folderName, title) {
+  const fk = keyOf(folderName || '');
+  if (!fk) return false;
+  if (fk === keyOf(title || '')) return true;
+  const clean = safeBookFolder(title);
+  return Boolean(clean && fk === keyOf(clean));
+}
 
 /** { id, title, folders, showFirst, guessed }: guessed when you have not said it yet. */
 export async function novelOf(archiveDir, id, notes = null) {
   const { title } = await metaOf(archiveDir, id); let said = null;
   try { const o = JSON.parse(await fs.readFile(filePath(archiveDir, id), 'utf8')); if (o && Array.isArray(o.folders)) said = o; } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
   if (said) return { id, title, folders: said.folders.filter((f) => typeof f === 'string' && f), showFirst: said.showFirst === true, guessed: false };
-  const like = foldersOf(notes || await projectNotes(archiveDir, { foldersOnly: true })).filter((f) => keyOf(nameOf(f)) === keyOf(title || '')).sort((a, b) => a.length - b.length);
+  const like = foldersOf(notes || await projectNotes(archiveDir, { foldersOnly: true })).filter((f) => titleMatchesFolder(nameOf(f), title)).sort((a, b) => a.length - b.length);
   return { id, title, folders: like.slice(0, 1), showFirst: false, guessed: true };
 }
 
@@ -62,7 +75,7 @@ export const renamed = (path, from, to) => (path.toLowerCase() === from.toLowerC
 export async function folderRenamed(archiveDir, id, from, to) {
   await withManuscriptLock(archiveDir, id, async () => {
     const file = filePath(archiveDir, id); let said = null; try { said = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return; }
-    if (!said) { const { title } = await metaOf(archiveDir, id); if (/\.md$/i.test(from) || keyOf(nameOf(from)) !== keyOf(title || '') || (await novelOf(archiveDir, id)).folders.length) return; return atomicWriteJson(file, { folders: [to], showFirst: false }); }
+    if (!said) { const { title } = await metaOf(archiveDir, id); if (/\.md$/i.test(from) || !titleMatchesFolder(nameOf(from), title) || (await novelOf(archiveDir, id)).folders.length) return; return atomicWriteJson(file, { folders: [to], showFirst: false }); }
     if (!Array.isArray(said.folders)) return; const folders = said.folders.map((f) => (typeof f === 'string' ? renamed(f, from, to) : f)); const filing = Object.fromEntries(Object.entries(said.filing || {}).filter(([, f]) => typeof f === 'string').map(([k, f]) => [k, renamed(f, from, to)]));
     if (folders.some((f, i) => f !== said.folders[i]) || Object.keys(filing).some(k => filing[k] !== said.filing[k])) await atomicWriteJson(file, { ...said, folders, ...(said.filing && { filing }) });
   });

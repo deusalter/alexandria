@@ -31,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -195,7 +196,10 @@ export async function note(P, at) {
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
     blanks: true,
-    up: () => title.focus(),
+    up: () => {
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+    },
     down: () => names.first(),
   };
   /** First non-empty line of the body as a suggested file name while the note has no name of its own. */
@@ -971,7 +975,7 @@ export async function note(P, at) {
     if (!pendingInlineBacklinks) return;
     const { backlinks, days } = pendingInlineBacklinks;
     pendingInlineBacklinks = null;
-    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null, P.beside?.day ? d => P.beside.day(d) : null));
   }
   const backCount = h('button', {
     type: 'button',
