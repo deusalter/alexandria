@@ -308,10 +308,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
   const stage = h('div', { class: 'st-stage' });
+  const pan = h('div', { class: 'shelf-pan' }, stage);
   const pinName = h('span', { class: 'shelf-pin-name' });
   const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
   if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' }));
-  el.append(pin, stage);
+  el.append(pin, pan);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   let groupFont = '';
@@ -453,6 +454,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const panning = W > visW + 1 && Math.max(p.width, ...(p.rows || []).map(r => r.end || 0)) > visW + 1;
     el.dataset.pan = String(panning);
     stage.style.width = panning ? Math.ceil(Math.max(p.width, ...(p.rows || []).map(r => r.end || 0))) + 'px' : '';
+    if (!panning && pan.scrollLeft) pan.scrollLeft = 0;
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls && !panning) pane();
   }
   let workList = null, workById = new Map();
@@ -526,7 +528,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    const sameGrid = was
+      && p.rows.length === was.rows.length
+      && Math.abs(p.rowH - was.rowH) < 1
+      && p.rows[0]?.books?.length === was.rows[0]?.books?.length
+      && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
     let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
@@ -547,7 +553,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       }
     } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
-      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+      if (r) { const to = standAt(p, r.i, top, now.first); if (to != null) top = to; }
     }
     const viewH = roomNow().case || el.clientHeight;
     const totalH = (p.over || 0) + p.rows.length * p.rowH + (look.sag || 0);
@@ -568,8 +574,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const holdStill = restOnRows(el, () => p);
   function panToBook(id, smooth = false) {
     if (!p || !id) return;
-    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
-      if (el.scrollLeft) el.scrollLeft = 0;
+    if (el.dataset.pan !== 'true' || pan.scrollWidth <= pan.clientWidth + 1) {
+      if (pan.scrollLeft) pan.scrollLeft = 0;
       return;
     }
     let b = null;
@@ -578,12 +584,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       if (b) break;
     }
     if (!b) return;
-    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const padL = parseFloat(getComputedStyle(pan).paddingLeft) || 0;
     const bLeft = padL + b.x;
     const bRight = bLeft + b.w;
-    const sL = el.scrollLeft;
-    const cW = el.clientWidth;
-    const maxL = Math.max(0, el.scrollWidth - cW);
+    const sL = pan.scrollLeft;
+    const cW = pan.clientWidth;
+    const maxL = Math.max(0, pan.scrollWidth - cW);
     const gap = Math.min(20 * look.u, cW * 0.08);
     if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
     let target = sL;
@@ -595,7 +601,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     if (Math.abs(target - sL) <= 1) return;
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+    pan.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
   }
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
     panToBook(id, smooth);
@@ -625,10 +631,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const focusId = c.selected || c.cursor;
     walk.sync(focusId);
     if (!p) return;
-    if (same && !c.alone && sizeNow() === size) {
-      if (p.mode === 'case') { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); }
+    if (p.mode === 'case' && same && !c.alone && sizeNow() === size) {
+      const r = rowByBook.get(focusId); if (r && !r.done) fill(r);
       mark();
       bringIn(focusId, true, c.first);
+    } else if (p.mode !== 'case' && same && !c.alone && sizeNow() === size) {
+      drawRow();
+      panToBook(focusId, true);
     } else draw(); // alone: the book beside its details, which change
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
@@ -657,7 +666,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (dead || !el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!ctx.flapLock && now.flapLock) now.flapLock = null; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
     offRail = onWhileThere(el, 'rail:layout', () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {

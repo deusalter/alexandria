@@ -420,9 +420,10 @@ export function shelf(el, ctx) {
   }
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
+  const pan = h('div', { class: 'shelf-pan' }, stage);
   const pinName = h('span', { class: 'shelf-pin-name' });
   const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
-  el.append(pin, stage);
+  el.append(pin, pan);
   let now = { ...ctx }, p = null, look = null, size = '', rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
@@ -499,6 +500,7 @@ export function shelf(el, ctx) {
     const panning = W > visW + 1 && maxEnd > visW + 1;
     el.dataset.pan = String(panning);
     stage.style.width = panning ? Math.ceil(Math.max(maxEnd, W)) + 'px' : '';
+    if (!panning && pan.scrollLeft) pan.scrollLeft = 0;
     size = sizeNow();
     el.dataset.mode = p.mode;
     el.dataset.scrolls = String(!!p.scrolls);
@@ -555,7 +557,7 @@ export function shelf(el, ctx) {
   // One row: each book has its own canvas, so that it can move when another turns to face you.
   function drawRow() {
     const { u } = look, floor = p.rowH - p.base, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), row = p.rows[0], keep = new Map();
-    const fullW = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR));
+    const fullW = el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR)) : el.clientWidth;
     stage.style.height = p.rowH + 'px';
     if (!line.isConnected) { stage.replaceChildren(line, under); shown.clear(); }
     paint(line, { x: 0, y: 0, w: fullW, h: 16 * u, strokes: [ground(line, fullW, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
@@ -594,7 +596,7 @@ export function shelf(el, ctx) {
   // A case: one canvas to a row, painted when the row comes near.
   function paintCase(row) {
     const { u } = look, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), floor = p.rowH - p.base;
-    const W = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) - look.index;
+    const W = (el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) : el.clientWidth) - look.index;
     const strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
@@ -620,7 +622,11 @@ export function shelf(el, ctx) {
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    const sameGrid = was
+      && p.rows.length === was.rows.length
+      && Math.abs(p.rowH - was.rowH) < 1
+      && p.rows[0]?.books?.length === was.rows[0]?.books?.length
+      && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
     let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
@@ -641,7 +647,7 @@ export function shelf(el, ctx) {
       }
     } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
-      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+      if (r) { const to = standAt(p, r.i, top, now.first); if (to != null) top = to; }
     }
     const viewH = (now.room ? now.room().case : el.clientHeight) || el.clientHeight;
     const totalH = (p.over || 0) + p.rows.length * p.rowH;
@@ -663,8 +669,8 @@ export function shelf(el, ctx) {
   const holdStill = restOnRows(el, () => p);
   function panToBook(id, smooth = false) {
     if (!p || !id) return;
-    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
-      if (el.scrollLeft) el.scrollLeft = 0;
+    if (el.dataset.pan !== 'true' || pan.scrollWidth <= pan.clientWidth + 1) {
+      if (pan.scrollLeft) pan.scrollLeft = 0;
       return;
     }
     let b = null;
@@ -673,12 +679,12 @@ export function shelf(el, ctx) {
       if (b) break;
     }
     if (!b) return;
-    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const padL = parseFloat(getComputedStyle(pan).paddingLeft) || 0;
     const bLeft = padL + b.x;
     const bRight = bLeft + b.w;
-    const sL = el.scrollLeft;
-    const cW = el.clientWidth;
-    const maxL = Math.max(0, el.scrollWidth - cW);
+    const sL = pan.scrollLeft;
+    const cW = pan.clientWidth;
+    const maxL = Math.max(0, pan.scrollWidth - cW);
     const gap = Math.min(20 * look.u, cW * 0.08);
     if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
     let target = sL;
@@ -690,7 +696,7 @@ export function shelf(el, ctx) {
     }
     if (Math.abs(target - sL) <= 1) return;
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+    pan.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
   }
   function bringIn(id, smooth, first) {
     panToBook(id, smooth);
@@ -765,7 +771,7 @@ export function shelf(el, ctx) {
     if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!ctx.flapLock && now.flapLock) now.flapLock = null; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
     offRail = onRailLayout(el, () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {

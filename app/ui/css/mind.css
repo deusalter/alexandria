@@ -1521,7 +1521,7 @@ html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline
 .nb-slip.nb-under { bottom: auto; top: var(--top); left: var(--left); flex-direction: row; gap: var(--s-2); padding: calc(5 * var(--u)) 0 0; white-space: nowrap; } .nb-slip.nb-under .nb-dots { margin: 0; } .nb-slip.nb-left { translate: 0 0; } .shelf:not(.nb-long) .nb-slip.nb-end { inset: auto 0 calc(40 * var(--u)) auto; translate: 0 0; padding: 0; } /* one name that is too long, and all have it below */
 html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there */
 .page.nb > .nb-was { position: absolute; left: 0; right: 0; margin: 0; pointer-events: none; }
-.nb .shelf.cells { display: flex; flex-direction: column; } .nb .cells > .st-stage { flex: none; margin-block: auto; }
+.nb .shelf.cells { display: flex; flex-direction: column; } .nb .cells > .shelf-pan, .nb .cells > .st-stage { flex: none; margin-block: auto; }
 .page:is(.nb, .ar) .mk-you { color: var(--ground-ink); } /* on the bare ground, not on a leaf */
 .nb [aria-selected=true] > .nb-slip:not(.nb-under) { padding-bottom: calc(8 * var(--u)); } /* the frame goes round the one in hand, and over no year beside it */
 .nb .lg-tabs ~ .nb-slip:not(.nb-under) { padding-bottom: calc(12 * var(--u)); } html[data-theme=zwischenraum] .page.nb { --nb-apart: 52; } /* its tabs stand there; its frames */

@@ -248,7 +248,7 @@ html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scro
   display: flex;
   flex-direction: column;
 }
-html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] > .st-stage {
+html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] .st-stage {
   flex: none;
   margin-block: auto;
 }
