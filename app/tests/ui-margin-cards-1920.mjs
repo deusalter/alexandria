@@ -99,10 +99,20 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
       const pr = plain.getBoundingClientRect();
       const twoCs = getComputedStyle(two);
       const stacked = pr.top > ir.top + 2;
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const col = document.querySelector('.book.turned.spread .column').getBoundingClientRect();
+      const leftBlocks = [...document.querySelectorAll('.book.turned.spread .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const outerMarginW = leftBlocks.length ? Math.round(Math.min(...leftBlocks.map((r) => r.left)) - host.left - 22) : 0;
+      const coversWordPage = lr.left < mid - 2;
       return {
         side: el.dataset.side,
         narrow: el.classList.contains('is-narrow'),
         width: Math.round(lr.width),
+        outerMarginW,
+        coversWordPage,
         ipaLines: [...ipa.getClientRects()].filter((q) => q.width > 1 && q.height > 1).length,
         plainLines: [...plain.getClientRects()].filter((q) => q.width > 1 && q.height > 1).length,
         ipaInCard: ir.left >= lr.left && ir.right <= lr.right + 1,
@@ -118,8 +128,14 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
       };
     });
 
-    equal(info.side, 'margin', `${theme} ${light}: dictionary opens in outer margin (${JSON.stringify(info)})`);
-    equal(info.narrow, true, `${theme} ${light}: dictionary uses narrow margin layout (${JSON.stringify(info)})`);
+    if (info.outerMarginW >= 340) {
+      equal(info.side, 'margin', `${theme} ${light}: wide margin opens dictionary in outer margin (${JSON.stringify(info)})`);
+    } else {
+      ok(['facing', 'clear'].includes(info.side), `${theme} ${light}: 1920 facing dictionary opens on facing page (${JSON.stringify(info)})`);
+      equal(info.coversWordPage, false, `${theme} ${light}: 1920 facing dictionary never covers the word's page (${JSON.stringify(info)})`);
+    }
+    equal(info.narrow, false, `${theme} ${light}: dictionary uses readable 340-420px card, never squeezed (${JSON.stringify(info)})`);
+    ok(info.width >= 336 && info.width <= 424, `${theme} ${light}: dictionary card stays 340-420px wide (${JSON.stringify(info)})`);
     equal(info.ipaLines, 1, `${theme} ${light}: IPA pronunciation stays on one unbroken line (${JSON.stringify(info)})`);
     equal(info.plainLines, 1, `${theme} ${light}: plain pronunciation stays on one unbroken line (${JSON.stringify(info)})`);
     ok(info.ipaInCard && info.plainInCard, `${theme} ${light}: pronunciations stay inside card width (${JSON.stringify(info)})`);
@@ -127,6 +143,30 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
     ok(info.twoNotCut, `${theme} ${light}: second sense is not truncated (${JSON.stringify(info)})`);
     ok(info.twoText.endsWith('obvious cause'), `${theme} ${light}: full second sense text is present`);
     ok(info.oneLeftEdge, `${theme} ${light}: head, body, and foot keep one left edge (${JSON.stringify(info)})`);
+
+    // At 2560x1080 facing pages (outer margin >= 340px), the same dictionary card stands in the outer margin off both pages.
+    if (theme === 'proof') {
+      await p.keyboard.press('Escape');
+      await p.setViewportSize({ width: 2560, height: 1080 });
+      await p.waitForSelector('.book.turned.spread');
+      const widePicked = await pickWordRect(p);
+      ok(widePicked, `${theme} ${light} 2560x1080: picked a word on left page`);
+      await p.keyboard.press('w');
+      await p.waitForSelector('.word-leaf:not([hidden]) .lw-two');
+      const wideInfo = await p.evaluate(() => {
+        const el = document.querySelector('.word-leaf:not([hidden])');
+        const lr = el.getBoundingClientRect();
+        const col = document.querySelector('.book.turned.spread .column').getBoundingClientRect();
+        const words = [...document.querySelectorAll('.book.turned.spread .column [data-block]')]
+          .flatMap((b) => [...b.getClientRects()])
+          .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+        const coversWords = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+        return { side: el.dataset.side, width: Math.round(lr.width), coversWords };
+      });
+      equal(wideInfo.side, 'margin', `2560x1080 facing dictionary stands in outer margin >= 340px (${JSON.stringify(wideInfo)})`);
+      equal(wideInfo.coversWords, false, `2560x1080 outer-margin dictionary covers zero prose (${JSON.stringify(wideInfo)})`);
+      ok(wideInfo.width >= 336 && wideInfo.width <= 424, `2560x1080 outer-margin dictionary stays 340-420px wide (${JSON.stringify(wideInfo)})`);
+    }
     await p.close();
   }
 });
@@ -177,9 +217,37 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
     await p.waitForSelector('.dl-leaf .dl-line');
     await p.fill('.dl-leaf .dl-line', 'What does this passage mean?');
     await p.press('.dl-leaf .dl-line', 'Enter');
-    await p.waitForSelector('.dl-leaf .dl-foot .dl-stronger');
-    await p.waitForSelector('.dl-leaf .dl-foot .dl-open');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more');
     await p.evaluate(() => document.fonts?.ready);
+
+    // Primary row keeps one next action ("Keep as note") clearly separated from "More";
+    // opening "More" reveals "Ask Opus" and "Open out" with clear separation, underlines, and distinct tone.
+    const beforeMore = await p.evaluate(() => {
+      const leaf = document.querySelector('.dl-leaf');
+      const lr = leaf.getBoundingClientRect();
+      const footEl = leaf.querySelector('.dl-foot');
+      const direct = [...footEl.querySelectorAll(':scope > button:not([hidden])')];
+      const keep = footEl.querySelector(':scope > .dl-keep');
+      const more = footEl.querySelector(':scope > .dl-more');
+      const kr = keep?.getBoundingClientRect() || null;
+      const mr = more?.getBoundingClientRect() || null;
+      const sameRow = Boolean(kr && mr && Math.abs(mr.top - kr.top) <= 2);
+      return {
+        directTexts: direct.map((b) => b.textContent.trim()),
+        trayHidden: footEl.querySelector('.dl-more-tray')?.hidden === true,
+        gapPrimaryMore: kr && mr ? (sameRow ? Math.round(mr.left - kr.right) : Math.round(mr.top - kr.bottom)) : null,
+        sameRow,
+        insideLeaf: Boolean(kr && mr && kr.left >= lr.left && mr.right <= lr.right + 1 && mr.bottom <= lr.bottom + 1),
+      };
+    });
+    ok(beforeMore.trayHidden, `${theme} ${light}: More tray starts closed (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.directTexts.includes('More') && beforeMore.directTexts.length === 2, `${theme} ${light}: short answer foot shows one next action + More (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.insideLeaf, `${theme} ${light}: primary row stays inside card (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.gapPrimaryMore >= 12 || !beforeMore.sameRow, `${theme} ${light}: clear separation between primary action and More (${JSON.stringify(beforeMore)})`);
+
+    await p.click('.dl-leaf .dl-foot .dl-more');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more-tray:not([hidden]) .dl-stronger');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more-tray:not([hidden]) .dl-open');
 
     const foot = await p.evaluate(() => {
       const leaf = document.querySelector('.dl-leaf');
@@ -194,7 +262,6 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
       const ocs = getComputedStyle(open);
       const sameRow = Math.abs(or.top - ur.top) <= 2;
       const gapUpOpen = sameRow ? Math.round(or.left - ur.right) : Math.round(or.top - ur.bottom);
-      const gapOpenMore = mr && Math.abs(mr.top - or.top) <= 2 ? Math.round(mr.left - or.right) : null;
       return {
         side: leaf.dataset.side,
         narrow: leaf.classList.contains('is-narrow'),
@@ -204,7 +271,6 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
         moreText: more?.textContent.trim() || '',
         sameRow,
         gapUpOpen,
-        gapOpenMore,
         upUnderline: ucs.textDecorationLine.includes('underline'),
         openUnderline: ocs.textDecorationLine.includes('underline'),
         distinctTone: ucs.color !== ocs.color,
@@ -212,10 +278,9 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
       };
     });
 
-    equal(foot.side, 'margin', `${theme} ${light}: Ask opens in outer margin (${JSON.stringify(foot)})`);
-    equal(foot.narrow, true, `${theme} ${light}: Ask uses narrow margin layout (${JSON.stringify(foot)})`);
-    equal(foot.upText, 'Ask Opus', `${theme} ${light}: shows Ask Opus`);
-    equal(foot.openText, 'Open out', `${theme} ${light}: shows Open out`);
+    ok(['facing', 'margin', 'clear'].includes(foot.side) && foot.width >= 340 && foot.width <= 424, `${theme} ${light}: Ask opens at readable width (${JSON.stringify(foot)})`);
+    equal(foot.upText, 'Ask Opus', `${theme} ${light}: shows Ask Opus inside More`);
+    equal(foot.openText, 'Open out', `${theme} ${light}: shows Open out inside More`);
     ok(foot.insideLeaf, `${theme} ${light}: footer actions stay inside card (${JSON.stringify(foot)})`);
     ok(foot.gapUpOpen >= 12 || !foot.sameRow, `${theme} ${light}: clear separation between Ask Opus and Open out (${JSON.stringify(foot)})`);
     ok(foot.upUnderline && foot.openUnderline, `${theme} ${light}: action buttons carry quiet link underlines (${JSON.stringify(foot)})`);

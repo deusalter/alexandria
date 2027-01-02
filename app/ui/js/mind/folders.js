@@ -22,7 +22,7 @@ import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
-import { renamed } from './keeping.js';
+import { keeps, renamed } from './keeping.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 import { capitals } from '../script.js';
@@ -48,6 +48,7 @@ let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => {
   openPage = P;
+  if (!P) { clearReadingRetry(); readingRetries = 0; sawPartial = false; }
   if (P && heard) { clearTimeout(heard); heard = null; forget(); }
   return P;
 };
@@ -330,7 +331,7 @@ export const clearSelection = () => {
   anchorPath = null;
   openPage?.syncSelection?.();
 };
-export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
+export const startMoving = (pathOrItems, isFolder = false) => {
   const raw = Array.isArray(pathOrItems)
     ? pathOrItems.map(x => (typeof x === 'string' ? { path: x, isFolder: false } : { path: x.path, isFolder: !!x.isFolder }))
     : [{ path: pathOrItems, isFolder: !!isFolder }];
@@ -357,6 +358,7 @@ async function afresh(ready = false) {
   drawing = true;
   while (more) {
     more = false;
+    partialInDraw = false;
     const target = openPage;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
@@ -367,10 +369,76 @@ async function afresh(ready = false) {
     }
   }
   drawing = false;
+  if (partialInDraw) {
+    if (readingActive === false) scheduleReadingRetry();
+    else sawPartial = true;
+  } else {
+    sawPartial = false;
+    readingRetries = 0;
+    clearReadingRetry();
+  }
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-on('reading:done', () => { firstFolder = null; if (openPage) { clearTimeout(heard); void afresh(true); } });
+const READING_WAITS = [400, 1000, 2500, 5000];
+let readingActive = null, sawPartial = false, readingRetries = 0, readingTimer = 0, partialInDraw = false;
+const clearReadingRetry = () => { clearTimeout(readingTimer); readingTimer = 0; };
+function scheduleReadingRetry() {
+  if (readingTimer || !openPage || readingActive !== false) return;
+  const delay = READING_WAITS[Math.min(Math.max(0, readingRetries - 1), READING_WAITS.length - 1)];
+  readingTimer = setTimeout(() => {
+    readingTimer = 0;
+    if (!openPage || readingActive === true) return;
+    readingRetries++;
+    firstFolder = null;
+    clearTimeout(heard);
+    void afresh(true);
+  }, delay);
+}
+function noteReading(res) {
+  if (!res?.reading) return;
+  if (drawing) {
+    partialInDraw = true;
+    if (readingActive !== false) sawPartial = true;
+    return;
+  }
+  if (readingActive === false) {
+    if (readingRetries === 0 && !readingTimer) {
+      readingRetries = 1;
+      firstFolder = null;
+      clearTimeout(heard);
+      void afresh(true);
+    } else {
+      scheduleReadingRetry();
+    }
+  } else {
+    sawPartial = true;
+  }
+}
+on('search:reading', ({ active }) => {
+  readingActive = Boolean(active);
+  if (readingActive) { clearReadingRetry(); readingRetries = 0; }
+});
+on('reading:idle', () => {
+  readingActive = false;
+  if (!sawPartial) return;
+  sawPartial = false;
+  if (readingRetries === 0 && !readingTimer) {
+    readingRetries = 1;
+    firstFolder = null;
+    if (openPage) { clearTimeout(heard); void afresh(true); }
+  } else {
+    scheduleReadingRetry();
+  }
+});
+on('reading:done', () => {
+  readingActive = false;
+  sawPartial = false;
+  readingRetries = 0;
+  clearReadingRetry();
+  firstFolder = null;
+  if (openPage) { clearTimeout(heard); void afresh(true); }
+});
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
@@ -442,8 +510,10 @@ async function level(folder, again) {
   const current = early && early === firstFolder;
   if (current) firstFolder = null;
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
+  noteReading(tree);
   const it = {
     exists: tree.exists !== false,
+    reading: Boolean(tree.reading),
     movedTo: tree.movedTo || '',
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
@@ -771,7 +841,21 @@ export async function lastNotes() {
 }
 
 /** What the column looks for when it is next drawn. */
-export const lookFor = words => ((seekingAt = location.hash), (searchAll = true), (sought = words));
+export function lookFor(words, opts = null) {
+  seekingAt = location.hash;
+  sought = words;
+  if (opts && typeof opts === 'object') {
+    searchFolder = normFolder(opts.folder || '');
+    searchAll = opts.all !== undefined ? Boolean(opts.all) : !searchFolder;
+    restoredFindFolder = opts.viewFolder !== undefined ? normFolder(opts.viewFolder) : null;
+    if (restoredFindFolder !== null) viewFolder = restoredFindFolder;
+    pendingFindSpot = opts.spot && typeof opts.spot === 'object' ? opts.spot : null;
+  } else {
+    searchAll = true;
+    restoredFindFolder = null;
+    pendingFindSpot = null;
+  }
+}
 /** Resets the column's Find query when leaving Notes for another place so returning shows the folders again. */
 export function clearFind() {
   sought = '';
@@ -780,9 +864,13 @@ export function clearFind() {
   searchAll = true;
   told = '';
   syncedRouteKey = '';
+  pendingFindSpot = null;
+  restoredFindFolder = null;
 }
 let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
+let pendingFindSpot = null; // restored .nc-list sight when coming Back to a Find view
+let restoredFindFolder = null; // restored viewFolder for a Back-restored Find view
 export function column(P) {
   const list = h('div', { class: 'nc-list', 'data-held': 'column' });
   const way = h('div', { class: 'nc-way', hidden: true });
@@ -802,14 +890,23 @@ export function column(P) {
     syncedRouteKey = routeKey;
     const openingNew = (state.route?.arg || '').split('/')[0] === 'new';
     const inBar = Boolean(P.col.contains(document.activeElement));
-    if (openingNew || !browsingInBar || !inBar) {
+    if (restoredFindFolder !== null) {
+      viewFolder = restoredFindFolder;
+      restoredFindFolder = null;
+      browsingInBar = false;
+      returnFrom = '';
+      pendingSlide = null;
+    } else if (openingNew || !browsingInBar || !inBar) {
       viewFolder = normFolder(P.folder);
       browsingInBar = false;
       returnFrom = '';
       pendingSlide = null;
     }
+  } else if (restoredFindFolder !== null) {
+    viewFolder = restoredFindFolder;
+    restoredFindFolder = null;
   }
-  if (!sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
+  if (!sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; pendingFindSpot = null; }
   const findClear = h('button', {
     type: 'button',
     class: 'nc-find-clear',
@@ -827,6 +924,8 @@ export function column(P) {
     searchFolder = viewFolder || '';
     searchAll = true;
     told = '';
+    pendingFindSpot = null;
+    restoredFindFolder = null;
     syncFindClear();
     seek(false);
     void runDraw();
@@ -842,6 +941,7 @@ export function column(P) {
       if (P.find.value === sought && shownFor) return;
       const wasEmpty = !sought.trim();
       sought = P.find.value;
+      pendingFindSpot = null;
       syncFindClear();
       if (wasEmpty || !sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
       seek(true);
@@ -850,6 +950,18 @@ export function column(P) {
       timer = setTimeout(() => { timer = null; void runDraw(); }, 70);
     },
   });
+  P.findState = () => {
+    const q = P.find?.value || '';
+    if (!q) return null;
+    const spot = list.scrollTop > 0 ? sightOf(list, 'a') : null;
+    return {
+      q,
+      all: Boolean(searchAll),
+      folder: searchFolder || '',
+      viewFolder: normFolder(viewFolder),
+      ...(spot && spot.top > 0 ? { spot } : {}),
+    };
+  };
   P.closeColumnFind = () => {
     if (!P.find.value) return false;
     const ae = document.activeElement;
@@ -864,7 +976,7 @@ export function column(P) {
     'div',
     { class: 'nc-picked', role: 'group', 'aria-label': 'Selected notes', hidden: true },
     pickedCount,
-    b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
+    b('Move', () => startMoving([...selected.values()]), 'main'),
     b('Clear', () => clearSelection()),
   );
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
@@ -1068,7 +1180,9 @@ export function column(P) {
     if (!q) {
       destMatches = [];
       destActive = 0;
+      movingFocusDest = document.activeElement === destInput; // emptied, and still where you type
       await draw();
+      movingFocusDest = false; // said for that drawing only: a later one must not take you back to the box
       return;
     }
     if (!allFolderList) {
@@ -1646,6 +1760,7 @@ export function column(P) {
         folderMenu(P, e.currentTarget, cur);
       },
     }, dots());
+    if (way.querySelector('.nc-name')) return;
     way.hidden = false;
     way.dataset.cur = cur;
     way.dataset.moving = mvKey;
@@ -2128,6 +2243,7 @@ export function column(P) {
                   searchFolder = cur || searchFolder;
                   searchAll = false;
                 }
+                pendingFindSpot = null;
                 told = '';
                 draw();
                 P.find.focus();
@@ -2142,9 +2258,14 @@ export function column(P) {
     const hitLinks = rows.filter(r => r.tagName === 'A');
     const count = Math.max(noteTotal, hitLinks.length - books.length - last.length - days.length) + days.length + marks.length;
     if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
+    const restoreSpot = pendingFindSpot;
+    pendingFindSpot = null;
     const same = held && hitLinks.find(r => r.getAttribute('href') === held);
-    if (same) same.focus({ preventScroll: !!stood });
-    if (stood) toSight(list, stood, 'a');
+    if (same) same.focus({ preventScroll: !!(stood || restoreSpot) });
+    if (restoreSpot) {
+      recall(list);
+      toSight(list, restoreSpot, 'a');
+    } else if (stood) toSight(list, stood, 'a');
     else if (!same) list.scrollTop = 0;
   }
   let typeBuf = '', typeTimer = 0;
@@ -2431,10 +2552,11 @@ const newFolder = (P, targetFolder = viewFolder) => {
     ? P.col.querySelector(`.nc-row[data-branch="${CSS.escape(dir)}"]`)
     : P.col.querySelector('.nc-tree');
   let made = '';
-  nameIt(P, '', async name => {
+  nameIt(P, '', async (name, opts) => {
     const created = (dir ? dir + '/' : '') + name;
-    await api('POST', '/api/notes/folder', { path: created });
+    await api('POST', '/api/notes/folder', { path: created }, opts?.keepalive ? { keepalive: true } : undefined);
     made = created;
+    if (opts?.keepalive) return;
     forget(dir);
     await Promise.all([P.redrawColumn(true), P.redrawFolder?.()]);
   }, anchor, !dir || dir === viewFolder, () => made);
@@ -2452,7 +2574,7 @@ async function noteRowMenu(P, button, notePath) {
     },
     {
       label: 'Move',
-      act: () => startMoving(notePath, false, { focusDest: true }),
+      act: () => startMoving(notePath),
     },
     null,
     { label: 'Private', on: !allowAgents, act: () => mayReadNote(P, notePath, false) },
@@ -2468,24 +2590,26 @@ async function noteRowMenu(P, button, notePath) {
 function renameNote(P, notePath) {
   const dir = normFolder(parent(notePath)), ext = notePath.match(/\.(md|markdown|txt|canvas|base|excalidraw)$/i)?.[0] || '.md';
   let to = notePath;
-  nameIt(P, stem(notePath), async name => {
+  nameIt(P, stem(notePath), async (name, opts) => {
     const clean = fileName(name);
     if (!clean) return;
     const next = [dir, clean + ext].filter(Boolean).join('/');
-    await move(notePath, next, false, { stay: true });
-    to = next;
+    const done = await move(notePath, next, false, { stay: true, ...opts });
+    to = done?.moved?.to || next;
   }, P.col.querySelector(`.nc-note-row[data-note-row="${CSS.escape(notePath)}"]`), false, () => to);
 }
-function renameFolder(P, folder) {
+function renameFolder(P, folder, fromId = null) {
   let to = folder;
-  nameIt(P, folder.split('/').pop(), async name => {
+  nameIt(P, folder.split('/').pop(), async (name, opts) => {
     const next = [parent(folder), name].filter(Boolean).join('/');
-    await move(folder, next, true, { stay: true });
-    to = next;
+    const done = await move(folder, next, true, { stay: true, ...(fromId ? { fromId } : {}), ...opts });
+    to = done?.moved?.to || next;
   }, P.col.querySelector(`.nc-row[data-branch="${CSS.escape(folder)}"]`), false, () => normFolder(to));
 }
 async function folderMenu(P, button, targetFolder = viewFolder) {
   const at = await level(targetFolder).catch(() => P.at),
+    parentAt = await level(parent(targetFolder)).catch(() => null),
+    fromId = at?.folderFsId || parentAt?.folders?.find(f => f.path === targetFolder)?.fsId || null,
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: (at?.folders || []).map(f => ({ folder: f.path, ...f })) })),
     shut = folders.some(f => within(f.folder, targetFolder) && !f.allowAgents);
   if (!button.isConnected) return;
@@ -2496,7 +2620,7 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     },
     {
       label: 'Rename',
-      act: () => renameFolder(P, targetFolder),
+      act: () => renameFolder(P, targetFolder, fromId),
     },
     {
       label: 'Move',
@@ -2538,19 +2662,47 @@ function nameIt(P, was, done, anchor, prepend = false, row = null) {
     else (P.col.querySelector('.nc-tree a.on') || P.col.querySelector('.nc-find') || P.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
   };
   let closed = false;
+  const onPageHide = () => {
+    if (!closed) commit(true);
+  };
+  let unkeep = () => {};
   const leave = () => {
     if (closed) return;
     closed = true;
+    window.removeEventListener('pagehide', onPageHide);
+    unkeep();
     box.remove();
   };
+  const commit = (keepalive = false) => {
+    const v = box.value.trim();
+    leave();
+    if (v && v !== was) {
+      return Promise.resolve(done(v, { keepalive })).then(
+        () => { if (!keepalive) giveBack(); return true; },
+        err => {
+          if (!keepalive) {
+            failed(err);
+            forget();
+            P.redrawColumn?.(true);
+            giveBack();
+          }
+          return false;
+        },
+      );
+    } else if (!keepalive) {
+      giveBack();
+    }
+    return Promise.resolve(true);
+  };
+  unkeep = keeps(() => (closed ? true : commit(false)));
+  window.addEventListener('pagehide', onPageHide);
+  P.stop?.push(() => { if (!closed) commit(false); });
   // Taking the box away takes the focus from it, so leaving is the one way out.
   box.addEventListener('keydown', e => {
-    const v = box.value.trim();
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's')) {
       e.preventDefault();
-      leave();
-      if (v && v !== was) Promise.resolve(done(v)).then(giveBack, err => { failed(err); giveBack(); });
-      else giveBack();
+      e.stopPropagation();
+      commit(false);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -2558,7 +2710,10 @@ function nameIt(P, was, done, anchor, prepend = false, row = null) {
       giveBack();
     }
   });
-  box.addEventListener('blur', leave);
+  box.addEventListener('blur', () => {
+    if (document.activeElement === box) return; // window lost focus (Alt+Tab): stay in the name
+    leave();
+  });
 }
 
 /** What you typed, as it can name a file. */
@@ -2581,32 +2736,41 @@ export function movesAhead() {
   return { any: () => next < moves.length, next: () => moves[next++].done };
 }
 let casts = null; const cast = () => import('./cast.js').then(m => (casts = m)); // the portraits come when a folder is first opened, and so do its pictures
-async function move(from, to, isFolder, { stay = false } = {}) {
+async function move(from, to, isFolder, { stay = false, fromId = null, keepalive = false } = {}) {
+  const payload = { from, to, updateLinks: true, ...(fromId ? { fromId } : {}) };
+  if (keepalive) {
+    return api('POST', '/api/notes/move', payload, { keepalive: true }).catch(() => null);
+  }
   const here = openPage, portraits = cast().catch(() => null);
   // Named from its row, you stay on the row. Only a folder that holds what you look at takes you along, asked before the open note takes its new name.
   const at = here?.path || here?.folder, inside = !!at && newName(at, { from, to }) !== null;
   const elsewhere = stay && !(inside && (isFolder || !here.shift));
   await openPage?.save?.(); // the last words go with it
   markMovingAway(from);
-  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
+  const posted = api('POST', '/api/notes/move', payload),
     one = { over: false, from, to };
-  one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
+  one.done = posted.then(
+    r => ((one.over = true), { from: r?.moved?.from || from, to: r?.moved?.to || to }),
+    () => ((one.over = true), null),
+  );
   moves.push(one);
   const done = await posted; await portraits;
+  const actualFrom = done?.moved?.from || from;
+  const actualTo = done?.moved?.to || to;
   if (isFolder) {
-    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(from), to: normFolder(to) });
+    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(actualFrom), to: normFolder(actualTo) });
     if (shiftedView) viewFolder = normFolder(shiftedView);
   }
-  lastWroteMoved(from, to);
-  renamed(place => newName(place, { from, to }));
-  casts?.castMoved(from, to);
+  lastWroteMoved(actualFrom, actualTo);
+  renamed(place => newName(place, { from: actualFrom, to: actualTo }));
+  casts?.castMoved(actualFrom, actualTo);
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
   if (openPage === here && elsewhere) await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
-  else if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
-  else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
+  else if (openPage === here) go((isFolder ? toFolder : toNote)(actualTo), { replace: true });
+  else if (openPage && !openPage.shift) follow(openPage, { from: actualFrom, to: actualTo }); // you went on to a page inside what has moved
   else {
     openPage?.redrawColumn?.().catch(() => {});
     openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
@@ -3343,6 +3507,7 @@ export async function contents(P) {
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   else recall(P.leaf.lastElementChild);
   back = 0;
+  if (at.reading || parts.some(p => p?.reading)) noteReading({ reading: true });
 }
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the all-notes catalogue. */
@@ -3365,8 +3530,8 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const got = await ask('/api/notes/catalogue', { sort: getSort(), looseLimit }).catch(() => null);
   if (!P.page.isConnected) return;
   const any = (got?.total || 0) > 0 || (got?.folders?.length || 0) > 0;
-  hasAnyNotes = any;
-  if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
+  if (!got?.reading) hasAnyNotes = any;
+  if (!any && !got?.reading && !moving && hasDaybookEntries()) return fallbackDaybook();
   if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
@@ -3419,6 +3584,7 @@ export async function newestNotes(P, first = null) {
       h('div', { class: 'mind-empty' }, h('h1', null, 'Notes'), b('New note', () => newNote(P), 'main big')),
     );
     P.leaf.append(empty);
+    if (cat?.reading) noteReading(cat);
     return;
   }
 
@@ -3559,6 +3725,7 @@ export async function newestNotes(P, first = null) {
   P.leaf.append(sheet);
   if (sheet.scrollHeight > sheet.clientHeight + 2) sheet.classList.add('is-long');
   recall(sheet);
+  if (cat?.reading) noteReading(cat);
 }
 
 // ---------- the trash ----------

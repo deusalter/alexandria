@@ -5,7 +5,7 @@ import { authenticateContext, launchBrowser } from './ui-harness.mjs';
 
 const browser = await launchBrowser(), errors = [];
 
-async function window_(a, hash = '01', size = { width: 1280, height: 800 }) {
+async function window_(a, hash = '01', size = { width: 1280, height: 800 }, before = null) {
   const srv = { token: a.token, baseUrl: a.base };
   const ctx = await browser.newContext({ viewport: size, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -14,6 +14,7 @@ async function window_(a, hash = '01', size = { width: 1280, height: 800 }) {
   p.on('pageerror', (e) => errors.push(e.message));
   p.asked = 0;
   p.on('request', (r) => { if (r.method() === 'GET' && /\/letters(\?|$)/.test(r.url())) p.asked++; });
+  await before?.(p);
   await p.goto(`${a.base}/ui/index.html?nav=left&theme=proof&light=night&nohint#studio/${MS}/${hash}`);
   await p.waitForSelector('.writing-page .cm-content');
   if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
@@ -91,6 +92,58 @@ await check('a piece with no words yet has no Letters', async () => {
   const a = await open({ texts: [''] }), p = await window_(a);
   const said = await words(p);
   if (said.includes('Letters') || p.asked) throw new Error(`words: ${said}, asked ${p.asked}`);
+  await p.context().close();
+});
+
+await check('it is the current word on the list, on one letter and on “What it is after”', async () => {
+  standIn();
+  const a = await open(), p = await window_(a);
+  const current = () => p.evaluate(() => document.querySelector('#rail-here .rh-letters')?.getAttribute('aria-current') === 'page');
+  for (const at of ['letters', 'letters/l-2027-01-01-abcdef', 'letters/after']) {
+    await p.evaluate((hash) => { location.hash = hash; }, `#studio/${MS}/${at}`);
+    await p.waitForFunction(() => document.querySelector('#rail-here .rh-letters.on[aria-current="page"]'));
+  }
+  await p.evaluate((id) => { location.hash = `#studio/${id}/01`; }, MS);
+  await p.waitForFunction(() => document.querySelector('#rail-here .rh-letters:not(.on)'));
+  // An address changed without a route (the page's own tabs do this) marks it too.
+  await p.evaluate(async (id) => { history.replaceState(null, '', `#studio/${id}/letters/after`); const { emit } = await import('/ui/js/bus.js'); const { state } = await import('/ui/js/state.js'); state.route = { ...state.route, arg: `${id}/letters/after` }; emit('address'); }, MS);
+  if (!await current()) throw new Error('syncRailHighlight does not mark Letters');
+  await p.context().close();
+});
+
+await check('the first words of a blank piece bring Letters without leaving the page, the chapters and the caret stay', async () => {
+  standIn();
+  const a = await open({ texts: [''] }), p = await window_(a);
+  await p.waitForSelector('#rail-here .rh-studio-drawer');
+  await p.evaluate(() => { window.slot = document.querySelector('#rail-here .rh-studio-drawer'); });
+  await p.click('.writing-page .cm-content');
+  await p.keyboard.type('The metal went in before it was light.');
+  await p.locator('#rail-here .rh-letters').waitFor();
+  const kept = await p.evaluate(() => window.slot === document.querySelector('#rail-here .rh-studio-drawer') && Boolean(document.activeElement.closest('.writing-page .cm-content')));
+  if (!kept) throw new Error('the bar was drawn again, or the caret left');
+  await p.keyboard.type(' Nobody spoke.');
+  if (!(await p.textContent('.writing-page .cm-content')).includes('before it was light. Nobody spoke.')) throw new Error('typing went elsewhere');
+  await p.context().close();
+});
+
+await check('a first request that fails is asked again when the bar is next drawn; another archive keeps no answer', async () => {
+  standIn({ writing: async () => 'You let the trade do the grieving, and it can. The one thing I would look at again is the moon, which nobody in that yard would speak of in that way, and I wonder whether you meant it.' });
+  const a = await open();
+  const started = await a.ask();
+  await a.done(started.letter.id);
+  let fail = true;
+  const p = await window_(a, '01', undefined, (page) => page.route(/\/letters(\?|$)/, (route) => (fail && route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue())));
+  await until(() => p.asked > 0, 'the bar asks');
+  await p.waitForTimeout(300);
+  if (await dot(p)) throw new Error('a dot from a request that failed');
+  fail = false;
+  await p.evaluate(() => { location.hash = '#library'; });
+  await p.waitForSelector('#rail-here:not(.is-studio)');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/02`; }, MS);
+  await p.waitForFunction(() => document.querySelector('#rail-here .rh-letters.rh-new'));
+  const before = p.asked;
+  await p.evaluate(async () => { const { emit } = await import('/ui/js/bus.js'); emit('archive:changed', { changes: [] }); });
+  await until(() => p.asked > before, 'the answers are forgotten and asked for again');
   await p.context().close();
 });
 

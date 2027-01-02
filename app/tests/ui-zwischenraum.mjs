@@ -99,33 +99,35 @@ try {
     ok(!bookCheck.low.length, `book page ink < 4.5:1 on black ground: ${bookCheck.low.join(', ')}`);
 
     await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=zwischenraum&light=day#studio/ms-a/table`);
-    await p.waitForSelector('.tb-open-sheet');
+    await p.waitForSelector('.sf-sheet');
     const studioCheck = await p.evaluate(() => {
       const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
       const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return +((x + .05) / (y + .05)).toFixed(2); };
-      const sheet = getComputedStyle(document.querySelector('.tb-open-sheet'));
-      const head = getComputedStyle(document.querySelector('.tb-head'));
-      const title = getComputedStyle(document.querySelector('.tb-open-title'));
+      const sheet = getComputedStyle(document.querySelector('.sf-sheet'));
+      const head = getComputedStyle(document.querySelector('.sf-head'));
       const ground = getComputedStyle(document.body).backgroundColor;
       const low = [];
-      for (const el of document.querySelectorAll('.tb-title-text, .tb-stats, .tb-folio-no, .tb-open-title, .tb-open-prose, .tb-sheet-no, .tb-sheet-title, .tb-sheet-excerpt, .tb-ledger-h, .tb-going-line')) {
+      for (const el of document.querySelectorAll('.sf-title, .sf-gait-echo')) {
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height) continue;
         const c = cr(getComputedStyle(el).color, ground);
         if (c < 4.5) low.push(`${el.className}:${c}`);
       }
+      for (const el of document.querySelectorAll('.sf-ch-title, .sf-prose')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const c = cr(getComputedStyle(el).color, sheet.backgroundColor);
+        if (c < 4.5) low.push(`${el.className}:${c}`);
+      }
       return {
         sheetBg: sheet.backgroundColor,
-        sheetBorder: parseFloat(sheet.borderTopWidth),
         headBorder: parseFloat(head.borderBottomWidth),
-        titleColor: title.color,
         low,
       };
     });
-    ok(studioCheck.sheetBg === 'rgba(0, 0, 0, 0)' && studioCheck.sheetBorder === 0 && studioCheck.headBorder === 0, `studio unruled: ${JSON.stringify(studioCheck)}`);
-    ok(studioCheck.titleColor === 'rgb(242, 236, 224)', `studio title contrast on dark ground: ${studioCheck.titleColor}`);
-    ok(!studioCheck.low.length, `studio ink < 4.5:1 on black ground: ${studioCheck.low.join(', ')}`);
+    ok(studioCheck.headBorder === 0 && studioCheck.sheetBg !== 'rgba(0, 0, 0, 0)', `studio front print sheet on unruled head: ${JSON.stringify(studioCheck)}`);
+    ok(!studioCheck.low.length, `studio ink < 4.5:1: ${studioCheck.low.join(', ')}`);
 
     await p.evaluate(async () => {
       const s = window.AX.store;

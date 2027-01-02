@@ -41,7 +41,13 @@ function letters({ s, at }, out) {
     else if (g.code) around(a, z, g.tick.length, g.tick.length);
     else if (g.wiki) {
       const [target, ...shown] = g.wiki.split('|');
-      piece(shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, ''), a, z);
+      const alias = shown.join('|');
+      if (/[*_=]|<u>/i.test(alias)) {
+        // Match the rendered label while keeping the whole link atomic for deletion.
+        const label = { text: '', from: [], to: [], marks: [], links: out.links };
+        letters(cut(alias, 0, alias.length), label);
+        piece(label.text, a, z);
+      } else piece(alias || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, ''), a, z);
     } else if (g.embed || g.img != null || g.foot || g.ifoot || g.dmath || g.math) piece(WHOLE, a, z);
     else if (g.named) {
       const to = out.links.get((g.name || g.named).toLowerCase());

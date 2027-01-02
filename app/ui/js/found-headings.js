@@ -15,8 +15,8 @@ export function measuredChapterMaps(model, textId, blocks = null) {
   return measuredMapsFn ? measuredMapsFn(model, textId, blocks) : null;
 }
 
-export function ensureChapterMeasured(model, textId) {
-  return ensureMeasuredFn ? ensureMeasuredFn(model, textId) : Promise.resolve(false);
+export function ensureChapterMeasured(model, textId, opts = null) {
+  return ensureMeasuredFn ? ensureMeasuredFn(model, textId, null, opts || {}) : Promise.resolve(false);
 }
 
 export function loadBookPageModel(onReady) {

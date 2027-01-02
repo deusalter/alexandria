@@ -834,6 +834,7 @@ function stand(o) {
     o.marginOverlay = registerOverlay({
       el: o.view.el,
       group: 'ask',
+      lies: false, // it stands in the margin, beside the page
       dismissOutside: true,
       swallowPress: false,
       trigger: document.getElementById('ask'),
@@ -952,20 +953,48 @@ function leave(o, { soft = false } = {}) {
     }
   }
   if (stays && P && P.col.isConnected) {
-    o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
-    if (!P.items.left.includes(item)) P.items.left.push(item);
-    item.summons = o.id;
-    item.answering = () => !!o.run; // what the archive has of it is behind until then
-    item.whole = () => (o.id ? wholeGloss(o.id) : undefined);
-    item.el?.remove();
-    item.anchor = o.mark || o.about.block;
-    item.block = o.about.blockId;
-    item.start = o.about.from;
-    item.el = glossOf(
+    // Another open card is already showing this conversation (e.g. reopened before a slow Stop returned).
+    if (o.id && open && open !== o && open.id === o.id) {
+      o.mark = unmark(o.mark);
+      settleCard(o.at);
+      syncComingDock();
+      return;
+    }
+    // A refresh while Stop was in flight may already have drawn this conversation in the margin.
+    const existing = o.id ? P.items.left.find(i => i !== item && i.summons === o.id) : null;
+    if (existing) {
+      if (item && item !== existing) {
+        const idx = P.items.left.indexOf(item);
+        if (idx >= 0) P.items.left.splice(idx, 1);
+        if (item.el && item.el !== o.view.el) item.el.remove();
+      }
+      o.at.item = existing;
+    }
+    const target = o.at.item;
+    if (o.id) {
+      for (let i = P.items.left.length - 1; i >= 0; i--) {
+        const other = P.items.left[i];
+        if (other !== target && other.summons === o.id) {
+          P.items.left.splice(i, 1);
+          if (other.el && other.el !== o.view.el) other.el.remove();
+        }
+      }
+    }
+    o.mark ||= (target?.anchor?.matches?.('mark.hl') ? target.anchor : markWords(wordsIn(P, o.about.block, o.about), o.view.agent)); // closed before its first word came, it had given them back
+    if (!P.items.left.includes(target)) P.items.left.push(target);
+    target.rise = undefined;
+    target.summons = o.id;
+    target.answering = () => !!o.run; // what the archive has of it is behind until then
+    target.whole = () => (o.id ? wholeGloss(o.id) : undefined);
+    target.el?.remove();
+    target.anchor = o.mark || o.about.block;
+    target.block = o.about.blockId;
+    target.start = o.about.from;
+    target.el = glossOf(
       { id: o.id, agent: o.view.agent || lastOf(o)?.by, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } },
       el => (o.id ? openThread({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } }, el) : reopenComing(o)),
     );
-    P.left.append(item.el);
+    P.left.append(target.el);
     unfolds(o.at);
   } else if (!o.at.leaf) {
     finishLeaving();
@@ -2278,7 +2307,14 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     if (follows) { stopRun(name).catch(e => draw(o, e.message)); return; }
     ctrl.abort();
     o.stopping = stopRun(name).then(res => {
-      if (res?.threadId && !o.id) { o.id = res.threadId; if (open === o) draw(o); }
+      if (res?.threadId && !o.id) {
+        o.id = res.threadId;
+        for (const t of [question, turn]) if (t) delete t.unsent;
+        if (question && !o.turns.includes(question)) o.turns.unshift(question);
+        if (question && !o.skipDraft) dropAsked(o, question.text.trim());
+        if (open === o) draw(o);
+        else if (!(open && open.id === o.id) && !o.removed && o.at?.P?.col?.isConnected) leave(o);
+      }
     }).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
@@ -2381,7 +2417,12 @@ export function glossOf(s, onOpen = null) {
     el.append(h('span', { class: 'gloss-state label' }, stateLabel));
   }
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const alwaysRest = plainText.length > short.length + 1 || turnsOf(s).length > 2;
+  const baseLabel = alwaysRest ? 'Read the rest' : off || now ? 'Open' : 'Reply';
+  const toggle = h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, baseLabel);
+  toggle._baseLabel = baseLabel;
+  toggle._alwaysRest = alwaysRest;
+  el.append(toggle);
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
     const sel = getSelection();
@@ -2473,7 +2514,7 @@ function glossOfTwo(s) {
   const at = s.parting;
   const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
+  return h('div', { class: 'gloss mk-agent' + (cleanPrompt ? ' has-q' : ''), 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
     cleanPrompt ? h('div', { class: 'gq' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null,
     names,
     at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : null,

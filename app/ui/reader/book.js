@@ -59,6 +59,68 @@ export function saysTheSame(label, title) {
 }
 const label = (t) => { const l = (t.label || '').trim(); return l && !saysTheSame(l, (t.title || '').trim()) ? l : ''; };
 
+function marksForChapter(textId, blocks, annotations = []) {
+  const byId = new Map(blocks.map((b) => [b.id, figureWords(b) ?? linesOf(b)])), out = [];
+  for (const a of annotations || []) {
+    const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
+    const parts = ranges({ ...a, target: block, textId });
+    if (!parts || parts.some(p => {
+      const text = byId.get(p.block);
+      if (!text) return true;
+      if (text.slice(p.start, p.end) === p.quote) return false;
+      p.start = text.indexOf(p.quote); p.end = p.start + p.quote.length;
+      return p.start < 0;
+    })) continue;
+    out.push({ id: a.id, ...span(parts[0]), ...(parts.length > 1 ? { further: parts.slice(1).map(span) } : {}),
+      quote: a.quote, kind: a.kind, note: a.note || '', date: a.date, rev: a.rev || null });
+  }
+  return out;
+}
+
+/** Shape one raw chapter object identically to openBook() so offscreen measurement matches the live Reader. */
+export function shapeRawChapter(work, textId, t, { headingIdsByText = null, annotations = null } = {}) {
+  const blocks = t?.blocks || [], notes = t?.footnotes || [];
+  let foundSet = headingIdsByText?.get(textId) || null;
+  if (!headingIdsByText && work) {
+    const hds = headingsOf(work);
+    for (const hd of hds) {
+      if (hd.opening || !hd.blockId || hd.textId !== textId) continue;
+      if (!foundSet) foundSet = new Set();
+      foundSet.add(hd.blockId);
+    }
+  }
+  const own = new Map();
+  for (const f of notes) {
+    if (blocks.some((b) => b.refs?.some((r) => r.id === f.id))) continue;
+    const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
+    if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
+  }
+  const language = written(t?.lang || work?.lang || lang(work?.language));
+  const dir = t?.dir || direction(blocks.map(linesOf), work?.dir, language);
+  const machineReading = Boolean(t?.machineReading || work?.machineReading);
+  return {
+    id: textId,
+    title: t?.title,
+    range: pageRange(t?.title || t?.short),
+    titlePage: t?.titlePage,
+    label: label(t || {}),
+    lang: language,
+    dir,
+    scan: !!work?.scanned && !machineReading,
+    machineReading,
+    ocr: t?.ocr || work?.ocr || null,
+    blocks: blocks.map((b) => {
+      const isFoundHead = Boolean(foundSet && foundSet.has(b.id));
+      const needsOwn = own.has(b.id);
+      const needsLang = Boolean(b.lang && written(b.lang) !== b.lang);
+      if (!isFoundHead && !needsOwn && !needsLang) return b;
+      return { ...b, ...(needsOwn && { own: own.get(b.id) }), ...(needsLang && { lang: written(b.lang) }), ...(isFoundHead && { kind: 'h', level: 2, foundHeading: true }) };
+    }),
+    footnotes: notes,
+    marks: annotations ? marksForChapter(textId, blocks, annotations) : [],
+  };
+}
+
 // ctx: { A, api, chapter(id): the words of a chapter }. id: a chapter or a book. Null when there is no such thing, or
 // when the list of its chapters is not here yet.
 export function openBook(ctx, id) {
@@ -92,24 +154,7 @@ export function openBook(ctx, id) {
   };
 
   function shapeChapter(textId, t) {
-    const blocks = t.blocks || [], notes = t.footnotes || [];
-    const foundSet = headingIdsByText.get(textId) || null;
-    // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
-    const own = new Map();
-    for (const f of notes) {
-      if (blocks.some((b) => b.refs?.some((r) => r.id === f.id))) continue;
-      const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
-      if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
-    }
-    const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
-    const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, range: pageRange(t.title || t.short), titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => {
-      const isFoundHead = Boolean(foundSet && foundSet.has(b.id));
-      const needsOwn = own.has(b.id);
-      const needsLang = Boolean(b.lang && written(b.lang) !== b.lang);
-      if (!isFoundHead && !needsOwn && !needsLang) return b;
-      return { ...b, ...(needsOwn && { own: own.get(b.id) }), ...(needsLang && { lang: written(b.lang) }), ...(isFoundHead && { kind: 'h', level: 2, foundHeading: true }) };
-    }), footnotes: notes, marks: marks(textId, blocks) };
+    return shapeRawChapter(work, textId, t, { headingIdsByText, annotations: A.annotationsOn(textId) });
   }
 
   async function load(textId, { fresh = false } = {}) {
@@ -130,23 +175,7 @@ export function openBook(ctx, id) {
   }
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
-  function marks(textId, blocks) {
-    const byId = new Map(blocks.map((b) => [b.id, figureWords(b) ?? linesOf(b)])), out = [];
-    for (const a of A.annotationsOn(textId)) {
-      const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
-      const parts = ranges({ ...a, target: block, textId });
-      if (!parts || parts.some(p => {
-        const text = byId.get(p.block);
-        if (!text) return true;
-        if (text.slice(p.start, p.end) === p.quote) return false;
-        p.start = text.indexOf(p.quote); p.end = p.start + p.quote.length;
-        return p.start < 0;
-      })) continue;
-      out.push({ id: a.id, ...span(parts[0]), ...(parts.length > 1 ? { further: parts.slice(1).map(span) } : {}),
-        quote: a.quote, kind: a.kind, note: a.note || '', date: a.date, rev: a.rev || null });
-    }
-    return out;
-  }
+  const marks = (textId, blocks) => marksForChapter(textId, blocks, A.annotationsOn(textId));
 
   // The words of the whole book, for finding: brought once, when you first look for something, and let go with the book.
   let whole = null, coming = null;
@@ -250,6 +279,13 @@ export function openBook(ctx, id) {
     return cached?.blocks?.length ? cached.blocks : null;
   }
 
+  function shapedOf(tid) {
+    const blocks = blocksOf(tid);
+    if (!blocks) return null;
+    const raw = A.get(tid) || chapters.find((c) => c.id === tid) || { id: tid };
+    return shapeChapter(tid, { ...raw, blocks });
+  }
+
   function blockFraction(tid, blockId, at = 0) {
     if (!blockId) return 0;
     const blocks = blocksOf(tid);
@@ -295,7 +331,7 @@ export function openBook(ctx, id) {
     headingIndexAt: (place) => headingIndexAt(work, place, { textOrder, blocksOf }),
     headingAt: (place) => headingAt(work, place, { textOrder, blocksOf }),
     first: hit.workId ? hit.id : null,
-    load, marks, named, find, met, further, share, page, words, blocksOf, blockFraction, blockPrintPage, hasPrintPages,
+    load, marks, named, find, met, further, share, page, words, blocksOf, shapedOf, blockFraction, blockPrintPage, hasPrintPages,
     chapter: (tid) => chapters.find((c) => c.id === tid),
   };
 }

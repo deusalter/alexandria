@@ -7,7 +7,6 @@ import { equal, ok } from './helpers/bare.mjs';
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { classifyLooseNote, parseLooseKey } from '../ui/studio/loose-groups.js';
-import { planningIndex } from '../ui/studio/table-notes.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-loose-notes-'));
 const servers = [];
@@ -31,22 +30,6 @@ await check('classifyLooseNote sorts loose person, place, plot, and history note
   equal(classifyLooseNote({ title: 'Reyes', opening: 'Brief jottings.' }, { cast: { people: new Set(['reyes']), places: new Set() } }), 'people', 'cast match for person');
   equal(classifyLooseNote({ title: 'The Marigold', opening: 'Brief jottings.' }, { cast: { people: new Set(), places: new Set(['marigold']) } }), 'places', 'cast match for place');
   equal(classifyLooseNote({ title: 'Reading List', opening: 'Books to borrow next week.' }), null, 'unrelated stays unclassified');
-});
-
-await check('planningIndex groups root-loose notes into People, Places, Plot, History without touching subfolder notes', () => {
-  const rows = [
-    { path: 'Salt Road/Ines Duarte.md', folder: 'Salt Road', title: 'Ines Duarte', opening: 'Thirty-four, harbour pilot and sister of the innkeeper.', words: 24, mtime_ms: 500 },
-    { path: 'Salt Road/Porto Vale.md', folder: 'Salt Road', title: 'Porto Vale', opening: 'A walled harbour town on the northern coast.', words: 18, mtime_ms: 400 },
-    { path: 'Salt Road/The Ending.md', folder: 'Salt Road', title: 'The Ending', opening: 'In the final scene the ship returns without a light.', words: 19, mtime_ms: 300 },
-    { path: 'Salt Road/Harbour Timeline.md', folder: 'Salt Road', title: 'Harbour Timeline', opening: 'Forty years before the story begins in 1842.', words: 16, mtime_ms: 200 },
-    { path: 'Salt Road/Reading List.md', folder: 'Salt Road', title: 'Reading List', opening: 'Books to borrow from the library.', words: 10, mtime_ms: 100 },
-    { path: 'Salt Road/Research/Tides.md', folder: 'Salt Road/Research', title: 'Tides', opening: 'Spring and neap tables for the coast.', words: 30, mtime_ms: 600 },
-  ];
-  const { groups } = planningIndex(rows, ['Salt Road']);
-  const labels = groups.map((g) => g.label || g.path.split('/').pop()).sort();
-  equal(labels, ['History', 'People', 'Places', 'Plot', 'Research', 'Salt Road'], 'each loose kind gets its own group, subfolder and unmatched stay put');
-  equal(groups.find((g) => g.label === 'People').notes.map((n) => n.path), ['Salt Road/Ines Duarte.md'], 'people group keeps real path');
-  equal(groups.find((g) => g.label === 'Plot').notes.map((n) => n.path), ['Salt Road/The Ending.md'], 'plot group keeps real path');
 });
 
 await check('/api/studio/notes groups loose project notes virtually and leaves every file unmoved on disk', async () => {

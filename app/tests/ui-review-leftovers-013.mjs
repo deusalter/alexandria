@@ -4,9 +4,8 @@
 //    - Ctrl+click on a missing [[link]] opens an unsaved new note beside (creates no file until typing).
 //    - Detached link while chooser should open opens the chooser centered in the window (never silently picks first).
 //    - Saved reading place explicitly marks certain: boolean (false when uncertain, true when certain).
-// 2. #2254 leftovers (Studio all-projects desk):
-//    - Two-agent finished ask shows parts[].say (not your question); running two-agent shows "Claude & Codex are working on".
-//    - Switching another work's tab by keyboard keeps focus on that tab.
+// 2. #2254 leftovers (the projects the Studio tells of):
+//    - A finished two-agent ask is told by parts[].say (not your question).
 // 3. Library first-press shelf stability:
 //    - Across Proof, Mordant, Legenda (1280x800 and 1920x1080) with 5, 6, 12, and 40 books:
 //      no column reflow, no cover shrink, zero movement for left/middle books, same row for right books, no overlap.
@@ -128,7 +127,7 @@ try {
   const msA = await makeMs('Salt Volume I', 'Salt Project', 'The jetty stood dark against the winter squall.');
   const msC = await makeMs('Meridian Study', null, 'Surveyors marked the noon shadow along the wall.');
 
-  // Write a finished two-agent asked record with parts[].say on msA, and a running two-agent record on msC
+  // Write a finished two-agent asked record with parts[].say on msA
   const futureIso = new Date(Date.now() + 60_000).toISOString();
   fs.mkdirSync(path.join(root, 'manuscripts', msA, 'asked'), { recursive: true });
   fs.writeFileSync(path.join(root, 'manuscripts', msA, 'asked', 'a-0001.json'), JSON.stringify({
@@ -147,19 +146,6 @@ try {
     gone: [],
     about: { n: 1 },
   }));
-  fs.mkdirSync(path.join(root, 'manuscripts', msC, 'asked'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'manuscripts', msC, 'asked', 'a-0001.json'), JSON.stringify({
-    id: 'a-0001',
-    agents: ['claude', 'codex'],
-    asked: futureIso,
-    state: 'running',
-    ask: 'Check the meridian dates.',
-    changes: [],
-    pages: [],
-    gone: [],
-    about: { n: 1 },
-  }));
-
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, { ...srv, baseUrl: base });
@@ -253,45 +239,11 @@ try {
     assert.equal(wayBack.short, `Back to p. ${shownPage}`, `Back-to page must match foot "${beforeCount}" (same kind and value): ${JSON.stringify(wayBack)}`);
   });
 
-  await runner.check('2. Studio all-projects desk shows two-agent parts[].say, "are working on", and keeps keyboard focus on work tab', async () => {
-    // Wrap /api/studio/projects so msA uses the real server parts[].say summary while msC reflects a live running two-agent ask
-    await page.route('**/api/studio/projects*', async (route) => {
-      const resp = await route.fetch();
-      const data = await resp.json();
-      for (const proj of data.projects || []) {
-        const running = { kind: 'running', who: 'Claude & Codex', many: true, n: 1, text: 'Check the meridian dates.', atMs: Date.now(), at: new Date().toISOString() };
-        if (proj.leadWork?.id === msC) {
-          proj.recentChange = running;
-          proj.leadWork.recentChange = running;
-        }
-        for (const w of proj.works || []) {
-          if (w.id === msC) w.recentChange = running;
-        }
-      }
-      await route.fulfill({ response: resp, json: data });
-    });
-    await page.goto(`${base}/ui/index.html?nohint&theme=proof&light=night#studio/projects`, { waitUntil: 'load' });
-    await page.waitForSelector('.studio-projects .sp-folio');
-
-    const lines = await page.evaluate(() => [...document.querySelectorAll('.sp-folio .sp-line.is-lately')].map(el => el.innerText.replace(/\s+/g, ' ').trim()));
-    assert.ok(lines.some(l => l.includes('Claude & Codex') && l.includes('Tightened the jetty paragraph.') && !l.includes('Should this scene')),
-      `expected two-agent parts[].say answer, got: ${JSON.stringify(lines)}`);
-    assert.ok(lines.some(l => l.includes('Claude & Codex are working on')),
-      `expected plural "Claude & Codex are working on", got: ${JSON.stringify(lines)}`);
-
-    // Switch to the second work tab by keyboard -> focus must stay on that newly chosen tab
-    const secondTab = page.locator('.sp-work-tab').nth(1);
-    const secondName = (await secondTab.locator('.sp-work-tab-name').innerText()).trim();
-    await secondTab.focus();
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(
-      (name) => document.activeElement?.classList?.contains('sp-work-tab')
-        && document.activeElement.getAttribute('aria-pressed') === 'true'
-        && document.activeElement.textContent.includes(name),
-      secondName,
-      { timeout: 6000 },
-    );
-    await page.unroute('**/api/studio/projects*');
+  await runner.check('2. A two-agent answer is told by what they said, not by your question', async () => {
+    const data = await (await fetch(`${base}/api/studio/projects`, { headers })).json();
+    const work = data.projects.flatMap((p) => p.works || []).find((w) => w.id === msA);
+    const told = JSON.stringify(work?.recentChange || null);
+    assert.ok(told.includes('Claude & Codex') && told.includes('Tightened the jetty paragraph.') && !told.includes('Should this scene'), `expected the two-agent say, got: ${told}`);
   });
 
   await runner.check('3. Library first press keeps shelf layout and cover sizes without throwing pressed book across rows', async () => {

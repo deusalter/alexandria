@@ -185,4 +185,50 @@ await liveChanges(async (t) => {
     await openDaybook(page);
     await onPage('The lamp was mended');
   });
+
+  await check('twenty pairs of close alexandria:wake events keep one open stream and /api/health answers', async () => {
+    await start('#library');
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    const openedBefore = await page.evaluate(() => window.__streams.length);
+    for (let i = 0; i < 20; i++) {
+      const gap = i % 3; // 0, 1, 2 ms
+      if (gap === 0) {
+        await page.evaluate(() => {
+          window.dispatchEvent(new CustomEvent('alexandria:wake'));
+          window.dispatchEvent(new CustomEvent('alexandria:wake'));
+        });
+      } else {
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:wake')));
+        await delay(gap);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:wake')));
+      }
+      await delay(15);
+    }
+    await waitForCondition(
+      () => page.evaluate(() => {
+        const live = window.__streams.filter((s) => s.readyState !== EventSource.CLOSED);
+        return live.length === 1 && live[0].readyState === EventSource.OPEN;
+      }),
+      'exactly one open EventSource in browser after twenty wake pairs',
+      10000
+    );
+    // Confirm the browser's HTTP/1.1 connection pool is not starved: /api/health must answer promptly from inside the page.
+    const health = await Promise.race([
+      page.evaluate(async () => {
+        const res = await fetch('/api/health');
+        return { ok: res.ok, status: res.status };
+      }),
+      delay(5000).then(() => ({ ok: false, status: 'timeout' })),
+    ]);
+    equal(health, { ok: true, status: 200 }, '/api/health from page after twenty wake pairs');
+    const counts = await page.evaluate(() => ({
+      total: window.__streams.length,
+      open: window.__streams.filter((s) => s.readyState !== EventSource.CLOSED).length,
+    }));
+    equal(counts.open, 1, 'open EventSource count in page');
+    if (counts.total <= openedBefore) throw new Error(`expected wake pairs to open new EventSource (before=${openedBefore}, total=${counts.total})`);
+    // Confirm the single surviving stream still delivers live updates.
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('After Twenty Wakes'), 'wakes.epub'));
+    await onPage('After Twenty Wakes');
+  });
 });

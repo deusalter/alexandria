@@ -130,7 +130,7 @@ export function pageBoxOf(w) {
   const minInner = Math.round(Math.max(36 * scale, Math.min(72 * scale, leafW * 0.075)));
   const minOuter = Math.round(Math.max(58 * scale, Math.min(130 * scale, leafW * 0.135)));
   const availCol = leafW - minInner - minOuter;
-  let measure, spread = false, fold;
+  let measure, spread = false, fold, padOut = 0;
   if (availCol >= avg * 50) {
     spread = true;
     if (!manualSize) {
@@ -148,19 +148,37 @@ export function pageBoxOf(w) {
     const slack = Math.max(0, leafW - measure);
     const inner = Math.round(Math.max(minInner, Math.min(84 * scale, slack * 0.24)));
     fold = inner * 2;
+    padOut = Math.round(leafW - measure - inner);
   } else {
     const minSide = Math.round(Math.max(28 * scale, Math.min(120 * scale, bW * 0.09)));
     measure = Math.max(120, Math.round(Math.min(avg * chars, bW - 2 * minSide)));
+    padOut = Math.round(Math.max(minSide, (bW - measure) / 2));
     fold = Math.round(48 * scale);
   }
+  const open = spread ? measure * 2 + fold : measure;
+  const outerEdge = Math.round(26 * scale);
+  const textGap = Math.round(16 * scale);
+  const roomSide = padOut - outerEdge - textGap;
+  const narrow = roomSide < Math.round(120 * scale);
+  const overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(260 * scale));
+  const margin = overlayMargin;
+  const gutter = Math.round(14 * scale);
   const laptop = Math.max(0, Math.min(1, (1040 - height) / 110));
   const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
   const baseTop = Math.round(Math.max(minTop, Math.min(92 * scale, height * (0.082 - 0.033 * laptop))));
   const baseBot = Math.round(Math.max(90 * scale, Math.min(132 * scale, height * (0.118 - 0.029 * laptop))));
   const pageH = Math.max(line * 8, Math.floor((height - baseTop - baseBot) / line) * line);
+  const extra = Math.max(0, height - baseTop - baseBot - pageH);
+  const top = Math.round(baseTop + extra * 0.36);
   const linesPerPage = Math.max(6, Math.floor(pageH / Math.max(1, line)));
   const cpl = Math.max(20, measure / Math.max(1, avg));
-  return { read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge, settingKey: JSON.stringify(s) };
+  return {
+    W: width, H: height, scale, chars, bookW: bW, open, narrow, margin, gutter, top, overlayMargin, fullBook: true,
+    read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge,
+    face: m.face || '',
+    letters: [m.face || '', read, avg, close].join(),
+    settingKey: JSON.stringify(s),
+  };
 }
 
 export function charsPerPage(w) {
@@ -182,7 +200,7 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
     const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
   }
-  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0] = shape;
+  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0, fixedLines = 0] = shape;
   const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
   const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.995) * closeFactor);
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
@@ -210,12 +228,15 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   const picFullLines = picPct > 0
     ? (picPct / 100) * linesPerPage
     : pictures * Math.max(4, Math.round(linesPerPage * 0.72));
-  // flow.js pictures() shrinks tall plates up to 45% to tuck under prose on the same page.
-  const picLines = picFullLines - Math.min(proseLines * 0.65, picFullLines * 0.30);
+  // flow.js pictures() shrinks tall plates to tuck under prose on the same page; small/wide pictures stay full height.
+  const avgPicPct = pictures > 0 && picPct > 0 ? picPct / pictures : 0;
+  const shrinkable = avgPicPct >= 75 ? Math.min(proseLines * 0.35, picFullLines * 0.12) : 0;
+  const picLines = picFullLines - shrinkable;
   const extraLines = headings * 3.1
     + picLines
     + breaks * 2
-    + (tableRows ? tableRows * 1.5 + 2 : 0);
+    + (tableRows ? tableRows * 1.05 : 0)
+    + fixedLines;
   return { headLines, proseLines, verseLines, extraLines };
 }
 
@@ -485,21 +506,25 @@ export function createBookPageModel(w) {
   const hasPages = Boolean(cached || hasChapterChars || hasExplicitPages);
 
   let counts;
+  let exactCounts = [];
   let complete = false;
   if (!hasPages) {
     counts = [];
   } else if (cached) {
     const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
     const savedPages = Array.isArray(cached.pages) && cached.pages.length === chapters.length ? cached.pages : [];
-    const est = exact.every(n => Number.isInteger(n) && n >= 1) ? null : estimateWorkChapters(w, { exact });
+    exactCounts = exact;
+    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
+    const est = complete ? null : estimateWorkChapters(w, { exact });
     counts = chapters.map((_, i) => {
-      const n = exact[i];
-      if (Number.isInteger(n) && n >= 1) return n;
+      if (complete) return exact[i];
+      // While counting is incomplete, prefer the Reader's displayed per-chapter counts so Library and Reader agree.
       const p = savedPages[i];
       if (Number.isInteger(p) && p >= 1) return p;
+      const n = exact[i];
+      if (Number.isInteger(n) && n >= 1) return n;
       return est ? est[i] : 1;
     });
-    complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
   } else if (scanOnly || !chapters.length || !hasChapterChars) {
     // Picture-only scan or metadata-only work: respect the work's own page count.
     const totalFallback = Math.max(1, Math.round(rawPages || 1));
@@ -510,6 +535,7 @@ export function createBookPageModel(w) {
       counts = chapters.map((_, i) => Math.max(1, Math.round((i + 1) * per) - Math.round(i * per)));
     }
     complete = scanOnly && hasExplicitPages;
+    if (complete) exactCounts = counts.slice();
   } else {
     // Structural length+verse+heading+picture estimate, calibrated by counted peer books or quiet samples.
     counts = estimateWorkChapters(w);
@@ -544,6 +570,29 @@ export function createBookPageModel(w) {
   function chapterPages(idOrIdx) {
     const c = typeof idOrIdx === 'number' ? entries[idOrIdx] : byId.get(idOrIdx);
     return c ? c.pages : 1;
+  }
+
+  function isChapterStartExact(idOrIdx) {
+    if (complete) return true;
+    const c = typeof idOrIdx === 'number' ? entries[idOrIdx] : byId.get(idOrIdx);
+    if (!c) return false;
+    if (c.index === 0) return true;
+    for (let i = 0; i < c.index; i++) {
+      if (!(Number.isInteger(exactCounts[i]) && exactCounts[i] >= 1)) return false;
+    }
+    return true;
+  }
+
+  function isHeadingPageExact(hd) {
+    if (!hd) return false;
+    const ch = (hd.textId || hd.id) ? byId.get(hd.textId || hd.id) : null;
+    if (!ch || !isChapterStartExact(ch.index)) return false;
+    if (hd.opening || ch.pages <= 1) return true;
+    if (hd.blockId) {
+      if (cachedChunkHeadingPage(ch.id, hd.blockId, ch.pages) >= 1) return true;
+      if (breakPageFor(ch.id, hd.blockId, 0) >= 1) return true;
+    }
+    return false;
   }
 
   function pageForFraction(frac) {
@@ -591,7 +640,8 @@ export function createBookPageModel(w) {
         if (blockIdx > bi || (blockIdx === bi && off >= bo)) localCol = i + 1;
         else break;
       }
-      const localIdx = Math.min(ch.pages - 1, localCol);
+      const chPages = Math.max(1, chBreaks.length + 1);
+      const localIdx = Math.min(chPages - 1, localCol);
       const page = ch.startPage + localIdx;
       // Place f inside this page's slice ordered by (blockIdx, off) so multiple notes on the same page stay in reading order.
       const prevBreak = localCol > 0 ? chBreaks[localCol - 1] : [0, 0];
@@ -605,9 +655,9 @@ export function createBookPageModel(w) {
         const tailBlocks = Math.max(1, (bp?.indexById?.size || (blockIdx + 2)) - prevBreak[0]);
         intra = Math.max(0.05, Math.min(0.95, ((blockIdx - prevBreak[0]) + Math.min(0.9, off / 1000)) / tailBlocks));
       }
-      const within = (localIdx + intra) / Math.max(1, ch.pages);
+      const within = (localIdx + intra) / chPages;
       const f = ch.f0 + (ch.f1 - ch.f0) * within;
-      return { f, page, chapter: ch };
+      return { f, page, chapter: ch, exact: isChapterStartExact(ch.index) };
     }
 
     const span = bp?.spanById?.get(a.target);
@@ -626,7 +676,7 @@ export function createBookPageModel(w) {
     }
     const f = ch.f0 + (ch.f1 - ch.f0) * within;
     const page = ch.startPage + Math.min(ch.pages - 1, Math.floor(within * ch.pages));
-    return { f, page, chapter: ch };
+    return { f, page, chapter: ch, exact: ch.pages <= 1 && isChapterStartExact(ch.index) };
   }
 
   function breakPageFor(textId, blockId, offset = 0) {
@@ -665,25 +715,25 @@ export function createBookPageModel(w) {
   }
 
   function pageForPlace(place, fallbackProgress = 0) {
-    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress) };
-    if (place?.end) return { page: total, frac: 1 };
+    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress), exact: false };
+    if (place?.end) return { page: total, frac: 1, exact: complete };
     const ch = place?.textId ? byId.get(place.textId) : null;
     if (ch) {
       if (!place.block && !(place.at > 0)) {
         const page = Math.min(total, ch.startPage);
-        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: isChapterStartExact(ch.index) };
       }
       if (place.block) {
         const fromBreak = breakPageFor(ch.id, place.block, place.at || 0);
         if (fromBreak >= 1) {
           const page = Math.min(total, fromBreak);
-          return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+          return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: isChapterStartExact(ch.index) };
         }
       }
       if (place.certain && Number.isInteger(place.page) && place.page >= ch.startPage && place.page < ch.startPage + ch.pages &&
         (!cached?.layout || !place.layout || place.layout === cached.layout)) {
         const page = Math.min(total, place.page);
-        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: true };
       }
       let within = 0;
       if (typeof place.book === 'number' && Number.isFinite(place.book)) {
@@ -699,13 +749,14 @@ export function createBookPageModel(w) {
       const local = ch.pages > 1 ? Math.min(ch.pages - 1, Math.round(within * (ch.pages - 1))) : 0;
       const page = Math.min(total, ch.startPage + local);
       const frac = total > 1 ? (page - 1) / (total - 1) : clamp01(ch.f0 + (ch.f1 - ch.f0) * within);
-      return { page, frac };
+      return { page, frac, exact: ch.pages <= 1 && isChapterStartExact(ch.index) };
     }
     const f = clamp01(fallbackProgress);
-    return { page: pageForFraction(f), frac: f };
+    return { page: pageForFraction(f), frac: f, exact: complete };
   }
 
   return {
+    workId: w?.id || '',
     key: countKey(w),
     chapters: entries,
     total,
@@ -718,6 +769,8 @@ export function createBookPageModel(w) {
     formatPage,
     chapterStart,
     chapterPages,
+    isChapterStartExact,
+    isHeadingPageExact,
     breakPageFor,
     headingPage,
     pageForFraction,
@@ -730,7 +783,10 @@ export function createBookPageModel(w) {
 createBookPageModel.keyOf = (w) => {
   if (!w || typeof w !== 'object') return '';
   const key = countKey(w);
-  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id && r.key === key);
-  return `${key}|${c ? `${c.pages.length}:${c.exact?.filter(Boolean).length || 0}` : ''}`;
+  const rows = globalThis.ALEXANDRIA_PAGE_COUNTS;
+  const c = Array.isArray(rows) ? (rows.find(r => r.id === w.id && r.key === key) || rows.find(r => r.id === w.id)) : null;
+  const sum = c?.pages ? c.pages.reduce((s, n) => s + (n || 0), 0) : 0;
+  const br = c?.breaks ? Object.keys(c.breaks).length : 0;
+  return `${key}|${c ? `${c.layout}:${c.pages.length}:${sum}:${c.exact?.filter(Boolean).length || 0}:${br}` : ''}`;
 };
 createBookPageModel.globalKey = () => JSON.stringify([settings(''), globalThis.ALEXANDRIA_PAGE_COUNTS?.length || 0]);

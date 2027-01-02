@@ -1,5 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { dec } from '../address.js';
+import { openAsk } from '../ask.js';
 import { agentName, api, refresh } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
@@ -312,6 +313,9 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
+    ask: !P.beside ? () => openAsk() : null,
+    canAsk: () => !closed && !held && !begun?.startClosed && !templateStartedClosed,
+    tell: toast,
     onChange: (_text, opts) => {
       clearKeepalive();
       names.sync();
@@ -402,7 +406,7 @@ export async function note(P, at) {
     late = false, // they could not be saved, and it goes on trying
     away = false, // you went to another page,
     left = false; // and its last words were sent
-  P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.save = () => (clearTimeout(timer), inTurn(() => (untitled || newPath() ? rename(false) : write()))); // it moves with the name it gets
   P.write = () => body.begin();
   P.leaf.addEventListener('keydown', e => {
     if (e.target !== P.leaf || e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -572,8 +576,9 @@ export async function note(P, at) {
     const text = body.text();
     if (!P.path) return make(text, opts);
     if (text === saved) return;
+    sent = text;
     try {
-      sent = text;
+      const wantedRev = await contentRevOf(text);
       const applyClosed = Boolean((begun?.startClosed || templateStartedClosed) && !closed && text.trim());
       const payload = {
         path: P.path,
@@ -585,8 +590,7 @@ export async function note(P, at) {
       };
       const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
       if (ka) visKeepaliveSent = putSig(P.path, '', text);
-      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
-      const wantedRev = await contentRevOf(text);
+      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined);
       const ackRev = s?.note?.rev || null;
       const ackMatches = wantedRev
         ? Boolean(ackRev && ackRev === wantedRev)
@@ -607,12 +611,14 @@ export async function note(P, at) {
         if (begun) begun.startClosed = false;
         templateStartedClosed = false;
       }
+      const prevSaved = saved;
       mtime = s.note.mtimeMs;
       if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
       rev = ackRev;
-      body?.refreshFront?.();
-      wroteIn({ path: P.path }, saved, text);
       saved = text;
+      sent = null;
+      body?.refreshFront?.();
+      wroteIn({ path: P.path }, prevSaved, text);
       if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
       learn(s.note);
       aside.say(s.note);
@@ -627,6 +633,7 @@ export async function note(P, at) {
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
+      sent = null;
       if (e.data?.now) return calledNow(e.data.now).then(() => write(opts, tries));
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
@@ -758,6 +765,7 @@ export async function note(P, at) {
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
     held = Boolean(now.agentHeld);
+    body.syncBar?.();
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
@@ -785,16 +793,20 @@ export async function note(P, at) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
   let renamingTo = null;
+  let titleEdited = false;
+  const typingName = () => !away && document.activeElement === title && titleEdited;
   /** The first words of a new note make its file. */
   async function make(text, opts = {}) {
-    let asked = title.value,
-      named = true;
-    const name = fileName(asked);
-    if (blank(text) && (!name || (prefilledName && !nameEdited))) return;
+    const holdingName = !opts.commitName && typingName();
+    let asked = holdingName ? '' : title.value,
+      named = !holdingName;
+    const name = holdingName ? suggestedName(text) : fileName(asked);
+    if (blank(text) && (holdingName || !name || (prefilledName && !nameEdited))) return;
     const post = title => {
       const payload = {
         folder: P.folder,
         title,
+        ...(title ? { unique: true } : {}),
         content: text,
         clientKey: draftKey,
         ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
@@ -810,13 +822,6 @@ export async function note(P, at) {
       made = await post(name)
         .catch(e => {
           if (e.status !== 409) throw e;
-          toast('There is already a note called ' + name + '.');
-          if (title.value === asked) {
-            title.value = asked = '';
-            nameIn();
-            text = body.text();
-          }
-          fit();
           named = false;
           return post('');
         })
@@ -841,7 +846,17 @@ export async function note(P, at) {
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
-    sayName(asked);
+    if (holdingName) fit();
+    else {
+      sayName(asked, { whileFocused: true });
+      if (called() && called() !== asked) {
+        nameIn();
+        if (body.text() !== saved) {
+          clearTimeout(timer);
+          timer = setTimeout(save, 0);
+        }
+      }
+    }
     learn(made.note);
     aside.say(made.note);
     P.work?.find();
@@ -853,6 +868,8 @@ export async function note(P, at) {
   }
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
+    if (!P.path) return null;
+    if (!untitled && title.value === called()) return null;
     let name = title.value.trim().replace(/\s+/g, ' ');
     if (!name && untitled) name = suggestedName(body.text());
     else name = fileName(name);
@@ -860,9 +877,20 @@ export async function note(P, at) {
   }
   /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours,
    *  and so is a name you gave after the one that was asked for: it is next. */
-  function sayName(asked = title.value) {
-    if (!P.path || document.activeElement === title || title.value !== asked) return;
-    title.value = called();
+  function sayName(asked = title.value, { whileFocused = false } = {}) {
+    if (!P.path || title.value !== asked) return;
+    const focused = document.activeElement === title;
+    if (focused && (!whileFocused || titleEdited)) return;
+    const real = called();
+    if (title.value === real) return;
+    const start = title.selectionStart, end = title.selectionEnd;
+    const atEnd = focused && start === title.value.length && end === title.value.length;
+    title.value = real;
+    if (focused) {
+      const pos = atEnd ? real.length : Math.min(start ?? real.length, real.length);
+      const posEnd = atEnd ? real.length : Math.min(end ?? pos, real.length);
+      title.setSelectionRange(pos, posEnd);
+    }
     fit();
   }
   /** The name it has; nothing while that is only what the file had to be called. */
@@ -875,13 +903,13 @@ export async function note(P, at) {
     clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
-    await write();
-    if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
+    await write(writing ? {} : { commitName: true });
+    if (typingName()) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
       asked = title.value;
     if (!to) {
-      sayName();
+      sayName(asked, { whileFocused: true });
       return fit();
     }
     const fromPath = P.path;
@@ -962,19 +990,24 @@ export async function note(P, at) {
     renamingTo = to;
     try {
       markMovingAway(fromPath);
-      done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true, clientKey: draftKey });
+      done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true, clientKey: draftKey, ...(wasUntitled ? { unique: true } : {}) });
+      const dest = done.moved?.to || to;
       pendingRenameTo = null;
       dropPendingAlias = null;
-      wasIn(to, fromPath, done.note?.title);
-      lastWroteMoved(fromPath, to);
-      renamed(place => newName(place, { from: fromPath, to }));
-      if (!optimistic) revertCol = renameInLevels(fromPath, to, done.note?.title);
-      P.path = to;
+      if (optimistic && dest !== to) {
+        revertCol();
+        revertCol = renameInLevels(fromPath, dest, done.note?.title);
+      }
+      wasIn(dest, fromPath, done.note?.title);
+      lastWroteMoved(fromPath, dest);
+      renamed(place => newName(place, { from: fromPath, to: dest }));
+      if (!optimistic) revertCol = renameInLevels(fromPath, dest, done.note?.title);
+      P.path = dest;
       P.work?.find();
       untitled = false;
-      sayName(asked);
-      const now = done.note || (await ask('/api/notes/file', { path: to })).note;
-      if (now?.title) syncNoteTitle(to, now.title);
+      sayName(asked, { whileFocused: true });
+      const now = done.note || (await ask('/api/notes/file', { path: dest })).note;
+      if (now?.title) syncNoteTitle(dest, now.title);
       // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
       // laying any unsaved words over it when they touch different places.
       const res = adopt(now);
@@ -983,6 +1016,13 @@ export async function note(P, at) {
         afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
       }
       sameName(body.el, P);
+      if (called() && called() !== asked) {
+        nameIn();
+        if (body.text() !== saved) {
+          clearTimeout(timer);
+          timer = setTimeout(save, 0);
+        }
+      }
       if (!steppedBack) {
         placed(false);
         emit('notes:changed');
@@ -998,8 +1038,8 @@ export async function note(P, at) {
         }
         // Refresh margin/backlinks and project rules without delaying the visible rename.
         rule?.refresh()?.catch(() => {});
-        ask('/api/notes/file', { path: to }).then(({ note: full }) => {
-          if (P.path === to && P.page.isConnected) { learn(full); aside.say(full); }
+        ask('/api/notes/file', { path: dest }).then(({ note: full }) => {
+          if (P.path === dest && P.page.isConnected) { learn(full); aside.say(full); }
         }).catch(() => {});
       }
     } catch (e) {
@@ -1022,7 +1062,6 @@ export async function note(P, at) {
     }
     return !refused;
   }
-  let titleEdited = false;
   /** The name it had, before you wrote another. */
   function unnamed() {
     clearKeepalive();
@@ -1031,9 +1070,18 @@ export async function note(P, at) {
     nameIn();
     fit();
   }
-  title.addEventListener('focus', () => { titleEdited = false; });
+  title.addEventListener('focus', () => {
+    if (title.value === called()) titleEdited = false;
+  });
   title.addEventListener('input', () => { clearKeepalive(); titleEdited = true; nameEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      e.stopPropagation();
+      titleEdited = false;
+      inTurn(() => rename(false));
+      return;
+    }
     const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
       title.selectionStart === title.value.length ||
       (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
@@ -1053,7 +1101,11 @@ export async function note(P, at) {
     if (from && newPath()) trackRename('note:' + from, p);
     return p;
   };
-  title.addEventListener('blur', () => { titleEdited = false; runRename(true); });
+  title.addEventListener('blur', () => {
+    if (document.activeElement === title) return; // window lost focus (Alt+Tab): still in the name
+    titleEdited = false;
+    runRename(true);
+  });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
@@ -1509,7 +1561,7 @@ export async function note(P, at) {
     const last = async () => {
       await save();
       if (isEmptyDraft()) await inTurn(discardEmpty);
-      else if (untitled) await inTurn(rename); // it takes its name from its first line
+      else if (untitled || newPath()) await inTurn(() => rename(false)); // it takes its name from its first line or what was typed
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     };
@@ -1581,6 +1633,7 @@ export async function note(P, at) {
       const payload = {
         folder: P.folder,
         title: name,
+        ...(name ? { unique: true } : {}),
         content: text,
         clientKey: draftKey,
         ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
@@ -1618,7 +1671,7 @@ export async function note(P, at) {
         ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
-        ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
+        ...(renamedTo ? { moveTo: renamedTo, updateLinks: true, ...(untitled ? { moveUnique: true } : {}) } : {}),
       });
       const canKeepalive = (!late || !allowPrompt) && utf8Len(last) < 60000;
       if (canKeepalive) {
@@ -1642,7 +1695,7 @@ export async function note(P, at) {
         fetch('/api/notes/move', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true, clientKey: draftKey }),
+          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true, clientKey: draftKey, ...(untitled ? { unique: true } : {}) }),
           keepalive: true,
         }).catch(() => {});
       }
@@ -1652,17 +1705,18 @@ export async function note(P, at) {
   const onPageHide = e => flushLeaving(e, { allowPrompt: false });
   const onVis = () => {
     if (document.visibilityState !== 'hidden') return;
-    const renamedTo = P.path && !renamingTo && newPath();
+    const holdingName = typingName();
+    const renamedTo = !holdingName && P.path && !renamingTo && newPath();
     if (!safe() || renamedTo) {
       clearTimeout(timer);
       const text = body.text();
       const targetPath = P.path;
       const sig = P.path
         ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
-        : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
+        : 'POST:' + P.folder + ':' + (holdingName ? suggestedName(text) : fileName(title.value)) + ':' + text;
       if (keepaliveSent === sig || visKeepaliveSent === sig) return;
       if (renamedTo) runRename(false, { keepOnFail: true });
-      else save({ keepalive: true });
+      else save({ keepalive: !holdingName });
     }
   };
   addEventListener('beforeunload', onBeforeUnload);

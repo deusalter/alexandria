@@ -128,6 +128,149 @@ export function descriptionParagraphs(w) {
     .filter(p => p && !/^(?:null|undefined)$/i.test(p));
 }
 
+const HYPHEN_TOKEN = /\S[-\u2010\u2012\u2013]\S/;
+
+/**
+ * Populate a book title element so hyphenated words (such as "Moby-Dick;") stay whole
+ * instead of splitting at their own hyphen, while keeping exact plain-text content.
+ */
+export function setTitleContent(el, title) {
+  if (!el) return;
+  const text = String(title || '');
+  if (!HYPHEN_TOKEN.test(text)) {
+    el.textContent = text;
+    return;
+  }
+  const parts = text.split(/(\s+)/);
+  const nodes = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (HYPHEN_TOKEN.test(part)) {
+      nodes.push(h('span', { class: 'bk-nowrap' }, part));
+    } else {
+      nodes.push(document.createTextNode(part));
+    }
+  }
+  el.replaceChildren(...nodes);
+}
+
+function measureTitleLayout(heading) {
+  const cs = getComputedStyle(heading);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.15;
+  const avail = heading.clientWidth;
+  const lineTops = [];
+  const pushTop = top => {
+    if (!lineTops.some(t => Math.abs(t - top) <= lh * 0.45)) lineTops.push(top);
+  };
+  let splitWord = false;
+  const rg = document.createRange();
+  const tw = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+  for (let tn; (tn = tw.nextNode());) {
+    const allowHyphenBreak = Boolean(tn.parentElement?.classList?.contains('bk-nowrap-break'));
+    const tokenRe = allowHyphenBreak ? /[^\s\-\u2010\u2012\u2013]+/gu : /\S+/gu;
+    for (const m of tn.data.matchAll(tokenRe)) {
+      rg.setStart(tn, m.index);
+      rg.setEnd(tn, m.index + m[0].length);
+      const rects = [...rg.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+      for (const r of rects) pushTop(r.top);
+      if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) splitWord = true;
+    }
+  }
+  const overflowingSpans = [];
+  for (const sp of heading.querySelectorAll('.bk-nowrap:not(.bk-nowrap-break)')) {
+    if (sp.getBoundingClientRect().width > avail + 1.5) overflowingSpans.push(sp);
+  }
+  const overflows = heading.scrollWidth > avail + 1.5 || overflowingSpans.length > 0;
+  return { lines: lineTops.length, splitWord, overflows, overflowingSpans };
+}
+
+/**
+ * Fit a book title cleanly in the Library details flap and on the book's own page:
+ * - Never splits a hyphenated word at its hyphen when it fits without shrinking the title
+ *   below 80% of its display size; very long compounds wrap cleanly at their hyphen.
+ * - Steps the font size down gently so an ordinary title sits in 1 or 2 balanced lines.
+ */
+export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
+  if (!heading || !heading.isConnected) return;
+  heading.style.fontSize = '';
+  const nowrapSpans = [...heading.querySelectorAll('.bk-nowrap')];
+  for (const sp of nowrapSpans) sp.classList.remove('bk-nowrap-break');
+  const avail = heading.clientWidth;
+  if (avail < 40) return;
+  const text = (heading.textContent || '').trim();
+  if (!text) return;
+  // Only genuinely short ordinary titles (not subtitled works) aim for 1–2 balanced lines;
+  // longer and subtitled titles stay at full heading size and wrap naturally.
+  const hasSubtitle = /[:—–]\s|\s-\s/.test(text);
+  const maxLines = (!hasSubtitle && text.length <= ordinaryChars) ? 2 : Infinity;
+  const cs = getComputedStyle(heading);
+  const startFs = parseFloat(cs.fontSize) || 24;
+  const rootCs = getComputedStyle(document.documentElement);
+  const bodyFs = parseFloat(rootCs.getPropertyValue('--t-2')) || 15;
+  // Never crush a heading down to body/author size just to trim lines; keep a clear heading size (>= 22px and >= 1.35x body).
+  const lineFloorFs = Math.max(Math.min(startFs, Math.max(22, +(bodyFs * 1.35).toFixed(1))), +(startFs * 0.62).toFixed(1));
+  const longHyphenFloorFs = Math.max(lineFloorFs, +(startFs * 0.81).toFixed(1));
+  const overflowFloorFs = Math.max(15, bodyFs);
+
+  let releasedHyphen = false;
+  for (const sp of nowrapSpans) {
+    if (sp.textContent.length > 14 && sp.getBoundingClientRect().width * (longHyphenFloorFs / startFs) > avail - 2) {
+      sp.classList.add('bk-nowrap-break');
+      releasedHyphen = true;
+    }
+  }
+
+  let m = measureTitleLayout(heading);
+  if (!m.splitWord && !m.overflows && m.lines <= maxLines) return;
+
+  let fs = startFs;
+
+  if (m.overflowingSpans.length) {
+    const widest = Math.max(...m.overflowingSpans.map(sp => sp.getBoundingClientRect().width));
+    if (widest > avail) {
+      const needed = Math.floor(startFs * ((avail - 3) / widest) * 10) / 10;
+      const anyLong = m.overflowingSpans.some(sp => sp.textContent.length > 14);
+      const spanFloor = anyLong ? longHyphenFloorFs : lineFloorFs;
+      if (needed >= spanFloor) {
+        fs = needed;
+        heading.style.fontSize = fs + 'px';
+        m = measureTitleLayout(heading);
+      } else {
+        for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
+        releasedHyphen = true;
+        m = measureTitleLayout(heading);
+      }
+    }
+  }
+
+  const balanceFloorFs = releasedHyphen ? longHyphenFloorFs : lineFloorFs;
+  if (m.lines > maxLines && fs > balanceFloorFs) {
+    const beforeBalanceFs = fs;
+    for (let i = 0; i < 10 && fs > balanceFloorFs && m.lines > maxLines; i++) {
+      fs = Math.max(balanceFloorFs, +(fs * 0.93).toFixed(1));
+      heading.style.fontSize = fs + 'px';
+      m = measureTitleLayout(heading);
+    }
+    // If stepping down to the heading floor still cannot hit maxLines, keep the size before line-balancing.
+    if (m.lines > maxLines && !m.splitWord && !m.overflows) {
+      fs = beforeBalanceFs;
+      heading.style.fontSize = beforeBalanceFs < startFs ? beforeBalanceFs + 'px' : '';
+      m = measureTitleLayout(heading);
+    }
+  }
+
+  // Only shrink below lineFloorFs when a single unbreakable word still physically overflows or splits mid-word.
+  for (let i = 0; i < 14 && fs > overflowFloorFs && (m.splitWord || m.overflows); i++) {
+    fs = Math.max(overflowFloorFs, +(fs * 0.93).toFixed(1));
+    heading.style.fontSize = fs + 'px';
+    m = measureTitleLayout(heading);
+  }
+
+  if (m.overflowingSpans.length) {
+    for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
+  }
+}
+
 /**
  * Render a book's cleaned description capped to 2–3 paragraphs with a quiet "More" / "Less" toggle.
  * Returns null if the book has no description.
@@ -195,9 +338,10 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   if (model && !model.complete && !model.scanOnly) scheduleQuietSample(w);
   const place = store.get('place.' + w.id, null);
   const rawProgress = Math.max(0, Math.min(1, w.progress || 0));
-  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress };
+  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress, exact: false };
   const progress = isManuscript ? 0 : (rawProgress >= 1 ? 1 : (rawProgress > 0 || place ? here.frac : 0));
   const currentPage = model ? (progress >= 1 ? model.total : here.page) : 0;
+  const currentPageExact = Boolean(model && (progress >= 1 ? model.complete : here.exact));
   const pct = (!model?.scanOnly && progress > 0)
     ? (progress >= 1 ? 100 : Math.min(99, Math.round(progress * 100)))
     : 0;
@@ -267,7 +411,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   } else if (through(w)) {
     openWord = 'Read again';
   } else if (progress > 0 && progress < 1 && model?.hasPages && currentPage >= 1) {
-    openWord = `Continue on page ${model.formatPage(currentPage)}`;
+    openWord = `Continue on page ${currentPageExact ? '' : '~'}${model.formatPage(currentPage)}`;
   } else {
     openWord = openLabel(w);
   }
@@ -277,6 +421,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     pageModel: model,
     progress,
     currentPage,
+    currentPageExact,
     pct,
     pageWord,
     wpm,
