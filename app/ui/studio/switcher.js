@@ -53,7 +53,13 @@ export function makeStudioSwitcher({
     return targets.length > 0 || all.length > 0;
   }
 
+  // The menu ends inside the window, also when the window gets shorter under it.
+  function fit() {
+    menuEl.style.maxHeight = Math.max(160, window.innerHeight - menuEl.getBoundingClientRect().top - 12) + 'px';
+  }
+
   function closeSwitcher() {
+    window.removeEventListener('resize', fit);
     switcherOpen = false;
     menuEl.hidden = true;
     getTrigger?.()?.setAttribute('aria-expanded', 'false');
@@ -64,7 +70,8 @@ export function makeStudioSwitcher({
     switcherOpen = true;
     menuEl.hidden = false;
     getTrigger?.()?.setAttribute('aria-expanded', 'true');
-    menuEl.style.maxHeight = Math.max(160, window.innerHeight - menuEl.getBoundingClientRect().top - 12) + 'px'; // it ends inside the window
+    fit();
+    window.addEventListener('resize', fit);
     if (focusFirst) menuEl.querySelector('.sh-works-item')?.focus();
     return true;
   }
@@ -126,13 +133,13 @@ export function makeStudioSwitcher({
         return true;
       }
     }
-    if (!switcherOpen && e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.target === getTrigger?.()) {
+    if (!switcherOpen && e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.target === getTrigger?.()) {
       e.preventDefault();
       e.stopImmediatePropagation();
       openSwitcher({ focusFirst: true });
       return true;
     }
-    if (switcherOpen && /^(ArrowDown|ArrowUp|Home|End)$/.test(e.key) && (menuEl.contains(e.target) || e.target === getTrigger?.())) {
+    if (switcherOpen && !e.ctrlKey && !e.metaKey && !e.altKey && /^(ArrowDown|ArrowUp|Home|End)$/.test(e.key) && (menuEl.contains(e.target) || e.target === getTrigger?.())) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const items = [...menuEl.querySelectorAll('[role="menuitem"]')], at = items.indexOf(e.target), last = items.length - 1;
