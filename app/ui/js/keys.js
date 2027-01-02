@@ -6,7 +6,7 @@ import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeMenu, menuOpen } from './menu.js';
-import { closeTopOverlay } from './overlay.js';
+import { closeTopOverlay, liesOver } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back, behind, go, trail } from './router.js';
 import { state } from './state.js';
@@ -90,8 +90,9 @@ addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('
 
 // A letter typed while something lies over the page (a menu, a sheet, a dialog, a Move under way) was meant
 // for that: it runs nothing of the page's, so it never opens Search or takes you elsewhere. Numbers still go to the places.
+// Whatever registers with overlay.js counts of itself; the rest is named here (a dialog, a page of its own, Move).
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open], .page-panel:not(.embedded), .people-page, #hand, .nc-top-move';
-const covered = () => [...document.querySelectorAll(OVER)].some(el => el.getClientRects().length && !el.closest('[inert]') && getComputedStyle(el).visibility !== 'hidden');
+const covered = but => [...document.querySelectorAll(OVER), ...liesOver()].some(el => el !== but && !el.classList.contains('embedded') && el.getClientRects().length && !el.closest('[inert]') && getComputedStyle(el).visibility !== 'hidden');
 
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
@@ -114,7 +115,7 @@ document.addEventListener('keydown', e => {
   if (burst) return;
   if (name === 'Esc' && closeOne()) { e.preventDefault(); return; } // else it is the open place's
   const letter = e.key.length === 1 && !/[\d ]/.test(e.key) && !/^(Ctrl|Alt) /.test(name);
-  if (letter && covered() && !(name === 'H' && !document.getElementById('hand').hidden)) return; // H still puts away what it opened
+  if (letter && covered(name === 'H' ? document.getElementById('hand') : null)) return; // H still puts away what it opened, when nothing lies over that
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }

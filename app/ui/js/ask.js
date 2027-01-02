@@ -827,6 +827,7 @@ function stand(o) {
     o.marginOverlay = registerOverlay({
       el: o.view.el,
       group: 'ask',
+      lies: false, // it stands in the margin, beside the page
       dismissOutside: true,
       swallowPress: false,
       trigger: document.getElementById('ask'),

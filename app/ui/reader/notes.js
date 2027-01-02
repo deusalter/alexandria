@@ -499,6 +499,7 @@ export function makeNotes(o) {
   const barReg = registerOverlay({
     el: bar,
     group: 'selbar',
+    lies: false,
     coexist: true,
     dismissOutside: true,
     restoreFocus: false,

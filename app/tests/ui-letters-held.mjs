@@ -93,6 +93,37 @@ try {
     await held('the Contents of the Studio');
   });
 
+  const sheetHolds = async (hash, opening, sheet, what) => {
+    await open(hash);
+    await opening();
+    await page.locator(sheet).first().waitFor();
+    await page.locator(`${sheet} button:visible, ${sheet} [tabindex="0"]:visible`).first().focus();
+    await held(what);
+  };
+  const type = () => page.getByRole('button', { name: 'Type', exact: true }).first().click();
+
+  await runner.check('in History of a book you write', () => sheetHolds('#studio/ms-long-tide/01', async () => {
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Alt+j');
+  }, '.desk-days', 'History of the Studio'));
+
+  await runner.check('in Type where you write', () => sheetHolds('#studio/ms-long-tide/01', async () => {
+    await page.waitForSelector('.cm-content');
+    await type();
+  }, '.type-line', 'Type in the Studio'));
+
+  await runner.check('in Type where you read', () => sheetHolds('#library', async () => {
+    await page.waitForSelector('.shelf [role=option]');
+    await page.locator('.shelf [role=option]', { hasNotText: 'Long Tide' }).first().dblclick();
+    await page.waitForSelector('.column .blk');
+    await type();
+  }, '.type-line', 'Type in the Reader'));
+
+  await runner.check('in Choose a notes folder', () => sheetHolds('#studio/ms-long-tide/home', async () => {
+    await page.locator('.tb-way-notes').click();
+    await page.waitForSelector('.tb-notes-leaf-item');
+  }, '.tb-notes-leaf', 'the folder chooser'));
+
   await runner.check('in the sheet of a book’s details', async () => {
     await open('#library');
     await page.waitForSelector('.shelf [role=option]');
@@ -113,6 +144,11 @@ try {
     await page.locator('#hand').focus();
     await held('Agents’ changes');
     await page.waitForTimeout(750);
+    await page.evaluate(() => { const d = document.createElement('div'); d.id = 'over-hand'; d.setAttribute('role', 'dialog'); d.textContent = 'over'; document.body.append(d); });
+    await page.keyboard.press('h');
+    await page.waitForTimeout(750);
+    is(await page.locator('#hand:visible').count(), 1, 'with something over them, H leaves Agents’ changes alone');
+    await page.evaluate(() => document.getElementById('over-hand').remove());
     await page.keyboard.press('h');
     await page.waitForSelector('#hand', { state: 'hidden' });
   });

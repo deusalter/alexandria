@@ -1062,6 +1062,7 @@ export function column(P) {
       destActive = 0;
       movingFocusDest = document.activeElement === destInput; // emptied, and still where you type
       await draw();
+      movingFocusDest = false; // said for that drawing only: a later one must not take you back to the box
       return;
     }
     if (!allFolderList) {
