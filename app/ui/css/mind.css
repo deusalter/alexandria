@@ -890,7 +890,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .graph.past .graph-stage { margin-right: calc(236 * var(--u)); }
 .gdays { position: absolute; inset: 0 0 0 auto; width: calc(236 * var(--u)); display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-4) var(--s-4); pointer-events: auto; color: var(--ground-ink); }
 .mind .gd-date { font: var(--title-weight, 400) calc(72 * var(--u))/1.12 var(--f-display); font-style: var(--title-style); margin: 0; white-space: nowrap; font-variant-numeric: lining-nums; }
-.mind .gd-date.none { font-size: var(--t-5); }
+.mind .gd-date.none { font-size: var(--t-5); white-space: normal; overflow-wrap: anywhere; }
 .gd-date span { display: block; }
 .gd-month { font: var(--t-3)/1.6 var(--f-label); font-style: normal; color: var(--ground-soft); }
 .gd-edge { flex: 1; min-height: 0; display: flex; }

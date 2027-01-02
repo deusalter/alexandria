@@ -29,7 +29,7 @@ try {
   await runner.check('a dot takes you to its day, and so does a name by keyboard', async () => {
     const spot = await page.evaluate(() => { const b = document.querySelectorAll('.p-screen')[1], d = b.dots.find((x) => x.day), r = b.getBoundingClientRect(); return [r.left + d.x, r.top + d.y]; });
     await page.evaluate(() => { document.querySelectorAll('.db-day').forEach((r) => { r.style.minHeight = '700px'; }); }); // so that there is a way to go
-    await page.mouse.move(...spot); same(await page.locator('.p-days ~ .fe-tip').textContent(), 'Monday 2 February', 'the name of the day'); await page.mouse.click(...spot);
+    await page.mouse.move(...spot); await page.waitForFunction(() => document.querySelector('.p-days ~ .fe-tip')?.textContent); same(await page.locator('.p-days ~ .fe-tip').textContent(), 'Monday 2 February', 'the name of the day'); await page.mouse.click(...spot);
     const at = (date) => waitForCondition(async () => page.evaluate((d) => { const s = document.querySelector('.db'), r = document.querySelector(`.db-day[data-date="${d}"]`); return Math.abs(r.offsetTop - 60 - s.scrollTop) < 2; }, date), 'it is not at ' + date, 3000); await at('2015-02-02');
     await waitForCondition(async () => page.evaluate(() => document.querySelectorAll('.p-screen')[1].querySelector('i').matches('.on') && !document.querySelectorAll('.p-screen')[0].querySelector('i.on')), 'the day before you has no line', 3000);
     await page.getByRole('button', { name: 'March 2015' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => page.evaluate(() => !document.querySelector('.db').scrollTop), 'the newest day is not at the head', 3000);
