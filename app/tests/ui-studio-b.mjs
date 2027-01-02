@@ -159,11 +159,36 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const scroller = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect();
       return { first: row.querySelector('.begin-name').textContent, tag: row.querySelector('.begin-n').textContent, wordsVisible: !!n && n.getBoundingClientRect().width > 0 && /\d+ words?/.test(n.textContent), headingUncut: !head || head.getBoundingClientRect().top >= scroller.top - 2 };
     }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
-    // After choosing a chapter in Beside and closing, clicking Notes reopens on this chapter's notes
+    // Open a note in Beside, close with one press, then reopen with one press: returns directly to that note,
+    // and pressing its title opens the chooser.
+    await p.locator('.beside-book', { hasText: 'Weighbridge Note' }).click();
+    await p.waitForSelector('.note-beside .ns');
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .note-beside .ns');
+    await p.click('.beside-name'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    // Same when a chapter was last open in Beside
     await p.click('.beside-kinds button:text-is("Chapters")'); await p.locator('.beside-book', { hasText: 'Toll' }).click(); await p.waitForSelector('.second .cm-line');
     await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
-    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
-    await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
+    await p.click('.read-foot button:text-is("Beside")'); await p.waitForSelector('.desk-beside:not([hidden]) .second .cm-line');
+    // While Beside is open at 1280, "Back to where you were" stays whole and uncut
+    await p.evaluate(() => {
+      const v = AX.state.page.view;
+      const topPos = v.state.selection.main.head;
+      const ch2 = v.state.doc.toString().indexOf('\uE000', topPos);
+      const end = ch2 > 0 ? ch2 - 1 : v.state.doc.length;
+      const more = '\n\n' + 'Far words down the chapter. '.repeat(120);
+      v.dispatch({ changes: { from: end, insert: more } });
+      v.dispatch({ changes: { from: topPos, insert: 'Written here. ' }, selection: { anchor: topPos + 14 }, userEvent: 'input.type' });
+      v.dispatch({ selection: { anchor: end + 14 + more.length }, scrollIntoView: true });
+    });
+    await p.waitForSelector('.desk-host .read-place .way-back');
+    const wbCheck = await p.evaluate(() => {
+      const wb = document.querySelector('.desk-host .read-place .way-back');
+      const place = document.querySelector('.desk-host .read-place');
+      const wr = wb.getBoundingClientRect(), pr = place.getBoundingClientRect();
+      return { text: wb.textContent, clipped: wb.scrollWidth > wb.clientWidth + 1, overflow: wr.right > pr.right + 1 || wr.left < pr.left - 1, visible: wr.width > 0 };
+    });
+    equal(wbCheck, { text: 'Back to where you were', clipped: false, overflow: false, visible: true }, 'Back to where you were stays uncut with Beside open');
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
     // Insert menu offers Margin note, Footnote, Picture, New chapter here; Find button opens Find
     await p.click('.read-foot button:text-is("Insert")');
