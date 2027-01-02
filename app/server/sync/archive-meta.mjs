@@ -1,0 +1,623 @@
+// Shared archive metadata (`archive.json`) and per-computer local arrival state
+// (`.alexandria/settings-state-<localKey>.json`) so every process on this computer
+// agrees on whether the archive's settings file has finished arriving.
+// Every check inspects only single files / bounded top-level entries (never a full archive walk)
+// and caches its result between calls using stat fingerprints.
+import crypto from 'node:crypto';
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { isSyncedFolder } from '../check/files.mjs';
+import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { detectCloudPlaceholder, detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
+
+export const ARCHIVE_META_REL = 'archive.json';
+export const SETTINGS_ARRIVING_MESSAGE = 'The settings of this archive are still arriving.';
+
+const ARCHIVE_META_NAME = 'archive.json';
+const RULES_DIR = 'privacy';
+const RULES_NAME = 'exclusions.json';
+const DEFAULT_SETTLE_WAIT_MS = 3 * 60 * 1000;
+const SAMPLE_LIMIT = 24;
+const CONTENT_DIRS = ['books', 'notes', 'manuscripts', 'memory/notes', 'memory/yours'];
+
+let settleWaitMs = DEFAULT_SETTLE_WAIT_MS;
+
+const pendingCache = new Map(); // resolvedArchiveDir -> { fp: string, pending: boolean, settledCheckAt: number }
+
+const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+
+function archiveKey(archiveDir) {
+  const resolved = path.resolve(archiveDir);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function localMarkerKey(archiveDir) {
+  const base = archiveKey(archiveDir);
+  return crypto
+    .createHash('sha256')
+    .update(`${process.platform}\0${os.hostname()}\0${base}`)
+    .digest('hex')
+    .slice(0, 12);
+}
+
+/** Path to this computer's local settled/arrival state marker for `archiveDir`. */
+export function localSettingsStatePath(archiveDir) {
+  const base = path.resolve(archiveDir);
+  return path.join(base, '.alexandria', `settings-state-${localMarkerKey(base)}.json`);
+}
+
+function countOf(doc) {
+  const n = doc?.settings?.count;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+/** Override settle wait duration (used by tests). Pass null to reset to default. */
+export function setSettingsSettleWaitMs(ms) {
+  settleWaitMs = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_SETTLE_WAIT_MS;
+  pendingCache.clear();
+}
+
+/** Invalidate cached pending status for an archive. */
+export function clearSettingsPendingCache(archiveDir = null) {
+  if (archiveDir) pendingCache.delete(archiveKey(archiveDir));
+  else pendingCache.clear();
+}
+
+function readLocalStateSync(markerPath) {
+  try {
+    const parsed = JSON.parse(fsSync.readFileSync(markerPath, 'utf8'));
+    return isObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLocalState(markerPath) {
+  try {
+    const parsed = JSON.parse(await fs.readFile(markerPath, 'utf8'));
+    return isObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalStateSync(markerPath, state) {
+  try {
+    const dir = path.dirname(markerPath);
+    fsSync.mkdirSync(dir, { recursive: true });
+    const tmp = `${markerPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fsSync.writeFileSync(tmp, JSON.stringify(state) + '\n', 'utf8');
+    try {
+      fsSync.renameSync(tmp, markerPath);
+    } catch {
+      fsSync.unlinkSync(tmp);
+    }
+  } catch {
+    // Non-fatal on read-only paths.
+  }
+}
+
+async function writeLocalState(markerPath, state) {
+  try {
+    await atomicWriteJson(markerPath, state);
+  } catch {
+    // Non-fatal on read-only paths.
+  }
+}
+
+/** Combine two archive metadata files deterministically, keeping the larger count and newer timestamp. */
+export function joinArchiveMeta(one, other) {
+  const a = isObject(one) ? one : {};
+  const b = isObject(other) ? other : {};
+  const updated = [a.settings?.updated, b.settings?.updated]
+    .filter((d) => typeof d === 'string' && d)
+    .sort()
+    .at(-1) || null;
+  return {
+    ...b,
+    ...a,
+    version: 1,
+    settings: {
+      count: Math.max(countOf(a), countOf(b)),
+      ...(updated ? { updated } : {}),
+    },
+  };
+}
+
+function readArchiveMetaStateSync(base) {
+  let entries = [];
+  try {
+    entries = fsSync.readdirSync(base, { withFileTypes: true });
+  } catch {
+    return { doc: null, incomplete: false };
+  }
+  const names = entries.filter((e) => e.isFile()).map((e) => e.name);
+  const beside = names.includes(ARCHIVE_META_NAME) ? names : [...names, ARCHIVE_META_NAME];
+  let doc = null;
+  let incomplete = false;
+  for (const name of names) {
+    const abs = path.join(base, name);
+    let st = null;
+    try { st = fsSync.statSync(abs); } catch {}
+    const placeholder = detectCloudPlaceholder(name, st);
+    if (placeholder && placeholder.originalName.toLowerCase() === ARCHIVE_META_NAME) {
+      incomplete = true;
+      continue;
+    }
+    const isMain = name === ARCHIVE_META_NAME;
+    const isCopy = !isMain && name.toLowerCase().endsWith('.json')
+      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
+    if (!isMain && !isCopy) continue;
+    try {
+      const parsed = JSON.parse(fsSync.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
+      if (!isObject(parsed)) {
+        incomplete = true;
+        continue;
+      }
+      doc = doc ? joinArchiveMeta(doc, parsed) : parsed;
+    } catch {
+      incomplete = true;
+    }
+  }
+  return { doc, incomplete };
+}
+
+/**
+ * Read `<archive>/archive.json` (combining any conflict copies beside it).
+ * Inspects only root directory entries (single O(1) readdir).
+ */
+export async function readArchiveMetaState(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const entries = await fs.readdir(base, { withFileTypes: true }).catch(() => []);
+  const names = entries.filter((e) => e.isFile()).map((e) => e.name);
+  const beside = names.includes(ARCHIVE_META_NAME) ? names : [...names, ARCHIVE_META_NAME];
+
+  let doc = null;
+  let incomplete = false;
+
+  for (const name of names) {
+    const abs = path.join(base, name);
+    const st = await fs.stat(abs).catch(() => null);
+    const placeholder = detectCloudPlaceholder(name, st);
+    if (placeholder && placeholder.originalName.toLowerCase() === ARCHIVE_META_NAME) {
+      incomplete = true;
+      continue;
+    }
+    const isMain = name === ARCHIVE_META_NAME;
+    const isCopy = !isMain && name.toLowerCase().endsWith('.json')
+      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === ARCHIVE_META_NAME;
+    if (!isMain && !isCopy) continue;
+    try {
+      const raw = await fs.readFile(abs, 'utf8');
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+      if (!isObject(parsed)) {
+        incomplete = true;
+        continue;
+      }
+      doc = doc ? joinArchiveMeta(doc, parsed) : parsed;
+    } catch {
+      incomplete = true;
+    }
+  }
+
+  return { doc, incomplete };
+}
+
+/** Record the current settings entry count in `<archive>/archive.json`. */
+export async function writeArchiveSettingsMark(archiveDir, count, { createIfZero = false } = {}) {
+  const base = path.resolve(archiveDir);
+  const filePath = safeResolve(base, ARCHIVE_META_REL);
+  const existing = await readJsonIfExists(filePath, null).catch(() => null);
+  const cleanCount = typeof count === 'number' && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  if (!existing && cleanCount === 0 && !createIfZero) return;
+  if (isObject(existing) && countOf(existing) === cleanCount && existing.version === 1 && existing.settings) return;
+  const next = {
+    ...(isObject(existing) ? existing : {}),
+    version: 1,
+    settings: {
+      count: cleanCount,
+      updated: new Date().toISOString(),
+    },
+  };
+  await atomicWriteJson(filePath, next);
+  pendingCache.delete(archiveKey(base));
+}
+
+async function statStamp(abs) {
+  try {
+    const st = await fs.stat(abs);
+    return `${st.isDirectory() ? 'd' : 'f'}:${st.size}:${Math.floor(st.mtimeMs)}`;
+  } catch {
+    return '0';
+  }
+}
+
+function inspectRulesDirSync(base) {
+  const privDir = safeResolve(base, RULES_DIR);
+  let privEntries = [];
+  try { privEntries = fsSync.readdirSync(privDir, { withFileTypes: true }); } catch {}
+  const privNames = privEntries.filter((e) => e.isFile()).map((e) => e.name);
+  const beside = privNames.includes(RULES_NAME) ? privNames : [...privNames, RULES_NAME];
+  let hasValidRules = false;
+  let validCount = 0;
+  let hasMainPlaceholderOrBad = false;
+  let hasAnyPlaceholder = false;
+  for (const name of privNames) {
+    const abs = path.join(privDir, name);
+    let st = null;
+    try { st = fsSync.statSync(abs); } catch {}
+    const placeholder = detectCloudPlaceholder(name, st);
+    if (placeholder) {
+      hasAnyPlaceholder = true;
+      if (placeholder.originalName.toLowerCase() === RULES_NAME) {
+        hasMainPlaceholderOrBad = true;
+      }
+      continue;
+    }
+    const isMain = name === RULES_NAME;
+    const isCopy = !isMain && name.toLowerCase().endsWith('.json')
+      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
+    if (!isMain && !isCopy) continue;
+    try {
+      const raw = fsSync.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '');
+      let parsed = null;
+      try {
+        const obj = JSON.parse(raw);
+        if (isObject(obj)) parsed = obj;
+      } catch {
+        const markers = isMain ? detectGitConflictMarkers(raw) : null;
+        if (markers) {
+          const ours = JSON.parse(markers.oursText);
+          const theirs = JSON.parse(markers.theirsText);
+          if (isObject(ours) && isObject(theirs)) {
+            parsed = { items: [...(ours.items || []), ...(theirs.items || [])] };
+          }
+        }
+      }
+      if (parsed) {
+        hasValidRules = true;
+        validCount = Math.max(validCount, Array.isArray(parsed.items) ? parsed.items.length : 0);
+      } else if (isMain) {
+        hasMainPlaceholderOrBad = true;
+      }
+    } catch {
+      if (isMain) hasMainPlaceholderOrBad = true;
+    }
+  }
+  return { hasValidRules, validCount, hasMainPlaceholderOrBad, hasAnyPlaceholder };
+}
+
+async function inspectRulesDir(base) {
+  const privDir = safeResolve(base, RULES_DIR);
+  const privEntries = await fs.readdir(privDir, { withFileTypes: true }).catch(() => []);
+  const privNames = privEntries.filter((e) => e.isFile()).map((e) => e.name);
+  const beside = privNames.includes(RULES_NAME) ? privNames : [...privNames, RULES_NAME];
+
+  let hasValidRules = false;
+  let validCount = 0;
+  let hasMainPlaceholderOrBad = false;
+  let hasAnyPlaceholder = false;
+
+  for (const name of privNames) {
+    const abs = path.join(privDir, name);
+    const st = await fs.stat(abs).catch(() => null);
+    const placeholder = detectCloudPlaceholder(name, st);
+    if (placeholder) {
+      hasAnyPlaceholder = true;
+      if (placeholder.originalName.toLowerCase() === RULES_NAME) {
+        hasMainPlaceholderOrBad = true;
+      }
+      continue;
+    }
+    const isMain = name === RULES_NAME;
+    const isCopy = !isMain && name.toLowerCase().endsWith('.json')
+      && parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName === RULES_NAME;
+    if (!isMain && !isCopy) continue;
+    try {
+      const raw = (await fs.readFile(abs, 'utf8')).replace(/^\uFEFF/, '');
+      let parsed = null;
+      try {
+        const obj = JSON.parse(raw);
+        if (isObject(obj)) parsed = obj;
+      } catch {
+        const markers = isMain ? detectGitConflictMarkers(raw) : null;
+        if (markers) {
+          const ours = JSON.parse(markers.oursText);
+          const theirs = JSON.parse(markers.theirsText);
+          if (isObject(ours) && isObject(theirs)) {
+            parsed = { items: [...(ours.items || []), ...(theirs.items || [])] };
+          }
+        }
+      }
+      if (parsed) {
+        hasValidRules = true;
+        validCount = Math.max(validCount, Array.isArray(parsed.items) ? parsed.items.length : 0);
+      } else if (isMain) {
+        hasMainPlaceholderOrBad = true;
+      }
+    } catch {
+      if (isMain) hasMainPlaceholderOrBad = true;
+    }
+  }
+
+  return { hasValidRules, validCount, hasMainPlaceholderOrBad, hasAnyPlaceholder };
+}
+
+/**
+ * Bounded O(1) structural check for signs that a first-start archive is arriving from another
+ * computer. Produces a structural `snapshot` (entry names and sizes, never relying on preserved
+ * source file mtimes) so quiet-period tracking measures real wall-clock stillness on this computer.
+ */
+function detectArrivingSignsSync(base) {
+  let hasAnyContent = false;
+  let hasArrivingSign = false;
+  const parts = [];
+
+  // 1. Archive root entries
+  let rootEntries = [];
+  try { rootEntries = fsSync.readdirSync(base, { withFileTypes: true }); } catch {}
+  rootEntries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of rootEntries) {
+    if (e.name.startsWith('.') && !e.name.endsWith('.icloud')) continue;
+    const abs = path.join(base, e.name);
+    if (e.isFile()) {
+      let st = null;
+      try { st = fsSync.statSync(abs); } catch {}
+      parts.push(`r:${e.name}:${st ? st.size : -1}`);
+      if (detectCloudPlaceholder(e.name, st)) hasArrivingSign = true;
+      if (e.name === 'state.json') {
+        hasAnyContent = true;
+        try {
+          JSON.parse(fsSync.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
+        } catch {
+          hasArrivingSign = true;
+        }
+      }
+    }
+  }
+
+  // 2. Peer files in `.alexandria/peers/`
+  const peersDir = path.join(base, '.alexandria', 'peers');
+  let peerEntries = [];
+  try { peerEntries = fsSync.readdirSync(peersDir, { withFileTypes: true }); } catch {}
+  peerEntries.sort((a, b) => a.name.localeCompare(b.name));
+  const myPid = process.pid;
+  for (const e of peerEntries) {
+    if (!e.isFile() || !e.name.endsWith('.json')) continue;
+    parts.push(`p:${e.name}`);
+    try {
+      const data = JSON.parse(fsSync.readFileSync(path.join(peersDir, e.name), 'utf8'));
+      if (data && data.pid !== myPid) {
+        hasArrivingSign = true;
+      }
+    } catch {}
+  }
+
+  // 3. `privacy/` folder entry list
+  const privDir = safeResolve(base, RULES_DIR);
+  let privEntries = [];
+  try { privEntries = fsSync.readdirSync(privDir, { withFileTypes: true }); } catch {}
+  privEntries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of privEntries) {
+    if (!e.isFile()) continue;
+    let st = null;
+    try { st = fsSync.statSync(path.join(privDir, e.name)); } catch {}
+    parts.push(`s:${e.name}:${st ? st.size : -1}`);
+  }
+
+  // 4. Bounded peek into top content folders (never a full recursive walk)
+  for (const rel of CONTENT_DIRS) {
+    const dirAbs = safeResolve(base, ...rel.split('/'));
+    let entries = [];
+    try { entries = fsSync.readdirSync(dirAbs, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    parts.push(`d:${rel}:${entries.length}`);
+    let inspected = 0;
+    for (const e of entries) {
+      if (inspected >= SAMPLE_LIMIT) break;
+      if (e.name.startsWith('.') && !e.name.endsWith('.icloud')) continue;
+      inspected += 1;
+      hasAnyContent = true;
+      const abs = path.join(dirAbs, e.name);
+      if (e.isFile()) {
+        let st = null;
+        try { st = fsSync.statSync(abs); } catch {}
+        parts.push(`f:${rel}/${e.name}:${st ? st.size : -1}`);
+        if (detectCloudPlaceholder(e.name, st)) hasArrivingSign = true;
+      } else if (e.isDirectory()) {
+        if (inspected <= 6) {
+          let sub = [];
+          try { sub = fsSync.readdirSync(abs, { withFileTypes: true }); } catch {}
+          sub.sort((a, b) => a.name.localeCompare(b.name));
+          parts.push(`sd:${rel}/${e.name}:${sub.length}`);
+          for (const se of sub.slice(0, SAMPLE_LIMIT)) {
+            if (se.isFile()) {
+              let st = null;
+              try { st = fsSync.statSync(path.join(abs, se.name)); } catch {}
+              parts.push(`sf:${rel}/${e.name}/${se.name}:${st ? st.size : -1}`);
+              if (detectCloudPlaceholder(se.name, st)) hasArrivingSign = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (hasAnyContent && isSyncedFolder(base)) {
+    hasArrivingSign = true;
+  }
+
+  const snapshot = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
+  return { hasAnyContent, hasArrivingSign, snapshot };
+}
+
+async function detectArrivingSigns(base) {
+  return detectArrivingSignsSync(base);
+}
+
+/**
+ * Call synchronously BEFORE creating `.alexandria/index.db` in any process (app server,
+ * connector, or direct index open) so the per-computer settled/arrival state marker is
+ * written on purpose before `index.db` exists.
+ */
+export function noteArchiveOpeningSync(archiveDir) {
+  if (!archiveDir) return false;
+  const base = path.resolve(archiveDir);
+  const markerPath = localSettingsStatePath(base);
+  const existing = readLocalStateSync(markerPath);
+  if (existing) return Boolean(existing.settled);
+
+  const indexDb = path.join(base, '.alexandria', 'index.db');
+  let hadPriorIndex = false;
+  try { hadPriorIndex = fsSync.statSync(indexDb).isFile(); } catch {}
+
+  const rules = inspectRulesDirSync(base);
+  const meta = readArchiveMetaStateSync(base);
+  const { hasAnyContent, hasArrivingSign, snapshot } = detectArrivingSignsSync(base);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+
+  let settled = false;
+  if (rules.hasMainPlaceholderOrBad || meta.incomplete) {
+    settled = false;
+  } else if (rules.hasValidRules) {
+    settled = true;
+  } else if (meta.doc) {
+    settled = countOf(meta.doc) === 0;
+  } else if (hadPriorIndex) {
+    // Archive already used on this computer under an earlier version (before this marker existed):
+    // counts as settled immediately so a person upgrading is never held up.
+    settled = true;
+  } else if (!hasAnyContent || !hasArrivingSign) {
+    // Wholly new archive or static local single-computer folder with no arriving signs.
+    settled = true;
+  }
+
+  const state = settled
+    ? { version: 1, settled: true, at: nowIso }
+    : { version: 1, settled: false, firstSeenAt: now, lastChangedAt: now, snapshot };
+  writeLocalStateSync(markerPath, state);
+  pendingCache.delete(archiveKey(base));
+  return settled;
+}
+
+export async function noteArchiveOpening(archiveDir) {
+  return noteArchiveOpeningSync(archiveDir);
+}
+
+/** Release in-memory cache for an archive when a server closes. */
+export function clearArchiveOpening(archiveDir) {
+  pendingCache.delete(archiveKey(archiveDir));
+}
+
+/**
+ * Initialize `archive.json` at server startup ONLY when this computer actually holds
+ * `privacy/exclusions.json` (never writes `count: 0` from a computer that has not received
+ * the settings file). Always ensures the per-computer local marker is initialized.
+ */
+export async function initArchiveSettingsMark(archiveDir) {
+  const base = path.resolve(archiveDir);
+  noteArchiveOpeningSync(base);
+  const rules = await inspectRulesDir(base);
+  if (rules.hasMainPlaceholderOrBad) return;
+  if (rules.hasValidRules) {
+    await writeArchiveSettingsMark(base, rules.validCount, { createIfZero: true });
+    const markerPath = localSettingsStatePath(base);
+    const cur = await readLocalState(markerPath);
+    if (!cur?.settled) {
+      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date().toISOString() });
+    }
+  }
+}
+
+/**
+ * Return `true` only when the archive's settings file (`privacy/exclusions.json`) is still arriving:
+ * - `privacy/exclusions.json` is a cloud placeholder or half-written/unreadable;
+ * - `archive.json` says `settings.count > 0` while `privacy/exclusions.json` is missing;
+ * - `archive.json` itself is a cloud placeholder or half-written/unreadable;
+ * - there is no `archive.json` and this computer's per-computer state marker is not yet settled
+ *   (shared across every process on this computer; settles by itself once the archive structure
+ *   stays unchanged for `settleWaitMs` of real wall-clock time with no placeholder in `privacy/`,
+ *   without writing a `count: 0` `archive.json`).
+ *
+ * Uses only O(1) single-file / bounded checks and caches results between calls.
+ */
+export async function settingsPending(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const key = archiveKey(base);
+  const markerPath = localSettingsStatePath(base);
+  const fp = (await Promise.all([
+    statStamp(safeResolve(base, RULES_DIR)),
+    statStamp(safeResolve(base, RULES_DIR, RULES_NAME)),
+    statStamp(safeResolve(base, ARCHIVE_META_REL)),
+    statStamp(markerPath),
+  ])).join('|');
+
+  const now = Date.now();
+  const cached = pendingCache.get(key);
+  if (cached && cached.fp === fp && (!cached.pending || now - cached.settledCheckAt < Math.min(2000, settleWaitMs || 0))) {
+    return cached.pending;
+  }
+
+  const remember = (pending) => {
+    pendingCache.set(key, { fp, pending, settledCheckAt: now });
+    return pending;
+  };
+
+  // 1. Inspect privacy/exclusions.json
+  const rules = await inspectRulesDir(base);
+  if (rules.hasMainPlaceholderOrBad) return remember(true);
+  if (rules.hasValidRules) {
+    const cur = await readLocalState(markerPath);
+    if (!cur?.settled) {
+      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+    }
+    return remember(false);
+  }
+
+  // 2. Inspect archive.json at root
+  const meta = await readArchiveMetaState(base);
+  if (meta.incomplete) return remember(true);
+  if (meta.doc) {
+    if (countOf(meta.doc) > 0) return remember(true);
+    const cur = await readLocalState(markerPath);
+    if (!cur?.settled) {
+      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+    }
+    return remember(false);
+  }
+
+  // 3. No exclusions.json and no archive.json: consult this computer's own marker.
+  let local = await readLocalState(markerPath);
+  if (!local) {
+    noteArchiveOpeningSync(base);
+    local = await readLocalState(markerPath);
+  }
+  if (local?.settled === true) return remember(false);
+
+  // Not yet settled: check structural snapshot (ignoring preserved source mtimes).
+  const { snapshot } = await detectArrivingSigns(base);
+  if (rules.hasAnyPlaceholder || !local || local.snapshot !== snapshot) {
+    const next = {
+      version: 1,
+      settled: false,
+      firstSeenAt: typeof local?.firstSeenAt === 'number' ? local.firstSeenAt : now,
+      lastChangedAt: now,
+      snapshot,
+    };
+    await writeLocalState(markerPath, next);
+    return remember(true);
+  }
+
+  const lastChangedAt = typeof local.lastChangedAt === 'number' ? local.lastChangedAt : now;
+  if (now - lastChangedAt >= settleWaitMs) {
+    // Quiet for the full wall-clock settle window with no placeholder in privacy/:
+    // settle ONLY this computer's local marker (never write count: 0 into shared archive.json).
+    await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+    return remember(false);
+  }
+
+  return remember(true);
+}
