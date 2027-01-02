@@ -713,11 +713,15 @@ try {
         const m = w ? createBookPageModel(w) : null;
         const maps = m ? measuredChapterMaps(m, cid) : null;
         const a = (window.ALEXANDRIA?.annotations || []).find((x) => x.textId === cid);
+        const hits = [...document.querySelectorAll('#finder .fi-hit')].map((el) => ({
+          id: el.id, sel: el.getAttribute('aria-selected'), under: el.querySelector('.fi-under')?.textContent?.trim(),
+        }));
         return {
           breaksLen: maps?.breaksByChapter?.get(cid)?.length ?? null,
           hasPos: Boolean(maps?.blockPositions?.get(cid)),
           est: w && a && m ? estimatePageAt(w, { textId: a.textId, block: a.target, start: a.start }, m, null, maps) : null,
           ann: a ? { target: a.target, block: a.block, start: a.start } : null,
+          hits,
         };
       }, { wid: rangeId, cid: wantChId });
       const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
@@ -760,7 +764,8 @@ try {
     const coldBook = await readBookPageMarkPages();
     must(coldBook.alphaEnd > 1 && coldBook.beta > coldBook.alphaEnd && coldBook.epilogue > coldBook.beta,
       `expected distinct ordered cold Book page numbers, got ${JSON.stringify(coldBook)}`);
-    eq(coldAlphaEndMarked.page, coldBook.alphaEnd, `cold Search (Marked) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndMarked, coldBook })})`);
+    const allCold = { coldAlphaEndMarked, coldAlphaEndWords, coldAlphaStartWords, coldBetaMarked, coldBetaWords, coldEpiMarked, coldEpiWords, coldBook };
+    eq(coldAlphaEndMarked.page, coldBook.alphaEnd, `cold Search (Marked) Alpha long-para end disagrees with Book page (${JSON.stringify(allCold)})`);
     eq(coldAlphaEndWords.page, coldBook.alphaEnd, `cold Search (In books) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndWords, coldBook })})`);
     must(coldAlphaEndWords.page > coldAlphaStartWords.page,
       `cold Search (In books) word at end of long paragraph must land on a later page than start of same paragraph (${JSON.stringify({ coldAlphaStartWords, coldAlphaEndWords })})`);
