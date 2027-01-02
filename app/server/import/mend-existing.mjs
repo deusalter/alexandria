@@ -117,7 +117,6 @@ const BARE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*\d{1,4}\s*[-—–[\]().]*|(?:pag
 const KNOWN_BOOK_FILES = new Set(['meta.json', 'story.json', 'knows-left-out.json', BACKUP_FILE, PLAN_FILE, LEGACY_JOURNAL_FILE]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 /** Deterministic gzip bytes across platforms and clocks (zeroed mtime and neutral OS byte). */
 async function deterministicGzip(buf) {
@@ -603,7 +602,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
       newChaptersById.set(ch.id, ch);
       newBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
     }
-    await yieldTurn();
   }
 
   for (const intoId of plan.exclusionsToAdd || []) {
@@ -621,7 +619,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     if (onBeforeStep) await onBeforeStep(`chapter:${f.filename}`);
     await withLockRetry(() => copyToTrash(base, absPath));
     await withLockRetry(() => atomicWriteFile(absPath, f.newRaw, 'utf8'));
-    await yieldTurn();
   }
 
   // 2. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
@@ -1189,7 +1186,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       let data;
       try { data = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 }; }
       origFiles.push({ filename: name, raw, data });
-      await yieldTurn();
     }
 
     // Quick-look filter: books with no candidate faults do zero dictionary/reference work.
@@ -1211,25 +1207,16 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
     const refs = await scanArchiveBlockReferences(base, workId, textIds, meta);
 
-    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation, yielding between chapters.
+    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation and reference guards.
     const metaCopy = structuredClone(meta);
-    const builtTexts = [];
-    for (const f of origFiles) {
-      builtTexts.push({ filename: f.filename, data: structuredClone(f.data) });
-      await yieldTurn();
-    }
+    const builtTexts = origFiles.map((f) => ({ filename: f.filename, data: structuredClone(f.data) }));
     const report = { removed: new Set(), ops: [] };
 
     const canRemoveBlock = (b) => !refs.refuseRemove.has(b.id);
     const canMergeBlocks = (_prev, next) => !refs.refuseJoinTarget.has(next.id);
 
-    const vocab = await buildBookVocabularyAsync(builtTexts.map((t) => t.data), yieldTurn);
-    const scanRes = await mendScanFaultsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true, vocab, yieldTurn,
-    });
-    const wordRes = await mendBrokenWordsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, vocab, yieldTurn,
-    });
+    const scanRes = mendScanFaultsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true });
+    const wordRes = mendBrokenWordsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report });
     const rawCount = scanRes.count + wordRes.count;
 
     if (rawCount === 0) {
@@ -1336,7 +1323,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         safeBrokenWords += extraBw;
         if (chOps.length === 0 && extraBw > 0) safeMendCount += extraBw;
       }
-      await yieldTurn();
     }
     for (const [k, v] of safeMergedMap) {
       let cur = v;

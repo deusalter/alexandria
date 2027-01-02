@@ -194,7 +194,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await lean.waitForSelector('.fi-see .fi-text:not(:empty)');
     ok(await lean.evaluate(() => ALEXANDRIA.texts.filter(t => t.blocks.length).length <= 1), 'chapters beyond the chosen page were loaded');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here(?: once\.|…)/.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
-    await waitForCondition(async () => /The word anchorage is here once\./.test(await lean.locator('.fi-see').innerText()) && /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
+    await waitForCondition(async () => { const t = await lean.locator('.fi-see').innerText(); return /The word anchorage is here once\./.test(t) && /Paragraph 3 speaks/.test(t); }, 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost');

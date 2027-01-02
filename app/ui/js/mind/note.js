@@ -31,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -293,8 +294,8 @@ export async function note(P, at) {
     start: !P.path,
     empty: () => !body.text().trim(),
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
-    give: (text, at, own, which, template) => {
-      begun = { text, at, template };
+    give: (text, at, own, which, template, startClosed = false) => {
+      begun = { text, at, template, startClosed };
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -669,7 +670,14 @@ export async function note(P, at) {
     const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => {
-      const payload = { folder: P.folder, title, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title,
+        content: text,
+        clientKey: draftKey,
+        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
       sent = text;
@@ -997,7 +1005,12 @@ export async function note(P, at) {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
                 const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
-                return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
+                return useAsTemplate(kind, {
+                  name: title.value.trim() || own,
+                  content: body.text(),
+                  ...(P.path ? { fromNote: P.path } : {}),
+                  ...(closed ? { startClosed: true } : {}),
+                });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
