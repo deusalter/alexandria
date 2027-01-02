@@ -63,7 +63,7 @@ const speaks = (print) => print.says ?? print.size >= 64;
 const awayOf = (key) => { const at = key.indexOf(' '); return [key.slice(0, at), key.slice(at + 1)]; };
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 /** Whether a text has a few words of its own, beside the signs of Markdown, the names of properties, and one for a date. */
-function saysMuch(buf) {
+export function saysMuch(buf) {
   if (buf.length > LITTLE) return true;
   const text = buf.toString('utf8')
     .replace(/^\uFEFF?---[ \t]*\r?\n([^]*?\n)??---[ \t]*(?=\r?\n|$)/, (all, its = '') => its.replace(/^[ \t]*[^\s:#-][^:\n]*:(?=\s)/gm, ' '))

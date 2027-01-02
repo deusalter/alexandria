@@ -30,12 +30,19 @@ import {
   resolveAnchorRef,
 } from '../memory/index.mjs';
 import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { listDailyNotes } from '../notes/daily.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { compareNoteOrder, hasChapterReferenceHint, inFolders, isEverydayNoteTitle, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
 import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
+import {
+  anythingClosedOrLeftOutSince,
+  createTurnGateContext,
+  maySourcesGoAlong,
+  mergeSources,
+} from './turn-sources.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
 
@@ -339,6 +346,8 @@ function normalizeStoryEntry(raw) {
     agent: typeof raw.agent === 'string' ? raw.agent : null,
     threadId: typeof raw.threadId === 'string' ? raw.threadId : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+    ...(Array.isArray(raw.sources) ? { sources: mergeSources(raw.sources) } : {}),
+    ...(typeof raw.unknownSince === 'string' && raw.unknownSince ? { unknownSince: raw.unknownSince } : {}),
   };
 }
 
@@ -360,7 +369,7 @@ export async function readBookStory(archiveDir, workId) {
   };
 }
 
-export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { exclusions = null, archiveMap = null, chapters = [] } = {}) {
+export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { exclusions = null, archiveMap = null, chapters = [], leftOutSet = null, gateCtx = null } = {}) {
   if (!horizon) return null;
   const story = await readBookStory(archiveDir, workId);
   if (story.entries.length === 0) return null;
@@ -373,16 +382,35 @@ export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { excl
   }
   if (!chosen) return null;
 
+  const upTo = chapters.slice(0, chosen.horizon.chapterIdx + 1);
   if (exclusions && exclusions.items.length > 0) {
-    const upTo = chapters.slice(0, chosen.horizon.chapterIdx + 1);
     if (bookHasAnyExclusion(exclusions, workId, upTo, archiveMap, chosen.updatedAt)) {
       return null;
     }
   }
-  return chosen;
+
+  const chapterSources = upTo
+    .map((c) => c?.id || c?.textId)
+    .filter(Boolean)
+    .map((cid) => ({ ref: cid, kind: 'text', workId, textId: cid }));
+  const effectiveSources = mergeSources(
+    chapterSources,
+    Array.isArray(chosen.sources) ? chosen.sources : []
+  );
+
+  const ctx = gateCtx || ((exclusions?.items?.length || leftOutSet?.size) ? await createTurnGateContext(archiveDir) : null);
+  if (ctx) {
+    if (chosen.unknownSince && anythingClosedOrLeftOutSince(chosen.unknownSince, ctx.exclusions, ctx.allAllowances)) {
+      return null;
+    }
+    const verdict = await maySourcesGoAlong(ctx, effectiveSources, { turnAt: chosen.updatedAt });
+    if (!verdict.allowed) return null;
+  }
+
+  return { ...chosen, effectiveSources };
 }
 
-export async function saveBookStory(archiveDir, workId, { horizon, summary, agent = null, threadId = null }) {
+export async function saveBookStory(archiveDir, workId, { horizon, summary, agent = null, threadId = null, sources = null, unknownSince = null }) {
   const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
   if (!cleanSummary || !workId || !horizon || !Number.isInteger(horizon.chapterIdx) || !Number.isInteger(horizon.blockIdx)) {
     return null;
@@ -405,6 +433,8 @@ export async function saveBookStory(archiveDir, workId, { horizon, summary, agen
       agent: agent || null,
       threadId: threadId || null,
       updatedAt: new Date().toISOString(),
+      ...(Array.isArray(sources) ? { sources: mergeSources(sources) } : {}),
+      ...(typeof unknownSince === 'string' && unknownSince ? { unknownSince } : {}),
     };
 
     const kept = existing.entries.filter((e) => {
@@ -626,6 +656,7 @@ async function loadPartB(archiveDir, {
   archiveMap,
   leftOutSet,
   filterPriorTurns,
+  auditCtx = null,
   searchTerms,
   promptText = '',
   anchorText = '',
@@ -770,7 +801,8 @@ async function loadPartB(archiveDir, {
 
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
-  // When privacy exclusions exist, verify selected threads' turns via existing `filterPriorTurnsForPrivacy`.
+  // Always check selected earlier threads through the single unified turn gate (reads the real
+  // conversation file, checks flat source lists without cross-thread walking, and fails closed).
   const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
@@ -778,20 +810,46 @@ async function loadPartB(archiveDir, {
       const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }, reading).catch(() => ({ quote: '' }));
       out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
     }
-    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
-    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
-    const full = await readJsonIfExists(filePath, null).catch(() => null);
-    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
-    const checked = await filterPriorTurns(archiveDir, full, full.turns);
-    if (checked.excludedIds.size === 0) return out;
-    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
-    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman) return null;
+    if (typeof filterPriorTurns !== 'function') return null;
+    const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
+    if (!checked || checked.unreadable || !checked.thread) return null;
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && typeof t.text === 'string' && t.text.trim());
+    const safeAgents = checked.allowed.filter((t) =>
+      t && t.by !== 'you' && t.status === 'done' && typeof t.text === 'string' && t.text.trim()
+      && !textCitesAfterHorizon(t.text, chapterIdxById, horizon, horizonBlocks)
+    );
+    if (!safeHuman || safeAgents.length === 0) return null;
+    const sourcesOf = (turnsList) => mergeSources(
+      ...turnsList.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+    );
+    const earliestUnknown = (turnsList) => {
+      let min = null;
+      for (const t of turnsList) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!min || u < min)) min = u;
+      }
+      return min;
+    };
+    const firstAnsText = given(safeAgents[0].text).trim();
+    const fullAnsText = safeAgents.map((t) => given(t.text).trim()).filter(Boolean).join(' ');
+    const fullTurns = [safeHuman, ...safeAgents];
+    const shortTurns = [safeHuman, safeAgents[0]];
+    const titleTurns = [safeHuman];
     return {
       ...out,
       question: given(safeHuman.text).trim(),
-      rawAnswer: safeAgent.text,
-      answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
+      firstAnswer: firstAnsText,
+      rawAnswer: fullAnsText,
+      answer: firstSentences(firstAnsText, SHORT_ANSWER_MAX_CHARS),
+      fullTurnIds: fullTurns.map((t) => t.id).filter(Boolean),
+      shortTurnIds: shortTurns.map((t) => t.id).filter(Boolean),
+      titleTurnIds: titleTurns.map((t) => t.id).filter(Boolean),
+      fullSources: sourcesOf(fullTurns),
+      shortSources: sourcesOf(shortTurns),
+      titleSources: sourcesOf(titleTurns),
+      fullUnknownSince: earliestUnknown(fullTurns),
+      shortUnknownSince: earliestUnknown(shortTurns),
+      titleUnknownSince: earliestUnknown(titleTurns),
     };
   };
 
@@ -829,7 +887,10 @@ async function loadPartB(archiveDir, {
     const isBest = relevant.length === 0 && cand.topicScore > 0;
     const renderedAnswer = isBest
       ? wholeAnswer(cand.rawAnswer, BEST_ANSWER_MAX_CHARS)
-      : firstSentences(cand.rawAnswer, SHORT_ANSWER_MAX_CHARS);
+      : firstSentences(cand.firstAnswer, SHORT_ANSWER_MAX_CHARS);
+    const turnIds = isBest ? cand.fullTurnIds : cand.shortTurnIds;
+    const sources = isBest ? cand.fullSources : cand.shortSources;
+    const unknownSince = isBest ? cand.fullUnknownSince : cand.shortUnknownSince;
 
     const head = `[${cand.place}${cand.date ? ` · ${cand.date}` : ''} · answered by ${cand.agentLabel}]`;
     const body = [
@@ -848,6 +909,9 @@ async function loadPartB(archiveDir, {
       anchorRef: cand.ref,
       workId,
       textId: cand.textId,
+      ...(turnIds?.length ? { turnIds } : {}),
+      ...(sources?.length ? { sources } : {}),
+      ...(unknownSince ? { unknownSince } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -884,6 +948,9 @@ async function loadPartB(archiveDir, {
         anchorRef: cand.ref,
         workId,
         textId: cand.textId,
+        ...(cand.titleTurnIds?.length ? { turnIds: cand.titleTurnIds } : {}),
+        ...(cand.titleSources?.length ? { sources: cand.titleSources } : {}),
+        ...(cand.titleUnknownSince ? { unknownSince: cand.titleUnknownSince } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -995,12 +1062,14 @@ async function loadPartD(archiveDir, {
       if (term.length >= 3 && low.includes(term)) score += 2;
     }
 
+    const extraTargets = (parts.further || []).map((f) => f?.block).filter(Boolean);
     candidates.push({
       id: annRef,
       ref: annRef,
       workId,
       textId,
       target: target || textId,
+      ...(extraTargets.length ? { extraTargets } : {}),
       chapterIdx: cIdx,
       blockIdx: bIdx,
       blockDist,
@@ -1025,6 +1094,7 @@ async function loadPartD(archiveDir, {
     picked.push({
       ref: item.ref,
       target: item.target,
+      ...(item.extraTargets?.length ? { extraTargets: item.extraTargets } : {}),
       workId,
       textId: item.textId,
       kind: 'note',
@@ -1240,6 +1310,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
   archiveMap,
   leftOutSet,
   filterPriorTurns,
+  auditCtx = null,
   searchTerms,
   promptText = '',
   anchorText = '',
@@ -1376,21 +1447,39 @@ async function loadEarlierThreadsForRef(archiveDir, {
     }
     // The question and the answer may speak of other words of it than the ones you chose.
     const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
-    if (await tells(out.question, out.rawAnswer)) return null;
-    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
-    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
-    const full = await readJsonIfExists(filePath, null).catch(() => null);
-    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
-    const checked = await filterPriorTurns(archiveDir, full, full.turns);
-    if (checked.excludedIds.size === 0) return out;
-    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
-    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
+    if (typeof filterPriorTurns !== 'function') return null;
+    const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
+    if (!checked || checked.unreadable || !checked.thread) return null;
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && typeof t.text === 'string' && t.text.trim());
+    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && typeof t.text === 'string' && t.text.trim());
+    if (!safeAgent || !safeHuman) return null;
+    const cleanQ = given(safeHuman.text).trim();
+    const cleanA = given(safeAgent.text).trim();
+    if (await tells(cleanQ, cleanA)) return null;
+    const pairTurns = [safeHuman, safeAgent];
+    const titleTurns = [safeHuman];
+    const sourcesOf = (turnsList) => mergeSources(
+      ...turnsList.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+    );
+    const earliestUnknown = (turnsList) => {
+      let min = null;
+      for (const t of turnsList) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!min || u < min)) min = u;
+      }
+      return min;
+    };
     return {
       ...out,
-      question: given(safeHuman.text).trim(),
-      rawAnswer: given(safeAgent.text).trim(),
-      answer: firstSentences(given(safeAgent.text).trim(), SHORT_ANSWER_MAX_CHARS),
+      question: cleanQ,
+      rawAnswer: cleanA,
+      answer: firstSentences(cleanA, SHORT_ANSWER_MAX_CHARS),
+      turnIds: pairTurns.map((t) => t.id).filter(Boolean),
+      titleTurnIds: titleTurns.map((t) => t.id).filter(Boolean),
+      sources: sourcesOf(pairTurns),
+      titleSources: sourcesOf(titleTurns),
+      unknownSince: earliestUnknown(pairTurns),
+      titleUnknownSince: earliestUnknown(titleTurns),
     };
   };
 
@@ -1442,6 +1531,9 @@ async function loadEarlierThreadsForRef(archiveDir, {
       ref: cand.id,
       anchorRef: cand.ref,
       href: cand.href,
+      ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
+      ...(cand.sources?.length ? { sources: cand.sources } : {}),
+      ...(cand.unknownSince ? { unknownSince: cand.unknownSince } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -1471,6 +1563,9 @@ async function loadEarlierThreadsForRef(archiveDir, {
         ref: cand.id,
         anchorRef: cand.ref,
         href: cand.href,
+        ...(cand.titleTurnIds?.length ? { turnIds: cand.titleTurnIds } : {}),
+        ...(cand.titleSources?.length ? { sources: cand.titleSources } : {}),
+        ...(cand.titleUnknownSince ? { unknownSince: cand.titleUnknownSince } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -1722,6 +1817,458 @@ async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId,
     items.push(it);
   }
   return { items, chars };
+}
+
+// ---------- Daybook / Day context gatherer (one day or two chosen days) ----------
+
+const DAY_REF_RE = /^h-(?:(\d{4}-\d{2}-\d{2})(?:-[a-z0-9._-]+)?|[a-z0-9._-]+)$/i;
+const DAY_DATE_FROM_REF_RE = /^h-(\d{4}-\d{2}-\d{2})(?:$|-)/i;
+
+function clipAtParagraph(text, maxChars) {
+  const s = String(text || '').trim();
+  if (!s || s.length <= maxChars) return s;
+  const slice = s.slice(0, maxChars);
+  const paraBreak = slice.lastIndexOf('\n\n');
+  if (paraBreak > Math.floor(maxChars * 0.5)) return `${slice.slice(0, paraBreak).trimEnd()}\n…`;
+  const lineBreak = slice.lastIndexOf('\n');
+  if (lineBreak > Math.floor(maxChars * 0.6)) return `${slice.slice(0, lineBreak).trimEnd()}…`;
+  return clipText(s, maxChars);
+}
+
+async function gatherDayContext(
+  resolvedArchiveDir,
+  { anchor, dayAnchorRefs, cleanMode, isQuick, thread, maxTotalChars, filterPriorTurns, auditCtx = null, t0 }
+) {
+  const exclusions = await exclusionsForAgents(resolvedArchiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const names = exclusions.items.length > 0
+    ? await closedNames(resolvedArchiveDir, exclusions, archiveMap).catch(() => null)
+    : null;
+  const scrub = (s) => {
+    const clean = given(String(s || '')).trim();
+    return names ? withoutNames(names, clean) : clean;
+  };
+  const allowCache = new Map();
+  const allowFor = async (workId) => {
+    const wid = typeof workId === 'string' ? workId.trim() : '';
+    if (!wid) return null;
+    if (!allowCache.has(wid)) allowCache.set(wid, await bookAllowance(resolvedArchiveDir, wid).catch(() => null));
+    return allowCache.get(wid);
+  };
+  const excludeThreadLower = thread?.id ? String(thread.id).toLowerCase() : null;
+
+  const anchorHits = [];
+  let broadExcluded = false;
+  const excludedAnchorRefs = [];
+  const excludedItems = [];
+  const excludedRefSet = new Set();
+  const noteExcluded = (ref, hit, title = '') => {
+    if (!ref || excludedRefSet.has(ref)) return;
+    excludedRefSet.add(ref);
+    excludedItems.push({
+      ref,
+      matchedExclusion: hit?.ref || ref,
+      title: title || hit?.label || ref,
+      reason: hit?.reason || `Marked never to be sent (${hit?.label || hit?.ref || ref}).`,
+    });
+  };
+
+  const hasBroadDayExclusion = exclusions.items.some((x) => x?.ref === 'all:memory' || x?.ref === 'all:archive');
+  for (const ref of dayAnchorRefs) {
+    const hit = exclusions.items.length > 0
+      ? matchExclusion(exclusions, ref, { kind: 'memory' }, archiveMap)
+      : null;
+    anchorHits.push({ ref, hit });
+    if (hit) {
+      if (hit.ref === 'all:memory' || hit.ref === 'all:archive' || hasBroadDayExclusion) broadExcluded = true;
+      else excludedAnchorRefs.push(ref);
+      noteExcluded(ref, hit);
+    }
+  }
+
+  const rawByDay = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+    await idx.sync();
+    if (!idx.db) return [];
+
+    const daySpecs = [];
+    const specByKey = new Map();
+    for (const ref of dayAnchorRefs) {
+      const row = idx.db.prepare('SELECT id, date FROM memories WHERE id = ?').get(ref);
+      const date = (row?.date && /^\d{4}-\d{2}-\d{2}$/.test(row.date))
+        ? row.date
+        : (DAY_DATE_FROM_REF_RE.exec(ref)?.[1] || null);
+      const key = date ? `date:${date}` : `id:${ref}`;
+      if (specByKey.has(key)) {
+        specByKey.get(key).anchorRefs.push(ref);
+        continue;
+      }
+      const spec = { date, legacyId: date ? null : ref, anchorRefs: [ref] };
+      specByKey.set(key, spec);
+      daySpecs.push(spec);
+    }
+
+    const workTitles = new Map();
+    const workTitleOf = (wid) => {
+      if (!wid) return '';
+      if (!workTitles.has(wid)) {
+        const w = idx.getWorkById(wid);
+        workTitles.set(wid, w ? (displayBook(w)?.title || w.title || '') : '');
+      }
+      return workTitles.get(wid);
+    };
+
+    const out = [];
+    for (const spec of daySpecs) {
+      const memRows = spec.date
+        ? idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE id = ? ORDER BY id ASC').all(spec.legacyId);
+      const annRows = spec.date
+        ? idx.db.prepare('SELECT id, work_id, text_id, target, date, kind, quote, note, data_json FROM annotations WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : [];
+      const sumRows = spec.date
+        ? idx.db.prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : [];
+      out.push({
+        date: spec.date || memRows[0]?.date || spec.legacyId,
+        hasDate: Boolean(spec.date),
+        anchorRefs: spec.anchorRefs,
+        memRows,
+        annRows: annRows.map((a) => ({ ...a, workTitle: workTitleOf(a.work_id) })),
+        sumRows,
+      });
+    }
+    return out;
+  });
+
+  const wantedDates = new Set(rawByDay.filter((d) => d.hasDate).map((d) => d.date));
+  const dailyList = wantedDates.size > 0
+    ? await listDailyNotes(resolvedArchiveDir, { sync: false }).then((r) => (Array.isArray(r?.daily) ? r.daily : [])).catch(() => [])
+    : [];
+  const dailyByDate = new Map();
+  for (const dn of dailyList) {
+    if (!dn?.date || !dn?.path || !wantedDates.has(dn.date)) continue;
+    if (!dailyByDate.has(dn.date)) dailyByDate.set(dn.date, []);
+    dailyByDate.get(dn.date).push(dn);
+  }
+
+  const dayCount = Math.max(1, rawByDay.length);
+  const perDayBase = Math.floor(maxTotalChars / dayCount);
+  let rollover = 0;
+
+  const builtDays = [];
+  const allBlocks = [];
+  let totalChars = 0;
+  let openPrimaryTitle = null;
+  let totalEntries = 0;
+  let totalNotes = 0;
+  let totalMarks = 0;
+  let totalAnswers = 0;
+
+  const excludedAnchorRefSet = new Set(excludedAnchorRefs);
+  const reading = readOnce(resolvedArchiveDir);
+  let anyDayWhollyClosed = excludedAnchorRefs.length > 0 && rawByDay.length === 0;
+  let openEntryCount = 0;
+
+  for (let di = 0; di < rawByDay.length; di++) {
+    const raw = rawByDay[di];
+    const dayDate = raw.date;
+    const dayBudget = Math.max(600, perDayBase + rollover);
+    let dayChars = 0;
+    const entries = [];
+    const notes = [];
+    const marks = [];
+    const answers = [];
+
+    // 1. Entries of this day (your own daybook entries, plus letters/conversations on that day).
+    const openEntries = [];
+    for (const row of raw.memRows) {
+      let m;
+      try { m = JSON.parse(row.data_json); } catch { continue; }
+      if (!m || typeof m !== 'object') continue;
+      const id = m.id || row.id;
+      const hit = exclusions.items.length > 0
+        ? matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap)
+        : null;
+      if (hit) {
+        noteExcluded(id, hit);
+        continue;
+      }
+      let rawText = '';
+      if (Array.isArray(m.turns) && m.turns.length > 0) {
+        rawText = m.turns
+          .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+          .map((t) => `${t.who || t.by || 'Note'}: ${t.text.trim()}`)
+          .join('\n\n');
+      } else if (Array.isArray(m.text)) {
+        rawText = m.text.map((p) => String(p || '')).filter((p) => p.trim()).join('\n\n');
+      } else if (typeof m.text === 'string') {
+        rawText = m.text;
+      }
+      const cleanText = scrub(rawText);
+      if (!cleanText) continue;
+      const cleanTitle = scrub(m.title || row.title || dayDate) || dayDate;
+      openEntries.push({
+        ref: id,
+        kind: 'memory',
+        date: dayDate,
+        title: cleanTitle,
+        text: cleanText,
+        isAnchored: dayAnchorRefs.includes(id),
+      });
+    }
+    const dayHasExcludedAnchor = (raw.anchorRefs || []).some((r) => excludedAnchorRefSet.has(r));
+    if (dayHasExcludedAnchor && openEntries.length === 0) {
+      anyDayWhollyClosed = true;
+    }
+    openEntryCount += openEntries.length;
+
+    // 2. Daily linked notes for this day.
+    const openDailyNotes = [];
+    for (const dn of dailyByDate.get(dayDate) || []) {
+      const noteRef = `note:${dn.path}`;
+      const loaded = await readAllowedLinkedNote(resolvedArchiveDir, noteRef, exclusions, archiveMap).catch(() => null);
+      if (!loaded?.note?.content?.trim()) continue;
+      const ownerNovel = await novelOfNote(resolvedArchiveDir, loaded.note.path).then((r) => r?.novel || null).catch(() => null);
+      if (ownerNovel?.id) {
+        const allow = await allowFor(ownerNovel.id);
+        if (allow && (allow.leftOut(loaded.note.ref, 'note') || allow.leftOut('kind:notes', 'notes'))) continue;
+      }
+      const cleanText = scrub(loaded.note.content);
+      if (!cleanText) continue;
+      openDailyNotes.push({
+        ref: loaded.note.ref,
+        kind: 'linked-note',
+        date: dayDate,
+        title: scrub(loaded.note.displayTitle || dn.title || dn.path),
+        href: `#human-memory/n/${loaded.note.path.split('/').map(encodeURIComponent).join('/')}`,
+        text: cleanText,
+      });
+    }
+
+    // 3. Marks and book notes written on this day.
+    const openMarks = [];
+    for (const a of raw.annRows) {
+      if (!a?.id) continue;
+      let annDoc = null;
+      if (typeof a.data_json === 'string' && a.data_json) {
+        try { annDoc = JSON.parse(a.data_json); } catch {}
+      }
+      const parts = notePlace(annDoc || a);
+      if (parts.unplacedBlocks) continue;
+      const extraTargets = (parts.further || []).map((f) => f?.block).filter(Boolean);
+      if (exclusions.items.length > 0) {
+        if (matchExclusion(exclusions, a.id, { workId: a.work_id, textId: a.text_id, kind: 'note' }, archiveMap)) continue;
+        if (a.target && matchExclusion(exclusions, a.target, { workId: a.work_id, textId: a.text_id, kind: 'block' }, archiveMap)) continue;
+        if (extraTargets.some((blk) => matchExclusion(exclusions, blk, { workId: a.work_id, textId: blk.startsWith('t-') ? blk.split(/[:#]/)[0] : a.text_id, kind: 'block' }, archiveMap))) continue;
+      }
+      if (a.work_id) {
+        const allow = await allowFor(a.work_id);
+        if (allow && (
+          allow.leftOut(a.id, 'note') ||
+          allow.leftOut('kind:notes', 'notes') ||
+          (a.text_id && allow.leftOut(a.text_id, 'chapter')) ||
+          (a.target && allow.leftOut(a.target, 'chapter')) ||
+          extraTargets.some((blk) => allow.leftOut(blk, 'chapter') || (blk.startsWith('t-') && allow.leftOut(blk.split(/[:#]/)[0], 'chapter')))
+        )) continue;
+      }
+      const quote = scrub(a.quote || '');
+      const note = scrub(a.note || '');
+      if (!quote && !note) continue;
+      const piece = quote && note
+        ? `"${clipText(quote, 400)}" — Note: ${note}`
+        : (note ? note : `"${clipText(quote, 400)}"`);
+      openMarks.push({
+        ref: a.id,
+        workId: a.work_id || null,
+        textId: a.text_id || null,
+        target: a.target || null,
+        ...(extraTargets.length ? { extraTargets } : {}),
+        kind: 'note',
+        date: dayDate,
+        title: a.workTitle ? `${a.workTitle} · ${dayDate}` : dayDate,
+        href: a.text_id ? `#reader/${a.text_id}${a.target?.includes(':') ? `?at=${encodeURIComponent(a.target)}` : ''}` : null,
+        text: piece,
+      });
+    }
+
+    // 4. Conversations / answers from this day (loaded from the real conversation file and
+    //    checked through the single unified turn gate, failing closed if unreadable).
+    const openAnswers = [];
+    for (const row of raw.sumRows) {
+      if (!row?.id) continue;
+      if (excludeThreadLower && String(row.id).toLowerCase() === excludeThreadLower) continue;
+      if (typeof filterPriorTurns !== 'function') continue;
+
+      const checked = await filterPriorTurns(resolvedArchiveDir, row.id, null, auditCtx, { asEarlierThread: true });
+      if (!checked || checked.unreadable || !checked.thread) continue;
+
+      const fullThread = checked.thread;
+      let allowedTurns = (checked.allowed || []).filter((t) => t && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
+      const sAnchorRef = typeof fullThread.anchor?.ref === 'string' ? fullThread.anchor.ref.trim() : '';
+      if (allowedTurns.length > 0 && (sAnchorRef.startsWith('note:') || sAnchorRef.startsWith('ms-'))) {
+        const withheldCheck = await tellsWithheld(resolvedArchiveDir, sAnchorRef, allowedTurns.map((t) => given(t.text)), reading).catch(() => true);
+        if (withheldCheck) continue;
+      }
+      const hasDoneAnswer = allowedTurns.some((t) => t.by !== 'you' && t.status === 'done');
+      if (!hasDoneAnswer) continue;
+
+      const lines = [];
+      const sentTurnIds = [];
+      const sentTurns = [];
+      let firstQuestion = '';
+      for (const t of allowedTurns) {
+        if (t.by !== 'you' && t.status !== 'done') continue;
+        const cleaned = scrub(t.text);
+        if (!cleaned) continue;
+        if (t.id) sentTurnIds.push(t.id);
+        sentTurns.push(t);
+        if (t.by === 'you') {
+          if (!firstQuestion) firstQuestion = cleaned;
+          lines.push(`Q: ${clipText(cleaned, 240)}`);
+        } else {
+          const who = AGENT_DISPLAY_NAME[t.by] || t.by;
+          lines.push(`${who}: ${clipText(cleaned, 600)}`);
+        }
+      }
+      const joined = lines.join('\n');
+      if (!joined) continue;
+      const turnSources = mergeSources(
+        ...sentTurns.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+      );
+      let unknownSince = null;
+      for (const t of sentTurns) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!unknownSince || u < unknownSince)) unknownSince = u;
+      }
+      openAnswers.push({
+        ref: row.id,
+        ...(fullThread.anchor?.workId ? { workId: fullThread.anchor.workId } : {}),
+        ...(fullThread.anchor?.textId ? { textId: fullThread.anchor.textId } : {}),
+        ...(sentTurnIds.length ? { turnIds: sentTurnIds } : {}),
+        ...(turnSources.length ? { sources: turnSources } : {}),
+        ...(unknownSince ? { unknownSince } : {}),
+        kind: 'prior-question',
+        date: dayDate,
+        title: clipText(firstQuestion || row.prompt || row.id, 80),
+        text: clipText(joined, 1100),
+      });
+    }
+
+    // Allocate dayBudget fairly: reserve room for marks/answers when present so entries don't starve them,
+    // and roll leftover room across categories and days.
+    const hasSecondary = openMarks.length > 0 || openAnswers.length > 0;
+    const entryReserve = hasSecondary ? Math.floor(dayBudget * 0.65) : dayBudget;
+    let entryBudget = openDailyNotes.length > 0 ? Math.floor(entryReserve * 0.8) : entryReserve;
+    for (let i = 0; i < openEntries.length; i++) {
+      const e = openEntries[i];
+      const rem = openEntries.length - i;
+      const room = Math.max(240, Math.floor((entryBudget - dayChars) / rem));
+      if (dayChars >= dayBudget && entries.length > 0) break;
+      const text = clipAtParagraph(e.text, Math.min(room, dayBudget - dayChars));
+      if (!text) continue;
+      if (!openPrimaryTitle) openPrimaryTitle = e.title;
+      dayChars += text.length;
+      entries.push({ ...e, text });
+    }
+    const dailyRoom = Math.max(0, entryReserve - dayChars);
+    if (dailyRoom > 160) {
+      for (const n of openDailyNotes) {
+        const left = dayBudget - dayChars;
+        if (left < 160) break;
+        const text = clipAtParagraph(n.text, Math.min(left, 2400));
+        if (!text) continue;
+        dayChars += text.length;
+        notes.push({ ...n, text });
+      }
+    }
+    const secondaryBudget = Math.max(0, dayBudget - dayChars);
+    const marksCap = openAnswers.length > 0 ? Math.floor(secondaryBudget * 0.55) : secondaryBudget;
+    let marksChars = 0;
+    for (const m of openMarks) {
+      const left = Math.min(marksCap - marksChars, dayBudget - dayChars);
+      if (left < 80 && marks.length > 0) break;
+      const text = clipText(m.text, Math.max(80, left));
+      if (!text) continue;
+      marksChars += text.length;
+      dayChars += text.length;
+      marks.push({ ...m, text });
+    }
+    for (const q of openAnswers) {
+      const left = dayBudget - dayChars;
+      if (left < 120 && answers.length > 0) break;
+      const text = clipText(q.text, Math.max(120, left));
+      if (!text) continue;
+      dayChars += text.length;
+      answers.push({ ...q, text });
+    }
+    // If marks or answers left unused room, let any clipped entries take the full remainder.
+    if (dayChars < dayBudget && openEntries.length > 0) {
+      for (let i = 0; i < entries.length; i++) {
+        const orig = openEntries[i];
+        if (!orig || entries[i].text.length >= orig.text.length) continue;
+        const extra = dayBudget - dayChars;
+        if (extra < 120) break;
+        const grown = clipAtParagraph(orig.text, entries[i].text.length + extra);
+        dayChars += grown.length - entries[i].text.length;
+        entries[i] = { ...entries[i], text: grown };
+      }
+    }
+
+    rollover = Math.max(0, dayBudget - dayChars);
+    totalChars += dayChars;
+    totalEntries += entries.length;
+    totalNotes += notes.length;
+    totalMarks += marks.length;
+    totalAnswers += answers.length;
+
+    if (entries.length || notes.length || marks.length || answers.length) {
+      builtDays.push({ date: dayDate, entries, notes, marks, answers });
+      allBlocks.push(...entries, ...notes, ...marks, ...answers);
+    }
+  }
+
+  const dayDates = builtDays.map((d) => d.date);
+  const receiptParts = [];
+  const receiptItems = [];
+  if (builtDays.length > 0) {
+    receiptParts.push(dayDates.length === 1 ? dayDates[0] : dayDates.join(' and '));
+    if (totalEntries > 1) receiptParts.push(`${totalEntries} entries`);
+    if (totalNotes > 0) receiptParts.push(totalNotes === 1 ? '1 daily note' : `${totalNotes} daily notes`);
+    if (totalMarks > 0) receiptParts.push(totalMarks === 1 ? '1 mark' : `${totalMarks} marks`);
+    if (totalAnswers > 0) receiptParts.push(totalAnswers === 1 ? '1 earlier answer' : `${totalAnswers} earlier answers`);
+    for (const d of builtDays) {
+      for (const e of d.entries) receiptItems.push({ kind: 'memory', part: 'a', ref: e.ref, label: e.title, href: `#human-memory/${encodeURIComponent(e.ref)}` });
+      for (const n of d.notes) receiptItems.push({ kind: 'note', part: 'a', ref: n.ref, label: n.title, href: n.href });
+      for (const m of d.marks) receiptItems.push({ kind: 'note', part: 'd', ref: m.ref, label: m.title, href: m.href });
+      for (const q of d.answers) receiptItems.push({ kind: 'question', part: 'b', ref: q.ref, label: q.title, href: null });
+    }
+  }
+
+  const sizes = { a: totalChars, b: 0, c: 0, d: 0, e: 0, total: totalChars };
+  const knows = receiptParts.length > 0
+    ? { workId: null, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
+    : null;
+
+  return {
+    isBook: false,
+    isDay: true,
+    mode: cleanMode,
+    workId: null,
+    title: dayDates.length > 1 ? dayDates.join(', ') : (openPrimaryTitle || dayDates[0] || dayAnchorRefs[0]),
+    dayDates,
+    days: builtDays,
+    blocks: allBlocks,
+    contextItems: allBlocks,
+    excludedAnchorRefs,
+    excludedItems,
+    broadExcluded,
+    anyDayWhollyClosed,
+    openEntryCount,
+    sizes,
+    knows,
+    leftOutRefs: [],
+    gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+  };
 }
 
 // ---------- Main unified context gatherer ----------
@@ -2267,6 +2814,16 @@ export async function gatherContext(
   const maxTotalChars = Number.isInteger(budget) && budget > 0
     ? budget
     : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
+  const turnGate = typeof filterPriorTurns === 'function'
+    ? filterPriorTurns
+    : (await import('./threads.mjs')).filterPriorTurnsForPrivacy;
+  let sharedAuditCtx = null;
+  const getSharedAuditCtx = async () => {
+    if (!sharedAuditCtx && typeof turnGate?.createAuditContext === 'function') {
+      sharedAuditCtx = await turnGate.createAuditContext(resolvedArchiveDir);
+    }
+    return sharedAuditCtx;
+  };
 
   if (String(place || '').trim().toLowerCase() === 'morning' && !isExplain && Array.isArray(anchor?.refs) && anchor.refs.length > 0 && !anchor?.ref) {
     return gatherMorningContext(resolvedArchiveDir, anchor.refs, { places: anchor.places, maxTotalChars, cleanMode, t0 });
@@ -2339,7 +2896,8 @@ export async function gatherContext(
               exclusions,
               archiveMap,
               leftOutSet,
-              filterPriorTurns,
+              filterPriorTurns: turnGate,
+              auditCtx: await getSharedAuditCtx(),
               searchTerms,
               promptText: prompt,
               anchorText: noteQuote || clipped.slice(0, 600),
@@ -2730,7 +3288,8 @@ export async function gatherContext(
       exclusions,
       archiveMap,
       leftOutSet,
-      filterPriorTurns,
+      filterPriorTurns: turnGate,
+      auditCtx: await getSharedAuditCtx(),
       searchTerms,
       promptText: prompt,
       anchorText: msQuote || msBlocks.find((b) => b.ref === anchor?.ref)?.text || msBlocks[0]?.text || '',
@@ -2878,6 +3437,29 @@ export async function gatherContext(
   const anchorTextId = anchor?.textId || (anchorRef.startsWith('t-') ? anchorRef.split(/[:#]/)[0] : '');
   const anchorBlockSpec = anchor?.block || (anchorRef.includes(':') ? anchorRef : '');
   const anchorQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
+
+  // Daybook / Day anchor (one day or two chosen days): full entries, daily notes, marks, and answers of each day.
+  const rawAnchorRefs = Array.isArray(anchor?.refs)
+    ? anchor.refs.map((r) => String(r || '').trim()).filter(Boolean)
+    : [];
+  const dayAnchorRefs = rawAnchorRefs.length > 0 && rawAnchorRefs.every((r) => DAY_REF_RE.test(r))
+    ? rawAnchorRefs
+    : (DAY_REF_RE.test(anchorRef) ? [anchorRef] : []);
+  if (dayAnchorRefs.length > 0) {
+    if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
+    return gatherDayContext(resolvedArchiveDir, {
+      anchor,
+      dayAnchorRefs,
+      cleanMode,
+      isQuick,
+      thread,
+      maxTotalChars,
+      filterPriorTurns: turnGate,
+      auditCtx: await getSharedAuditCtx(),
+      t0,
+    });
+  }
+
   const hasBookHint = Boolean(anchorTextId || (anchor?.workId && anchor.workId.startsWith('w-')) || anchorRef.startsWith('w-'));
 
   if (!hasBookHint) {
@@ -3458,7 +4040,8 @@ export async function gatherContext(
     exclusions,
     archiveMap,
     leftOutSet,
-    filterPriorTurns,
+    filterPriorTurns: turnGate,
+    auditCtx: await getSharedAuditCtx(),
     searchTerms,
     promptText: searchPrompt,
     anchorText: anchorQuote || passageBlocks.find((b) => b.ref === (anchorStartPos.blockId || anchorChap.id))?.text || passageBlocks[0]?.text || '',
@@ -3540,6 +4123,8 @@ export async function gatherContext(
       exclusions,
       archiveMap,
       chapters,
+      leftOutSet,
+      gateCtx: await getSharedAuditCtx(),
     });
   }
   const storySoFar = storyEntry ? clipText(storyEntry.summary, cBudget) : '';
@@ -3801,6 +4386,10 @@ export async function gatherContext(
       kind: 'story-so-far',
       title: `${bookTitle} · Story so far`,
       text: storySoFar,
+      ...(Array.isArray(storyEntry?.effectiveSources) && storyEntry.effectiveSources.length
+        ? { sources: storyEntry.effectiveSources }
+        : {}),
+      ...(storyEntry?.unknownSince ? { unknownSince: storyEntry.unknownSince } : {}),
     }] : []),
     ...bookNotes,
     ...earlierHits,

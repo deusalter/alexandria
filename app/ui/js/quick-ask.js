@@ -268,6 +268,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     answer: '',
     model: null,
     route: null,
+    outboundId: null,
     kept: false,
     keptId: null,
     hasMoreTurns: false,
@@ -683,6 +684,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
               response: session.answer,
               anchor: session.anchorPayload,
               place: session.place,
+              ...(session.outboundId ? { outboundId: session.outboundId } : {}),
             });
             const saved = res.conversation || res.summon;
             session.kept = true;
@@ -907,6 +909,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     }
     session.answer = '';
     session.model = null;
+    session.outboundId = null;
     session.kept = false;
     session.keptId = null;
     session.hasMoreTurns = false;
@@ -1005,6 +1008,10 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       },
       onEvent(kind, data) {
         if (curSession.run?.name !== name) return true;
+        if (kind === 'started') {
+          if (data?.outboundId) curSession.outboundId = data.outboundId;
+          return false;
+        }
         if (kind === 'delta') {
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
@@ -1020,6 +1027,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           if (turn.text) curSession.answer = turn.text;
           if (turn.model) curSession.model = turn.model;
           if (data?.route) curSession.route = data.route;
+          if (data?.outbound?.id) curSession.outboundId = data.outbound.id;
+          else if (data?.outboundId) curSession.outboundId = data.outboundId;
           if (curSession.answer) {
             rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, kept: curSession.kept, escalated: curSession.escalated });
           }
