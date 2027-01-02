@@ -42,6 +42,9 @@ import {
   matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
+import { getTextById } from '../archive.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
+import { novelOfNote } from '../team/novel.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
@@ -844,25 +847,125 @@ function compactTurnAnchor(anchor) {
 }
 
 /**
- * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
- * and crux comparisons never re-send material that was marked private after those turns ran.
+ * Re-check earlier conversation turns against current privacy exclusions and per-book
+ * leave-out lists so follow-up turns and crux comparisons never re-send material that
+ * was marked private or left out after those turns ran.
  */
 export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
   const exclusions = await exclusionsForAgents(archiveDir);
-  if (exclusions.items.length === 0) {
+  const hasExclusions = exclusions.items.length > 0;
+
+  const allowCache = new Map();
+  const textWorkCache = new Map();
+  const noteOwnerCache = new Map();
+  const allowForWork = async (workId) => {
+    const id = typeof workId === 'string' ? workId.trim() : '';
+    if (!id || !/^(?:w|ms)-[a-z0-9._-]+$/i.test(id)) return null;
+    if (!allowCache.has(id)) allowCache.set(id, await bookAllowance(archiveDir, id));
+    return allowCache.get(id);
+  };
+  const workIdOfRef = async (rawRef, fallbackWorkId = null) => {
+    if (typeof fallbackWorkId === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(fallbackWorkId.trim())) {
+      return fallbackWorkId.trim();
+    }
+    const clean = typeof rawRef === 'string' ? rawRef.trim() : '';
+    if (!clean) return null;
+    if (clean.startsWith('note:')) {
+      const rel = clean.slice(5).trim();
+      if (!rel) return null;
+      if (!noteOwnerCache.has(rel)) {
+        const owner = await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null);
+        noteOwnerCache.set(rel, owner);
+      }
+      return noteOwnerCache.get(rel);
+    }
+    const direct = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(clean);
+    if (direct) return direct[1];
+    const base = clean.split(/[:#]/)[0];
+    if (base.startsWith('t-')) {
+      if (!textWorkCache.has(base)) {
+        const t = await getTextById(archiveDir, base).catch(() => null);
+        textWorkCache.set(base, t?.workId || null);
+      }
+      return textWorkCache.get(base);
+    }
+    return null;
+  };
+  const mapLeftOutKind = (rawRef, rawKind = '') => {
+    const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
+    const k = typeof rawKind === 'string' ? rawKind.trim() : '';
+    if (k === 'note' || k === 'linked-note' || ref.startsWith('note:')) return 'note';
+    if (k === 'plan' || k === 'chapter-plan') return 'plan';
+    if (k === 'story' || k === 'book-story') return 'story';
+    if (k === 'question' || k === 'prior-question' || k === 'prior-question-title') return 'question';
+    return 'chapter';
+  };
+
+  // Probe relevant books/manuscripts up front so we can still exit fast when neither
+  // global exclusions nor any relevant book leave-out list has entries.
+  const candidateWorkIds = new Set();
+  const collectAnchorWorks = async (anchor) => {
+    if (!anchor || typeof anchor !== 'object') return;
+    const refs = [anchor.ref, anchor.textId, ...(Array.isArray(anchor.refs) ? anchor.refs : []), ...(Array.isArray(anchor.blockRefs) ? anchor.blockRefs : [])];
+    if (anchor.workId) candidateWorkIds.add(String(anchor.workId).trim());
+    for (const r of refs) {
+      const wid = await workIdOfRef(r, anchor.workId);
+      if (wid) candidateWorkIds.add(wid);
+    }
+  };
+  await collectAnchorWorks(thread?.anchor);
+  for (const pt of list) {
+    if (!pt) continue;
+    await collectAnchorWorks(pt.anchor);
+    if (Array.isArray(pt.passages)) {
+      for (const p of pt.passages) {
+        const wid = await workIdOfRef(p?.ref, p?.workId);
+        if (wid) candidateWorkIds.add(wid);
+      }
+    }
+    if (Array.isArray(pt.claims)) {
+      for (const c of pt.claims) {
+        for (const ev of c?.evidence || []) {
+          const wid = await workIdOfRef(ev?.ref || ev?.textId, ev?.workId);
+          if (wid) candidateWorkIds.add(wid);
+        }
+      }
+    }
+  }
+  let hasAnyLeftOut = false;
+  for (const wid of candidateWorkIds) {
+    const allow = await allowForWork(wid);
+    if (allow && allow.leftOutList.length > 0) hasAnyLeftOut = true;
+  }
+  const threadWorkId = await workIdOfRef(thread?.anchor?.ref || thread?.anchor?.textId, thread?.anchor?.workId);
+
+  if (!hasExclusions && !hasAnyLeftOut) {
     return { allowed: list.slice(), excluded: [], excludedIds: new Set() };
   }
 
   const [archiveMap, outboundRecords] = await Promise.all([
-    loadArchiveExclusionMap(archiveDir),
+    hasExclusions ? loadArchiveExclusionMap(archiveDir) : Promise.resolve(null),
     listOutbound(archiveDir, { limit: 1000 }),
   ]);
   const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
 
-  const checkTurnAnchor = (anchor, at) => {
+  const matchLeftOut = async (rawRef, meta = {}) => {
+    const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
+    const textId = typeof meta.textId === 'string' ? meta.textId.trim() : '';
+    const kind = mapLeftOutKind(ref || textId, meta.kind);
+    const workId = await workIdOfRef(ref || textId, meta.workId || meta.manuscriptId || (kind === 'note' ? null : threadWorkId));
+    if (!workId) return null;
+    const allow = await allowForWork(workId);
+    if (!allow || allow.leftOutList.length === 0) return null;
+    const info = (ref && allow.leftOutInfo(ref, kind)) || (textId && textId !== ref && allow.leftOutInfo(textId, 'chapter'));
+    if (!info) return null;
+    return { ref: info.ref, label: info.label, leftOut: info, reason: `${info.label} is left out for this book.` };
+  };
+
+  const checkTurnAnchor = async (anchor, at) => {
     if (!anchor || typeof anchor !== 'object') return null;
     const baseMeta = { workId: anchor.workId, textId: anchor.textId, at };
     const refs = new Set();
@@ -875,17 +978,30 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
       for (const r of anchor.blockRefs) if (typeof r === 'string' && r.trim()) refs.add(r.trim());
     }
     for (const ref of refs) {
-      const hit = matchKept(exclusions, ref, baseMeta, archiveMap);
-      if (hit) return { ref, hit };
+      if (hasExclusions) {
+        const hit = matchKept(exclusions, ref, baseMeta, archiveMap);
+        if (hit) return { ref, hit };
+      }
+      if (hasAnyLeftOut) {
+        const lo = await matchLeftOut(ref, baseMeta);
+        if (lo) return { ref, hit: lo };
+      }
     }
     if (typeof anchor.workId === 'string' && anchor.workId.trim()) {
-      const hit = matchKept(exclusions, anchor.workId.trim(), { workId: anchor.workId.trim(), kind: 'work', at }, archiveMap);
-      if (hit) return { ref: anchor.workId.trim(), hit };
+      const wid = anchor.workId.trim();
+      if (hasExclusions) {
+        const hit = matchKept(exclusions, wid, { workId: wid, kind: 'work', at }, archiveMap);
+        if (hit) return { ref: wid, hit };
+      }
+      if (hasAnyLeftOut) {
+        const lo = await matchLeftOut(wid, { workId: wid, kind: 'work' });
+        if (lo) return { ref: wid, hit: lo };
+      }
     }
     return null;
   };
 
-  const checkOutboundAnchor = (rec) => {
+  const checkOutboundAnchor = async (rec) => {
     if (!rec || !Array.isArray(rec.items) || rec.items.length === 0) return null;
     // Check direct anchor item(s) recorded at the head of an agent turn's outbound record
     // (covers saved threads whose human turns predate turn.anchor without tripping on later context/MCP reads).
@@ -908,32 +1024,52 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
       if (!isDirectAnchor) break;
       if (i === 0 && it.workId) anchorWorkId = it.workId;
       if (it.ref || it.workId) {
-        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
-        if (hit) return { ref: it.ref || it.workId, hit };
+        if (hasExclusions) {
+          const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
+          if (hit) return { ref: it.ref || it.workId, hit };
+        }
+        if (hasAnyLeftOut) {
+          const lo = await matchLeftOut(it.ref || '', { workId: it.workId, manuscriptId: it.manuscriptId, kind: it.kind });
+          if (lo) return { ref: it.ref || it.workId, hit: lo };
+        }
       }
       if (it.kind !== 'anchor' && !anchorWorkId) break;
     }
     return null;
   };
 
-  const checkOutboundRecord = (rec, excludedTurnRefs) => {
+  const checkOutboundRecord = async (rec, excludedTurnRefs) => {
     if (!rec || !Array.isArray(rec.items)) return null;
     for (const it of rec.items) {
       if (!it) continue;
       if (it.kind === 'conversation-turn' || it.kind === 'conversation-question') {
         if (it.ref && excludedTurnRefs.has(it.ref)) {
-          return { ref: it.ref, hit: { ref: it.ref, reason: 'Earlier turn drew on now-private material.' } };
+          return { ref: it.ref, hit: { ref: it.ref, reason: 'Earlier turn drew on now-excluded material.' } };
         }
         continue;
       }
       if (it.kind === 'archive-context') {
-        const found = findExcludedRefInText(it.text, exclusions, archiveMap, rec.at);
-        if (found) return found;
+        if (hasExclusions) {
+          const found = findExcludedRefInText(it.text, exclusions, archiveMap, rec.at);
+          if (found) return found;
+        }
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
-        if (hit) return { ref: it.ref || it.workId, hit };
+        if (hasExclusions) {
+          const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
+          if (hit) return { ref: it.ref || it.workId, hit };
+        }
+        if (
+          hasAnyLeftOut &&
+          it.kind !== 'state' &&
+          it.kind !== 'project-rule' &&
+          it.kind !== 'skill' &&
+          !String(it.kind || '').startsWith('agent-memory')
+        ) {
+          const lo = await matchLeftOut(it.ref || '', { workId: it.workId, manuscriptId: it.manuscriptId, kind: it.kind });
+          if (lo) return { ref: it.ref || it.workId, hit: lo };
+        }
       }
     }
     return null;
@@ -953,30 +1089,44 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
 
     // 0. Check anchor saved on the turn itself.
     if (pt.anchor) {
-      match = checkTurnAnchor(pt.anchor, pt.at);
+      match = await checkTurnAnchor(pt.anchor, pt.at);
     }
 
     // 1. Check items recorded in this turn's own outbound ledger entry (or, for a saved human turn
     //    without turn.anchor in a regular conversation, the direct anchor of its following answer).
     const ownRec = pt.outboundId ? outboundById.get(pt.outboundId) : null;
     if (!match && ownRec) {
-      match = checkOutboundRecord(ownRec, excludedTurnRefs);
+      match = await checkOutboundRecord(ownRec, excludedTurnRefs);
     }
     if (!match && pt.by === 'you' && !pt.anchor && !Array.isArray(thread?.two)) {
       const next = list[idx + 1];
       const nextRec = next && next.by !== 'you' && next.outboundId ? outboundById.get(next.outboundId) : null;
-      if (nextRec) match = checkOutboundAnchor(nextRec);
+      if (nextRec) match = await checkOutboundAnchor(nextRec);
     }
     if (!match && pt.by === 'you' && Array.isArray(pt.passages) && pt.passages.length > 0) {
       let firstHit = null;
       let anyOpen = false;
       for (const p of pt.passages) {
         if (!p?.ref) continue;
-        const hit = matchKept(exclusions, p.ref, { at: pt.at }, archiveMap);
+        const hit = (hasExclusions && matchKept(exclusions, p.ref, { at: pt.at }, archiveMap))
+          || (hasAnyLeftOut && await matchLeftOut(p.ref, { workId: p.workId }));
         if (hit) firstHit ||= { ref: p.ref, hit };
         else anyOpen = true;
       }
       if (firstHit && !anyOpen) match = firstHit;
+    }
+    if (!match && pt.by !== 'you' && Array.isArray(pt.claims) && pt.claims.length > 0) {
+      for (const c of pt.claims) {
+        const evs = [...(c?.evidence || []), ...(Array.isArray(c?.words) ? c.words.flatMap((w) => w?.evidence || []) : [])];
+        for (const ev of evs) {
+          const ref = ev?.ref || ev?.textId;
+          if (!ref) continue;
+          const hit = (hasExclusions && matchKept(exclusions, ref, { workId: ev.workId, textId: ev.textId, at: pt.at }, archiveMap))
+            || (hasAnyLeftOut && await matchLeftOut(ref, { workId: ev.workId, textId: ev.textId }));
+          if (hit) { match = { ref, hit }; break; }
+        }
+        if (match) break;
+      }
     }
 
     // 2. Check any MCP tool reads made by this turn's agent while the turn was running.
@@ -988,7 +1138,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
           if (!rec || rec.agent !== pt.by || !String(rec.purpose || '').startsWith('mcp:')) continue;
           const recMs = Date.parse(rec.at || '');
           if (Number.isFinite(recMs) && recMs >= startMs && recMs <= endMs) {
-            const mcpHit = checkOutboundRecord(rec, excludedTurnRefs);
+            const mcpHit = await checkOutboundRecord(rec, excludedTurnRefs);
             if (mcpHit) { match = mcpHit; break; }
           }
         }
@@ -996,7 +1146,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
 
     // 3. Check directives and memory updates attached to the turn.
-    if (!match && Array.isArray(pt.memoryUpdates)) {
+    if (!match && hasExclusions && Array.isArray(pt.memoryUpdates)) {
       for (const mu of pt.memoryUpdates) {
         if (mu?.id) {
           const hit = matchExclusion(exclusions, mu.id, { kind: 'agent-memory' }, archiveMap);
@@ -1004,7 +1154,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         }
       }
     }
-    if (!match && Array.isArray(pt.directives)) {
+    if (!match && hasExclusions && Array.isArray(pt.directives)) {
       for (const d of pt.directives) {
         const found = findExcludedRefInValue(d?.target, exclusions, archiveMap, pt.at)
           || findExcludedRefInValue(d?.params, exclusions, archiveMap, pt.at);
@@ -1013,7 +1163,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
 
     // 4. Check explicit archive refs in the turn text.
-    if (!match && pt.text) {
+    if (!match && hasExclusions && pt.text) {
       match = findExcludedRefInText(pt.text, exclusions, archiveMap, pt.at);
     }
 
@@ -1025,7 +1175,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     if (match) {
       matchesByIdx.set(idx, match);
       excludedTurnRefs.add(turnRef);
-    } else if (pt.text) {
+    } else if (hasExclusions && pt.text) {
       const normTurn = normalizeMatchText(pt.text);
       if (normTurn.length >= 12) {
         textScanCandidates.push({ idx, pt, normTurn, quotes: extractTurnQuotes(pt.text) });
@@ -1034,12 +1184,15 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   }
 
   // 5. Stream-scan remaining turns against quoted/verbatim material in ALL excluded archive items.
-  if (textScanCandidates.length > 0) {
+  if (hasExclusions && textScanCandidates.length > 0) {
     await scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMap, outboundRecords, textScanCandidates, matchesByIdx);
   }
 
-  // 6. Propagate transitive exclusions (e.g. a later turn whose outbound record included a turn caught in step 5,
-  //    or an earlier multi-agent round whose answers all drew on now-excluded material).
+  // 6. Propagate transitive exclusions:
+  //    - Drop any earlier human turn whose finished agent answer(s) were all excluded so an agent
+  //      never sees an orphaned earlier question without its answer.
+  //    - For regular conversations, also drop an agent turn lacking its own outbound record (e.g. a
+  //      kept quick answer) when its paired human question was excluded.
   if (Array.isArray(thread?.two)) {
     for (let idx = 0; idx < list.length; idx++) {
       const pt = list[idx];
@@ -1059,6 +1212,45 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         matchesByIdx.set(idx, firstAnswerHit);
       }
     }
+  } else {
+    const idxByTurnId = new Map();
+    for (let idx = 0; idx < list.length; idx++) {
+      if (list[idx]?.id) idxByTurnId.set(list[idx].id, idx);
+    }
+    let lastHumanIdx = -1;
+    for (let idx = 0; idx < list.length; idx++) {
+      const pt = list[idx];
+      if (!pt) continue;
+      if (pt.by === 'you') {
+        lastHumanIdx = idx;
+        continue;
+      }
+      if (matchesByIdx.has(idx)) continue;
+      const ownRec = pt.outboundId ? outboundById.get(pt.outboundId) : null;
+      if (ownRec) continue;
+      const pairedIdx = pt.replyTo && idxByTurnId.has(pt.replyTo) ? idxByTurnId.get(pt.replyTo) : lastHumanIdx;
+      if (pairedIdx >= 0 && matchesByIdx.has(pairedIdx)) {
+        matchesByIdx.set(idx, matchesByIdx.get(pairedIdx));
+      }
+    }
+    for (let idx = 0; idx < list.length; idx++) {
+      const pt = list[idx];
+      if (!pt || pt.by !== 'you' || matchesByIdx.has(idx)) continue;
+      let firstAnswerHit = null;
+      let doneCount = 0;
+      let allDoneExcluded = true;
+      for (let j = idx + 1; j < list.length && list[j]?.by !== 'you'; j++) {
+        const ans = list[j];
+        if (!ans || ans.status !== 'done') continue;
+        doneCount += 1;
+        const hit = matchesByIdx.get(j) || null;
+        if (hit) firstAnswerHit ||= hit;
+        else allDoneExcluded = false;
+      }
+      if (doneCount > 0 && allDoneExcluded && firstAnswerHit) {
+        matchesByIdx.set(idx, firstAnswerHit);
+      }
+    }
   }
 
   const allowed = [];
@@ -1073,7 +1265,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     let match = matchesByIdx.get(idx) || null;
     if (!match && pt.outboundId) {
       const ownRec = outboundById.get(pt.outboundId);
-      if (ownRec) match = checkOutboundRecord(ownRec, finalExcludedTurnRefs);
+      if (ownRec) match = await checkOutboundRecord(ownRec, finalExcludedTurnRefs);
     }
     if (match) {
       excludedIds.add(pt.id);
@@ -1082,6 +1274,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         ref: turnRef,
         matchedExclusion: match.hit?.ref || match.ref,
         title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+        ...(match.hit?.leftOut ? { leftOut: match.hit.leftOut } : {}),
         reason: match.hit?.reason || `Earlier turn draws on private item (${match.hit?.label || match.ref}).`,
       });
     } else {
@@ -1334,8 +1527,12 @@ export async function previewConversationOutbound(
     }
     if (replyToTurnId && priorPrivacy.excludedIds.has(replyToTurnId)) {
       preview.allowed = false;
+      const ex = priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${replyToTurnId}`);
+      if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
       if (!preview.blockedReason) {
-        preview.blockedReason = 'That earlier reply draws on material marked never to be sent to agents.';
+        preview.blockedReason = ex?.leftOut
+          ? `${ex.leftOut.label || 'This'} is left out for this book.`
+          : 'That earlier reply draws on material marked never to be sent to agents.';
       }
     }
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -1347,8 +1544,12 @@ export async function previewConversationOutbound(
         : findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
       if (includeQuestion && !reusedTurn || reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
         preview.allowed = false;
+        const ex = reusedTurn ? priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${reusedTurn.id}`) : null;
+        if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
         if (!preview.blockedReason) {
-          preview.blockedReason = 'That earlier question draws on material marked never to be sent to agents.';
+          preview.blockedReason = ex?.leftOut
+            ? `${ex.leftOut.label || 'This'} is left out for this book.`
+            : 'That earlier question draws on material marked never to be sent to agents.';
         }
       }
     }
@@ -1889,9 +2090,23 @@ export async function runConversationTurn(
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
     const existingPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
     if (replyToTurn && existingPrivacy.excludedIds.has(replyToTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${replyToTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier reply draws on material marked never to be sent to agents.');
     }
     if (reusedPromptTurn && existingPrivacy.excludedIds.has(reusedPromptTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${reusedPromptTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier question draws on material marked never to be sent to agents.');
     }
   }

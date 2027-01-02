@@ -69,7 +69,7 @@ try {
     await p.evaluate(() => { const b = [...document.querySelectorAll('.margin.left .gloss-toggle')].at(-1); b.closest('.gloss').classList.remove('folded'); b.click(); }); await p.waitForSelector('.dlg'); await lay();
     same((await kinds()).filter((k) => k.dialog), [{ dialog: true, folded: false, role: 'dialog', name: 'Ask' }], 'the open Ask');
     await p.focus('.dlg .dl-line'); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await lay(); const left = await kinds(); ok(left.length === 3 && !left.some((k) => k.role === 'dialog' || k.name === 'Ask'), 'left behind: ' + JSON.stringify(left));
-    const last = p.locator('.margin.left > .folded').last(), words = await last.locator('.gx').innerText(); await last.focus(); await p.keyboard.press('Enter'); await p.waitForFunction((words) => [...document.querySelectorAll('.margin.left > .gloss')].some((e) => e.innerText.includes(words) && !e.classList.contains('folded')), words.slice(0, 9));
+    const last = p.locator('.margin.left > .folded').last(), words = await last.locator('.gx').innerText(); await last.focus(); await p.keyboard.press('Enter'); await p.waitForFunction((words) => [...document.querySelectorAll('.margin.left > .dlg')].some((e) => e.innerText.includes(words)), words.slice(0, 9));
     await small.close(); await own.stop(true);
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));

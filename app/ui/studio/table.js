@@ -341,9 +341,11 @@ export function mountTable(host, route, ctx) {
   }
 
   let addingChapter = false;
-  function addNewChapter() {
-    if (addingChapter) return;
+  let lastChapterAddedAt = 0;
+  function addNewChapter(e) {
+    if (e?.detail > 1 || addingChapter || Date.now() - lastChapterAddedAt < 450) return;
     addingChapter = true;
+    lastChapterAddedAt = Date.now();
     for (const btn of manuscriptCol.querySelectorAll('.tb-add-chapter')) btn.disabled = true;
     return inOrder(async () => {
       try {
@@ -391,6 +393,7 @@ export function mountTable(host, route, ctx) {
             }),
           });
         } catch (err) {
+          lastChapterAddedAt = 0;
           setStatus(err?.message || 'Could not add chapter.');
         }
       } finally {
@@ -780,7 +783,7 @@ export function mountTable(host, route, ctx) {
                 class: 'tb-add-chapter',
                 'aria-label': essay ? 'New section' : 'New chapter',
                 title: essay ? 'New section' : 'New chapter',
-                onclick: () => addNewChapter(),
+                onclick: (e) => addNewChapter(e),
               },
               essay ? '+ New section' : '+ New chapter'
             )
@@ -804,7 +807,7 @@ export function mountTable(host, route, ctx) {
       if (isSingle) {
         manuscriptCol.replaceChildren(
           focal,
-          h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter'))
+          h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: (e) => addNewChapter(e) }, essay ? '+ New section' : '+ New chapter'))
         );
         return;
       }
@@ -911,7 +914,7 @@ export function mountTable(host, route, ctx) {
       const addSlot = h(
         'div',
         { class: 'tb-slot form-add' },
-        h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter')
+        h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: (e) => addNewChapter(e) }, essay ? '+ New section' : '+ New chapter')
       );
 
       manuscriptCol.replaceChildren(
