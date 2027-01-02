@@ -6,8 +6,22 @@ import { studioSuite } from './helpers/studio-app.mjs';
 
 // Down the contents to a scene: its row is there once you have come to its chapter.
 const toScene = async (p, scene) => {
-  const chosen = () => p.textContent('.desk-panel:not([hidden]) .pp-row[aria-selected=true] .pp-t'); await p.waitForFunction(() => document.activeElement?.closest('.desk-panel:not([hidden])')); await p.keyboard.press('Home');
-  for (let i = 0, was = ''; i < 60; i++) { const now = await chosen(); if (now.includes(scene)) return; await p.keyboard.press(now === was ? 'Home' : 'ArrowDown'); was = now; await p.waitForTimeout(40); }
+  const chosen = () => p.evaluate(() => {
+    const r = document.querySelector('.desk-panel:not([hidden]) .pp-row[aria-selected=true]');
+    return { text: r?.querySelector('.pp-t')?.textContent || '', chapter: !!r?.classList.contains('chapter'), here: !!r?.classList.contains('here') };
+  });
+  await p.waitForFunction(() => document.activeElement?.closest('.desk-panel:not([hidden])'));
+  await p.keyboard.press('Home');
+  for (let i = 0; i < 60; i++) {
+    let now = await chosen();
+    if (now.text.includes(scene)) return;
+    if (now.chapter && !now.here) {
+      await p.waitForSelector('.desk-panel:not([hidden]) .pp-row.chapter.here[aria-selected=true]');
+      now = await chosen();
+      if (now.text.includes(scene)) return;
+    }
+    await p.keyboard.press('ArrowDown');
+  }
   throw new Error(`${scene} is not in the contents: ${JSON.stringify(await p.evaluate(() => [document.activeElement.className, ...[...document.querySelectorAll('.desk-panel:not([hidden]) .pp-row')].map((x) => x.className + '|' + x.textContent.slice(0, 20))]))}`);
 };
 
