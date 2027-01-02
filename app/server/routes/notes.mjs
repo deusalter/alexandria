@@ -8,6 +8,7 @@ import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
 import {
   getNotesTree,
+  getNotesCatalogue,
   listNotes,
   listNoteNames,
   getNote,
@@ -127,6 +128,20 @@ export const routes = [
       const forAgents = parseBoolParam(query.get('forAgents'), false);
       const allFolders = parseBoolParam(query.get('allFolders'), false);
       const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
+      sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'GET',
+    path: '/api/notes/catalogue',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sort = query.get('sort') === 'updated' ? 'updated' : 'name';
+      const recent = query.get('recent') ? Number(query.get('recent')) : 4;
+      const perFolder = query.get('perFolder') ? Number(query.get('perFolder')) : 7;
+      const looseLimit = query.get('looseLimit') ? Number(query.get('looseLimit')) : 21;
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await getNotesCatalogue(archiveDir, { recent, perFolder, looseLimit, sort, sync });
       sendJson(res, 200, result);
     },
   },
@@ -270,6 +285,7 @@ export const routes = [
           expectedRev: rev,
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
+          saveKey: typeof body.saveKey === 'string' ? body.saveKey : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
           startClosed: Boolean(body.startClosed),
         });

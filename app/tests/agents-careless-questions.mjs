@@ -124,8 +124,8 @@ put('summons/s-quay-1.json', {
   prompt: 'Who is Halvorsen?',
   response: ['PRIOR_QA_HALVORSEN Captain Halvorsen is the harbour master who signed the manifest.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'Who is Halvorsen?', status: 'done', at: '2026-12-20T10:00:00Z' },
-    { id: 'turn-2', by: 'claude', text: 'PRIOR_QA_HALVORSEN Captain Halvorsen is the harbour master who signed the manifest.', status: 'done', at: '2026-12-20T10:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'Who is Halvorsen?', sources: [{ ref: 't-quay-1:2', kind: 'block', workId: 'w-quay', textId: 't-quay-1' }], status: 'done', at: '2026-12-20T10:00:00Z' },
+    { id: 'turn-2', by: 'claude', text: 'PRIOR_QA_HALVORSEN Captain Halvorsen is the harbour master who signed the manifest.', sources: [{ ref: 't-quay-1:2', kind: 'block', workId: 'w-quay', textId: 't-quay-1' }, { ref: 'w-quay', kind: 'work', workId: 'w-quay' }], status: 'done', at: '2026-12-20T10:00:05Z' },
   ],
 });
 
@@ -151,8 +151,8 @@ put('summons/s-ms-1.json', {
   prompt: 'Is Tomas trustworthy here?',
   response: ['PRIOR_STUDIO_TOMAS Tomas Lind is concealing the ledger key from the inquiry.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'Is Tomas trustworthy here?', status: 'done', at: '2026-12-21T10:00:00Z' },
-    { id: 'turn-2', by: 'claude', text: 'PRIOR_STUDIO_TOMAS Tomas Lind is concealing the ledger key from the inquiry.', status: 'done', at: '2026-12-21T10:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'Is Tomas trustworthy here?', sources: [{ ref: `${MS}/01:2`, kind: 'chapter', workId: MS }], status: 'done', at: '2026-12-21T10:00:00Z' },
+    { id: 'turn-2', by: 'claude', text: 'PRIOR_STUDIO_TOMAS Tomas Lind is concealing the ledger key from the inquiry.', sources: [{ ref: `${MS}/01:2`, kind: 'chapter', workId: MS }, { ref: `${MS}/01`, kind: 'chapter', workId: MS }], status: 'done', at: '2026-12-21T10:00:05Z' },
   ],
 });
 

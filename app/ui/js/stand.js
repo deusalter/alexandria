@@ -19,7 +19,7 @@ import { onWhileThere } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
-import { layGrid, linesOf, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
+import { breakableParts, keepShortHyphens, layGrid, linesOf, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
@@ -105,10 +105,22 @@ export function boundCover(w, b, u = 1, { onerror, spine } = {}) {
   if (spine) style['--bk-book-spine'] = spine;
   else if (w.spineColor) style['--bk-book-spine'] = w.spineColor;
   const img = picture(coverOf(w), { class: 'st-bound-img', draggable: 'false', onerror });
+  const innerW = b.w - spineW - blockW;
+  const titleText = titleOf(w);
+  const rawAuthor = !w.id?.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+  let band = null;
+  if (innerW >= 84 * u) {
+    const titlePx = Math.round(Math.max(11.5, Math.min(16, innerW * .068)));
+    const authorPx = Math.round(Math.max(10.5, Math.min(12.5, innerW * .052)));
+    band = h('div', { class: 'st-bound-band', 'aria-hidden': 'true' },
+      h('div', { class: 'st-bound-title', ...runs(titleText, w.lang), style: { fontSize: titlePx + 'px' } }, titleText),
+      rawAuthor ? h('div', { class: 'st-bound-author', ...runs(rawAuthor, w.lang), style: { fontSize: authorPx + 'px' } }, rawAuthor) : null);
+  }
   return h('div', { class: 'st-bound', 'data-pages': String(pages), style },
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
-    h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
+    h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }),
+    band);
 }
 
 /** Measures where a standing spine's lettering reaches (in px from the top of the book) so themes
@@ -164,17 +176,17 @@ export function spineFreeBand(book, b, { u = 1, measure } = {}, { padY = 0, bott
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
 /** The largest of the sizes at which every word of a title fits a width and it takes three lines at most; a very long one is smaller. */
 export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3, breakLong = false) {
-  const words = title.split(/\s+/); room *= .97; // letters are cut a little differently at every size
+  const words = breakableParts(title); room *= .97; // letters are cut a little differently at every size
   for (const px of sizes) {
     let x = 0, lines = 1;
-    for (const w of words) { const m = measure(w, px * u), gap = .26 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
-    if ((lines <= most || px < 21) && lines * px * leading * u <= height && words.every(w => measure(w, px * u) <= room)) return px * u;
+    for (const w of words) { const m = measure(w.text, px * u), gap = w.gap ? .26 * px * u : 0; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
+    if ((lines <= most || px < 21) && lines * px * leading * u <= height && words.every(w => measure(w.text, px * u) <= room)) return px * u;
   }
   if (breakLong) {
     for (const px of sizes) {
       let x = 0, lines = 1;
       for (const w of words) {
-        const m = measure(w, px * u), gap = .26 * px * u;
+        const m = measure(w.text, px * u), gap = w.gap ? .26 * px * u : 0;
         if (m > room) {
           if (x) { lines++; x = 0; }
           const extra = Math.max(1, Math.ceil(m / room));
@@ -193,8 +205,18 @@ export function shorten(title, room, height, px, measure, leading = 1.12) {
   const most = Math.max(1, Math.floor(height / (px * leading) + .05)), fits = text => linesOf(text, px, room * .92, measure) <= most;
   if (fits(title)) return title;
   const head = title.split(/\s*[:;(]\s*/)[0]; if (head.length > 3 && fits(head)) return head;
-  const words = title.split(/\s+/); while (words.length > 1 && !fits(words.join(' ') + '…')) words.pop();
-  return words.join(' ').replace(/[\s,;:.–—-]+$/, '') + '…';
+  const words = title.split(/\s+/);
+  if (words.length > 1) {
+    while (words.length > 1 && !fits(words.join(' ') + '…')) words.pop();
+    return words.join(' ').replace(/[\s,;:.–—-]+$/, '') + '…';
+  }
+  const parts = breakableParts(title);
+  if (parts.length > 1) {
+    const out = parts.map(p => p.text);
+    while (out.length > 1 && !fits(out.join('') + '…')) out.pop();
+    return out.join('').replace(/[\s,;:.–—-]+$/, '') + '…';
+  }
+  return title;
 }
 
 /** The words of a title on a cover, where it is set at this size: at the smallest it takes less than half of the board. */
@@ -254,9 +276,9 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         const room = Math.max(36, W - 26 * u), high = Math.max(44, H - 54 * u);
         const px = fitTitle(titleOf(w), room, high, u, onCover, [20, 18, 16, 14, 12.5, 11, 10, 9]);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room, px, onCover);
+        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room * 1.03, px, onCover);
         it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          shownTitle.replace(/-/g, '\u2011')));
+          keepShortHyphens(shownTitle, room, px, onCover)));
         if (rawAuthor) it.append(h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       dress(it, w, b, look);
@@ -286,10 +308,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
   const stage = h('div', { class: 'st-stage' });
+  const pan = h('div', { class: 'shelf-pan' }, stage);
   const pinName = h('span', { class: 'shelf-pin-name' });
   const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
   if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' }));
-  el.append(pin, stage);
+  el.append(pin, pan);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   let groupFont = '';
@@ -431,6 +454,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const panning = W > visW + 1 && Math.max(p.width, ...(p.rows || []).map(r => r.end || 0)) > visW + 1;
     el.dataset.pan = String(panning);
     stage.style.width = panning ? Math.ceil(Math.max(p.width, ...(p.rows || []).map(r => r.end || 0))) + 'px' : '';
+    if (!panning && pan.scrollLeft) pan.scrollLeft = 0;
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls && !panning) pane();
   }
   let workList = null, workById = new Map();
@@ -453,7 +477,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     else if (b.face && hasPicture(w)) { it.classList.add('st-has-pic'); it.append(boundCover(w, b, u, { onerror: () => lost(w) })); }
     else if (b.face) {
       const room = b.w - 52 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
-      it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+      const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room * 1.04, px, onCover);
+      it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, keepShortHyphens(shownTitle, room, px, onCover)), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
     else {
       const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
@@ -503,7 +528,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    const sameGrid = was
+      && p.rows.length === was.rows.length
+      && Math.abs(p.rowH - was.rowH) < 1
+      && p.rows[0]?.books?.length === was.rows[0]?.books?.length
+      && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
     let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
@@ -524,7 +553,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       }
     } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
-      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+      if (r) { const to = standAt(p, r.i, top, now.first); if (to != null) top = to; }
     }
     const viewH = roomNow().case || el.clientHeight;
     const totalH = (p.over || 0) + p.rows.length * p.rowH + (look.sag || 0);
@@ -545,8 +574,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const holdStill = restOnRows(el, () => p);
   function panToBook(id, smooth = false) {
     if (!p || !id) return;
-    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
-      if (el.scrollLeft) el.scrollLeft = 0;
+    if (el.dataset.pan !== 'true' || pan.scrollWidth <= pan.clientWidth + 1) {
+      if (pan.scrollLeft) pan.scrollLeft = 0;
       return;
     }
     let b = null;
@@ -555,12 +584,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       if (b) break;
     }
     if (!b) return;
-    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const padL = parseFloat(getComputedStyle(pan).paddingLeft) || 0;
     const bLeft = padL + b.x;
     const bRight = bLeft + b.w;
-    const sL = el.scrollLeft;
-    const cW = el.clientWidth;
-    const maxL = Math.max(0, el.scrollWidth - cW);
+    const sL = pan.scrollLeft;
+    const cW = pan.clientWidth;
+    const maxL = Math.max(0, pan.scrollWidth - cW);
     const gap = Math.min(20 * look.u, cW * 0.08);
     if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
     let target = sL;
@@ -572,7 +601,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     if (Math.abs(target - sL) <= 1) return;
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+    pan.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
   }
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
     panToBook(id, smooth);
@@ -602,10 +631,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const focusId = c.selected || c.cursor;
     walk.sync(focusId);
     if (!p) return;
-    if (same && !c.alone && sizeNow() === size) {
-      if (p.mode === 'case') { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); }
+    if (p.mode === 'case' && same && !c.alone && sizeNow() === size) {
+      const r = rowByBook.get(focusId); if (r && !r.done) fill(r);
       mark();
       bringIn(focusId, true, c.first);
+    } else if (p.mode !== 'case' && same && !c.alone && sizeNow() === size) {
+      drawRow();
+      panToBook(focusId, true);
     } else draw(); // alone: the book beside its details, which change
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
@@ -634,7 +666,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (dead || !el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!ctx.flapLock && now.flapLock) now.flapLock = null; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
     offRail = onWhileThere(el, 'rail:layout', () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {

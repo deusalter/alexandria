@@ -21,6 +21,7 @@ import { createVersionSnapshot } from '../manuscripts/versions.mjs';
 import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
+  buildSiblingLookup,
   canonicalPathKey,
   checkPortableFilename,
   classifyArchiveFile,
@@ -612,6 +613,7 @@ export async function reconcileSyncArchive(
     const fileEntries = entries.filter((e) => e.isFile());
     const dirEntries = entries.filter((e) => e.isDirectory());
     const siblingFileNames = fileEntries.map((e) => e.name);
+    const siblingLookup = buildSiblingLookup(siblingFileNames);
     const dirSig = dirEntrySignature(entries);
 
     // 1. Detect case-only and Unicode NFC/NFD name collisions among siblings in this directory.
@@ -769,14 +771,15 @@ export async function reconcileSyncArchive(
       const info = await inspectFileIntegrity(abs, name, stat, { archiveDir: base, relPath: noteRel });
       return { stat, info };
     }
-    const knownHosts = notes ? await getPeerMachines() : null;
+    const peersNow = await getPeerMachines();
+    const knownHosts = notes ? peersNow : null;
     for (let i = 0; i < fileEntries.length; i++) {
       if (notes && i % batch === 0) {
         const group = fileEntries.slice(i, i + batch);
         // Fast path skips full sync parse only when no file in the group even looks like a copy.
         const maybeCopyInGroup = (e) => {
-          if (copyOfNote(e.name, siblingFileNames)) return true;
-          const maybe = parseConflictFilename(e.name, siblingFileNames, { allowAmbiguous: true, knownHosts });
+          if (copyOfNote(e.name, siblingLookup)) return true;
+          const maybe = parseConflictFilename(e.name, siblingLookup, { allowAmbiguous: true, knownHosts, oneDriveDeviceOnly: true });
           return Boolean(maybe && maybe.matchedSibling && maybe.provider === 'onedrive' && maybe.device);
         };
         inspected = group.some(maybeCopyInGroup) ? null : await Promise.all(group.map(inspectNote));
@@ -795,7 +798,7 @@ export async function reconcileSyncArchive(
           !name.startsWith('.') &&
           !isSyncTempFile(name) &&
           !collisionSecondaryNames.has(name) &&
-          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: await getPeerMachines() });
+          parseConflictFilename(name, siblingLookup, { allowAmbiguous: true, knownHosts: peersNow });
         if (!namePlaceholder && !nameConflict) {
           if (!name.startsWith('.') && !isSyncTempFile(name)) {
             const portableProblems = checkPortableFilename(name);
@@ -831,8 +834,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const peersNow = await getPeerMachines();
-      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+      let parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingLookup, {
         archiveDir: base,
         peers: peersNow,
         seenNotes: `${relPrefix}/`.startsWith('memory/notes/') ? getSeenNotes() : null,
@@ -840,7 +842,7 @@ export async function reconcileSyncArchive(
       // Unwrap chained copies ("copy of a copy") back to the root file for auto-mergeable archive files
       // (rules, archive metadata, state.json, and append-only JSONL lists).
       if (!inspected && isStructuredArchiveDir(relPrefix)) {
-        const rootUnwrapped = unwrapConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: peersNow });
+        const rootUnwrapped = unwrapConflictFilename(name, siblingLookup, { allowAmbiguous: true, knownHosts: peersNow });
         if (rootUnwrapped) {
           const rootName = rootUnwrapped.matchedSibling || rootUnwrapped.originalName;
           const rootRel = relPrefix ? `${relPrefix}/${rootName}` : rootName;
@@ -947,15 +949,25 @@ export async function reconcileSyncArchive(
 
         // Smart merge for `state.json` conflict copies (never resurrects stepped-back arrangements).
         if (cls.domain === 'state' && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
-          const primaryObj = primaryInfo && primaryInfo.status === 'ok' && primaryInfo.json ? primaryInfo.json : {};
-          const { merged, changed } = mergeStateJson(primaryObj, conflictInfo.json, {
-            primaryMtimeMs: primaryStat ? primaryStat.mtimeMs : 0,
-            conflictMtimeMs: st ? st.mtimeMs : 0,
-          });
-          if (changed || !primaryExists) {
-            if (primaryExists) await copyToTrash(base, primaryAbs).catch(() => {});
-            await atomicWriteJson(primaryAbs, merged);
-          }
+          await inTurn(base, primaryRel, () => untilKept(async () => {
+            const curRaw = await fs.readFile(primaryAbs, 'utf8').catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
+            const curStat = curRaw !== null ? await safeStat(primaryAbs) : null;
+            let curObj = {};
+            if (curRaw !== null) {
+              try {
+                const parsed = JSON.parse(curRaw.replace(/^\uFEFF/, ''));
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) curObj = parsed;
+              } catch {}
+            }
+            const { merged, changed } = mergeStateJson(curObj, conflictInfo.json, {
+              primaryMtimeMs: curStat ? curStat.mtimeMs : 0,
+              conflictMtimeMs: st ? st.mtimeMs : 0,
+            });
+            if (changed || curRaw === null) {
+              if (curRaw !== null) await copyToTrash(base, primaryAbs).catch(() => {});
+              await atomicWriteJson(primaryAbs, merged, { beforeRename: () => stillHolds(primaryAbs, curRaw) });
+            }
+          }));
           await moveToTrash(base, fullPath).catch(() => {});
           autoMerged += 1;
           mergedRelPaths.push(primaryRel);
@@ -1094,8 +1106,10 @@ export async function reconcileSyncArchive(
               const theirsObj = JSON.parse(info.markers.theirsText);
               if (oursObj && typeof oursObj === 'object' && theirsObj && typeof theirsObj === 'object') {
                 const { merged } = mergeStateJson(oursObj, theirsObj);
-                await copyToTrash(base, fullPath).catch(() => {});
-                await atomicWriteJson(fullPath, merged);
+                await inTurn(base, relPath, async () => {
+                  await copyToTrash(base, fullPath).catch(() => {});
+                  await atomicWriteJson(fullPath, merged);
+                });
                 fileCheckCache.delete(relPath);
                 autoMerged += 1;
                 mergedRelPaths.push(relPath);
@@ -1433,8 +1447,14 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
-/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
-const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
+/** What you save here takes its turn to write a book's marks, state, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => {
+  const domain = classifyArchiveFile(relPath).domain;
+  const queue = { annotations: 'notes', words: 'memory::yours', state: 'state' }[domain];
+  const lock = { annotations: 'notes', state: 'state' }[domain];
+  const run = lock ? () => withArchiveLock(base, lock, work) : work;
+  return queue ? enqueueWrite(archiveQueueKey(base, queue), run) : run();
+};
 
 /** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
 async function writeJoinedRules(base) {

@@ -150,6 +150,18 @@ function readOoxmlToggle(parentNode, tag) {
   return true;
 }
 
+function readStrikeToggle(rPr) {
+  const s = readOoxmlToggle(rPr, 'strike');
+  const d = readOoxmlToggle(rPr, 'dstrike');
+  if (s === true || d === true) return true;
+  if (s === false || d === false) return false;
+  return undefined;
+}
+
+function isLinkStyleName(styleId, styleName) {
+  return /hyperlink/i.test(String(styleId || '')) || /hyperlink/i.test(String(styleName || ''));
+}
+
 // ---------- Core Metadata, Styles, and Relationships ----------
 
 function extractFlatText(val) {
@@ -297,17 +309,20 @@ function parseStyles(zip) {
       let sc = undefined;
       let u = undefined;
       let strike = undefined;
+      let vertAlign = undefined;
       let rtl = undefined;
       if (rPr) {
         em = readOoxmlToggle(rPr, 'i');
         strong = readOoxmlToggle(rPr, 'b');
         sc = readOoxmlToggle(rPr, 'smallcaps');
         u = readOoxmlToggle(rPr, 'u');
-        strike = readOoxmlToggle(rPr, 'strike') || readOoxmlToggle(rPr, 'dstrike');
+        strike = readStrikeToggle(rPr);
+        const va = String(getXmlAttr(findFirstChild(rPr, 'vertalign'), 'val') || '').toLowerCase();
+        if (va) vertAlign = va;
         rtl = readOoxmlToggle(rPr, 'rtl');
       }
 
-      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, numId, ilvl, em, strong, sc, u, strike, rtl });
+      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, numId, ilvl, em, strong, sc, u, strike, vertAlign, rtl });
     }
   }
 
@@ -330,6 +345,8 @@ function parseStyles(zip) {
         sc: false,
         u: false,
         strike: false,
+        vertAlign: '',
+        isLink: isLinkStyleName(id, ''),
         rtl: false,
       };
       resolvedCache.set(id, fallback);
@@ -369,6 +386,8 @@ function parseStyles(zip) {
       sc: raw.sc !== undefined ? raw.sc : Boolean(parent?.sc),
       u: raw.u !== undefined ? raw.u : Boolean(parent?.u),
       strike: raw.strike !== undefined ? raw.strike : Boolean(parent?.strike),
+      vertAlign: raw.vertAlign !== undefined ? raw.vertAlign : (parent?.vertAlign || ''),
+      isLink: isLinkStyleName(raw.id, raw.name) || Boolean(parent?.isLink),
       rtl: raw.rtl !== undefined ? raw.rtl : Boolean(parent?.rtl),
     };
     resolvedCache.set(id, res);
@@ -749,6 +768,8 @@ function formatOmmlNode(node, depth = 0) {
 const LOOKS = ['em', 'strong', 'sc', 'u', 'strike', 'sup', 'sub'];
 const looksOf = (from, and) => Object.fromEntries(LOOKS.map((k) => [k, Boolean(from[k] && (!and || and[k]))]));
 
+const applyBreaks = (pd) => pd.breakAt.reduce((t, at) => t.slice(0, at) + '\n' + t.slice(at + 1), pd.text);
+
 function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
   if (!preserveBreaks) {
     let out = '';
@@ -758,7 +779,7 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
     const breakAt = []; // the spaces that were a line break typed inside the paragraph
     let seenNonSpace = false;
     let pendingSpace = false;
-    let pendingBreak = false;
+    let pendingBreaks = 0;
     let pendingFlags = null;
 
     const pushChar = (ch, flags) => {
@@ -778,7 +799,7 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
       if (seg.lineBreak) {
         if (seenNonSpace) {
           pendingSpace = true;
-          pendingBreak = true;
+          pendingBreaks += 1;
           pendingFlags = looksOf({});
         }
         continue;
@@ -792,11 +813,17 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
             pendingFlags = looksOf(seg, pendingFlags);
           }
         } else {
-          if (pendingSpace) {
-            if (pendingBreak) breakAt.push(out.length);
+          if (pendingBreaks > 0) {
+            for (let b = 0; b < pendingBreaks; b++) {
+              breakAt.push(out.length);
+              pushChar(' ', looksOf({}));
+            }
+            pendingSpace = false;
+            pendingBreaks = 0;
+            pendingFlags = null;
+          } else if (pendingSpace) {
             pushChar(' ', looksOf(seg, pendingFlags));
             pendingSpace = false;
-            pendingBreak = false;
             pendingFlags = null;
           }
           seenNonSpace = true;
@@ -948,7 +975,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     }
   }
 
-  function walkRun(rNode, rtlOverride = false) {
+  function walkRun(rNode, rtlOverride = false, inLink = false) {
     const rPr = findFirstChild(rNode, 'rpr');
     const rStyleEl = rPr ? findFirstChild(rPr, 'rstyle') : null;
     const rStyle = rStyleEl ? styles.get(getXmlAttr(rStyleEl, 'val') || '') : null;
@@ -956,11 +983,13 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     let em = Boolean(rStyle?.em ?? pStyle?.em);
     let strong = Boolean(rStyle?.strong ?? pStyle?.strong);
     let sc = Boolean(rStyle?.sc ?? pStyle?.sc);
-    // A link is underlined by its style in Word; here a link is not a word somebody underlined.
-    let u = Boolean((/hyperlink/i.test(rStyle?.id || '') ? false : rStyle?.u) ?? pStyle?.u);
+    const linked = inLink || Boolean(rStyle?.isLink || pStyle?.isLink);
+    // A link is underlined by Word or Google Docs; here a link is not a word somebody underlined.
+    let u = linked ? false : Boolean(rStyle?.u ?? pStyle?.u);
     let strike = Boolean(rStyle?.strike ?? pStyle?.strike);
-    let sup = false;
-    let sub = false;
+    const styleVert = rStyle?.vertAlign || pStyle?.vertAlign || '';
+    let sup = styleVert === 'superscript';
+    let sub = styleVert === 'subscript';
     let rtl = Boolean(rtlOverride || (rStyle?.rtl ?? pStyle?.rtl));
 
     if (rPr) {
@@ -971,8 +1000,8 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
       const scVal = readOoxmlToggle(rPr, 'smallcaps');
       if (scVal !== undefined) sc = scVal;
       const uVal = readOoxmlToggle(rPr, 'u');
-      if (uVal !== undefined) u = uVal;
-      const strikeVal = readOoxmlToggle(rPr, 'strike') || readOoxmlToggle(rPr, 'dstrike');
+      if (uVal !== undefined && !linked) u = uVal;
+      const strikeVal = readStrikeToggle(rPr);
       if (strikeVal !== undefined) strike = strikeVal;
       const raised = String(getXmlAttr(findFirstChild(rPr, 'vertalign'), 'val') || '').toLowerCase();
       if (raised) { sup = raised === 'superscript'; sub = raised === 'subscript'; }
@@ -1074,7 +1103,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     }
   }
 
-  function walkInlineChildren(container, rtlOverride = false) {
+  function walkInlineChildren(container, rtlOverride = false, inLink = false) {
     for (const ch of container.children || []) {
       if (!isEl(ch)) continue;
       const tag = localTag(ch);
@@ -1088,15 +1117,20 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
         continue;
       }
       if (tag === 'r') {
-        walkRun(ch, rtlOverride);
-      } else if (tag === 'hyperlink' || tag === 'ins' || tag === 'moveto' || tag === 'smarttag' || tag === 'fldsimple' || tag === 'customxml') {
-        walkInlineChildren(ch, rtlOverride);
+        walkRun(ch, rtlOverride, inLink);
+      } else if (tag === 'hyperlink') {
+        walkInlineChildren(ch, rtlOverride, true);
+      } else if (tag === 'fldsimple') {
+        const instr = String(getXmlAttr(ch, 'instr') || '');
+        walkInlineChildren(ch, rtlOverride, inLink || /^\s*HYPERLINK\b/i.test(instr));
+      } else if (tag === 'ins' || tag === 'moveto' || tag === 'smarttag' || tag === 'customxml') {
+        walkInlineChildren(ch, rtlOverride, inLink);
       } else if (tag === 'dir' || tag === 'bdo') {
         const dirVal = String(getXmlAttr(ch, 'val') || '').toLowerCase();
-        walkInlineChildren(ch, rtlOverride || dirVal === 'rtl');
+        walkInlineChildren(ch, rtlOverride || dirVal === 'rtl', inLink);
       } else if (tag === 'sdt') {
         const content = findFirstChild(ch, 'sdtcontent');
-        if (content) walkInlineChildren(content, rtlOverride);
+        if (content) walkInlineChildren(content, rtlOverride, inLink);
       } else if (tag === 'omath' || tag === 'omathpara') {
         const mathTxt = collectMathText(ch);
         if (mathTxt) {
@@ -1108,7 +1142,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
         const branch = choice || findFirstChild(ch, 'fallback');
         if (branch) {
           collectTextBoxes(branch);
-          walkInlineChildren(branch, rtlOverride);
+          walkInlineChildren(branch, rtlOverride, inLink);
         }
       }
     }
@@ -1203,7 +1237,7 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
     for (const p of childElements(noteEl, 'p')) {
       const pData = extractParagraphData(p, { styles, rels: null, resolveRelImage: null, isInsideNote: true, numbering, numState: noteNumState });
       if (pData.text) {
-        paragraphs.push(pData.text);
+        paragraphs.push(applyBreaks(pData));
         emList.push(pData.em);
         strongList.push(pData.strong);
         scList.push(pData.sc);
@@ -1589,7 +1623,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
         seenBodyContent = true;
         items.push({
           kind: 'quote',
-          text: pd.text,
+          ...(pd.breakAt.length ? { breaks: true } : {}),
+          text: applyBreaks(pd),
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,
@@ -1619,11 +1654,10 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
       } else {
         seenBodyContent = true;
         // A line break typed inside the paragraph stays one. It takes the place of one space, so nothing else moves.
-        const said = pd.breakAt.reduce((t, at) => t.slice(0, at) + '\n' + t.slice(at + 1), pd.text);
         items.push({
           kind: 'p',
           ...(pd.breakAt.length ? { breaks: true } : {}),
-          text: said,
+          text: applyBreaks(pd),
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,

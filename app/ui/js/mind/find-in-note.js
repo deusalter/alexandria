@@ -1,5 +1,6 @@
 /* Quiet in-note Find line (Ctrl+F): highlights matches with CSS Custom Highlight API,
    steps next/previous with Enter / Shift+Enter, and leaves you where you were on Escape. */
+import { keyLabel } from '../commands.js';
 import { h } from '../dom.js';
 import { closeButton } from '../overlay.js';
 import { pattern } from '../../reader/book.js';
@@ -117,7 +118,7 @@ export function attachNoteFind(scroll, body) {
       type: 'button',
       class: 'ns-find-step',
       'aria-label': 'Previous match',
-      title: 'Previous (Shift+Enter)',
+      title: `Previous (${keyLabel('Shift Enter')})`,
       disabled: true,
       onclick: () => step(-1),
     },

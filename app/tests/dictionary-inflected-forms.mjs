@@ -111,6 +111,66 @@ check('infinitive, modal, determiner, and transitive slots keep the own-entry ho
   }
 });
 
+check('noun phrases keep the word itself first while keeping the base verb available below', () => {
+  const cases = [
+    ['ground', 'unless where man has broken', '.', 'ground', 'noun', 'grind'],
+    ['ground', 'as before I had daily lost', 'in the pursuit, I now gained on him', 'ground', 'noun', 'grind'],
+    ['ground', 'to have cleared twenty-five feet on level', '. Without factitious support', 'ground', 'noun', 'grind'],
+    ['ground', 'It was mentioned that upon first breaking', 'in the whale’s back', 'ground', 'noun', 'grind'],
+    ['ground', 'Rio de la Plata, or the in-shore', 'off Peru.', 'ground', 'noun', 'grind'],
+    ['ground', 'what is called the Seychelle', 'in the Indian ocean', 'ground', 'noun', 'grind'],
+    ['ground', 'human life but from the vantage', 'of what we should call', 'ground', 'noun', 'grind'],
+    ['ground', 'The insects in Madeira which are not', '-feeders, and which', 'ground', 'noun', 'grind'],
+    ['Ground', 'at our only field known to fame, Concord Battle', '; but I was so low', 'ground', 'noun', 'grind'],
+    ['wound', 'Sentences broken, gunshot', 'in the breast, cavalry skirmish', 'wound', 'noun', 'wind'],
+    ['wound', 'My', 'still aches.', 'wound', 'noun', 'wind'],
+    ['rose', 'He is ashamed before the blade of grass or the blowing', '. These roses under my window', 'rose', 'noun', 'rise'],
+    ['bound', 'at one', '.', 'bound', 'noun', 'bind'],
+  ];
+
+  for (const [word, before, after, wantWord, wantPos, secondBase] of cases) {
+    const entries = lookup(word, { before, after });
+    const first = entries[0];
+    const g = first?.groups?.[0];
+    const gotWord = first?.word?.toLowerCase() || '';
+    const gotPos = g?.pos || first?.pos || '';
+    assert.equal(gotWord, wantWord, `${word} in "${before} [${word}] ${after}": expected ${wantWord}, got ${gotWord} (${gotPos})`);
+    assert.equal(gotPos, wantPos, `${word} in "${before} [${word}] ${after}": expected ${wantPos}, got ${gotPos}`);
+    assert.ok(
+      entries.slice(1).some((e) => e.word?.toLowerCase() === secondBase),
+      `${word} in "${before} [${word}] ${after}": expected ${secondBase} kept as a secondary entry`,
+    );
+  }
+});
+
+check('review follow-up verb, imperative, relative-clause, and participial cases resolve cleanly', () => {
+  const cases = [
+    ['wound', 'For by a word we', 'a thousand, and at one blow', 'wound', 'verb'],
+    ['bore', 'They', 'a hole in the plank.', 'bore', 'verb'],
+    ['saw', 'I', 'logs for a living.', 'saw', 'verb'],
+    ['lay', 'we accordingly', 'to, hoping that some change', 'lie', 'verb'],
+    ['lay', 'insects who', 'up food before death', 'lay', 'verb'],
+    ['Lay', '', 'the book on the table.', 'lay', 'verb'],
+    ['bore', 'Blessed be she who', 'thee in her bosom.', 'bear', 'verb'],
+    ['bore', 'Upon my temples he who', 'the keys;', 'bear', 'verb'],
+    ['fell', 'All', '.', 'fall', 'verb'],
+    ['fell', 'on whose carpet the sun rarely', ', was the pine wood', 'fall', 'verb'],
+    ['fell', 'the leaves', 'early.', 'fall', 'verb'],
+    ['ground', 'We drank', 'coffee.', 'grind', 'verb'],
+    ['ground', 'The corn was', '.', 'grind', 'verb'],
+    ['ground', 'and then are more quickly', 'into pebbles, sand, or mud.', 'grind', 'verb'],
+    ['bound', '', 'on other conquests', 'bound', 'adjective'],
+    ['left', 'The old man', '.', 'leave', 'verb'],
+    ['close', 'The other, who', 'by me treads the sand', 'close', 'adjective'],
+  ];
+
+  for (const [word, before, after, wantWord, wantPos] of cases) {
+    const got = top(word, { before, after });
+    assert.equal(got.word, wantWord, `${word} in "${before} [${word}] ${after}": expected ${wantWord}, got ${got.word} (${got.pos})`);
+    assert.equal(got.pos, wantPos, `${word} in "${before} [${word}] ${after}": expected ${wantPos}, got ${got.pos}`);
+  }
+});
+
 check('unknown inflected forms return empty without inventing a lemma or sense', () => {
   assert.deepEqual(lookup('glorped'), []);
   assert.deepEqual(lookup('glorped', { before: 'He', after: 'at the door.' }), []);

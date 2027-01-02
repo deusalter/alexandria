@@ -211,7 +211,7 @@ html[data-theme=glossa] .gl-hinge {
   background: linear-gradient(90deg, rgba(255, 245, 224, .12) 0%, rgba(0, 0, 0, .06) 70%, rgba(0, 0, 0, .42) 88%, rgba(255, 242, 214, .16) 100%),
     color-mix(in srgb, var(--gl-bg, var(--leaf)) 74%, #14100C);
 }
-html[data-theme=glossa] .gl-rings {
+html[data-theme=glossa] .st-book .gl-rings {
   position: absolute; inset: min(5%, calc(11 * var(--u))) min(5%, calc(10 * var(--u))) min(5%, calc(11 * var(--u))) calc(15 * var(--u));
   pointer-events: none;
   border: 1px solid color-mix(in srgb, var(--gl-trim, currentColor) 44%, transparent);

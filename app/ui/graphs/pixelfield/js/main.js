@@ -2050,6 +2050,7 @@ function go() {
 }
 $('#q').addEventListener('input', (e) => renderResults(e.target.value));
 $('#q').addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') { closeSearch(); e.preventDefault(); }
   else if (e.key === 'Enter') { go(); e.preventDefault(); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

@@ -149,7 +149,9 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-.book .gloss.folded > :not(.gq, .who, .gx) { display: none; }
+.gloss > .gloss-state { display: none; }
+.book .gloss.folded > :not(.gq, .who, .gx, .gloss-state) { display: none; }
+.book .gloss.folded > .gloss-state { display: block; margin-top: 2px; font-size: var(--t-1); text-transform: none; letter-spacing: normal; opacity: .78; }
 .book .gloss.folded:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
 .book .gloss.folded:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
 .book .gloss.folded > .gq { margin: 0 0 2px; }
@@ -535,7 +537,8 @@ html[data-theme] .reading-host .selbar, html[data-theme] .reading-host .selbar b
 .sel-more[aria-expanded=true]::before { transform: rotate(-135deg); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
-.folded-left .margin > .gloss > :not(.gq, .who, .gx) { display: none; }
+.folded-left .margin > .gloss > :not(.gq, .who, .gx, .gloss-state) { display: none; }
+.folded-left .margin > .gloss > .gloss-state { display: block; margin-top: 2px; font-size: var(--t-1); text-transform: none; letter-spacing: normal; opacity: .78; }
 .folded-left .margin > .gloss:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
 .folded-left .margin > .gloss:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
 .folded-left .margin > .gloss > .gq { margin: 0 0 2px; }
@@ -671,6 +674,8 @@ html[data-light=day] .orig-page { mix-blend-mode: multiply; } html[data-light=ni
 .scan > .read-foot .acts > :not(.ocr-foot), .scan > .read-foot .acts.far, .scan > .read-foot .middle, .scan > .read-foot .read-place, .scan > .ribbon { display: none; }
 .scan > .read-foot.saying .middle { display: grid; }
 html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-height: 1.12; overflow-wrap: anywhere; } .scan .text-head { padding-top: calc(var(--line) * 2); margin-bottom: var(--line); }
+/* Beside a scanned page the text is a narrow strip: a sheet laid under it would be too small for what grows on it, and would lie under the arrows. */
+html[data-theme] .scan .book .reading-body::after { display: none; }
 .scan .pn { display: none; } html[data-theme] .scan p.blk { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; text-align: start; margin-bottom: var(--line); } .scan .led { font: inherit; font-variant-caps: normal; letter-spacing: 0; }
 .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 
@@ -689,27 +694,43 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .type-line button:where(:not(.faces *)) { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .type-line .ov-close { padding: 0; }
 .type-top { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.type-top .type-dials { flex: 1; min-width: 0; }
+.type-title { font: var(--title-style) var(--title-weight) var(--t-6)/1.15 var(--f-display); color: var(--ink); }
 .type-top .ov-close { margin-inline-end: calc(-1 * var(--s-2)); }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true]:where(:not(.faces *)) { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
 /* Reading type. The open book keeps its measure while you adjust it. */
 .reading-host > .type-sheet {
-  display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: safe center; contain: layout style;
+  display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: flex-start; contain: layout style;
   inset: 0 0 calc(48 * var(--u)) auto; --ov-base: initial; width: max(41%, 450px);
   max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
-  padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto;
+  padding: 3.3% 3.3% var(--s-3); gap: var(--s-2); overflow: auto;
 }
 .reading-host > .type-sheet[hidden] { display: none; }
 .desk-beside .reading-host > .type-sheet { width: 100%; border-left: 0; }
 .reading-host.full-book > .type-sheet { top: var(--bar-h); }
-.type-sheet .faces { min-height: calc(200 * var(--u)); }
-.type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }
-.type-dials .dial-n { grid-column: 1/-1; margin-inline: 0; }
-.type-dials .dial-v { font: var(--t-4)/1 var(--f-text); }
-.type-choices { padding-top: var(--s-2); border-top: 1px solid var(--rule); color: var(--ink-soft); gap: var(--s-1); }
-.type-choices button { padding-inline: var(--s-1); }
+.type-sheet > * { flex: none; }
+.type-sheet > .faces { flex: 1 1 auto; min-height: calc(220 * var(--u)); }
+.type-group { display: grid; grid-template-columns: calc(84 * var(--u)) minmax(0, 1fr); gap: var(--s-1) var(--s-3); align-items: start; padding-block: var(--s-2); border-top: 1px solid var(--rule); }
+.type-group[hidden] { display: none; }
+.type-name, .type-sheet .faces-head strong { font: var(--t-3)/var(--control-h, 36px) var(--f-label); color: var(--ink-soft); }
+.type-sheet .faces-head { border-top: 1px solid var(--rule); padding-top: var(--s-2); }
+.type-dials .dial { display: grid; grid-template-columns: calc(64 * var(--u)) auto minmax(0, 1fr) auto calc(56 * var(--u)); align-items: center; column-gap: var(--s-1); }
+.type-dials .dial-n { margin: 0; }
+.type-dials .dial-v { min-width: 0; font: var(--t-4)/1 var(--f-text); text-align: end; }
+/* The ring stands round the knob, where it cuts through no number. */
+.type-dials .dial:focus-visible { outline: none; }
+.type-dials .dial:focus-visible .dial-track::-webkit-slider-thumb { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }
+.dial-track { appearance: none; width: 100%; height: var(--control-h, 36px); margin: 0; background: none; cursor: pointer; }
+.dial-track::-webkit-slider-runnable-track { height: calc(3 * var(--u)); background: linear-gradient(to right, var(--accent) calc(var(--at) * 100%), var(--rule) calc(var(--at) * 100%)); }
+.dial-track::-webkit-slider-thumb { appearance: none; width: calc(16 * var(--u)); height: calc(16 * var(--u)); margin-top: calc(-6.5 * var(--u)); border-radius: 50%; background: var(--accent-ink); border: 0; }
+.type-choices { color: var(--ink-soft); }
+.type-choices .type-group { padding-block: var(--s-1); }
+.type-ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; column-gap: var(--s-3); }
+.type-ways button { padding-inline: var(--s-1); }
+.type-ways > .one:last-child, .type-ways .picks > button:last-child { padding-inline-end: 0; }
+/* The last row of the letters opens the ones on this computer. */
+.type-sheet .faces-foot > button:only-child { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: start; }
+.type-sheet .faces-foot > button:only-child::after { content: '\203A' / ''; }
 .type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } .book.scrolled.long-scroll .column > .blk-band { content-visibility: visible; contain: none; height: auto; } }
 
@@ -727,3 +748,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; overflow-wrap: anywhere; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
 .be-book [data-name] { visibility: hidden; }   /* its name stands under it */
 .book .book-end a:is(:hover, :focus-visible) .be-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+/* A row's name takes the room it needs on one line; the ring of a measure is the one round its knob. */
+.type-sheet .type-choices .type-group { grid-template-columns: max-content minmax(0, 1fr); }
+.type-sheet .type-name { white-space: nowrap; }
+.type-sheet .type-dials .dial:focus-visible { outline: none; }

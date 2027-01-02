@@ -118,7 +118,7 @@ const SECONDS = {
   'ui-reader-asked': 32, 'ui-reader-page-d': 32, 'ui-rearrange-folded': 32, 'ui-back-forward-no-dup': 31,
   'ui-graph-direct-folders': 31, 'ui-graph-names-many': 31, 'ui-graph-nav-e': 31, 'ui-margin-brim': 31, 'ui-movein': 31,
   'ui-names': 31, 'data-week-two-computers-5': 30, 'ui-book-page-truth': 30, 'ui-crop-whole-proof-a': 30,
-  'ui-margin-polish': 30, 'ui-notes-drop-picture': 30, 'ui-studio-plan-slip': 30, 'studio-editor': 29, 'team-asked': 29,
+  'ui-margin-polish': 30, 'ui-notes-drop-picture': 30, 'ui-studio-plan-slip': 30, 'studio-editor': 29, letters: 12, 'team-asked': 29,
   'ui-crop-whole-mordant-a': 29, 'ui-pictures': 29, 'ui-pictures-asked-b': 29, 'ui-print': 29,
   'ui-reader-margin-polish': 29, 'ui-cloisonne-names': 28, 'ui-five-books': 28, 'ui-graph-night': 28,
   'ui-pictures-another': 28, 'ui-reader-plate': 28, 'ui-reader-sentence-themes': 28, 'ui-said-journey': 28,

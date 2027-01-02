@@ -49,6 +49,7 @@ export function mount(main, r, ctx) {
   const calledName = kind === 'new' ? (r.query.get('name') || '') : '';
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, ...(calledName ? { called: calledName } : {}), stop: [] });
   if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
+  if (r.restored && typeof r.state?.find === 'string' && r.state.find) lookFor(r.state.find);
   const mountDaybook = () => {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
       beside = kind === 'notes' || kind === 'marks',
@@ -80,13 +81,14 @@ export function mount(main, r, ctx) {
   else if (kind === 'words') fetched(Promise.all([import('../mind/words.js'), looks('words')]).then(([m]) => m), m => m.words(P, ctx));
   else if (kind === 'f') contents(P);
   else if (!kind && !hand.layout.lists['human-memory']) {
+    const frontState = r.state && typeof r.state === 'object' ? { ...r.state, front: true } : { front: true };
     if (!isMoving() && knownHasNotes() === false && !lastOpenedNote() && hasDaybookEntries()) {
-      ctx.replace('#human-memory', { state: { front: true } });
+      ctx.replace('#human-memory', { state: frontState });
       mountDaybook();
     } else {
       openDefault(P, () => {
         if (!P.page.isConnected) return;
-        ctx.replace('#human-memory', { state: { front: true } });
+        ctx.replace('#human-memory', { state: frontState });
         mountDaybook();
         decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
       }, { front: !!r.state?.front });
@@ -112,6 +114,15 @@ export function mount(main, r, ctx) {
     work: draft => Boolean(P.work?.draft?.(draft)),
     key: e => Boolean(P.key?.(e)),
     closeOne: () => Boolean(P.closeOne?.() || pair?.closeOne?.() || P.closeColumnFind?.()),
+    snapshot() {
+      const q = P.find?.value || '';
+      const prev = state.route?.state && typeof state.route.state === 'object' ? state.route.state : null;
+      if (!q && !prev?.find) return prev ? { state: prev } : null;
+      const next = { ...(prev || {}) };
+      if (q) next.find = q;
+      else delete next.find;
+      return { state: Object.keys(next).length ? next : null };
+    },
     destroy() {
       for (const f of P.stop) f();
       page.remove();

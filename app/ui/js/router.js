@@ -7,7 +7,9 @@ import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
 import { stoppedChapterOf } from '../studio/basics.js';
 import { emit, on } from './bus.js';
+import { isMac } from './commands.js';
 import { pageRoots } from './dom.js';
+import { makeSwipeNav } from './wheel.js';
 import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
@@ -348,6 +350,7 @@ export function go(hash, opts = {}) {
 
 /** Moves keyboard focus into the open page when focus is outside #main, without redrawing or scrolling. */
 function focusPage() {
+  emit('place:focus');
   const main = document.getElementById('main');
   if (!main || document.activeElement?.closest?.('#main')) return;
   const target = state.place?.leaf || state.place?.focus?.() || main;
@@ -809,6 +812,7 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
     addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    addEventListener('wheel', onMacSwipeWheel, { passive: true });
     on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
   const navType = typeof performance !== 'undefined' ? performance.getEntriesByType?.('navigation')?.[0]?.type : '';
@@ -835,6 +839,33 @@ function onSwipeGuardWheel(e) {
   if (e.deltaX !== 0 || document.documentElement.classList.contains('book-pages')) {
     lastSwipeGuardAt = performance.now();
   }
+}
+const macSwipeNav = makeSwipeNav();
+function hasHorizontalScroller(node) {
+  for (let el = node?.nodeType === 1 ? node : node?.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const ox = getComputedStyle(el).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+  }
+  return false;
+}
+function onMacSwipeWheel(e) {
+  if (!isMac && !document.documentElement.classList.contains('desktop-mac')) return;
+  if (e.defaultPrevented
+    || document.documentElement.classList.contains('book-pages')
+    || state.route?.surface === 'graph'
+    || document.body.classList.contains('graph-wide')
+    || document.getElementById('main')?.inert
+    || document.querySelector('#finder:not([hidden]), .plate:not([hidden]), .orig-pane, .menu-list, .leaf-stage.active, .near-plate.here')
+    || e.target?.closest?.('canvas, iframe, input, textarea, [contenteditable]')
+    || hasHorizontalScroller(e.target)) {
+    if (e.deltaX) macSwipeNav.reset();
+    return;
+  }
+  const dir = macSwipeNav.feed(e);
+  if (dir === 'back' && (history.state?.besideNote || behind())) step('back', 'swipe-wheel');
+  else if (dir === 'forward' && ahead()) step('forward', 'swipe-wheel');
 }
 
 // ---------- the text last open, and where you were in it ----------

@@ -16,25 +16,166 @@ const svgEl = (tag, attrs) => {
   return e;
 };
 
-// Lithographic cabinet buckram bindings: distinct archival cloth tones with >= 6:1 ink contrast day & night
+// Lithographic cabinet buckram bindings: archival botanical museum cloth tones (>= 7:1 ink contrast day & night)
 const HB_DAY = [
-  { bg: '#2B2B28', ink: '#EFEEE8', slip: '#EFEEE8' }, // basalt cloth
-  { bg: '#23384C', ink: '#EEF1F5', slip: '#EFEEE8' }, // Prussian slate
-  { bg: '#3A4A3D', ink: '#EFF2EC', slip: '#EFEEE8' }, // herbarium sage
-  { bg: '#574534', ink: '#F4F0E8', slip: '#EFEEE8' }, // raw umber
-  { bg: '#CFCAB8', ink: '#1D1C19', slip: '#EFEEE8' }, // archival stone
-  { bg: '#474352', ink: '#F2F0F5', slip: '#EFEEE8' }, // cabinet slate
+  { bg: '#374432', ink: '#F1EFE6', slip: '#F3EEE0' }, // botanical olive-moss
+  { bg: '#283847', ink: '#EEF1F4', slip: '#F3EEE0' }, // Prussian archival slate
+  { bg: '#534334', ink: '#F4EFE7', slip: '#F3EEE0' }, // museum walnut-umber
+  { bg: '#263631', ink: '#EEF2EE', slip: '#F3EEE0' }, // deep spruce-slate
+  { bg: '#45503F', ink: '#F2F0E8', slip: '#F3EEE0' }, // herbarium sage
+  { bg: '#4E443B', ink: '#F4F0E9', slip: '#F3EEE0' }, // specimen stone-umber
 ];
 const HB_NIGHT = [
-  { bg: '#27292D', ink: '#E6E2D5', slip: '#191E24' },
-  { bg: '#1B2D3E', ink: '#E5EAF2', slip: '#191E24' },
-  { bg: '#253529', ink: '#E5ECE6', slip: '#191E24' },
-  { bg: '#3D3025', ink: '#ECE6DA', slip: '#191E24' },
-  { bg: '#383732', ink: '#E8E4D7', slip: '#191E24' },
-  { bg: '#33303E', ink: '#E9E6F0', slip: '#191E24' },
+  { bg: '#2F3A2A', ink: '#EAE5D6', slip: '#DDD6C2' },
+  { bg: '#21303E', ink: '#E7ECF2', slip: '#DDD6C2' },
+  { bg: '#433529', ink: '#EDE6D8', slip: '#DDD6C2' },
+  { bg: '#1F2D29', ink: '#E7EEE9', slip: '#DDD6C2' },
+  { bg: '#374232', ink: '#EAE6D8', slip: '#DDD6C2' },
+  { bg: '#3B342E', ink: '#ECE6DA', slip: '#DDD6C2' },
 ];
-const HB_MS = { day: { bg: '#731B2E', ink: '#F9F3F4', slip: '#EFEEE8' }, night: { bg: '#5A1626', ink: '#F6EAEB', slip: '#191E24' } };
+// Herbarium-portfolio manuscripts: deep oxblood crimson buckram with paired natural-linen ribbon ties
+const HB_MS = {
+  day:   { bg: '#751C2F', ink: '#FAF2F3', slip: '#F3EEE0' },
+  night: { bg: '#641727', ink: '#F6EAEB', slip: '#DDD6C2' },
+};
 const hbCloth = (w, night) => (String(w.id || '').startsWith('ms-') ? HB_MS[night ? 'night' : 'day'] : (night ? HB_NIGHT : HB_DAY)[hash(w.kind || w.id) % HB_DAY.length]);
+
+/** Formats a book's publication year for its collector's specimen slip; empty if the book has no year. */
+function yearLabel(w) {
+  const raw = w?.year;
+  if (raw == null || raw === '') return '';
+  const n = Number(raw);
+  if (Number.isFinite(n) && n !== 0) return n < 0 ? `${Math.abs(Math.round(n))} BC` : String(Math.round(n));
+  const s = String(raw).trim();
+  return /^\d{3,4}$/.test(s) ? s : '';
+}
+
+/** Measures the drawn title bottom on every mounted standing spine (batched read, then batched write)
+ *  strictly after fonts have loaded, placing a taped year slip ONLY in what is free below the last
+ *  letter plus >= 8 px (otherwise no slip), and linen ties ONLY in free space below manuscript titles. */
+function placeCabinetDetails(books, measured, h) {
+  const pending = [];
+  for (const item of books) {
+    const el = item?.el;
+    if (!el || !el.isConnected || !el._hbSpec || measured.has(el)) continue;
+    pending.push(el);
+  }
+  if (!pending.length) return;
+  const range = document.createRange();
+  // Batched READ phase: measure the actual drawn last-letter bottom inside each spine
+  const reads = pending.map(el => {
+    const sp = el.querySelector('.st-spine');
+    const span = sp?.querySelector(':scope > span');
+    if (!sp || !span || !span.textContent.trim()) return { el, textBot: Infinity };
+    range.selectNodeContents(span);
+    const tr = range.getBoundingClientRect();
+    const br = el.getBoundingClientRect();
+    // Range measures the drawn glyph boxes (whereas a wrapped <span> stretches to 100% of the grid height).
+    const textBot = tr.height > 0 && br.height > 0 ? tr.bottom - br.top : (sp.offsetTop + span.offsetTop + span.offsetHeight);
+    return { el, textBot };
+  });
+  // Batched WRITE phase: place slips/ties strictly below the drawn last letter + >= 8 px, or omit
+  for (const { el, textBot } of reads) {
+    measured.add(el);
+    el.querySelector('.hb-slip')?.remove();
+    el.querySelector('.hb-ties')?.remove();
+    const { isMs, yr, w: bw, h: bh, u, small } = el._hbSpec;
+    if (!Number.isFinite(textBot) || textBot >= bh) continue;
+    if (isMs) {
+      const gap = Math.max(8, Math.round((small ? 9 : 12) * u));
+      const bottomReserve = Math.round((small ? 10 : 16) * u);
+      const freeTop = Math.ceil(textBot) + gap;
+      const freeBot = bh - bottomReserve;
+      const freeH = freeBot - freeTop;
+      const minStep = (small ? 16 : 22) * u;
+      if (freeH >= minStep) {
+        const count = Math.min(2, Math.max(1, Math.floor(freeH / minStep)));
+        const step = freeH / (count + 1);
+        const ys = Array.from({ length: count }, (_, i) => Math.round(freeTop + step * (i + 1)));
+        el.prepend(makeLinenTies(ys, u, small));
+      }
+    } else if (yr) {
+      const bottomReserve = Math.round((small ? 7 : 10) * u);
+      const gap = Math.max(9, Math.round(9 * u));
+      const freeTop = Math.ceil(textBot) + gap;
+      const freeBot = bh - bottomReserve;
+      const freeH = freeBot - freeTop;
+      const minH = Math.round((small ? 17 : 22) * u);
+      const maxH = Math.round((small ? 24 : 34) * u);
+      const slipW = Math.round(bw - (small ? 4.5 : 7) * u);
+      const minPx = (small ? 7.4 : 8.2) * u;
+      const px = Math.min((small ? 9.4 : 11) * u, (slipW - 5) / Math.max(2.4, yr.length * 0.60));
+      if (freeH >= minH && slipW >= 18 * u && px >= minPx) {
+        const slipH = Math.round(Math.min(freeH, maxH));
+        el.prepend(h('span', {
+          class: 'hb-slip',
+          'aria-hidden': 'true',
+          style: {
+            width: slipW + 'px',
+            height: slipH + 'px',
+            bottom: bottomReserve + 'px',
+            fontSize: px.toFixed(1) + 'px',
+          },
+        }, yr));
+      }
+    }
+  }
+}
+
+/** Paints paired natural-linen ribbon ties horizontally across an oxblood herbarium portfolio spine,
+ *  strictly inside the free vertical space below its title. */
+function makeLinenTies(ys, u, small) {
+  const h = (small ? 3.8 : 5.2) * u;
+  const stops = ['transparent 0'];
+  for (const y of ys) {
+    const t = +(y - h / 2).toFixed(1);
+    const b = +(y + h / 2).toFixed(1);
+    stops.push(
+      `transparent ${(t - 1).toFixed(1)}px`,
+      `rgba(24,14,10,.36) ${t}px`,
+      `#E3DAC6 ${(t + 0.8).toFixed(1)}px`,
+      `#D4C9B1 ${(b - 0.8).toFixed(1)}px`,
+      `rgba(24,14,10,.42) ${b}px`,
+      `transparent ${(b + 1).toFixed(1)}px`
+    );
+  }
+  stops.push('transparent 100%');
+  return kit.h('i', {
+    class: 'hb-ties',
+    'data-bands': ys.join(','),
+    'aria-hidden': 'true',
+    style: { backgroundImage: `linear-gradient(180deg, ${stops.join(', ')})` },
+  });
+}
+
+/** Engraved archival millimeter specimen ruler along the cabinet shelf edge. */
+function drawRuler(at, { u, floor, width, small }) {
+  const W = Math.max(1, Math.round(width));
+  const barH = (small ? 5.2 : 7.0) * u;
+  const H = Math.ceil(barH + 2);
+  const f = n => +n.toFixed(2);
+  const svg = svgEl('svg', {
+    class: 'hb-ruler' + (small ? ' is-case' : ''),
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    style: `top:${floor.toFixed(1)}px`,
+    'aria-hidden': 'true',
+  });
+  svg.append(svgEl('rect', { class: 'hb-rl-bg', x: 0, y: 0.5, width: W, height: f(barH) }));
+  const step = Math.max(3, Math.round((small ? 4.5 : 3.6) * u));
+  let minor = '', major = '';
+  for (let i = 0, x = 0; x <= W; i++, x = i * step) {
+    if (i % 10 === 0) major += `M${f(x + 0.5)} 0.5V${f(barH + 0.5)}`;
+    else if (i % 5 === 0) major += `M${f(x + 0.5)} 0.5V${f(barH * 0.72 + 0.5)}`;
+    else minor += `M${f(x + 0.5)} 0.5V${f(barH * 0.44 + 0.5)}`;
+  }
+  if (minor) svg.append(svgEl('path', { class: 'hb-rl-minor', d: minor }));
+  if (major) svg.append(svgEl('path', { class: 'hb-rl-major', d: major }));
+  svg.append(svgEl('line', { class: 'hb-rl-rail', x1: 0, y1: 0.5, x2: W, y2: 0.5 }));
+  svg.append(svgEl('line', { class: 'hb-rl-rail', x1: 0, y1: f(barH + 0.5), x2: W, y2: f(barH + 0.5) }));
+  at.append(svg);
+}
 
 /* Deterministic cut-paper edge polygon per slip (from 02-tafel/js/slips.js) */
 function cutOf(agent, key) {
@@ -82,16 +223,36 @@ kit.registerTheme({
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    /* ---------- 1. SHELF: THE CABINET — lithographic monograph bindings ---------- */
+    /* ---------- 1. SHELF: THE CABINET — botanical cabinet buckram, year specimen slips, herbarium portfolios, millimeter ruler ---------- */
     shelf: kit.later(() => import('./drawing.js').then(({ drawing }) => (el, ctx) => {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      let measured = new WeakSet();
+      let liveBooks = [];
+      let fontsReady = !document.fonts || (document.fonts.status === 'loaded' && document.fonts.check('400 16px "Old Standard TT"'));
+      const remeasure = () => {
+        if (!el.isConnected) return;
+        fontsReady = true;
+        measured = new WeakSet();
+        placeCabinetDetails(liveBooks, measured, h);
+      };
+      if (document.fonts) {
+        document.fonts.ready.then(remeasure);
+        const onLoaded = () => {
+          if (!el.isConnected) { document.fonts.removeEventListener('loadingdone', onLoaded); return; }
+          remeasure();
+        };
+        document.fonts.addEventListener('loadingdone', onLoaded);
+      }
       kit.stand(el, ctx, {
         spine: { font: '400 "Old Standard TT"' }, cover: { font: 'italic 400 "Old Standard TT"' }, air: 60,
-        dress(book, w, b, { u, night }) {
+        dress(book, w, b, look) {
           if (kit.unknown(w)) return;
+          const { u, night, small } = look;
           const pal = hbCloth(w, night), mine = kit.A.manuscripts.find(m => m.id === w.id);
+          const isMs = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--hb-bg', pal.bg);
           book.style.setProperty('--hb-ink', pal.ink);
+          book.style.setProperty('--hb-slip', pal.slip);
           if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
           const own = b.face && kit.hasPicture(w);
           if (!own) {
@@ -103,15 +264,25 @@ kit.registerTheme({
                 const author = book.querySelector('.st-author');
                 if (author) book.insertBefore(plate, author); else book.append(plate);
               }
-            } else {
-              book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));
+            } else if (!b.flat && !w.offered) {
+              if (!isMs) {
+                book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));
+              }
+              // Title lays out first in the full spine height; slip / linen ties are placed strictly after
+              // measuring the drawn title in lit() once fonts have loaded.
+              const yr = isMs || b.label ? '' : yearLabel(w);
+              if (isMs || yr) book._hbSpec = { isMs, yr, w: b.w, h: b.h, u, small };
             }
           }
-          if (far(w) > 0) book.append(h('i', { class: 'hb-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          if (far(w) > 0 && !isMs) book.append(h('i', { class: 'hb-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
           const opened = Math.max(Date.parse(w.lastOpened) || 0, kit.store.when('place.' + w.id) || 0, kit.store.when('last.' + w.id) || 0);
-          if (!w.offered && (far(w) > 0 || /^(?:reading|read)$/i.test(w.status || '') || (opened > 0 && (Date.now() - opened) / 864e5 <= 21))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
+          if (!w.offered && !isMs && (far(w) > 0 || /^(?:reading|read)$/i.test(w.status || '') || (opened > 0 && (Date.now() - opened) / 864e5 <= 21))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
         },
-        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'hb-shelf-rule', style: { top: floor + 'px' } })); },
+        row: (at, look) => { if (!ctx.plate && !ctx.alone) drawRuler(at, look); },
+        lit(books) {
+          liveBooks = books;
+          if (fontsReady) placeCabinetDetails(books, measured, h);
+        },
       });
     })),
 

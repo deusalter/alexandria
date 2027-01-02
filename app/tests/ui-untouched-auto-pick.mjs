@@ -283,16 +283,14 @@ try {
     await page.locator('#back').click();
     await page.waitForFunction((w) => location.hash.startsWith(`#reader/t-${w}`), WALDEN);
 
-    // 3. Studio auto-opened chapter (written today) -> another project from rail without touching -> 1st Back returns to Library
+    // 3. Studio auto-opened chapter (written today) -> the book's front by a plain link without touching -> 1st Back returns to Library
     await putState({ ['writtenDay.' + MS]: new Date().toDateString(), 'last.studio': `${MS}/02` });
     await freshGoto('#library');
     await page.waitForSelector('.page.library .shelf');
     await ensureRailOpen();
     await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.writing-page .cm-content');
-    await ensureRailOpen();
-    await page.waitForSelector('#rail-here .rh-proj-list a');
-    await page.locator('#rail-here .rh-proj-list a').first().click();
+    await page.evaluate((id) => { location.hash = `#studio/${id}/home`; }, MS);
     await page.waitForSelector('.page.studio-table .tb-write-btn');
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf');

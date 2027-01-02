@@ -31,7 +31,7 @@ const isPartChapter = (c) => Boolean(c.partHeading || /^part\s/i.test(c.label ||
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
   let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
-  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
+  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false, redrawing = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), pageLink = o.page ? h('a', { href: o.page }, 'As a page') : null, foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, pageLink, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   let earlierKnown = null, earlierGen = 0;
@@ -128,9 +128,13 @@ export function makePanel(o) {
     const q = field.value.trim();
     if (q) lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
   };
-  list.addEventListener('scroll', () => { if (open && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
+  list.addEventListener('scroll', () => { if (open && !redrawing && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
   function draw(reopening = false) {
-    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
+    const q = field.value.trim();
+    const keepingSearch = !reopening && !restoringSearch && Boolean(q) && drawn === q && (on >= 0 || list.scrollTop > 0);
+    const keptOn = keepingSearch ? on : -1;
+    const keptTop = keepingSearch ? list.scrollTop : 0;
+    rows = []; on = -1; coming = ''; drawn = q; const here = o.here(); count.textContent = '';
     el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
@@ -157,13 +161,22 @@ export function makePanel(o) {
     }
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus({ preventScroll: true }); } }, NAMES[k])));
     if (q) {
-      list.replaceChildren(); find(q);
-      if (restoringSearch && !coming && lastSearch.query.trim() === q) {
-        const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
-        restoringSearch = false;
-        if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
-        list.scrollTop = savedTop;
-        lastSearch.scrollTop = list.scrollTop;
+      redrawing = true;
+      try {
+        list.replaceChildren(); find(q);
+        if (restoringSearch && !coming && lastSearch.query.trim() === q) {
+          const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
+          restoringSearch = false;
+          if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
+          list.scrollTop = savedTop;
+          lastSearch.scrollTop = list.scrollTop;
+        } else if (keepingSearch && !coming) {
+          if (keptOn >= 0 && keptOn < rows.length) select(keptOn, false);
+          list.scrollTop = keptTop;
+          lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
+        }
+      } finally {
+        redrawing = false;
       }
     }
     else if (tab === 'contents') {
@@ -328,7 +341,7 @@ export function makePanel(o) {
     clearTimeout(wait); wait = setTimeout(draw, 60);
   });
   el.addEventListener('keydown', (e) => {
-    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
+    const step = (!e.ctrlKey && !e.metaKey && !e.altKey) ? { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key] : 0;
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }
@@ -357,7 +370,7 @@ export function makePanel(o) {
     }
     const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true;
+    open = false; el.hidden = true; document.documentElement.classList.remove('contents-open');
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
@@ -374,7 +387,7 @@ export function makePanel(o) {
   function show(what, focus) {
     from = focus || document.activeElement;
     openedAs = what || 'contents';
-    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false;
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; document.documentElement.classList.add('contents-open');   // (rail.css)
     reg.open({ from, trigger: focus || null });
     if (what === 'search') {
       if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
@@ -397,5 +410,5 @@ export function makePanel(o) {
   }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); if (open) document.documentElement.classList.remove('contents-open'); } };
 }

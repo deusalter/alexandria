@@ -248,7 +248,7 @@ html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scro
   display: flex;
   flex-direction: column;
 }
-html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] > .st-stage {
+html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] .st-stage {
   flex: none;
   margin-block: auto;
 }
@@ -267,7 +267,38 @@ html[data-theme=engine][data-light=night] .st-bound { --bk-spine: color-mix(in s
 html[data-theme=engine] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 html[data-theme=engine] .st-book:hover { translate: 0 calc(-5 * var(--u)); }
 html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
-html[data-theme=engine] .st-book.yours { border-color: var(--p-you); } html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--p-you); }
+html[data-theme=engine] .st-book.yours {
+  --wash: color-mix(in oklab, var(--p-you) 12%, var(--leaf));
+  border-color: var(--p-you);
+  background:
+    repeating-linear-gradient(90deg, transparent, color-mix(in srgb, var(--p-you) 20%, transparent) 1px, transparent 2px 3.5px),
+    var(--wash);
+  color: var(--ink-you);
+}
+html[data-theme=engine] .st-book.yours::before,
+html[data-theme=engine] .st-book.yours::after {
+  border-color: var(--p-you);
+  opacity: .72;
+}
+html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--ink-you); }
+html[data-theme=engine] .st-book.yours .st-spine > span { background: color-mix(in oklab, var(--wash) 86%, var(--leaf)); }
+html[data-theme=engine][data-light=night] .st-book.yours {
+  --wash: color-mix(in oklab, var(--p-you) 26%, #241d19);
+  border-color: color-mix(in srgb, var(--p-you) 90%, var(--ink));
+  background:
+    repeating-linear-gradient(90deg, transparent, color-mix(in srgb, var(--p-you) 28%, transparent) 1px, transparent 2px 3.5px),
+    repeating-linear-gradient(0deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px 6px),
+    var(--wash);
+  color: #F6E6DC;
+}
+html[data-theme=engine][data-light=night] .st-book.yours::before,
+html[data-theme=engine][data-light=night] .st-book.yours::after {
+  border-color: color-mix(in srgb, var(--p-you) 82%, var(--ink));
+  opacity: .88;
+}
+html[data-theme=engine][data-light=night] .st-book.yours .st-spine,
+html[data-theme=engine][data-light=night] .st-book.yours .st-title { color: #F6E6DC; }
+html[data-theme=engine][data-light=night] .st-book.yours .st-spine > span { background: color-mix(in oklab, var(--wash) 88%, #100c0a); }
 html[data-theme=engine] .st-book.offered:not([aria-selected=true], :hover) { --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 9%, var(--leaf)); border-color: color-mix(in srgb, var(--ink) 45%, transparent); } html[data-theme=engine] .st-book.unknown { --wash: transparent !important; border-style: dashed; background: none; }
 
 /* ---------- Reading Page: The Leaf (Reader) & Fair Sheet (Studio) ---------- */
@@ -948,6 +979,8 @@ html[data-theme=engine] { --title-face: .525; --title-most: calc(140 * var(--u, 
 html[data-theme=engine] .book p.drop { --initial: 5; }
 html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }
 html[data-theme=engine] .book .text-head .chap { margin-bottom: var(--s-4); }
+html[data-theme=engine] .writing-page .cm-content .ch-plan-slot:not(:first-child) { padding-top: calc(var(--line) * .75); }
+html[data-theme=engine] .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * 3.4); }
 
 /* Left navigation bar face (bar.js): engraved vernier graduation scale, wheel arc & gules pointer. */
 html[data-nav="left"][data-theme=engine] #head {

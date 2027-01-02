@@ -3,7 +3,7 @@
 import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -65,11 +65,11 @@ const FACES = ['17px "Libre Caslon Text"', 'italic 28px "IM Fell Double Pica"', 
 /** The title on a cover: the largest size at which every word fits and it takes three lines at most; a very long one
     is set small, in as many lines as there is height for. */
 function coverType(title, room, height, u) {
-  const words = title.split(/\s+/); let px = 40, lines = 1;
+  const words = breakableParts(title); let px = 40, lines = 1;
   for (px of [40, 34, 28, 24, 21, 18, 16, 14]) {
     let x = 0; lines = 1;
-    for (const w of words) { const m = widthOf(w, px * u, 'cover'), gap = .22 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
-    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w, px * u, 'cover') <= room)) break;
+    for (const w of words) { const m = widthOf(w.text, px * u, 'cover'), gap = w.gap ? .22 * px * u : 0; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
+    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w.text, px * u, 'cover') <= room)) break;
   }
   return { px: px * u, lines };
 }
@@ -396,13 +396,13 @@ export function shelf(el, ctx) {
         for (const sz of [16, 14, 12.5, 11, 10, 9]) {
           const cand = sz * u;
           if (cand > px) continue;
-          const words = titleOf(w).split(/\s+/);
-          if (words.every(wd => measureCov(wd, cand) <= room * .95)) { px = cand; break; }
+          const words = breakableParts(titleOf(w));
+          if (words.every(wd => measureCov(wd.text, cand) <= room * .95)) { px = cand; break; }
           px = cand;
         }
         const shown = safeTitleWords(onBoard(titleOf(w), room, high, u, px, measureCov), room, px, measureCov);
         it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          shown.replace(/-/g, '\u2011')));
+          keepShortHyphens(shown, room, px, measureCov)));
         if (rawAuthor) it.append(h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       ctx.bind?.(it, w, b);
@@ -420,9 +420,10 @@ export function shelf(el, ctx) {
   }
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
+  const pan = h('div', { class: 'shelf-pan' }, stage);
   const pinName = h('span', { class: 'shelf-pin-name' });
   const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
-  el.append(pin, stage);
+  el.append(pin, pan);
   let now = { ...ctx }, p = null, look = null, size = '', rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
@@ -499,6 +500,7 @@ export function shelf(el, ctx) {
     const panning = W > visW + 1 && maxEnd > visW + 1;
     el.dataset.pan = String(panning);
     stage.style.width = panning ? Math.ceil(Math.max(maxEnd, W)) + 'px' : '';
+    if (!panning && pan.scrollLeft) pan.scrollLeft = 0;
     size = sizeNow();
     el.dataset.mode = p.mode;
     el.dataset.scrolls = String(!!p.scrolls);
@@ -523,7 +525,12 @@ export function shelf(el, ctx) {
       it.classList.add('st-has-pic');
       it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
     }
-    else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+    else if (b.face) {
+      const measureCov = (text, px) => widthOf(text, px, 'cover');
+      const room = b.w - 62 * u;
+      const shown = safeTitleWords(onBoard(titleOf(w), room, b.h - 100 * u, u, d.cover.px, measureCov), room * 1.04, d.cover.px, measureCov);
+      it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, keepShortHyphens(shown, room, d.cover.px, measureCov)), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+    }
     else {
       const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
       const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, widthOf);
@@ -550,7 +557,7 @@ export function shelf(el, ctx) {
   // One row: each book has its own canvas, so that it can move when another turns to face you.
   function drawRow() {
     const { u } = look, floor = p.rowH - p.base, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), row = p.rows[0], keep = new Map();
-    const fullW = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR));
+    const fullW = el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR)) : el.clientWidth;
     stage.style.height = p.rowH + 'px';
     if (!line.isConnected) { stage.replaceChildren(line, under); shown.clear(); }
     paint(line, { x: 0, y: 0, w: fullW, h: 16 * u, strokes: [ground(line, fullW, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
@@ -589,7 +596,7 @@ export function shelf(el, ctx) {
   // A case: one canvas to a row, painted when the row comes near.
   function paintCase(row) {
     const { u } = look, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), floor = p.rowH - p.base;
-    const W = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) - look.index;
+    const W = (el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) : el.clientWidth) - look.index;
     const strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
@@ -615,7 +622,11 @@ export function shelf(el, ctx) {
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    const sameGrid = was
+      && p.rows.length === was.rows.length
+      && Math.abs(p.rowH - was.rowH) < 1
+      && p.rows[0]?.books?.length === was.rows[0]?.books?.length
+      && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
     let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
@@ -636,7 +647,7 @@ export function shelf(el, ctx) {
       }
     } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
-      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+      if (r) { const to = standAt(p, r.i, top, now.first); if (to != null) top = to; }
     }
     const viewH = (now.room ? now.room().case : el.clientHeight) || el.clientHeight;
     const totalH = (p.over || 0) + p.rows.length * p.rowH;
@@ -658,8 +669,8 @@ export function shelf(el, ctx) {
   const holdStill = restOnRows(el, () => p);
   function panToBook(id, smooth = false) {
     if (!p || !id) return;
-    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
-      if (el.scrollLeft) el.scrollLeft = 0;
+    if (el.dataset.pan !== 'true' || pan.scrollWidth <= pan.clientWidth + 1) {
+      if (pan.scrollLeft) pan.scrollLeft = 0;
       return;
     }
     let b = null;
@@ -668,12 +679,12 @@ export function shelf(el, ctx) {
       if (b) break;
     }
     if (!b) return;
-    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const padL = parseFloat(getComputedStyle(pan).paddingLeft) || 0;
     const bLeft = padL + b.x;
     const bRight = bLeft + b.w;
-    const sL = el.scrollLeft;
-    const cW = el.clientWidth;
-    const maxL = Math.max(0, el.scrollWidth - cW);
+    const sL = pan.scrollLeft;
+    const cW = pan.clientWidth;
+    const maxL = Math.max(0, pan.scrollWidth - cW);
     const gap = Math.min(20 * look.u, cW * 0.08);
     if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
     let target = sL;
@@ -685,7 +696,7 @@ export function shelf(el, ctx) {
     }
     if (Math.abs(target - sL) <= 1) return;
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+    pan.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
   }
   function bringIn(id, smooth, first) {
     panToBook(id, smooth);
@@ -760,7 +771,7 @@ export function shelf(el, ctx) {
     if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!ctx.flapLock && now.flapLock) now.flapLock = null; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
     offRail = onRailLayout(el, () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {

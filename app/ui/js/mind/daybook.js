@@ -310,12 +310,23 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     }
   } };
   const bookHeading = () => (one ? h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title)) : null);
-  // Your marks can be taken with you: those of this book, or all of them.
-  const take = only === 'marks' && days.length ? h('button', { type: 'button', class: 'db-take', onclick: () => saveMarks(book) }, 'Save as Markdown') : null,
-    headings = () => [bookHeading(), take].filter(Boolean);
+  // Your marks can be taken with you: those of this book, or all of them (or what Find kept in sight).
+  let shownMarks = null;
+  const take = only === 'marks' && days.length ? h('button', {
+    type: 'button',
+    class: 'db-take',
+    onclick: async () => {
+      if (take.disabled) return;
+      take.disabled = true;
+      try { await saveMarks(book, shownMarks); } finally { take.disabled = false; }
+    },
+  }, 'Save as Markdown') : null,
+    headings = () => [bookHeading(), take && !take.hidden ? take : null].filter(Boolean);
   // Among your marks only those stay that have the words you look for in the column.
   const narrow = typed => {
     const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
+    shownMarks = yes ? some.map(x => x.a) : null;
+    if (take) take.hidden = !some.length;
     head = last = from = '';
     at.length = 0;
     scroll.replaceChildren(...headings());
@@ -807,7 +818,7 @@ function writeToday(P, has) {
   };
   let left = null, leftClosed = false; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault();
     const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
     if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
     e.preventDefault();

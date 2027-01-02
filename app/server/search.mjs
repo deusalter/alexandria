@@ -7,7 +7,7 @@ import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { given } from '../ui/desk/withheld.js';
-import { isWaitingIdenticalCopy } from './sync/identical-hold.mjs';
+import { createWaitingCopyChecker } from './sync/identical-hold.mjs';
 import { displayHeadingTitle, isPageRangeTitle } from './book-headings.mjs';
 
 // A read-only worker ranks against the snapshot it is given. It should
@@ -1731,10 +1731,11 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
     const rowById = new Map(fullRows.map((r) => [r.doc_id, r]));
     const rawPageRows = pageIds.map((id) => rowById.get(id)).filter(Boolean);
     const pageRows = [];
+    const isWaitingCopy = createWaitingCopyChecker(archiveDir);
     for (const r of rawPageRows) {
       if (r.kind === 'note-doc' && typeof r.entity_id === 'string' && r.entity_id.startsWith('note:')) {
         const noteRel = r.entity_id.slice(5);
-        if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${noteRel}`, { checkSiblings: true })) {
+        if (await isWaitingCopy(`memory/notes/${noteRel}`, { checkSiblings: true })) {
           total = Math.max(0, total - 1);
           counts.memory = Math.max(0, (counts.memory || 0) - 1);
           continue;

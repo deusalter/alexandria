@@ -199,8 +199,11 @@ function load(gid) {
       if (rec.dead || G.frames[gid] !== rec || !G.shown || !f.isConnected) return;
       f.src = rec.url = g.url();
     };
-    if (seen) seen.then(begin);
-    else begin();
+    if (seen) {
+      // For Atlas, let a cached sketch/sight paint right away, but never stall iframe startup behind slow network waits.
+      if (gid === 'atlas' && !due(gid)) Promise.race([seen, new Promise(done => setTimeout(done, 60))]).then(begin);
+      else seen.then(begin);
+    } else begin();
   }
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
@@ -248,7 +251,16 @@ function wire(f, rec) {
 // ---------- what the drawing says ----------
 let card = null,
   days = null, // on #graph/days
-  find = null; // while the place is open
+  find = null, // while the place is open
+  orphansOn = false;
+export const orphansActive = () => orphansOn;
+export const toggleOrphans = (on = !orphansOn) => {
+  if (!G.shown || !G.ready) return false;
+  if (on && state.route?.arg === 'days') go('#graph');
+  orphansOn = Boolean(on);
+  emit('graph:orphans', { on: orphansOn });
+  return tell({ op: 'orphans', on: orphansOn });
+};
 const tell = message => {
   if (G.frames[G.gid]) G.frames[G.gid].asked = true; // it no longer looks as it opens
   return G.post({ type: 'graph.control', ...message });
@@ -280,7 +292,12 @@ export const closeGraphSelection = () => {
   return false;
 };
 const putDown = () => {
-  if (!card || !card.close()) return false;
+  const wasOrphans = orphansOn;
+  if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
+  if (!card || !card.close()) {
+    if (wasOrphans) { tell({ op: 'clear', back: true }); return true; }
+    return false;
+  }
   state.about = null;
   tell({ op: 'clear', back: true });
   if (old && !askOpen()) scheduleChange(null);
@@ -294,6 +311,7 @@ function openNode(hash, id, message = {}) {
     gid: G.gid,
     view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
     away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
+    size: message.size !== undefined ? message.size : (pre ? pre.size : (G.api()?.size?.() ?? null)),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
@@ -394,6 +412,7 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     if (m.node) {
       let stageAt = null;
       if (m.at && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) && G.frame) {
@@ -401,18 +420,32 @@ window.addEventListener('message', ev => {
         const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
         if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
       }
-      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt });
+      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt, localDepth: m.localDepth || 0 });
     } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     const { source, target } = m.link;
     card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   } else if (m.type === 'graph.strait') {
+    if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
     card.strait(m.strait, { refresh: Boolean(m.refresh) });
     state.about = { title: `${m.strait.a.name}, ${m.strait.b.name}` };
+  } else if (m.type === 'graph.orphans') {
+    orphansOn = Boolean(m.nodes);
+    emit('graph:orphans', { on: orphansOn });
+    if (m.nodes) {
+      card.orphans(m.nodes, m.total, { refresh: Boolean(m.refresh) });
+      state.about = { title: 'Standing alone' };
+    } else {
+      card.close();
+      state.about = null;
+    }
+  } else if (m.type === 'graph.local') {
+    card.setLocalDepth?.(m.id || null, m.depth || 0);
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
@@ -425,7 +458,7 @@ function applyPendingRestore(gid) {
   if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
   const rs = pendingRestore;
   pendingRestore = null;
-  tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected || null, flashId: rs.flashId || null });
+  tell({ op: 'restore', view: rs.view, away: rs.away, size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null });
 }
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
@@ -506,7 +539,10 @@ function shows(c, src) {
   shown = id;
   const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(id, { class: 'gv-pic' }) : null;
   old?.remove();
-  if (pic) veil.append(pic);
+  if (pic) {
+    veil.querySelector('.gv-sketch')?.remove();
+    veil.append(pic);
+  }
   return pic;
 }
 function takesOff() {
@@ -569,6 +605,15 @@ async function markReady(gid) {
   if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
   if (old && gid === 'atlas' && G.shown) scheduleChange(null); // what came while it was on its way
+  // Warm secondary graph views & compositions after the living graph is standing so they never compete on startup sockets.
+  if (gid === 'atlas' && G.shown) {
+    setTimeout(() => {
+      if (!G.shown || G.gid !== 'atlas') return;
+      if (!pictures) picturesHere().catch(() => {});
+      if (!dayByDay) daysHere().catch(() => {});
+      all().catch(() => {});
+    }, 400);
+  }
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -832,7 +877,7 @@ async function finishShadow(sh) {
     sh.url = GRAPHS[gid].url();
   }
   if (curView != null) {
-    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway });
+    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway, size: G.api()?.size?.() ?? null });
   }
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
@@ -980,7 +1025,12 @@ const shownNow = () => {
 };
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
-export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
+export const prepare = () => {
+  if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
+    atlasPreload = prefetchAtlas();
+  }
+  return parts ? null : import('../mind/graph-card.js').then(m => { parts = m; });
+};
 export function mount(main, route, app) {
   if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
     atlasPreload = prefetchAtlas();
@@ -1002,11 +1052,13 @@ export function mount(main, route, app) {
   }
   const past = state.route.arg === 'days' && !bare;
   if (past && !dayByDay) return late(main, app, daysHere());
-  if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  if (!dayByDay) daysHere().catch(() => {});
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  if (gid !== 'atlas') {
+    if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
+    if (!dayByDay) daysHere().catch(() => {});
+  }
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
   if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
-  const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = made
     ? h(
         'button',
@@ -1031,9 +1083,10 @@ export function mount(main, route, app) {
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph', tabindex: '-1' }, line); // application: a screen reader hands the arrows over
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
-  all().catch(() => {}); // an agent may be asked to put one of them on
+  if (gid !== 'atlas' || made) all().catch(() => {}); // an agent may be asked to put one of them on
   card = parts.graphCard(stage, tell, {
     openNode,
+    canLocal: () => G.gid === 'atlas',
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
     onSide: () => room(),
@@ -1058,14 +1111,14 @@ export function mount(main, route, app) {
     onKey([' '], () => days.play());
   }
   const sameGraph = !rs?.gid || rs.gid === gid;
-  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
     if (pendingRestore && pendingRestore.gid === gid) {
       const r0 = pendingRestore;
       pendingRestore = null;
-      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected, flashId: r0.flashId }); });
+      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, size: r0.size || null, selected: r0.selected, flashId: r0.flashId }); });
     }
   }
   const slash = slashTo(() => find);
@@ -1080,7 +1133,7 @@ export function mount(main, route, app) {
         return { state: snap };
       }
       const api = G.ready ? G.api() : null;
-      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), selected: state.about?.ref || null, day: days ? days.now() : null } };
+      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), size: api?.size?.() ?? null, selected: state.about?.ref || null, day: days ? days.now() : null } };
     },
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
@@ -1114,6 +1167,7 @@ export function mount(main, route, app) {
       grown.disconnect();
       window.removeEventListener('resize', onStageResize);
       line.remove();
+      if (orphansOn) { orphansOn = false; emit('graph:orphans', { on: false }); }
       tell({ op: 'clear' });
       left = days && state.theme !== theme ? days.now() : null;
       days?.destroy();

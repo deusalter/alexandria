@@ -268,10 +268,11 @@ function wrapCoverText(ctx, text, maxW, maxLines) {
 }
 
 /** Print a cover image through Proof's exact two-ink Bayer 8x8 halftone separation (blue + vermilion). */
-function makeProofCoverCanvas(img, W, H, pal, dark) {
+function makeProofCoverCanvas(img, W, H, pal, dark, dpr = 1) {
+  const scale = Math.min(2, dpr || 1);
   const dot = W > 180 ? 2 : 1;
-  const cw = Math.max(40, Math.round(W / dot));
-  const ch = Math.max(60, Math.round(H / dot));
+  const cw = Math.max(40, Math.round((W * scale) / dot));
+  const ch = Math.max(60, Math.round((H * scale) / dot));
   const src = document.createElement('canvas');
   src.width = cw;
   src.height = ch;
@@ -320,7 +321,7 @@ function makeProofCoverCanvas(img, W, H, pal, dark) {
 }
 
 /** Paint the large standing cover behind the lying book, resting on the exact same table line. */
-function drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng }) {
+function drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng, dpr = 1 }) {
   const { coverX, coverY, coverW, coverH, isRtl, u, rnd } = g;
   const isProof = theme === 'proof';
   const isMordant = theme === 'mordant';
@@ -370,7 +371,7 @@ function drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, r
 
   if (hasPic) {
     if (isProof) {
-      const printed = makeProofCoverCanvas(coverImg, coverW, coverH, pal, dark);
+      const printed = makeProofCoverCanvas(coverImg, coverW, coverH, pal, dark, dpr);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(printed, coverX, coverY, coverW, coverH);
       ctx.imageSmoothingEnabled = true;
@@ -739,7 +740,7 @@ export function createFlatBookRenderer(canvas, hostEl, model, onCoverLoaded = nu
     ctx.restore();
 
     // 0. Standing cover behind the lying book (both resting on tableY!)
-    drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng });
+    drawStandingCover(ctx, g, { work, coverImg, theme, dark, pal, hostEl, rng, dpr });
 
     // 1. Contact shadow beneath back cover of the lying book
     ctx.save();

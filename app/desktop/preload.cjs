@@ -17,6 +17,8 @@ const ALLOWED_MENU_ACTIONS = new Set([
   'go-forward',
   'toggle-light',
   'open-goto',
+  'open-note',
+  'open-guide',
   'open-help',
   'open-settings',
   'new-manuscript',
@@ -668,8 +670,14 @@ ipcRenderer.on('desktop:unfreeze-editor', () => {
     info.editor.readOnly = false;
     if (info.titleEl) info.titleEl.readOnly = false;
   }
-  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"]')) {
+  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], input.ask-input, [data-kept]')) {
     field.readOnly = false;
+  }
+});
+
+ipcRenderer.on('desktop:power-state', (_event, state) => {
+  if (state === 'sleep' || state === 'wake') {
+    window.dispatchEvent(new Event(state === 'sleep' ? 'alexandria:sleep' : 'alexandria:wake'));
   }
 });
 
@@ -805,12 +813,22 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
     }
     case 'open-goto': {
       const btn = document.getElementById('to-search') || document.getElementById('goto-btn');
-      if (btn) btn.click();
+      if (btn && !btn.closest('[inert]')) btn.click();
+      else window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'search' } }));
+      break;
+    }
+    case 'open-note': {
+      window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'open-note' } }));
+      break;
+    }
+    case 'open-guide': {
+      window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'guide' } }));
       break;
     }
     case 'open-settings': {
       const btn = document.getElementById('to-settings');
-      if (btn) btn.click();
+      if (btn && !btn.closest('[inert]')) btn.click();
+      else window.location.hash = '#settings';
       break;
     }
     case 'open-help': {

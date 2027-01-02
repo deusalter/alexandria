@@ -141,16 +141,23 @@ function showReading() {
   if (!copy.isConnected) field.querySelector('input').after(copy);
 }
 
+let activeStream = null, reconnectTimer = 0, listening = false;
+
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
     and the server is told what was heard last, to tell what was missed. */
 export async function listen() {
-  const again = () => { setTimeout(listen, pause); pause = Math.min(pause * 2, 15000); };
+  listening = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = 0;
+  if (activeStream) { try { activeStream.close(); } catch {} activeStream = null; }
+  const again = () => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(listen, pause); pause = Math.min(pause * 2, 15000); };
   let stream;
   try {
     const { ticket } = await api('POST', '/api/session/ticket?target=events');
     stream = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket) + (heard === null ? '' : '&lastEventId=' + encodeURIComponent(heard)));
   } catch (e) { again(); return; }
-  stream.onerror = () => { reached = false; stream.close(); again(); };
+  activeStream = stream;
+  stream.onerror = () => { if (activeStream !== stream) return; reached = false; stream.close(); activeStream = null; again(); };
   const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
   const refreshState = () => { store.refresh().then(changed => { if (changed) emit('state:changed'); }).catch(() => {}); };
   told('ready', (r, id) => {
@@ -178,3 +185,11 @@ export async function listen() {
   });
   told('reset', (r, id) => { heard = id; all = true; soon(); refreshState(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); emit('proposed:changed'); });
 }
+
+// After a laptop sleeps, a standing EventSource can stall silently until TCP times out. Reconnect on wake and catch up.
+window.addEventListener?.('alexandria:wake', () => {
+  if (!listening) return;
+  pause = 1000;
+  all = true;
+  void listen();
+});

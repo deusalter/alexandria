@@ -10,7 +10,7 @@ import { XMLValidator, XMLParser } from 'fast-xml-parser';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
-import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptDocx, stripDuplicateChapterHeading } from '../server/export/docx.mjs';
 import { importDraftBuffer } from '../server/export/draft-import.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { buildBook } from '../server/export/pdf.mjs';
@@ -1196,6 +1196,12 @@ try {
     assert.deepEqual(said.match(/.{0,30}[\u2018\u2019\u201C\u201D\u2013\u2014\u2026].{0,30}/g), null);
     const back = await importDraftBuffer(tmpDir, docx.buffer, docx.filename, { title: 'Back' });
     assert.deepEqual(back.chapters.map((c) => [c.title, c.text.trim()]), [['The "first" -- one...', one], ["Keeper's", two]]);
+
+    const curlyH1 = [{ type: 'heading', level: 1, inlines: [{ type: 'text', text: 'The \u201Cfirst\u201D' }] }, { type: 'paragraph', inlines: [{ type: 'text', text: 'Body.' }] }];
+    assert.equal(stripDuplicateChapterHeading(curlyH1, 'The "first"').blocks.length, 2, 'default smartTypography matches module default (false)');
+    assert.equal(stripDuplicateChapterHeading(curlyH1, 'The "first"', true).blocks.length, 1, 'explicit smartTypography=true still matches smartened title');
+    const exactH1 = [{ type: 'heading', level: 1, inlines: [{ type: 'text', text: 'The "first"' }] }, { type: 'paragraph', inlines: [{ type: 'text', text: 'Body.' }] }];
+    assert.equal(stripDuplicateChapterHeading(exactH1, 'The "first"').blocks.length, 1, 'exact title still stripped under default');
   });
 
 } finally {

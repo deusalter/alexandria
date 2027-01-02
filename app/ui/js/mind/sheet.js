@@ -405,10 +405,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   };
 
   let left = null;
+  end.addEventListener('blur', () => { left = null; });
   end.addEventListener('keydown', e => {
     if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || left?.src !== src) return;
     e.preventDefault();
-    write(Math.min(left.at, src.length));
+    const at = left.at;
+    left = null;
+    write(Math.min(at, src.length));
   });
 
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
@@ -469,8 +472,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
       // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
       if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
-      // Tab took you on within the page: Shift Tab from the room at the end brings you back to where you were.
-      const was = el.contains(e.relatedTarget) ? open.start + box.selectionStart : null;
+      // Tab took you straight to the room at the end: Shift Tab from there brings you back to where you were.
+      const was = e.relatedTarget === end ? open.start + box.selectionStart : null;
       shut();
       left = was === null ? null : { at: was, src };
       if (pressing) stale = true;
@@ -544,10 +547,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       e.stopPropagation();
       close();
       el.focus({ preventScroll: true });
-    } else if (e.key === 'ArrowUp' && flat && !e.shiftKey && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
+    } else if (e.key === 'ArrowUp' && flat && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
       e.preventDefault();
       step(-1);
-    } else if (e.key === 'ArrowDown' && flat && !e.shiftKey && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
+    } else if (e.key === 'ArrowDown' && flat && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
       if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
