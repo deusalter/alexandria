@@ -190,7 +190,7 @@
 .set-graph {
   display: grid; grid-template-columns: calc(66 * var(--u)) minmax(0, 1fr);
   align-items: center; gap: calc(14 * var(--u));
-  height: calc(48 * var(--u)); padding: 0 calc(10 * var(--u)) 0 calc(8 * var(--u)); margin: 0; min-width: 0;
+  height: calc(42 * var(--u)); padding: 0 calc(10 * var(--u)) 0 calc(8 * var(--u)); margin: 0; min-width: 0;
   text-align: left; background: transparent; color: var(--ground-ink); border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--ground-ink) 14%, transparent);
   position: relative; transition: color var(--m-1), background-color var(--m-1), border-color var(--m-1);
@@ -208,7 +208,7 @@
   background: var(--accent);
 }
 .sg-emb {
-  width: calc(64 * var(--u)); height: calc(38 * var(--u));
+  width: calc(64 * var(--u)); height: calc(34 * var(--u));
   display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: var(--ground); border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
 }
