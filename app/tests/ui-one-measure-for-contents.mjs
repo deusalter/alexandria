@@ -549,10 +549,11 @@ try {
     }
 
     const matrix = [
-      { label: 'Proof night 1280 single', theme: 'proof', light: 'night', viewport: { width: 1280, height: 800 }, wantSpread: false },
-      { label: 'Proof night 1920 facing', theme: 'proof', light: 'night', viewport: { width: 1920, height: 1080 }, wantSpread: true },
-      { label: 'Mordant day 1280 single', theme: 'mordant', light: 'day', viewport: { width: 1280, height: 800 }, wantSpread: false },
-      { label: 'Mordant day 1920 facing', theme: 'mordant', light: 'day', viewport: { width: 1920, height: 1080 }, wantSpread: true },
+      { label: 'Proof night 1280x800 facing', theme: 'proof', light: 'night', viewport: { width: 1280, height: 800 }, keepBar: false, wantSpread: true },
+      { label: 'Proof night 1280x800 single', theme: 'proof', light: 'night', viewport: { width: 1280, height: 800 }, keepBar: true, wantSpread: false },
+      { label: 'Proof night 1920x1080 facing', theme: 'proof', light: 'night', viewport: { width: 1920, height: 1080 }, keepBar: false, wantSpread: true },
+      { label: 'Mordant day 1280x800 single', theme: 'mordant', light: 'day', viewport: { width: 1280, height: 800 }, keepBar: true, wantSpread: false },
+      { label: 'Mordant day 1920x1080 facing', theme: 'mordant', light: 'day', viewport: { width: 1920, height: 1080 }, keepBar: false, wantSpread: true },
     ];
 
     for (const cfg of matrix) {
@@ -560,6 +561,7 @@ try {
       await fs.rm(chunksFile, { force: true });
       await putState(srv, 'theme', cfg.theme);
       await putState(srv, 'light', cfg.light);
+      await putState(srv, 'nav.keep.reader', cfg.keepBar);
       await putState(srv, 'type', { size: 20, ownSize: true, leading: 1.56, chars: 66, edge: 'even', turned: true });
 
       const ctx = await browser.newContext({ viewport: cfg.viewport, reducedMotion: 'reduce' });
@@ -569,9 +571,10 @@ try {
       page.on('pageerror', (e) => pageErrors.push(e.message));
       try {
         for (const b of BOOKS) {
+          const bName = b.name || b.id;
           const texts = bookTexts.get(b.id);
           const ch13 = texts[Math.min(12, texts.length - 1)];
-          await page.goto(`${srv.baseUrl}/ui/index.html?theme=${cfg.theme}&light=${cfg.light}&nohint#reader/${encodeURIComponent(ch13.id)}`, { waitUntil: 'load' });
+          await page.goto(`${srv.baseUrl}/ui/index.html?theme=${cfg.theme}&light=${cfg.light}&nav=left&nohint#reader/${encodeURIComponent(ch13.id)}`, { waitUntil: 'load' });
           await page.waitForFunction((cid) => {
             const P = window.AX?.state?.page;
             return P?.id === cid && P.bookPages?.complete && (!P._chunked || P._chunksComplete);
@@ -586,8 +589,8 @@ try {
               leakedBoxes: document.querySelectorAll('.idle-measure').length,
             };
           });
-          assert.equal(bgInfo.spread, cfg.wantSpread, `${cfg.label} ${b.title}: expected spread=${cfg.wantSpread}`);
-          assert.equal(bgInfo.leakedBoxes, 0, `${cfg.label} ${b.title}: leaked .idle-measure boxes`);
+          assert.equal(bgInfo.spread, cfg.wantSpread, `${cfg.label} ${bName}: expected spread=${cfg.wantSpread}`);
+          assert.equal(bgInfo.leakedBoxes, 0, `${cfg.label} ${bName}: leaked .idle-measure boxes`);
 
           let savedRow = null;
           await waitForCondition(async () => {
@@ -596,7 +599,7 @@ try {
               savedRow = rows.find((r) => r.id === b.id && Array.isArray(r.exact) && r.exact.length === texts.length && r.exact.every((n) => Number.isInteger(n) && n >= 1));
               return Boolean(savedRow);
             } catch { return false; }
-          }, `${cfg.label} ${b.title}: book-pages.json persisted`, 20000);
+          }, `${cfg.label} ${bName}: book-pages.json persisted`, 20000);
 
           const bgSum = savedRow.exact.reduce((a, n) => a + n, 0);
           const diffs = [];
@@ -614,8 +617,8 @@ try {
               diffs.push({ idx: i, id: cid, bg: savedRow.exact[i], live: livePages });
             }
           }
-          assert.deepEqual(diffs, [], `${cfg.label} ${b.title}: background count (${bgSum}) differed from live Reader (${liveSum}): ${JSON.stringify(diffs)}`);
-          assert.equal(bgSum, liveSum, `${cfg.label} ${b.title}: total mismatch bg=${bgSum} vs live=${liveSum}`);
+          assert.deepEqual(diffs, [], `${cfg.label} ${bName}: background count (${bgSum}) differed from live Reader (${liveSum}): ${JSON.stringify(diffs)}`);
+          assert.equal(bgSum, liveSum, `${cfg.label} ${bName}: total mismatch bg=${bgSum} vs live=${liveSum}`);
         }
       } finally {
         await ctx.close();
