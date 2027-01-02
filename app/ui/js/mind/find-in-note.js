@@ -162,7 +162,8 @@ export function attachNoteFind(scroll, body) {
   function reveal(idx) {
     const hit = matches[idx];
     if (!hit) return;
-    for (let c = hit.block; (c = c?.closest(':is(.md-call, .md-details).is-folded')); c = c.parentElement) {
+    const from = hit.range.startContainer.nodeType === 1 ? hit.range.startContainer : hit.range.startContainer.parentElement;
+    for (let c = from || hit.block; (c = c?.closest(':is(.md-call, .md-details).is-folded')); c = c.parentElement) {
       c.querySelector('.md-call-toggle')?.click();
     }
     const sr = scroll.getBoundingClientRect();

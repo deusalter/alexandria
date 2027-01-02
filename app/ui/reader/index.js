@@ -308,16 +308,17 @@ export function mount(host, route, ctx) {
     onUpdate: () => {
       if (!dead && !suspended) {
         tellPlace(null, { counted: true });
-        if (at && !scan && !visit.on && flow.active) {
+        if (!ocrUpdating && at && !scan && !visit.on && flow.active) {
           const cur = store.get(KEY.place, null);
           const sameSaved = Boolean(cur && cur.textId === at.textId && (cur.block ?? null) === (at.block ?? null) && (cur.at ?? 0) === (at.at ?? 0));
           const pos = sameSaved ? bookPages.position(flow.active) : null;
-          if (sameSaved && pos && pos.page >= 1) {
+          if (sameSaved && pos && pos.page >= 1 && seqOf(KEY.place) <= placeSeq && !(syncedOffer && syncedOffer.seq >= placeSeq)) {
             const layout = bookPages.layout || cur.layout;
             const printLabel = usingPrintPages() ? bookPages.printLabelAt(flow.active, at.block, at.at || 0) : '';
             const nextCertain = Boolean(pos.certain);
             if (cur.page !== pos.page || cur.certain !== nextCertain || (layout && cur.layout !== layout) || (printLabel && cur.printPage !== printLabel)) {
               store.set(KEY.place, { ...cur, page: pos.page, certain: nextCertain, ...(layout ? { layout } : {}), ...(printLabel ? { printPage: printLabel } : {}) });
+              placeSeq = seqOf(KEY.place);
             }
           }
         }
@@ -796,11 +797,14 @@ export function mount(host, route, ctx) {
   }
   // A recount moves nothing, but the saved record's page number is from the old layout. Only that is brought up to date, and only for the words on screen.
   function renumber(pos) {
+    if (ocrUpdating || scan || !flow.active) return;
+    if (seqOf(KEY.place) > placeSeq || (syncedOffer && syncedOffer.seq >= placeSeq)) return;
     const saved = store.get(KEY.place, null);
-    if (scan || !flow.active || !sameSpot(saved, flow.place())) return;   // the words you are on, not the first words of the sheet they now stand on
+    if (!sameSpot(saved, flow.place())) return;   // the words you are on, not the first words of the sheet they now stand on
     const layout = bookPages.layout;
     if (!(pos.page >= 1) || !layout || (saved.page === pos.page && JSON.stringify(saved.layout) === JSON.stringify(layout))) return;
     store.set(KEY.place, { ...saved, page: pos.page, ...(pos.certain ? { certain: true } : {}), layout });
+    placeSeq = seqOf(KEY.place);
   }
   let sayTimer = 0, offered = false, sayToken = null;   // offered: something can be taken back just now. Tab goes from the text to its button
   function say(text, act, long, token = null) {

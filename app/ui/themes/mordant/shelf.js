@@ -541,7 +541,7 @@ export function shelf(el, ctx) {
       if (!w._hasInk && d.sprigBox) {
         w._hasInk = true;
         if (p?.mode === 'case') { const r = rowOf(w.id); if (r) paintCase(r); }
-        else if (el.isConnected) draw();
+        else if (el.isConnected) draw(false, false, true);
       }
     };
     now.bind?.(it, w, b);
@@ -707,17 +707,26 @@ export function shelf(el, ctx) {
     stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) paintNear(stood, H); // no empty shelf for a moment after a jump
   }
 
-  function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
+  function draw(first, resized, keepView = false) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const focusId = now.selected || now.cursor;
-    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = keepView ? false : (was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen);
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; pin.hidden = true; }
-    panToBook(focusId, false);
+    now.restoreScrollTop = null;
+    if (typeof now.restorePanLeft === 'number') {
+      const saved = now.restorePanLeft;
+      now.restorePanLeft = null;
+      if (el.dataset.pan === 'true' && pan.scrollWidth > pan.clientWidth + 1) {
+        pan.scrollLeft = Math.max(0, Math.min(saved, pan.scrollWidth - pan.clientWidth));
+      }
+    } else if (!keepView) {
+      panToBook(focusId, false);
+    }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
-  function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
+  function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(false, false, true); }
   const syncDim = () => {
     if (p?.mode === 'case') {
       for (const r of rows) if (r.done) for (const it of r.el.querySelectorAll('.m-book')) it.classList.toggle('dim', isDim(it.id.slice(5)));
@@ -727,6 +736,7 @@ export function shelf(el, ctx) {
   };
   const walk = verticalWalker(() => p);
   el._update = (c) => {
+    const keepView = Boolean(c.keepView);
     const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview;
     const before = el._chosen, beforeCursor = el._cursor;
     const focusId = c.selected || c.cursor;
@@ -738,11 +748,11 @@ export function shelf(el, ctx) {
       if (before !== c.selected) for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); }
       const r = rowOf(focusId); if (r && !r.done) paintCase(r);
       syncDim();
-      bringIn(focusId, true, c.first);
+      if (!keepView) bringIn(focusId, true, c.first);
     } else if (p.mode !== 'case' && same && sizeNow() === size) {
       drawRow();
-      panToBook(focusId, true);
-    } else draw();
+      if (!keepView) panToBook(focusId, true);
+    } else draw(false, false, keepView);
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
