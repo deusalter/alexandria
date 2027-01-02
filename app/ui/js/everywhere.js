@@ -38,7 +38,7 @@ export function addEverywhere() {
     { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: isMac ? ['Ctrl [', 'Alt ←'] : ['Alt ←'], group: 'Go', when: () => !!history.state?.besideNote || !!behind(), run: back },
     { id: 'forward', name: 'Forward', keys: isMac ? ['Ctrl ]', 'Alt →'] : ['Alt →'], group: 'Go', when: () => !!ahead(), run: forward },
-    { id: 'toggle-rail', name: 'Navigation bar', keys: ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
+    { id: 'toggle-rail', name: 'Navigation bar', keys: isMac ? ['Ctrl \\'] : ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'quick-ask', name: 'Quick question', keys: ['Alt Shift A'], group: 'Everywhere', run: () => openQuickAsk() },

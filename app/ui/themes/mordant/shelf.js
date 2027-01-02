@@ -248,9 +248,10 @@ export function shelf(el, ctx) {
   }
   const workOf = (id) => now.all.find((w) => w.id === id);
 
+  const isDim = (id) => id !== now.selected && !!now.matches && !now.matches.has(id);
   function buttonOf(w, b, d) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
-    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
+    const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + (b.flat ? ' flat' : '') + bare + (w.offered ? ' offered' : '') + (isDim(w.id) ? ' dim' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' },
       onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
       ondblclick: () => { if (!now.press) now.open(w.id); },
@@ -294,6 +295,9 @@ export function shelf(el, ctx) {
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)` + lean;
       s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)` + lean;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
+      const dim = isDim(b.id);
+      s.it.classList.toggle('dim', dim);
+      s.cv.classList.toggle('dim', dim);
       keep.set(b.id, s);
     }
     for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint = null; }
@@ -349,12 +353,24 @@ export function shelf(el, ctx) {
   }
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
+  const syncDim = () => {
+    if (p?.mode === 'case') {
+      for (const r of rows) if (r.done) for (const it of r.el.querySelectorAll('.m-book')) it.classList.toggle('dim', isDim(it.id.slice(5)));
+    } else {
+      for (const [id, s] of shown) { const dim = isDim(id); s.it.classList.toggle('dim', dim); s.cv.classList.toggle('dim', dim); }
+    }
+  };
   el._update = (c) => {
     const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (same && before === c.selected && c.bind && !c.first && sizeNow() === size) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
+    if (same && before === c.selected && c.matches === was.matches && c.bind && !c.first && sizeNow() === size) return;
+    if (p.mode === 'case' && same) {
+      if (before !== c.selected) for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); }
+      else { const r = rowOf(c.selected); if (r && !r.done) paintCase(r); }
+      syncDim();
+      bringIn(c.selected, true, c.first);
+    } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);

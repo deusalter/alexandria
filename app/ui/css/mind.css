@@ -126,7 +126,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-find::-webkit-search-cancel-button { display: none; }
 .nc-top.nc-top-move { flex-direction: column; align-items: stretch; gap: var(--s-2); height: auto; padding: var(--s-2) 0; }
 .nc-moving { flex: none; min-width: 0; font: var(--t-2)/1.35 var(--f-label); overflow-wrap: anywhere; white-space: normal; }
-.nc-move-acts { display: flex; align-items: center; gap: var(--s-2); }
+.nc-move-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.nc-move-acts .mbt { padding: 0 var(--s-2); }
+.nc-move-acts .mbt.main { padding: 0 var(--s-3); }
 .nc-top.nc-top-move .mbt:last-child { margin-right: 0; }
 .nc-head { position: relative; min-width: 0; }
 .nc-picked { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); font: var(--t-2)/1 var(--f-label); }
@@ -187,10 +189,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-tree > .nc-root { padding-block: calc(5 * var(--u)); }
 .nc-list .nc-note { font-family: var(--f-you); overflow-wrap: anywhere; text-wrap: pretty; content-visibility: auto; contain-intrinsic-height: auto calc(32 * var(--u)); }
 .nc-list .nc-note.file { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); }
-.nc-recent { margin-top: var(--s-4); }
+.nc-recent { margin: 0 0 var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--rule); }
 .nc-recent:empty { display: none; }
-.mind .nc-recent h3 { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); margin: 0 0 var(--s-1); }
-.nc-list .nc-recent a { margin-left: calc(-1 * var(--s-3)); }
+.nc-recent h3 { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); margin: 0 0 var(--s-1); }
+.nc-list .nc-recent a { margin-left: calc(-1 * var(--s-3)); padding-block: calc(4 * var(--u)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; content-visibility: visible; }
 .nc-recent small { display: block; font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
 .nc-heads { position: relative; display: grid; margin: 0 0 var(--s-2); padding-left: var(--s-3); }
 .nc-heads button { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); text-align: left; padding: var(--s-1) 0 var(--s-1) var(--s-3); border-left: 1px solid var(--rule); }
