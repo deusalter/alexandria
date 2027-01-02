@@ -13,14 +13,18 @@ let srv = null, browser = null, book = null;
 async function open(day, o = {}) {
   const c = await browser.newContext({ viewport: { width: o.size?.[0] || 1280, height: o.size?.[1] || 800 }, reducedMotion: o.motion ? 'no-preference' : 'reduce', timezoneId: o.zone || 'Europe/London' }); await authenticateContext(c, srv); await c.clock.setFixedTime(new Date(day + 'T09:00:00Z'));
   const p = await c.newPage(); p.setDefaultTimeout(patient(20000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); p.drawings = []; p.on('request', (r) => { const m = /themes\/(\w+)\/month\.js/.exec(r.url()); if (m) p.drawings.push(m[1]); });
-  await p.route('**/api/state?meta=1', (r) => r.abort()); // each page has a day of its own: which side it lies on is not learned from the page beside it
+  await p.route('**/api/state*', (r) => {
+    if (!o.persist && r.request().method() === 'PUT') return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    if (r.request().url().includes('meta=1')) return r.abort();
+    return r.continue();
+  }); // each page has a day of its own: which side it lies on is not learned from the page beside it
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=${o.theme || 'mordant'}&light=${o.light || 'day'}&nohint${o.hash || '#morning'}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
 /** Drawn, and drawn again if the letters came after it. dry: Mordant's colours too, which a machine without a graphics card lays slowly. */
 const drawn = async (p, dry) => { await p.waitForSelector('.morning.is-set .mn-month.is-drawn canvas', { state: 'attached', timeout: patient(40000) }); await p.evaluate(async () => { await document.fonts.ready; for (let i = 0; i < 4; i++) await new Promise((go) => { requestAnimationFrame(go); }); }); if (dry) await p.waitForFunction(() => [...document.querySelectorAll('.mn-month .no-colour')].every((x) => x.classList.contains('is-dry')), null, { timeout: 60000 }); };
 /** Another theme, light, side or thing that leads, on the same day. */
 async function wear(p, theme, light, side = 'l', lead = 'reading', dry = false) {
-  await p.evaluate(async ([theme, light, side, lead]) => { const t = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'), { store } = await import('/ui/js/store.js'); go('#library'); t.setTheme(theme, { quiet: true }); t.setLight(light, { quiet: true }); const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); store.set('morning', { page: { day, lead, side, order: ['reading', 'question'].filter((x) => x !== lead) }, past: [] }); go('#morning'); }, [theme, light, side, lead]);
+  await p.evaluate(async ([theme, light, side, lead]) => { const t = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'), { store } = await import('/ui/js/store.js'); go('#library'); t.setTheme(theme, { transient: true }); t.setLight(light, { transient: true }); const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); store.set('morning', { page: { day, lead, side, order: ['reading', 'question'].filter((x) => x !== lead) }, past: [] }); go('#morning'); }, [theme, light, side, lead]);
   await p.waitForFunction(([theme, light, side]) => document.documentElement.dataset.theme === theme && document.documentElement.dataset.light === light && document.querySelector(`.morning.is-set[data-side=${side}]`), [theme, light, side]); await drawn(p, dry);
 }
 /** What it covers, and the words that stand on it: letters under which the drawing has edges, or a ground of another colour. */
@@ -44,7 +48,7 @@ try {
   book = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters: [{ title: 'The Road', body: [walk, back, walk] }] }), 'walk.epub')).work; const text = `t-${book.id.slice(2)}-1`;
   // A note of yours on the 3rd, a letter from an agent on the 5th.
   for (const [day, voice, folder] of [['2027-03-03', 'user', 'yours'], ['2027-02-27', 'user', 'yours']]) { const f = path.join(dir, 'memory', folder, `h-${day}.md`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${day}\ndate: ${day}\nvoice: ${voice}\nkind: note\ntitle: Lamp\n---\n\nThe lamp was lit.\n`); }
-  { const p = await open('2027-03-01', { hash: '#library' }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
+  { const p = await open('2027-03-01', { hash: '#library', persist: true }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
 
   const days = [['2027-03-01', 'l', 'day', 'reading', [1280, 800]], ['2027-03-14', 'r', 'night', 'reading', [1280, 800]], ['2027-03-31', 'l', 'day', 'reading', [1920, 1080]], ['2027-02-28', 'r', 'day', 'reading', [900, 700]]].map(([day, side, light, lead, size]) => () => runner.check(`${day} at ${size.join(' by ')}, by ${light}: every theme draws its month, large, and no word stands on it`, async () => {
       const p = await open(day, { size }), wrong = [];
