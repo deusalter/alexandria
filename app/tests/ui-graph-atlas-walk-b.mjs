@@ -32,9 +32,9 @@ async function waitStill(f, timeout = 20000) {
   } catch (err) {
     const diag = await f.evaluate(() => {
       const a = window.graph?.atlas;
-      return a ? { moving: a.moving, travels: a.travels, skeleton: a.skeleton, cam: a.cam, to: a.to, lands: a.lands.map(l => l.id) } : null;
+      return a ? { moving: a.moving, travels: a.travels, skeleton: a.skeleton, cam: a.cam, to: a.to } : null;
     }).catch(() => null);
-    throw new Error(`${err.message} diag=${JSON.stringify(diag)}`);
+    throw new Error(`waitStill(${timeout}ms) diag=${JSON.stringify(diag)} :: ${String(err?.message || err).split('\n')[0]}`);
   }
 }
 

@@ -730,18 +730,21 @@ export function createNames(canvas, init) {
       const hitsOtherDot = (l, t, r, b, selfIdx = -1) => {
         const gx0 = Math.max(0, ((l - 22) / DCELL) | 0), gx1 = Math.min(dtw - 1, ((r + 22) / DCELL) | 0);
         const gy0 = Math.max(0, ((t - 22) / DCELL) | 0), gy1 = Math.min(dth - 1, ((b + 22) / DCELL) | 0);
-        let hits = 0;
+        let solid = 0, passage = 0;
         for (let gy = gy0; gy <= gy1; gy++) {
           const row = gy * dtw;
           for (let gx = gx0; gx <= gx1; gx++) {
             for (let j = dotHead[row + gx]; j >= 0; j = dotNext[j]) {
               if (j === selfIdx) continue;
               const dl = dotBox[4 * j];
-              if (l < dotBox[4 * j + 2] && r > dl && t < dotBox[4 * j + 3] && b > dotBox[4 * j + 1]) hits++;
+              if (l < dotBox[4 * j + 2] && r > dl && t < dotBox[4 * j + 3] && b > dotBox[4 * j + 1]) {
+                if (nodes[j].type === 'passage') passage++;
+                else solid++;
+              }
             }
           }
         }
-        return hits;
+        return { solid, passage };
       };
       const bookMarks = [];
       for (let bi = 0; bi < bookIdx.length; bi++) {
@@ -781,7 +784,7 @@ export function createNames(canvas, init) {
           const far = ta >= 0 && tb >= 0 && ta !== tb;
           const guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
           if (guessed && far && (!lands[ta]?.name || !lands[tb]?.name)) continue;
-          const wt = guessed ? 2 : far ? 4 : 3;
+          const wt = guessed ? 1 : far ? 6 : 3;
           const spanPx = Math.hypot(bx - ax, by - ay);
           if (far) {
             const pairKey = ta < tb ? `${ta} ${tb}` : `${tb} ${ta}`;
@@ -1270,12 +1273,12 @@ export function createNames(canvas, init) {
             const dh = hitsOtherDot(bl, bt, br, bb, i);
             const es = edgeScore(bl, bt, br, bb);
             if (strong) {
-              const sc = dh * 500 + es * 20 + sidePen;
+              const sc = dh.solid * 500 + es * 25 + dh.passage * 4 + sidePen;
               if (sc < strongBest) { strongBest = sc; strongFallback = [cl, ct]; }
             }
-            if (dh > 0 || hitsBookMark(bl, bt, br, bb, i)) continue;
+            if (dh.solid > 0 || hitsBookMark(bl, bt, br, bb, i)) continue;
             if (!strong && !firsts.has(i) && !free(cl + 5, ct + 3, cl + s.w - 5, ct + s.h - 6)) continue;
-            const sc = es * 20 + sidePen;
+            const sc = es * 25 + dh.passage * 4 + sidePen;
             if (sc < bestSc) { bestSc = sc; picked = [cl, ct]; }
             if (sc <= 0.1) break;
           }
@@ -1283,7 +1286,7 @@ export function createNames(canvas, init) {
           if (!picked) return false;
           left = picked[0]; top = picked[1];
         } else {
-          if (!strong && (hitsOtherDot(left + 2, top, left + s.w - 2, top + s.h - 4, i) > 0 || hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4, i))) return false;
+          if (!strong && (hitsOtherDot(left + 2, top, left + s.w - 2, top + s.h - 4, i).solid > 0 || hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4, i))) return false;
           if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
         }
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);

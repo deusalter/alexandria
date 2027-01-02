@@ -811,7 +811,7 @@ async function begin() {
       for (const bend of cands) {
         const sx = (ax + bx) * 0.5 + (-gy / gl) * bend * Math.min(gl, 900) * 1.6;
         const sy = (ay + by) * 0.5 + (gx / gl) * bend * Math.min(gl, 900) * 1.6;
-        let hits = 0;
+        let hits = 0, landCross = 0;
         for (let st = 1; st <= 15; st++) {
           const t = st / 16, u = 1 - t;
           const px = u * u * ax + 2 * u * t * sx + t * t * bx;
@@ -820,8 +820,15 @@ async function begin() {
             const [, bl, bt, br, bb] = labelBoxes[bi];
             if (px >= bl && px <= br && py >= bt && py <= bb) hits++;
           }
+          for (let ti = 0; ti < tops.length; ti++) {
+            const tk = tops[ti];
+            if (tk === a || tk === b || !lands[tk]?.name) continue;
+            const d2 = (px - at[2 * (N + tk)]) ** 2 + (py - at[2 * (N + tk) + 1]) ** 2;
+            const rad = (lands[tk].r || 60) * 0.92;
+            if (d2 < rad * rad) landCross++;
+          }
         }
-        const score = hits * 10 + Math.abs(bend - 0.10) * 1.2 + Math.abs(bend) * 1.5;
+        const score = hits * 12 + landCross * 2.5 + Math.abs(bend - 0.10) * 1.2 + Math.abs(bend) * 1.5;
         if (score < bestScore) { bestScore = score; bestBend = bend; }
       }
       next.set(key, bestBend);
