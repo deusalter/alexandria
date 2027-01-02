@@ -2856,6 +2856,65 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.fillStyle = bDark;
         ctx.fillRect(ux0, uy0 + book.waxH * 0.38, book.waxW, book.waxH * 0.62);
       }
+    } else if (isMordant) {
+      // MORDANT: Carved woodcut & copperplate unburnt beeswax taper with curved burin hatching and quiet madder cloisonne foot band.
+      const waxLit = pal.isDark ? mixRgb(pal.unburnt, [238, 206, 158], 0.44) : mixRgb(pal.unburnt, [252, 246, 230], 0.52);
+      const waxMid = pal.isDark ? mixRgb(pal.unburnt, [156, 118, 84], 0.48) : mixRgb(pal.unburnt, [218, 198, 166], 0.44);
+      const waxShad = pal.isDark ? [34, 24, 19] : mixRgb(pal.unburnt, [132, 102, 74], 0.46);
+      const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+      ug.addColorStop(0, rgbStr(mixRgb(waxMid, waxShad, 0.22), 1));
+      ug.addColorStop(0.28, rgbStr(waxLit, 1));
+      ug.addColorStop(0.64, rgbStr(waxMid, 1));
+      ug.addColorStop(1, rgbStr(waxShad, 1));
+      ctx.fillStyle = ug;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Quiet madder/copper cloisonne enamel band near the foot (matching Mordant's evening candles)
+      const enH = Math.max(6, Math.min(11 * u, book.waxH * 0.1));
+      const enY = book.waxBaseY - enH - 5 * u;
+      if (book.waxH > 40 * u) {
+        const jewel = pal.isDark ? [158, 72, 42] : [168, 76, 44];
+        const eg = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+        eg.addColorStop(0, rgbStr(mixRgb(jewel, [20, 14, 11], 0.32), 0.92));
+        eg.addColorStop(0.36, rgbStr(mixRgb(jewel, [252, 232, 198], 0.28), 0.94));
+        eg.addColorStop(1, rgbStr(mixRgb(jewel, [20, 14, 11], 0.54), 0.92));
+        ctx.fillStyle = eg;
+        ctx.fillRect(ux0 - 2, enY, book.waxW + 4, enH);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.8);
+        ctx.lineWidth = 1.0 * u;
+        ctx.beginPath();
+        ctx.moveTo(ux0, enY); ctx.lineTo(ux0 + book.waxW, enY);
+        ctx.moveTo(ux0, enY + enH); ctx.lineTo(ux0 + book.waxW, enY + enH);
+        ctx.stroke();
+      }
+
+      // Carved woodcut curved burin hatching along the right shadow flank
+      const deepInk = pal.isDark ? [24, 16, 12] : [36, 26, 20];
+      const hStep = Math.max(2.8, 3.3 * u);
+      ctx.strokeStyle = rgbStr(deepInk, pal.isDark ? 0.68 : 0.62);
+      ctx.lineWidth = Math.max(0.85, 0.98 * u);
+      for (let y = uy0 + coneH + 3; y < book.waxBaseY - 2; y += hStep) {
+        const reach = book.waxW * (0.4 + 0.18 * Math.sin(y * 0.12 + 1.7));
+        ctx.beginPath();
+        ctx.moveTo(ux0 + book.waxW - reach, y + 1.4);
+        ctx.quadraticCurveTo(ux0 + book.waxW - reach * 0.35, y + 2.8, ux0 + book.waxW + 1, y);
+        ctx.stroke();
+      }
+      // Subtle cross-hatch along the darkest right edge
+      ctx.strokeStyle = rgbStr(deepInk, pal.isDark ? 0.5 : 0.45);
+      ctx.lineWidth = 0.8 * u;
+      for (let y = uy0 + coneH + 7; y < book.waxBaseY; y += hStep * 1.85) {
+        ctx.beginPath();
+        ctx.moveTo(ux0 + book.waxW * 0.72, y - 4.5 * u);
+        ctx.lineTo(ux0 + book.waxW + 1, y + 3.5 * u);
+        ctx.stroke();
+      }
+      // Engraved reading ticks along the shadow flank
+      ctx.strokeStyle = rgbStr(pal.isDark ? pal.accent : deepInk, pal.isDark ? 0.48 : 0.34);
+      ctx.lineWidth = 0.85 * u;
+      for (let y = book.waxBaseY - 14 * u; y > uy0 + coneH + 6 * u; y -= 16 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + book.waxW * 0.64, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);
@@ -2865,7 +2924,7 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
       ug.addColorStop(1, rgbStr(rawB, 0.94));
       ctx.fillStyle = ug;
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      if (isMordant || isSelvedge) {
+      if (isSelvedge) {
         ctx.strokeStyle = rgbStr(pal.ink, 0.24);
         ctx.lineWidth = 0.85 * u;
         for (let y = book.waxBaseY - 14 * u; y > uy0 + coneH + 6 * u; y -= 16 * u) {
