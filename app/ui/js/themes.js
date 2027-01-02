@@ -40,6 +40,7 @@ export function turn(change) {
   // The browser asks for the change a moment later; whoever needs it before that calls waits().
   const show = waits = () => { if (waits === show) { waits = null; change(); } }; watched('light', show);
 }
+export function cancelTurn() { waits?.(); turning?.skipTransition(); }
 
 // ---------- movement ----------
 // It never makes you wait. Where the last page took long to draw, or the browser takes long to begin, a change just happens.
