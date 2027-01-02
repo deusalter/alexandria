@@ -1,10 +1,9 @@
 // A note chosen in Planet, Uranographia and Murmuration: its name, and those of the notes it is tied to, stand on no name of a folder,
 // a book or a year; and in Murmuration none of them lies behind the line at the foot. As Find chooses, with the ten books and thirty notes.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, seedStarterArchive } from '../ui-harness.mjs';
 import { seedNotesGraphFixture } from './notes-graph-fixture.mjs';
 
 // Each graph in a suite of its own: the three together took five minutes on a slow machine.
@@ -17,15 +16,16 @@ export async function noteNames(graph, theme) {
   let srv = null,
     browser = null;
   try {
-    execFileSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { stdio: 'ignore' });
+    seedStarterArchive(dir);
     const ids = await seedNotesGraphFixture(dir);
+    const launching = launchBrowser();
     srv = await startRealServer({ archiveDir: dir });
     await fetch(`${srv.baseUrl}/api/state`, {
       method: 'PUT',
       headers: { ...srv.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ key: `graph.of.${theme}`, value: graph }),
     });
-    browser = await launchBrowser();
+    browser = await launching;
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);

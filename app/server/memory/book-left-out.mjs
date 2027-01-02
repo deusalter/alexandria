@@ -125,7 +125,9 @@ export async function bookAllowance(archiveDir, workId) {
         : (saved?.kind && saved.kind !== 'item' ? saved.kind : (kind || (hit.startsWith('note:') ? 'note' : 'chapter')));
     const hitLabel = hit === 'kind:notes'
       ? 'Notes'
-      : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, ''));
+      : (hit === cleanWorkId
+        ? (saved?.label || fallbackLabel || cleanWorkId)
+        : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, '')));
     return {
       workId: cleanWorkId,
       ref: hit,

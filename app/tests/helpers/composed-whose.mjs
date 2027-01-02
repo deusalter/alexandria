@@ -56,7 +56,8 @@ export async function runComposedWhose(names) {
       await page.waitForFunction(x => window.graph.lit()[0]?.id === x, targetId);
       let last = null;
       for (let i = 0; i < 60; i++) {
-        await page.waitForTimeout(150);
+        if (i > 0) await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        if (i > 2) await page.waitForTimeout(40);
         await rests();
         const next = await page.screenshot();
         if (last?.equals(next)) break;
@@ -131,10 +132,11 @@ export async function runComposedWhose(names) {
   }
 
   try {
+    const launching = launchBrowser();
     srv = await startRealServer();
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }), 'one.epub');
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
-    browser = await launchBrowser();
+    browser = await launching;
     desk = await (await browser.newContext()).newPage();
     for (const name of names) {
       await runner.check(`${name}: what you have chosen stands out, whatever it wears`, () => standsOut(name));

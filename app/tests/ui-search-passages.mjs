@@ -414,14 +414,15 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await page.route('**/api/search?*kind=plan*', async (route) => {
       planSeen = true;
       await planHeld;
-      await route.continue();
+      await route.continue().catch(() => {});
     });
     try {
       await page.keyboard.press('Control+k');
       await page.waitForSelector('#finder input');
       await page.fill('#finder input', 'anchorage');
-      await page.waitForSelector('#finder .fi-hit .fi-line mark', { timeout: 5000 });
-      ok(planSeen, 'expected plan search request to be in flight');
+      // Wait for the server-backed book passage (not synchronous local Studio hits), then verify plan is still held.
+      await page.locator('#finder .fi-hit', { hasText: 'The word anchorage is here once.' }).waitFor({ timeout: 5000 });
+      await waitForCondition(() => planSeen, 'expected plan search request to be in flight', 2000);
       const busyBeforeRelease = await page.locator('#finder .fi-list').getAttribute('aria-busy');
       ok(busyBeforeRelease === 'true', `expected list to stay busy until plan settles, got ${busyBeforeRelease}`);
     } finally {
@@ -431,5 +432,33 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await page.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.waitForSelector('#finder', { state: 'hidden' });
+  });
+  await check('ready book passages appear at once while notes and note names are still reading in', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx2, srv);
+    const p2 = await ctx2.newPage();
+    let releaseNotes = null;
+    const notesHeld = new Promise((resolve) => { releaseNotes = resolve; });
+    let notesSeen = false;
+    await p2.route(/\/api\/notes\/(?:names|list\b)/, async (route) => {
+      notesSeen = true;
+      await notesHeld;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`, { waitUntil: 'domcontentloaded' });
+      await p2.waitForSelector('.page.library');
+      await p2.keyboard.press('Control+k');
+      await p2.waitForSelector('#finder input');
+      await p2.fill('#finder input', 'anchorage');
+      await p2.locator('#finder .fi-hit', { hasText: 'The word anchorage is here once.' }).waitFor({ timeout: 5000 });
+      await waitForCondition(() => notesSeen, 'expected note requests to still be held in flight', 2000);
+      ok((await p2.locator('#finder .fi-list').getAttribute('aria-busy')) === 'true', 'list should stay busy until notes arrive');
+    } finally {
+      releaseNotes?.();
+      await p2.unroute(/\/api\/notes\/(?:names|list\b)/);
+    }
+    await p2.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
+    await ctx2.close();
   });
 });

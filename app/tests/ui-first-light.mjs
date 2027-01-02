@@ -18,8 +18,7 @@ fs.writeFileSync(path.join(archive, 'reading', 'sessions', '2026-01.jsonl'), JSO
   start: '2026-01-02T18:00:00Z', end: '2026-01-02T18:02:00Z',
   seconds: 120, words: 440, from: 0, to: 440, printed: false, pages: 1.76, paceWords: 440, paceSeconds: 120,
 }) + '\n');
-const srv = await startRealServer({ archiveDir: archive, keepArchive: true });
-const browser = await launchBrowser();
+const [srv, browser] = await Promise.all([startRealServer({ archiveDir: archive, keepArchive: true }), launchBrowser()]);
 
 /** Opens the app with its faces arriving late, and writes down, frame by frame, how wide the words are that can be seen. */
 async function open(theme, hash, late = 120) {
