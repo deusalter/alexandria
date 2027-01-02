@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { replaceCitationsInText } from '../studio/cite-plain.js';
+import { getCachedSourcesIndex, invalidateSourcesIndex, loadSourcesIndex, replaceCitationsInText } from './cite-plain.js';
 import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
@@ -1628,6 +1628,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   emit('search:visibility', show);
   if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; listbox = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
+  if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && searching()) { things = null; look(false); } });
   host.hidden = false;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits-options', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -1720,5 +1721,13 @@ function refreshResults() {
   if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
-on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
+on('elsewhere', ({ changes }) => {
+  if (!changes || changes.some(c => c.kind === 'sources' || c.kind === 'research')) {
+    invalidateSourcesIndex();
+    things = null;
+    if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); });
+  }
+  if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study();
+});
+on('sources:changed', () => { invalidateSourcesIndex(); things = null; if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); }); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });

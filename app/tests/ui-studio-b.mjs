@@ -320,6 +320,14 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.click('#rail-here a[data-ch="13"]');
     await here(p);
     await p.waitForFunction(() => document.querySelector('.desk-host .read-name')?.textContent?.includes('Chapter 13'));
+    equal(
+      await p.evaluate(() => ({
+        folded: document.documentElement.dataset.railFolded === 'true',
+        peek: Boolean(document.documentElement.dataset.railPeek),
+      })),
+      { folded: true, peek: false },
+      'opening a chapter from the Studio front page left bar folds the bar away instead of leaving it peeking over the page'
+    );
     equal(await p.locator('.desk-host .way-back').count(), 0, 'opening a chapter from Dashboard shows no spurious Back to Part I');
 
     // Type a line in Chapter 13 so we have an active writing place

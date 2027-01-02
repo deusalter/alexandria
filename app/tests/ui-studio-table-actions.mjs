@@ -88,10 +88,10 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   const p = await openFront(a);
   await p.keyboard.press('Alt+o');
   await p.waitForSelector('.people-page:not([hidden])');
-  ok(p.url().includes('panel=people'), 'Alt+O opens People panel from front page');
+  ok(await p.locator('.people-page:not([hidden])').isVisible(), 'Alt+O opens People panel from front page');
 
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-front .sf-gait-canvas');
+  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]', { state: 'attached' });
   await p.locator('.sf-gait-stage').focus();
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('Enter');
@@ -100,6 +100,44 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   const savedPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   equal(savedPlan.scenes, ['Arrival at the weir', 'Opening the brass ledger'], 'existing scenes preserved');
   equal(savedPlan.questions, ['Who left the gate unlocked?'], 'existing questions preserved');
+  await p.close();
+});
+
+await check('left bar Note folder opens a quiet chooser when unlinked, lists nested folders, creates/attaches a folder, and preserves showFirst', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }],
+  });
+  writeFile(a.dir, 'memory/notes/Writing/Salt Notes/Ledger.md', '# Ledger\nTide heights.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: [], showFirst: true });
+
+  const p = await openFront(a);
+  const notesBtn = p.locator('#rail-here .rh-studio-notes');
+  await notesBtn.waitFor({ state: 'visible' });
+  await notesBtn.click();
+  await p.waitForSelector('.rh-notes-leaf .rh-notes-leaf-item');
+
+  const items = await p.locator('.rh-notes-leaf .rh-notes-leaf-item').allTextContents();
+  ok(items.includes('Writing/Salt Notes'), `chooser lists nested folder: ${items.join(', ')}`);
+
+  // Escape closes chooser and returns focus to Note folder
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.rh-notes-leaf', { state: 'detached' });
+  ok(await p.evaluate(() => document.activeElement?.classList?.contains('rh-studio-notes')), 'Escape returns focus to Note folder link');
+
+  // Reopen and create a brand-new folder, verifying belongs.showFirst stays intact
+  await notesBtn.click();
+  await p.waitForSelector('.rh-notes-leaf .rh-notes-leaf-input');
+  await p.fill('.rh-notes-leaf .rh-notes-leaf-input', 'Salt Research');
+  await p.click('.rh-notes-leaf .rh-notes-leaf-btn');
+  await p.waitForSelector('.rh-notes-leaf', { state: 'detached' });
+
+  const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
+  equal(belongs.folders, ['Salt Research'], 'created folder attached to manuscript');
+  equal(belongs.showFirst, true, 'attaching a notes folder preserves showFirst');
+  const href = await notesBtn.getAttribute('href');
+  equal(href, '#human-memory/f/Salt%20Research', 'Note folder link now points straight at the attached folder');
   await p.close();
 });
 

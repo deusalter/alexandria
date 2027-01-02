@@ -119,9 +119,11 @@ await check('head, Proof cobalt Write, descender room, seamless facing-page spli
     const spread = await p.evaluate(() => {
       const clean = (el) => {
         if (!el) return '';
-        const clone = el.cloneNode(true);
-        clone.querySelectorAll('.sf-caret, .sf-ellipsis').forEach((n) => n.remove());
-        return clone.textContent.replace(/\s+/g, ' ').trim();
+        return [...el.querySelectorAll('.sf-p')].map((pEl) => {
+          const clone = pEl.cloneNode(true);
+          clone.querySelectorAll('.sf-caret, .sf-ellipsis').forEach((n) => n.remove());
+          return clone.textContent.replace(/\s+/g, ' ').trim();
+        }).filter(Boolean).join(' ');
       };
       const left = clean(document.querySelector('.sf-page-prev .sf-prose'));
       const right = clean(document.querySelector('.sf-page-now .sf-prose'));
@@ -212,7 +214,7 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
 
   // Back to front page (last opened chapter 1 -> ArrowLeft wraps to planned chapter 3) and press Enter -> opens ?panel=plan
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-front .sf-gait-canvas');
+  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]', { state: 'attached' });
   await p.locator('.sf-gait-stage').focus();
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The ledger'));
@@ -240,6 +242,80 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${emptyId}/home`, { timeout: 45000 });
   await p.waitForSelector('.page.studio-front .sf-sheet.is-empty .sf-caret');
   equal(await p.locator('.sf-gait-wrap').isHidden(), true, 'empty brand-new draft hides the gait strip and shows one calm sheet with caret');
+  await p.close();
+});
+
+await check('mid-chapter sheet ends on a whole line (never sliced) and multi-paragraph notes to self stay hidden', async () => {
+  const longWithNotes = [
+    'Opening paragraph before any hidden note. The harbour lantern swung twice in the east draught while the boatmen tied off the painter.',
+    '<!-- Hidden HTML note paragraph one.\n\nHidden HTML note paragraph two that must never appear on the sheet. -->',
+    'Second visible paragraph with an inline <!-- secret inline aside --> remark inside it and enough prose to wrap across several lines of the page.',
+    '%% Hidden Obsidian note paragraph one.\n\nHidden Obsidian note paragraph two that must also stay off the sheet. %%',
+    ...Array.from({ length: 14 }, (_, i) =>
+      `Paragraph ${i + 3} continues down the sheet with measured sentences so the page overflows below the caret. The tide crept past the lower bollard and wet the rope coiled by the step.`
+    ),
+  ].join('\n\n');
+
+  const a = await t.archive({
+    title: 'Harbour Notes',
+    chapters: [
+      { n: 1, title: 'The Breakwater', text: 'Earlier chapter text stands quiet.' },
+      { n: 2, title: 'The Watch', text: longWithNotes },
+    ],
+  });
+
+  const p = await openFront(a, t.MS, { theme: 'proof', light: 'night', width: 1920, height: 1080 });
+  // Place saved caret mid-chapter inside paragraph 2 (well above the foot of the sheet, with many paragraphs below).
+  await p.evaluate((msId) => {
+    const ch = { n: 2, title: 'The Watch' };
+    const headLen = `## 2 · ${ch.title}\n`.length;
+    window.AX.store.set('place.' + msId, { kind: 'chapter', n: 2, at: headLen + 40 });
+    window.AX.store.set('last.studio', `${msId}/02`);
+  }, t.MS);
+
+  for (const [theme, light, width, height] of [
+    ['proof', 'night', 1920, 1080],
+    ['mordant', 'day', 1920, 1080],
+    ['zwischenraum', 'day', 1920, 1080],
+    ['proof', 'day', 1280, 800],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=${light}&nohint#studio/${t.MS}/home`, { timeout: 45000 });
+    await p.waitForSelector('.page.studio-front .sf-page-now .sf-caret');
+    await p.evaluate(() => document.fonts.ready);
+
+    const checkRes = await p.evaluate(() => {
+      const spreadText = document.querySelector('.sf-spread')?.textContent || '';
+      const prose = document.querySelector('.sf-page-now .sf-prose');
+      const box = prose.getBoundingClientRect();
+      const caret = prose.querySelector('.sf-caret').getBoundingClientRect();
+      const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const sliced = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || !/\S/.test(node.nodeValue)) continue;
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width <= 0 || r.height <= 0) continue;
+          // A line is sliced if its top enters the visible box but its bottom extends beyond the clip box.
+          if (r.top < box.bottom - 1 && r.bottom > box.bottom + 1.5) {
+            sliced.push({ top: Math.round(r.top), bottom: Math.round(r.bottom), boxBottom: Math.round(box.bottom) });
+          }
+        }
+      }
+      return {
+        spreadText,
+        sliced,
+        caretVisible: caret.top >= box.top - 1 && caret.bottom <= box.bottom + 1.5,
+      };
+    });
+
+    ok(checkRes.caretVisible, `${theme} ${light} ${width}x${height}: caret stays visible on mid-chapter sheet`);
+    equal(checkRes.sliced, [], `${theme} ${light} ${width}x${height}: no line is sliced through the middle at the bottom edge of .sf-prose`);
+    ok(!checkRes.spreadText.includes('<!--') && !checkRes.spreadText.includes('-->') && !checkRes.spreadText.includes('%%'), `${theme} ${light} ${width}x${height}: no comment marks printed on front page`);
+    ok(!checkRes.spreadText.includes('Hidden HTML note') && !checkRes.spreadText.includes('Hidden Obsidian note') && !checkRes.spreadText.includes('secret inline aside'), `${theme} ${light} ${width}x${height}: multi-paragraph and inline notes to self stay hidden`);
+  }
   await p.close();
 });
 

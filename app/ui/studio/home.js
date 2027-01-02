@@ -8,7 +8,7 @@ import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './basics.js';
-import { formatCitationText } from './cite-plain.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { pieces, spoken } from './inline.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -203,7 +203,14 @@ export function mountFolderHome(host, route, ctx) {
             expandedNotePath = isOpen ? null : note.path; renderAll();
             if (!isOpen && !noteBodyCache.has(note.path)) {
               const r = await ctx.api('GET', '/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
-              if (!dead && r?.note) { noteBodyCache.set(note.path, r.note.content || ''); if (expandedNotePath === note.path) renderAll(); }
+              if (!dead && r?.note) {
+                const bodyText = r.note.content || '';
+                noteBodyCache.set(note.path, bodyText);
+                if (bodyText.includes('@') && !getCachedSourcesIndex()?.size) {
+                  loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && expandedNotePath === note.path) renderAll(); });
+                }
+                if (expandedNotePath === note.path) renderAll();
+              }
             }
           },
         }, note.title || UNTITLED),

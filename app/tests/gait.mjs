@@ -50,8 +50,10 @@ await check('gaitOf skips frontmatter, headings, comments, notes to self, footno
   assert.equal(g[3].words, 3, 'There were eight.');
   assert.equal(sample.slice(g[3].at, g[3].at + 5), 'There');
 
-  const preview = sentencePreviewAt(sample, g[1].at);
+  const sources = [{ id: 'thoreau-1854', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] } }];
+  const preview = sentencePreviewAt(sample, g[1].at, 120, sources);
   assert.equal(preview, 'Mr. Hale walked from St. Petersburg to the wharf (Thoreau, 1854, 31).');
+  assert.equal(sentencePreviewAt(sample, g[1].at, 120, null), 'Mr. Hale walked from St. Petersburg to the wharf [@thoreau-1854, 31].');
 });
 
 await check('gaitOf handles 120,000 words quickly', async () => {
