@@ -47,7 +47,10 @@ for (const name of ['spawn', 'execFile', 'exec', 'fork']) {
 // Node does not name a thread among what is going on. The archive's check reads in one, and writes what it read at its end.
 const working = new Set();
 threads.Worker = class Worker extends threads.Worker {
-  constructor(...args) { super(...args); working.add(this); this.once('exit', () => working.delete(this)); }
+  constructor(...args) { super(...args); working.add(this); this.once('exit', () => { this.over = true; working.delete(this); }); }
+  // One that is kept for the next question, and waits for it, is let go of (the archive's reader): it does nothing.
+  ref() { if (!this.over) working.add(this); return super.ref(); }
+  unref() { working.delete(this); return super.unref(); }
 };
 syncBuiltinESMExports();
 

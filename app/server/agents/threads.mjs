@@ -1747,20 +1747,21 @@ export async function runConversationTurn(
     place: resolvedPlace,
     priorTurns: priorForIntent,
   });
-  const readerBookPlainQuestion = Boolean(
-    !explainSpec && !isQuick && resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
-  );
-  const effectiveAllowRearrange = (explainSpec || isQuick || readerBookPlainQuestion) ? false : allowRearrange;
+  const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const rearrangeDetail = wantsFullRearrange ? 'full' : 'short';
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
+  // For plain literary Reader book questions on the compact verb list, defer archiveContext until an invalid-action retry needs it.
   let archiveContext = '';
   const archiveLines = [];
+  const skipReaderArchiveOnShort = Boolean(
+    resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
+  );
   const clientAdvertisesArchiveVerbs = effectiveAllowRearrange &&
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
   const needsGraphLastOpenContext = effectiveAllowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
-  if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
+  if ((!skipReaderArchiveOnShort && clientAdvertisesArchiveVerbs) || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
       state: safeState,

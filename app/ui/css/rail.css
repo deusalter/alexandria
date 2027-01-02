@@ -91,6 +91,11 @@ html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [dat
   max-width: calc(100% - var(--rail-peek-w, var(--rail-w)));
 }
 
+/* Keep floating bottom type bar below the fixed top-left rail corner (#rail-corner) in very low windows. */
+html[data-nav="left"] .type-line:not(.type-sheet) {
+  max-height: calc(100% - var(--s-4) - 88 * var(--u, 1px));
+}
+
 /* The column itself (#head repurposed vertically) */
 html[data-nav="left"] #head {
   position: fixed;
@@ -116,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
