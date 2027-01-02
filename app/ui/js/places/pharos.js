@@ -37,12 +37,23 @@ export function mount(main, route, ctx) {
     if (!fromSettings) { store.set('pharos.done', true); store.set('pharos.at', null); }
   };
 
+  let arrivalTimer = 0;
+  const softArrival = () => {
+    if (reduced) return;
+    clearTimeout(arrivalTimer);
+    document.body.classList.remove('pharos-arriving');
+    void document.body.offsetWidth;
+    document.body.classList.add('pharos-arriving');
+    arrivalTimer = setTimeout(() => { document.body.classList.remove('pharos-arriving'); }, 520);
+  };
+
   const leave = ({ skipped = false, toLibrary = false } = {}) => {
     if (stations?.saving) return;
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
     }
+    softArrival();
     if (toLibrary) { ctx.go('#library', { replace: true }); return; }
     if (behind()) ctx.back();
     else ctx.go(leftOff() || '#library', { replace: true });
@@ -150,10 +161,12 @@ export function mount(main, route, ctx) {
         wear(state.theme, lightFor(state.theme));
       }
     }
+    const wasNight = document.body.classList.contains('in-pharos');
     document.body.classList.remove('in-pharos');
     document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
-    // Top bar was hidden while in-pharos, so re-measure it now that it is visible again.
+    if (wasNight && pinnedStation !== 5) softArrival();
+    // Top bar or left bar was hidden while in-pharos, so re-measure it now that it is visible again.
     window.dispatchEvent(new Event('resize'));
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
