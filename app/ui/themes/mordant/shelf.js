@@ -623,7 +623,7 @@ export function shelf(el, ctx) {
       bringIn(focusId, true, c.first);
     } else draw();
   };
-  let dead = false, measure = null, wait = 0, frame = 0, lastResize = 0, offRail = null;
+  let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
     dead = true;
     clearTimeout(wait);
@@ -650,13 +650,13 @@ export function shelf(el, ctx) {
     if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) { lastResize = performance.now(); draw(false, true); } };
+    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
-    offRail = onRailLayout(() => { if (!dead && el.isConnected) redrawSoon(); });
+    offRail = onRailLayout(() => { railAt = performance.now(); if (!dead && el.isConnected) redrawSoon(); });
     measure = new ResizeObserver(() => {
       if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
       clearTimeout(wait); cancelAnimationFrame(frame);
-      if (performance.now() - lastResize >= 90) frame = requestAnimationFrame(redraw);
+      if (performance.now() - railAt < 400) frame = requestAnimationFrame(redraw); // the bar moved: at once; a window being dragged is drawn when it rests
       else wait = setTimeout(redraw, 90);
     });
     measure.observe(el);
