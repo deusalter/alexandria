@@ -16,7 +16,7 @@ import { capitals, runs } from '../script.js';
 import { leaveShelf, movedOn } from '../shelf-plan.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { slot } from '../themes.js';
+import { coming, slot } from '../themes.js';
 import { partSheet } from '../loader.js';
 import { scale, textZoom } from '../scale.js';
 
@@ -209,7 +209,13 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
-  slot('shelf', shelf, ctx, plainShelf);
+  const waitShelf = coming('shelf');
+  if (waitShelf) {
+    const theme = state.theme;
+    waitShelf.then(() => { if (shelf.isConnected && state.theme === theme) { slot('shelf', shelf, ctx, plainShelf); hold(); } }, () => { if (shelf.isConnected && state.theme === theme) { plainShelf(shelf, ctx); hold(); } });
+  } else {
+    slot('shelf', shelf, ctx, plainShelf);
+  }
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
@@ -281,7 +287,9 @@ export function mount(main, r, app) {
   let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
   if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
   const pulled = libraryPull && libraryPull.ids && libraryPull.ids.length ? new Set(libraryPull.ids) : null;
-  let all = everything().filter(show[2]).sort(compare);
+  const inPreview = document.body.classList.contains('in-preview');
+  let all = everything().filter(w => (!inPreview || !w.guide) && show[2](w)).sort(compare);
+  if (!all.length && inPreview) all = everything().filter(show[2]).sort(compare);
   const shelved = shelves && new Set(shelves.groups.flatMap(g => g.ids)), here = new Set(all.map(w => w.id));
   const groups = shelves
     ? [...shelves.groups.map(g => ({ name: g.name, ids: g.ids.filter(id => here.has(id)) })), { name: 'The rest', ids: all.filter(w => !shelved.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)

@@ -8,13 +8,13 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
+import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
-import { createBookPageModel } from './places/book-pages-count.js';
 import { readLegend } from './places/graph.js';
 import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
@@ -234,11 +234,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -262,13 +258,14 @@ export function isOverlayMode() {
   if (!isLeft()) return false;
   const html = document.documentElement, body = document.body;
   if (body.classList.contains('in-pharos') || body.classList.contains('only-page') || body.classList.contains('graph-wide')) return true;
+  const z = Math.max(1, currentZoom());
   if (isReaderSurface()) {
-    if (innerWidth < 900 * currentZoom()) return true;
+    if (innerWidth < 900 * z) return true;
     if (readerRailOpen) return false;
     return html.classList.contains('book-pages');
   }
-  if (isStudioWriting()) return innerWidth < 900 * currentZoom();
-  if (innerWidth <= SMALL_W * currentZoom()) return true;
+  if (isStudioWriting()) return innerWidth < 900 * z;
+  if (innerWidth <= SMALL_W * z) return true;
   return false;
 }
 
@@ -296,7 +293,8 @@ export function isAutoFolded() {
     return false;
   }
   if (body.classList.contains('chrome-quiet')) return true;
-  if (innerWidth <= SMALL_W * currentZoom()) return true;
+  const z = Math.max(1, currentZoom());
+  if (innerWidth <= SMALL_W * z) return true;
   return false;
 }
 
@@ -729,13 +727,13 @@ export function syncRailState() {
     }
   }
   if (folded && !peeking && wasOpen && onWays) peeking = true;
-  const instantUnfold = Boolean(nearRoute && wasFolded && !folded && head);
-  if (instantUnfold) html.classList.add('rail-instant');
+  const instantJump = Boolean(((!lastRouteHash && folded) || (nearRoute && wasFolded && !folded)) && head);
+  if (instantJump) html.classList.add('rail-instant');
   html.dataset.rail = over ? 'over' : 'dock';
   if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
   if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
   syncPeekWidth();
-  if (instantUnfold) {
+  if (instantJump) {
     void head.offsetWidth;
     requestAnimationFrame(() => html.classList.remove('rail-instant'));
   }
@@ -802,9 +800,8 @@ export function setNavMode(next) {
     releaseStudioDrawer();
     releaseLibraryAdd();
   }
-  // When switching to left on a small window, briefly reveal it as an overlay so the user sees what changed.
-  if (val === 'left' && isAutoFolded()) peeking = true;
-  else peeking = false;
+  // Stay folded on narrow/auto-folded windows until the person asks for the bar.
+  peeking = false;
   syncRailState();
   emit('nav:changed', { mode: val });
   drawRailContext();
@@ -1332,10 +1329,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1368,7 +1362,37 @@ function drawReaderRail(host, seq) {
   const list = h('div', { class: 'rh-scroll rh-list', 'data-work': work.id });
 
   if (readerTab === 'contents') {
-    if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
+    const found = headingsOf(work);
+    if (found.length) {
+      const liveIdx = state.place?.headingIndex?.();
+      const savedPlace = store.get('place.' + work.id, null);
+      const activeIdx = typeof liveIdx === 'number' && liveIdx >= 0
+        ? liveIdx
+        : headingIndexAt(work, savedPlace || { textId: activeTextId });
+      for (let i = 0; i < found.length; i++) {
+        const hd = found[i];
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac })
+          || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
+        const on = i === activeIdx;
+        const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
+        list.append(h('a', {
+          href: target,
+          class: 'rh-item rh-ch' + (on ? ' on' : ''),
+          'data-text': hd.textId,
+          'data-block': hd.blockId,
+          'data-heading-idx': String(i),
+          'aria-current': on ? 'location' : null,
+          title: pg ? `${hd.title}, p.\u00a0${pg}` : hd.title,
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            e.preventDefault();
+            if (state.place?.jumpTo) state.place.jumpTo({ textId: hd.textId, block: hd.blockId, at: 0 });
+            else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
+            if (isOverlayMode()) setPeek(false);
+          },
+        }, h('span', { class: 'rh-ch-t' }, hd.title), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
+      }
+    } else if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
       list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
       openBook(work.id).then(() => {
         if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq);
@@ -1376,7 +1400,10 @@ function drawReaderRail(host, seq) {
     } else {
       const usePrint = Boolean(store.get('printPages.' + work.id, false));
       const livePages = state.place?.work === work.id && typeof state.place?.pageLabelFor === 'function' ? state.place.pageLabelFor : null;
-      const pageModel = !livePages && chapters.length > 1 ? createBookPageModel(work) : null;
+      const makeModel = !livePages && chapters.length > 1
+        ? loadBookPageModel(() => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); })
+        : null;
+      const pageModel = makeModel ? makeModel(work) : null;
       for (const c of chapters) {
         const label = c.title || c.label || c.id;
         const on = c.id === activeTextId;
@@ -1409,7 +1436,8 @@ function drawReaderRail(host, seq) {
   } else if (readerTab === 'questions') {
     for (const q of questionsList) {
       const ch = A.get(q.textId);
-      const chName = ch?.title || ch?.label || '';
+      const foundHd = headingsOf(work).length ? headingAt(work, q) : null;
+      const chName = foundHd ? foundHd.title : (ch?.title || ch?.label || '');
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
@@ -1670,11 +1698,14 @@ function drawStudioRail(host, seq) {
   if (cached && Date.now() - cached.at < 30000) {
     paintExtras(cached);
   } else {
-    api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
-      if (seq !== contextSeq) return;
-      const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
-      studioExtraCache.set(ms.id, extra);
-      paintExtras(extra);
+    Promise.resolve(state.place?.arriving).catch(() => {}).then(() => {
+      if (seq !== contextSeq || !notesLink.isConnected) return;
+      return api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
+        if (seq !== contextSeq) return;
+        const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
+        studioExtraCache.set(ms.id, extra);
+        paintExtras(extra);
+      });
     }).catch(() => {});
   }
 }
@@ -2492,12 +2523,24 @@ export function initRail() {
   head.addEventListener('focusout', onBarFocusOut);
   document.getElementById('rail-corner')?.addEventListener('focusout', onBarFocusOut);
 
-  // The bar waits under the pointer after Back or Forward only until you go on by keyboard. What you write in the page is never under it.
+  // Choosing a place from an overlaid bar on a narrow window dismisses the overlay so it does not stay parked over the destination.
+  head.addEventListener('click', (e) => {
+    if (!isLeft() || !peeking || swallowHeadClick || !isOverlayMode()) return;
+    if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
+    if (e.target?.closest?.('a[href], #places .rail-fill')) {
+      setTimeout(() => { if (peeking && isOverlayMode()) setPeek(false); }, 0);
+    }
+  });
+
+  // The bar waits under the pointer after Back or Forward only until you go on by keyboard (including chords like Ctrl+End, Alt+Left, AltGr). What you write in the page is never under it.
   document.addEventListener('keydown', (e) => {
     if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
     onWays = false;
+    const isRailKey = e.key === '\\' && (e.ctrlKey || e.metaKey || e.altKey);
+    const isChord = Boolean(e.ctrlKey || e.metaKey || e.altKey);
     const corner = document.getElementById('rail-corner');
-    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !head.contains(e.target) && !corner?.contains(e.target)) setPeek(false);
+    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !isRailKey && (isChord || (!head.contains(e.target) && !corner?.contains(e.target)))) setPeek(false);
   }, true);
 
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
@@ -2609,6 +2652,39 @@ export function initRail() {
     const host = document.getElementById('rail-here');
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
+  });
+  on('reader:place', ({ workId, headingIndex, counted } = {}) => {
+    if (!isLeft() || state.route?.surface !== 'reader' || readerTab !== 'contents') return;
+    const list = document.querySelector('#rail-here .rh-list[data-work]');
+    if (!list || (workId && list.dataset.work !== workId)) return;
+    const work = workId ? A.get(workId) : activeWorkForReader();
+    const found = headingsOf(work);
+    if (!found.length) return;
+    const rows = list.querySelectorAll('.rh-ch[data-heading-idx]');
+    if (rows.length !== found.length) {
+      if (isRailOpen()) drawReaderRail(document.getElementById('rail-here'), ++contextSeq);
+      return;
+    }
+    if (typeof headingIndex === 'number') {
+      rows.forEach((row, i) => {
+        const on = i === headingIndex;
+        row.classList.toggle('on', on);
+        if (on) row.setAttribute('aria-current', 'location');
+        else row.removeAttribute('aria-current');
+      });
+      if (isRailOpen()) revealActiveInPane(list, '.rh-ch.on');
+    }
+    if (counted) {
+      rows.forEach((row, i) => {
+        const hd = found[i];
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+        const badge = row.querySelector('.rh-ch-p');
+        if (badge && pg && badge.textContent !== pg) {
+          badge.textContent = pg;
+          row.title = `${hd.title}, p.\u00a0${pg}`;
+        }
+      });
+    }
   });
 
   warmRailFace();

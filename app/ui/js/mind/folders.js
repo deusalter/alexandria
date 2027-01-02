@@ -1088,7 +1088,6 @@ export function column(P) {
         const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
         if (avg >= 18 && avg <= 96) {
           w.rowH = Math.round(avg * 2) / 2;
-          w.el._rowH = w.rowH;
           padTop.style.height = lo * w.rowH + 'px';
           padBot.style.height = (total - 1 - hi) * w.rowH + 'px';
         }
@@ -1135,16 +1134,6 @@ export function column(P) {
     }
     w.keepIdx = -1;
     updateWindows();
-  };
-  list._bring = id => {
-    const existing = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (existing) return existing;
-    const item = flatIndex.find(x => x.id === id);
-    if (!item?.win || !item.win.el.isConnected) return null;
-    item.win.keepIdx = item.winIdx;
-    renderWindow(item.win, { force: true });
-    item.win.keepIdx = -1;
-    return item.win.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || null;
   };
   const focusLogical = item => {
     if (!item) return;
@@ -1401,7 +1390,7 @@ export function column(P) {
     const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
       const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
       if (activeIdx < 0) el._heads = null;
-      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: 0 };
       nextWindows.push(w);
       return w;
     };
@@ -1682,10 +1671,12 @@ export function column(P) {
       );
     };
     const allNotes = isTag && !found.tagged && !localFound?.tagged ? [] : (found.notes || []);
+    const noteTotal = isTag && !found.tagged && !localFound?.tagged ? 0 : Math.max(allNotes.length, Number(found.total) || 0);
+    const seen = new Set();
     const noteNodes = [];
     if (!scoped && cur && localFound) {
       const localNotes = localFound.notes || [];
-      const seen = new Set(localNotes.map(n => n.path));
+      for (const n of localNotes) seen.add(n.path);
       const restNotes = allNotes.filter(n => !seen.has(n.path));
       if (localNotes.length) {
         noteNodes.push(h('h3', { class: 'nc-find-sec' }, `In ${cur.split('/').pop()}`));
@@ -1698,7 +1689,44 @@ export function column(P) {
     } else {
       noteNodes.push(...allNotes.map(hitEl));
     }
+    let loaded = allNotes.length, loadingMore = false;
+    let moreBtn = null;
+    if (loaded < noteTotal) {
+      moreBtn = h('button', {
+        type: 'button',
+        class: 'word nc-all nc-more-hits',
+        onclick: async () => {
+          if (loadingMore || mine !== turn) return;
+          loadingMore = true;
+          moreBtn.disabled = true;
+          try {
+            const next = await ask('/api/notes/list', scoped
+              ? { q, folder: searchFolder, recursive: true, limit: 60, offset: loaded }
+              : { q, limit: 60, offset: loaded });
+            if (mine !== turn || !moreBtn.isConnected) return;
+            const rawNext = next.notes || [];
+            loaded += rawNext.length;
+            const added = rawNext.filter(n => !seen.has(n.path)).map(hitEl);
+            if (added.length) moreBtn.before(...added);
+            const totalNow = Math.max(loaded, Number(next.total) || noteTotal);
+            const left = totalNow - loaded;
+            if (left > 0 && rawNext.length > 0) {
+              moreBtn.textContent = `${left} more`;
+              moreBtn.disabled = false;
+            } else {
+              moreBtn.remove();
+            }
+            if (added.length) added[0].focus({ preventScroll: true });
+          } catch {
+            if (moreBtn.isConnected) moreBtn.disabled = false;
+          } finally {
+            loadingMore = false;
+          }
+        },
+      }, `${noteTotal - loaded} more`);
+    }
     const rows = books.concat(noteNodes)
+      .concat(moreBtn ? [moreBtn] : [])
       .concat(days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))))
       .concat(last);
     const activeFolder = scoped ? searchFolder : (cur || searchFolder);
@@ -1733,7 +1761,7 @@ export function column(P) {
     list.replaceChildren(...(scopeBar ? [scopeBar] : []), ...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
     clearTimeout(telling);
     const hitLinks = rows.filter(r => r.tagName === 'A');
-    const count = hitLinks.length - books.length - last.length + marks.length;
+    const count = Math.max(noteTotal, hitLinks.length - books.length - last.length - days.length) + days.length + marks.length;
     if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && hitLinks.find(r => r.getAttribute('href') === held);
     if (same) same.focus({ preventScroll: !!stood });
@@ -1742,7 +1770,8 @@ export function column(P) {
   }
   let typeBuf = '', typeTimer = 0;
   P.stop.push(() => clearTimeout(typeTimer));
-  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit')];
+  const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
+  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, button.nc-more-hits')];
   P.col.addEventListener('keydown', e => {
     if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
     const inInput = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '');

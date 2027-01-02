@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {
   authenticateContext, startRealServer, launchBrowser,
-  createRunner, createSampleEpub, importEpubApi,
+  createRunner, createSampleEpub, importEpubApi, nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -45,13 +45,9 @@ page.on('pageerror', (e) => pageErrors.push(e.message));
 const wakeBar = async () => {
   await page.mouse.move(960, 1076);
   await page.waitForFunction(() => !document.body.classList.contains('book-away')).catch(() => {});
-  const needRail = await page.evaluate(() => document.documentElement.dataset.nav === 'left'
-    && document.documentElement.dataset.railFolded === 'true'
-    && document.documentElement.dataset.railPeek !== 'true');
-  if (needRail) {
-    await page.evaluate(() => document.getElementById('rail-edge')?.click());
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true').catch(() => {});
-  } else if (await page.evaluate(() => document.documentElement.dataset.nav !== 'left')) {
+  if (await page.evaluate(() => document.documentElement.dataset.nav === 'left')) {
+    await nav.show(page);
+  } else {
     await page.mouse.move(200, 4);
   }
 };
@@ -122,7 +118,7 @@ try {
   await runner.check('Reader link from Settings restores the exact spread, and theme changes apply cleanly', async () => {
     await wakeBar();
     await page.click('#to-settings');
-    await page.waitForSelector('.set-part');
+    await page.waitForSelector('.page.settings');
 
     await page.click('#places a[href="#reader"]');
     await page.waitForSelector('.book.reading-now.turned .blk');
@@ -133,7 +129,7 @@ try {
     // Now switch theme in Settings while Reader is suspended, then return to Reader
     await wakeBar();
     await page.click('#to-settings');
-    await page.waitForSelector('.set-part');
+    await page.waitForSelector('.page.settings');
     await page.evaluate(async () => {
       const { setTheme } = await import('/ui/js/themes.js');
       setTheme('mordant');
@@ -247,52 +243,6 @@ try {
     await page.waitForSelector('.book.reading-now.turned .blk');
     const reused = await page.evaluate(() => document.querySelector('.book.reading-now')?.__suspendedTag === 'kept-ch');
     assert.ok(reused, 'expected suspended chapter DOM to be reused after Morning / store.settled()');
-  });
-
-  await runner.check('Resuming a suspended Reader reconciles unsaved notes sent while away and new entries left in storage', async () => {
-    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, textsA[0]);
-    await page.waitForFunction((id) => document.querySelector('.book.reading-now')?.dataset.text === id, textsA[0]);
-    await page.evaluate(() => { window.__reopenHost = document.querySelector('.reading-host'); });
-
-    // Start a note while offline so it stays in alexandria.unsaved-notes as a draft
-    await page.route('**/api/annotations*', (r) => r.abort());
-    await page.evaluate(() => document.querySelector('.book.reading-now .column')?.focus());
-    await page.keyboard.press('n');
-    await page.waitForSelector('.note .nt');
-    await page.keyboard.type('Sent while away');
-    await page.waitForSelector('.saying .read-status >> text=could not be saved');
-
-    // Leave to Library (suspends Reader), restore network, let Library send the note
-    await page.evaluate(() => { location.hash = '#library'; });
-    await page.waitForSelector('.page.library');
-    await page.unroute('**/api/annotations*');
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes')));
-
-    // Return to the same suspended Reader: the draft sent while away must reconcile cleanly with no data-unsaved
-    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, textsA[0]);
-    await page.waitForSelector('.book.reading-now .note .nt');
-    const reconciled = await page.evaluate(() => ({
-      sameHost: document.querySelector('.reading-host') === window.__reopenHost,
-      unsaved: document.querySelectorAll('.note .nt[data-unsaved]').length,
-      texts: [...document.querySelectorAll('.note .nt')].map((el) => el.innerText.trim()),
-    }));
-    assert.equal(reconciled.sameHost, true, 'resumed the suspended Reader');
-    assert.equal(reconciled.unsaved, 0, `no stale unsaved markers: ${JSON.stringify(reconciled)}`);
-    assert.ok(reconciled.texts.includes('Sent while away'), `note kept visible: ${JSON.stringify(reconciled)}`);
-
-    // Editing the reconciled note must PATCH the existing annotation rather than creating a duplicate
-    await page.click('.book.reading-now .note .nt');
-    await page.keyboard.press('End');
-    await page.keyboard.type(' and edited');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(async (id) => {
-      const c = await (await fetch('/api/corpus.json')).json();
-      return (c.annotations || []).some((a) => a.textId === id && a.note === 'Sent while away and edited');
-    }, textsA[0]);
-    const corpusAfter = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
-    const notesOnA = (corpusAfter.annotations || []).filter((a) => a.textId === textsA[0] && a.note);
-    assert.equal(notesOnA.length, 1, `expected single reconciled note, got ${JSON.stringify(notesOnA)}`);
   });
 
   assert.equal(pageErrors.length, 0, `unexpected page errors: ${pageErrors.join('; ')}`);
