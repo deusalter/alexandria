@@ -322,7 +322,7 @@ try {
     const back = async () => {
       await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
       await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
-      if (!await p.isVisible('#back') || !await p.evaluate(() => document.getElementById('back').getBoundingClientRect().left >= 0)) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
+      if (!await out()) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
       await p.click('#back'); await p.waitForSelector('.writing-page .cm-content'); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'); await p.waitForTimeout(300);
       assert.ok(await out(), 'the bar is still under the pointer');
     };

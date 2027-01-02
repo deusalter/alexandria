@@ -24,10 +24,9 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -35,6 +34,39 @@ import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 13; // discovered chapter headings cache for page-range/single-entry books
+
+/** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
+function answeredAtOf(s) {
+  let best = '';
+  let bestMs = -Infinity;
+  const take = (v) => {
+    if (typeof v !== 'string') return;
+    const t = v.trim();
+    if (!t) return;
+    const ms = t.includes('T') ? Date.parse(t) : Date.parse(t + 'T00:00:00.000Z');
+    if (Number.isFinite(ms)) {
+      if (ms > bestMs || (ms === bestMs && t > best)) { bestMs = ms; best = t; }
+    } else if (!best || t > best) {
+      best = t;
+    }
+  };
+  if (Array.isArray(s.turns)) {
+    for (const t of s.turns) {
+      if (!t || t.by === 'you' || t.status === 'failed' || t.status === 'streaming') continue;
+      const hasBody = (typeof t.text === 'string' && t.text.trim()) || (Array.isArray(t.claims) && t.claims.length > 0);
+      if (!hasBody) continue;
+      take(t.at || t.date);
+    }
+  }
+  if (!best && Array.isArray(s.followups)) {
+    for (const f of s.followups) {
+      if (!f || f.who === 'you' || !(typeof f.text === 'string' && f.text.trim())) continue;
+      take(f.at || f.date);
+    }
+  }
+  if (!best) take(s.answeredAt || s.updatedAt || s.createdAt);
+  return best;
+}
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -1410,6 +1442,9 @@ export class ArchiveIndex extends EventEmitter {
           String(SCHEMA_VERSION)
         );
         db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('revision', '0')").run();
+        if (db.prepare(`SELECT 1 FROM summons WHERE data_json NOT LIKE '%"answeredAt":%' LIMIT 1`).get()) {
+          db.exec("UPDATE files SET size = -1 WHERE kind = 'summons'");
+        }
         return { db };
       } catch (err) {
         try { db.close(); } catch {}
@@ -5108,11 +5143,14 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
 
+      const date = (typeof s.date === 'string' && s.date) || todayIso();
+      const answeredAt = answeredAtOf(s) || date;
       const norm = {
         id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
         ...(s.kind === 'explain' ? { kind: 'explain', ...(s.explain && typeof s.explain === 'object' ? { explain: s.explain } : {}) } : {}),
         ...(maxHorizon ? { horizon: maxHorizon } : {}),
-        date: (typeof s.date === 'string' && s.date) || todayIso(),
+        date,
+        answeredAt,
         surface: (typeof s.surface === 'string' && s.surface) || 'reader',
         agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
