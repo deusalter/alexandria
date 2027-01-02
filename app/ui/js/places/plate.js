@@ -1,6 +1,7 @@
 /* A book as the theme binds it, standing alone: on the morning page, and beside its entry among the sources. */
 import { h } from '../dom.js';
-import { currentTheme, slot } from '../themes.js';
+import { state } from '../state.js';
+import { coming, currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
 
 /** Where a drawing is, without the empty paper round it. */
@@ -15,11 +16,28 @@ export function plate(work, stands = false) {
   const shelf = h('div', { class: 'shelf' }), stage = h('div', { class: 'page library even' }, shelf), el = h('div', { class: 'mn-plate' + (stands ? ' mn-stands' : ''), 'aria-hidden': 'true', inert: true }, stage);
   const room = () => ({ row: shelf.clientHeight, case: shelf.clientHeight }), noop = () => {};
   const ctx = { all: [work], works: [work], groups: [{ name: '', ids: [work.id] }], selected: null, matches: null, plate: true, select: noop, open: noop, room, onMode: noop, index: () => 0 };
+  let watch = null, drawSeq = 0;
   // A theme draws a book with air around it, for a shelf. It is given more room than there is, and what it drew is brought down to it.
   // data-over says how far something of the book stands above it.
   el._draw = () => {
-    if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
-    new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true, attributeFilter: ['style'] }); // drawn again, or set lower in more room
+    const seq = ++drawSeq;
+    if (currentTheme().outlines) {
+      const wait = coming('shelf');
+      if (wait) {
+        const theme = state.theme;
+        wait.then(() => { if (seq === drawSeq && el.isConnected && state.theme === theme) el._draw(); }, () => {
+          if (seq === drawSeq && el.isConnected && state.theme === theme) { plainBook(shelf, ctx); el._settle(); }
+        });
+        return;
+      }
+      slot('shelf', shelf, ctx, plainBook);
+    } else {
+      plainBook(shelf, ctx);
+    }
+    el.dataset.theme = state.theme;
+    watch?.disconnect();
+    watch = new MutationObserver(() => { if (!el.isConnected) watch.disconnect(); else el._settle(); });
+    watch.observe(shelf, { childList: true, subtree: true, attributeFilter: ['style'] }); // drawn again, or set lower in more room
     el._settle();
   };
   el._place = () => { if (!el.clientWidth) return; if (el._drawn) el._settle(); else { el._drawn = true; el._draw(); } }; // one that is not shown is not drawn
