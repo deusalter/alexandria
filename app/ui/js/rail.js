@@ -30,7 +30,7 @@ const KEY_PIN_WRITING = 'nav.keep.writing';
 const KEY_WIDTH = 'nav.width';
 const RAIL_MIN_W = 220;
 const RAIL_MAX_W = 480;
-const RAIL_DEF_W = 256;
+const RAIL_DEF_W = 272;
 const SMALL_W = 1199; // below 1200px (e.g. 1100x700 and 1024x720) the column overlays instead of pressing the page
 const EDGE_PX = 5;
 const MAC_RESIZE_EDGE_PX = 4; // macOS windowed left resize border (0..4px)
@@ -239,11 +239,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -585,7 +581,7 @@ function syncPeekWidth() {
   const lo = RAIL_MIN_W;
   const z = currentZoom();
   const u = parseFloat(getComputedStyle(html).getPropertyValue('--u')) || 1;
-  const defaultW = innerWidth >= 1600 ? Math.max(320, Math.round(286 * u)) : innerWidth <= 1366 ? Math.round(244 * Math.max(u, z)) : Math.round(256 * Math.max(u, z));
+  const defaultW = innerWidth >= 1600 ? Math.max(320, Math.round(286 * u)) : innerWidth <= 1366 ? Math.round(256 * Math.max(u, z)) : Math.round(272 * Math.max(u, z));
   const baseW = savedRailW >= lo ? savedRailW : defaultW;
   const target = fit > 0 ? Math.min(baseW, Math.max(lo, fit)) : lo;
   if (target < baseW) html.style.setProperty('--rail-peek-w', target + 'px');
@@ -1350,10 +1346,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -2408,14 +2401,33 @@ export function initRail() {
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   }, true);
-  const endRailDrag = () => {
-    if (!railDragging) return;
+  const endRailDrag = ({ immediate = false } = {}) => {
+    const had = railDragging;
     railDragging = false;
-    railBusyUntil = Date.now() + 400;
-    armUnlockCheck(420);
+    if (!had && !deferredRailDraw) return;
+    if (had) {
+      railBusyUntil = immediate ? 0 : Date.now() + 400;
+    }
+    requestAnimationFrame(() => {
+      if (deferredRailDraw && !isRailInteractionBusy()) {
+        deferredRailDraw = false;
+        drawRailContext({ background: true });
+      }
+      if (had) {
+        if (immediate) checkLeaveAfterUnlock();
+        else armUnlockCheck(420);
+      }
+    });
   };
-  document.addEventListener('dragend', endRailDrag, true);
-  document.addEventListener('drop', endRailDrag, true);
+  document.addEventListener('dragend', () => endRailDrag(), true);
+  document.addEventListener('drop', () => endRailDrag(), true);
+  const onIdleMoveEndDrag = (e) => { if (railDragging && e.buttons === 0) endRailDrag({ immediate: true }); };
+  document.addEventListener('pointermove', onIdleMoveEndDrag, true);
+  document.addEventListener('mousemove', onIdleMoveEndDrag, true);
+  document.addEventListener('pointerup', () => { if (railDragging) endRailDrag({ immediate: true }); }, true);
+  document.addEventListener('keydown', (e) => { if (railDragging && e.key === 'Escape') endRailDrag({ immediate: true }); }, true);
+  window.addEventListener('blur', () => { if (railDragging) endRailDrag({ immediate: true }); });
+  on('notes:dragend', () => endRailDrag({ immediate: true }));
   head.addEventListener('click', (e) => {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -2691,11 +2703,17 @@ export function initRail() {
     syncPlaceResumes({ forceNotes: true });
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
+  let elsewhereNotesTimer = 0;
   on('elsewhere', ({ changes, own }) => {
     if (own) return;
     if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
       invalidateLastNote();
-      if (isLeft()) syncPlaceResumes({ forceNotes: true });
+      if (!isLeft()) return;
+      clearTimeout(elsewhereNotesTimer);
+      elsewhereNotesTimer = setTimeout(() => {
+        elsewhereNotesTimer = 0;
+        syncPlaceResumes({ forceNotes: true });
+      }, 450);
     }
   });
   on('highlights:wait', () => {

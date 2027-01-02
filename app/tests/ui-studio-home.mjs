@@ -47,6 +47,11 @@ await check('the last empty chapter stays small, and the book opens into its wor
 await check('larger planning folders displace small groups even when the first level fills the page', async () => {
   equal(noteLabel('2024-04'), ['2024-04', ''], 'a date alone stays intact');
   equal(noteLabel('south_quay-boat-2'), ['south quay boat-2', ''], 'only separators between letters become spaces');
+  equal(noteLabel('2026-12-29 — Clara Vane Continuity & Motivation Audit'), ['Clara Vane Continuity & Motivation Audit', '2026-12-29'], 'em-dash after date is stripped');
+  equal(noteLabel('2026-12-29 – Harbour Tide-Table Check'), ['Harbour Tide-Table Check', '2026-12-29'], 'en-dash after date is stripped');
+  equal(noteLabel('2026-12-29 · Act I Opening Pacing Note'), ['Act I Opening Pacing Note', '2026-12-29'], 'middle dot after date is stripped');
+  equal(noteLabel('2026-12-29: Meeting Notes'), ['Meeting Notes', '2026-12-29'], 'colon after date is stripped');
+  equal(noteLabel('2026-12-29 — '), ['2026-12-29 — ', ''], 'date with empty suffix stays intact');
   const notes = [];
   const add = (folder, n) => {
     for (let i=0; i<n; i++) notes.push({ folder, path: folder + '/' + i + '.md', title: folder + i, opening: 'A line', mtime_ms: notes.length });

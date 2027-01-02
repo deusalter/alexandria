@@ -38,6 +38,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let currentIdx = -1;
   let dirtyBefore = false;
   let backCap = null;
+  let heldIdx = -1;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
@@ -122,6 +123,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     currentIdx = keepIndex >= 0 && keepIndex < C ? keepIndex : -1;
     dirtyBefore = false;
     backCap = null;
+    heldIdx = -1;
     rebuildPrefix();
   }
 
@@ -134,13 +136,20 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       hint[i] = n;
     }
 
-    if (kind === 'idle') {
+    if (kind === 'idle' || kind === 'idle-hold') {
       // Never move the active chapter's start page under the reader's eyes.
       if (currentIdx >= 0 && i < currentIdx) {
         dirtyBefore = true;
         return isExact ? prevExact !== n : false;
       }
       if (i === currentIdx) {
+        if (kind === 'idle-hold') {
+          if (shown[i] !== n) {
+            dirtyBefore = true;
+            heldIdx = i;
+          }
+          return isExact ? prevExact !== n : false;
+        }
         const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
         if (shown[i] !== eff) { shown[i] = eff; rebuildPrefix(); return true; }
         return false;
@@ -156,10 +165,11 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 
     if (kind === 'goto') {
       // Keep the prefix that locatePage() used so Go to page N lands on page N even while counting.
+      const cal = calibratedCpp();
       currentIdx = i;
       backCap = null;
+      if (heldIdx >= i) heldIdx = -1;
       shown[i] = n;
-      const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
@@ -170,6 +180,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'jump' || currentIdx < 0) {
       currentIdx = i;
       backCap = null;
+      heldIdx = -1;
       const cal = calibratedCpp();
       for (let j = 0; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -178,12 +189,16 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     }
 
     if (kind === 'step-forward' && i === currentIdx + 1) {
-      // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back or by 10).
+      // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back).
+      // Keep any held count behind currentIdx intact until a jump, mode/layout switch, or close so numbers never move backwards.
+      const cal = calibratedCpp();
       currentIdx = i;
       backCap = null;
+      if (heldIdx >= i) heldIdx = -1;
       shown[i] = n;
-      const cal = calibratedCpp();
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
+      dirtyBefore = false;
+      for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
       rebuildPrefix();
       return true;
     }
@@ -191,7 +206,10 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'step-back' && i === currentIdx - 1) {
       // Previous active chapter started at starts[currentIdx]; chapter i's last page MUST be starts[currentIdx] (-1).
       const prevStart = starts[currentIdx];
+      const cal = calibratedCpp();
+      if (heldIdx > i) shown[heldIdx] = best(heldIdx, cal);
       currentIdx = i;
+      if (heldIdx >= i) heldIdx = -1;
       const wantStart = prevStart - n;
       if (i === 0) {
         // Chapter 0 starts at page 1. If a cold-open estimate placed chapter 1 earlier than chapter 0's real length,
@@ -214,8 +232,9 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     }
 
     // Active chapter re-measured in place (e.g. font/note settled): update its own count without shifting starts[i],
-    // while preserving any backward-step cap so repeated settlement callbacks never jump forward.
+    // while preserving any backward-step cap or scrolled idle hold so repeated settlement callbacks never jump.
     currentIdx = i;
+    if (heldIdx === i) return false;
     const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
     if (shown[i] !== eff) {
       shown[i] = eff;
@@ -311,6 +330,24 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     return out;
   }
 
+  // Release any held active-chapter count (e.g. on closing or mode switch) so the measured count takes effect.
+  function releaseHold() {
+    if (heldIdx < 0) return false;
+    const h = heldIdx;
+    heldIdx = -1;
+    const cal = calibratedCpp();
+    const v = best(h, cal);
+    if (shown[h] !== v) {
+      shown[h] = v;
+      dirtyBefore = false;
+      const end = currentIdx >= 0 ? currentIdx : C;
+      for (let j = 0; j < end; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      rebuildPrefix();
+      return true;
+    }
+    return false;
+  }
+
   function allShownMatchExact() {
     for (let i = 0; i < C; i++) if (exact[i] == null || shown[i] !== exact[i]) return false;
     return true;
@@ -323,6 +360,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     record,
     recordEstimate,
     commitAfter,
+    releaseHold,
     chapterStart,
     chapterPages,
     locatePage,
@@ -336,6 +374,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get total() { return total; },
     get trueTotal() { let s = 0; for (let i = 0; i < C; i++) s += exact[i] ?? shown[i]; return Math.max(1, s); },
     get currentIdx() { return currentIdx; },
+    get heldIdx() { return heldIdx; },
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
@@ -356,6 +395,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let totalChars = textLength();
   let currentKey = '';
   let lastChapterId = null;
+  let lastTurned = null;
   let idleTimer = 0;
   let idleHandle = 0;
   let idleUsingRic = false;
@@ -398,7 +438,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function writeCache(layout, { flushing = false } = {}) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
-    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => exact[i] ?? model.chapterPages(i));
     const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
     const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
@@ -775,12 +815,15 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) res = { count: mounted.wordPages, exact: true };
         else res = measureBlocks(idx, blocks);
         if (res != null) {
+          const hold = idx === model.currentIdx && !flow.type.turned
+            && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
+          const kind = hold ? 'idle-hold' : 'idle';
           if (res.exact) {
-            model.record(idx, res.count, 'idle');
+            model.record(idx, res.count, kind);
             measuredSinceSave++;
           } else {
             estimatedInIdle.add(idx);
-            model.recordEstimate(idx, res.count, 'idle');
+            model.recordEstimate(idx, res.count, kind);
           }
           didAny = true;
         }
@@ -857,11 +900,15 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
     if (idx < 0) return;
+    const turned = Boolean(flow.type.turned);
+    const modeChanged = lastTurned !== null && lastTurned !== turned;
+    lastTurned = turned;
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
       kind = 'goto';
-    } else if (layoutChanged || reason === 'jump' || reason === 'open' || lastChapterId == null) {
+    } else if (layoutChanged || releaseMode || reason === 'jump' || reason === 'open' || lastChapterId == null) {
       kind = 'jump';
     } else if (P.id !== lastChapterId) {
       const prevIdx = model.indexOf(lastChapterId);
@@ -882,7 +929,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const reconciled = measured.exact && prevExact !== measured.count;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (reconciled && model.total !== prevTotal) onUpdate?.();
+    if ((reconciled || releaseMode || kind !== 'active') && model.total !== prevTotal) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -1142,6 +1189,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     get certain() { return model.certain; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
+    destroy() { model.releaseHold(); writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
   };
 }

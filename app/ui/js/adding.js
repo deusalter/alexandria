@@ -369,7 +369,7 @@ export function urlLine(onToggle) {
     el,
     group: 'panel',
     dismissOutside: true,
-    ignoreOutside: (t) => Boolean(opener?.contains?.(t)),
+    ignoreOutside: (t) => Boolean(opener?.contains?.(t) || input.value.trim()),
     handleFocus: false,
     isOpen: () => !el.hidden,
     onClose: ({ restoreFocus }) => shut(restoreFocus),

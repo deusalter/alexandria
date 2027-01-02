@@ -1,5 +1,6 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
@@ -414,12 +415,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       change();
       suggest(box);
     });
-    box.addEventListener('blur', () => {
-      if (open && open.box === box && !box.isSameNode(document.activeElement)) {
-        shut();
-        if (pressing) stale = true;
-        else paint();
-      }
+    box.addEventListener('blur', e => {
+      if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
+      // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
+      if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
     });
     box.addEventListener('keydown', keys);
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
@@ -902,6 +904,19 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
 
   let next = null; // where to begin in a page that was written for you, while it is as it was written
   const pendingMarks = [];
+
+  const settleHeld = () => {
+    if (!el.isConnected) { offMenu(); offSearch(); return; }
+    queueMicrotask(() => {
+      if (!el.isConnected || !open || document.activeElement === open.box) return;
+      if (document.getElementById('main')?.inert || document.activeElement?.closest?.('.menu-list')) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
+    });
+  };
+  const offMenu = on('menu:shut', settleHeld);
+  const offSearch = on('search:visibility', showing => { if (!showing) settleHeld(); });
 
   paint();
   return {

@@ -463,7 +463,7 @@ export function mount(main, r, app) {
       }
       const wasClosed = !ctx.selected;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
-        stillPress = { id, x: e.clientX, y: e.clientY };
+        stillPress = { id, x: e.clientX, y: e.clientY, t: performance.now() };
       } else {
         stillPress = null;
       }
@@ -475,6 +475,7 @@ export function mount(main, r, app) {
       }
       ctx.select(id, { keepStillPress: true });
       ctx.anchorY = null;
+      if (stillPress && stillPress.id === id) stillPress.t = performance.now();
     },
     menu(id, e) {
       const w = A.get(id);
@@ -506,6 +507,11 @@ export function mount(main, r, app) {
     if (e.clientX === 0 && e.clientY === 0 && e.detail === 0) return;
     const dist = Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y);
     if (dist <= 8) {
+      const onFlapControl = Boolean(e.target.closest?.('.lib-flap button, .lib-flap a, .lib-flap input, .lib-flap [role="button"]'));
+      if (onFlapControl && performance.now() - stillPress.t >= 500) {
+        stillPress = null;
+        return;
+      }
       const id = stillPress.id;
       stillPress = null;
       e.preventDefault();
@@ -585,12 +591,6 @@ export function mount(main, r, app) {
 
   // ----- keys -----
   app.onKey(['e', 'E'], () => { const id = ctx.selected || ctx.cursor; if (id && A.get(id) && !isManuscript(A.get(id))) app.go(aboutHref(id)); });
-  app.onKey(['Escape'], () => {
-    if (ctx.selected) {
-      ctx.clear();
-      shelf.focus({ preventScroll: true });
-    }
-  });
   return {
     snapshot: () => ({ state: { selected: ctx.selected || ctx.cursor, chosen: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
     closeOne: () => {
