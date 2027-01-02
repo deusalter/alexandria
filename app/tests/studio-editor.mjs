@@ -11,7 +11,7 @@ const open = async (from = TWO, more = {}) => {
     window.M = await import('/ui/studio/text.js'); window.E = await import('/ui/studio/editor.js'); window.K = await import('/ui/vendor/codemirror/commands.js');
     window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: M.join(M.orderOf(from.manuscript), from.texts), ...more }); window.v = ed.view;
     window.all = () => M.sections(v.state).map((s) => [s.kind[0] + s.n, s.title, M.bodyOf(v.state, s)]);
-    window.at = (words, off = 0) => { const i = v.state.doc.toString().indexOf(words); if (i < 0) throw new Error('not there: ' + words); v.dispatch({ selection: { anchor: i + off } }); v.focus(); };
+    window.at = (words, off = 0) => { const i = v.state.doc.toString().indexOf(words); if (i < 0) throw new Error('not there: ' + words); v.dispatch({ selection: { anchor: i + off }, userEvent: 'select' }); v.focus(); };
     window.pick = (a, b) => { const s = v.state.doc.toString(); v.dispatch({ selection: { anchor: s.indexOf(a), head: s.indexOf(b) + b.length } }); v.focus(); };
   }, [from, more]); return p;
 };

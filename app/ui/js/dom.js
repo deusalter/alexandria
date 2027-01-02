@@ -30,11 +30,17 @@ export function looks(name, before = 'search') {
   }));
   return sheets.get(name);
 }
+/** The open page, and whatever of it the left bar has taken in (#rail-here). */
+export const PAGE = '#main, #rail-here';
+export const pageRoots = () => ['main', 'rail-here'].map(id => document.getElementById(id)).filter(Boolean);
+export const inPage = el => Boolean(el?.closest?.(PAGE));
+export const pageAll = sel => pageRoots().flatMap(r => [...r.querySelectorAll(sel)]);
+export const pageOne = sel => { for (const r of pageRoots()) { const el = r.querySelector(sel); if (el) return el; } return null; };
 /** What had the focus, or once its place has been drawn again what stands there now: the same kind of thing, saying the same. */
 export function twin(el) {
   if (!el || el.isConnected) return el || null;
   const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
-  const all = [...document.querySelectorAll('#main ' + el.tagName)], to = el.getAttribute('href');
+  const all = pageAll(el.tagName), to = el.getAttribute('href');
   return all.find(x => says(x) === says(el)) || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className)) || null; // a count in a link may be another one now
 }
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */

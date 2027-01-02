@@ -106,6 +106,51 @@ await check('private faces are requested on demand and only a device key is kept
   await reading.click(); await pick(p, 'As the theme').click();
 });
 
+await check('Reader Type sheet opens within 100 ms in facing pages, with all specimens ready and no redundant re-layout on close', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?fresh&theme=proof&light=night' });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  await p.waitForTimeout(220);
+
+  const measureOpen = () => p.evaluate(() => new Promise((res) => {
+    const btn = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Type');
+    const t0 = performance.now();
+    btn.click();
+    const clickMs = performance.now() - t0;
+    requestAnimationFrame(() => {
+      const rafMs = performance.now() - t0;
+      const sheet = document.querySelector('.type-sheet');
+      res({
+        clickMs: Math.round(clickMs),
+        rafMs: Math.round(rafMs),
+        hidden: sheet?.hidden,
+        dials: sheet?.querySelectorAll('.dial').length || 0,
+        faces: sheet?.querySelectorAll('.face-option').length || 0,
+        aliasStyle: !!document.getElementById('ax-page-faces'),
+      });
+    });
+  }));
+
+  const first = await measureOpen();
+  equal([first.hidden, first.dials >= 3, first.faces >= 9, first.aliasStyle], [false, true, true, true], 'first open ready: ' + JSON.stringify(first));
+  ok(first.rafMs < 100, `first Type open must finish within 100 ms (got ${first.rafMs} ms, click ${first.clickMs} ms)`);
+
+  // Closing without previewing a face must not re-paginate the book.
+  const setTypeCalls = await p.evaluate(() => {
+    let calls = 0;
+    const flow = AX.state.page.flow, orig = flow.setType;
+    flow.setType = function (...a) { calls++; return orig.apply(this, a); };
+    document.querySelector('.type-sheet .ov-close').click();
+    flow.setType = orig;
+    return calls;
+  });
+  equal(setTypeCalls, 0, 'closing Type without previewing a face skips redundant flow.setType');
+
+  const second = await measureOpen();
+  ok(second.rafMs < 100, `second Type open must finish within 100 ms (got ${second.rafMs} ms, click ${second.clickMs} ms)`);
+  await p.keyboard.press('Escape');
+});
+
 await check('an agent can choose a bundled face and Step back restores the earlier one', async () => {
   const p = await t.page('#reader/t-moby-dick-1', { query: '?fresh' });
   const before = await letters(p);

@@ -1125,7 +1125,8 @@ export async function canvasView(P, n, tools, before = null) {
   }
 
   const done = keeps(() => enqueueSave().then(() => safe()));
-  const leaving = e => {
+  let keepaliveSent = null;
+  const flushLeaving = (e, { allowPrompt = false } = {}) => {
     if (safe()) return;
     const text = currentText;
     const older = under;
@@ -1134,9 +1135,11 @@ export async function canvasView(P, n, tools, before = null) {
     saveTimer = null;
     if (older || failedBefore || text.length > 15000 || !P.path) {
       enqueueSave();
-      e.preventDefault();
+      if (allowPrompt && e) e.preventDefault();
       return;
     }
+    if (keepaliveSent === text) return;
+    keepaliveSent = text;
     const last = JSON.stringify({
       path: P.path,
       content: text,
@@ -1156,10 +1159,21 @@ export async function canvasView(P, n, tools, before = null) {
       })
       .catch(() => {});
   };
-  addEventListener('beforeunload', leaving);
+  const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
+  const onPageHide = e => flushLeaving(e, { allowPrompt: false });
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    keepaliveSent = null;
+    flushLeaving(null, { allowPrompt: false });
+  };
+  addEventListener('beforeunload', onBeforeUnload);
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
   function finish() {
     done();
-    removeEventListener('beforeunload', leaving);
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVis);
     if (unsaved.get(P.path) === handOver) unsaved.delete(P.path);
   }
   function retire() {

@@ -2,7 +2,7 @@
 // The one menu (ui/js/menu.js), by hand and by key, where the Library uses it and at the edges of the window.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, nav } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 const is = (got, want, what) => { if (got !== want) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); };
@@ -16,6 +16,7 @@ try {
   await page.goto(`${srv.baseUrl}/ui/index.html#library`);
   await page.evaluate(async () => (await import('/ui/js/store.js')).store.set('libSort', 'room')); await page.reload(); // the first row is the chosen one
   await page.waitForSelector('.shelf [role=option]');
+  await nav.hide(page); // Library's Order dropdown stands above the shelf when the left bar is folded
   const order = page.getByRole('button', { name: /^Order/ }), menus = page.locator('[role=menu]');
   const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent.trim());
   const rows = () => menus.locator('button').allTextContents();
@@ -57,7 +58,7 @@ try {
   await runner.check('its own button, a press outside, and Search each close it', async () => {
     await order.click(); is(await menus.count(), 1, 'after its button');
     await order.click(); is(await menus.count(), 0, 'after its button again');
-    await order.click(); await page.mouse.click(1000, 70); is(await menus.count(), 0, 'after a press outside');
+    await order.click(); await page.mouse.click(1270, 790); is(await menus.count(), 0, 'after a press outside');
     await order.click(); await page.keyboard.press('Control+k'); await page.waitForSelector('#finder:not([hidden]) input');
     is(await menus.count(), 0, 'behind Search'); await page.keyboard.press('Escape');
   });
@@ -117,12 +118,13 @@ try {
   });
 
   await runner.check('every button with a menu says so before it is pressed, and the arrow down opens it, in each place', async () => {
+    await nav.show(page);
     const put = (n, words) => { const at = path.join(srv.archiveDir, n); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
     put('memory/notes/Coast/Bay.md', 'A bay.\n'); put('memory/notes/Coast/Map.canvas', '{"nodes":[{"id":"a","type":"text","text":"Here","x":0,"y":0,"width":200,"height":100}],"edges":[]}'); put('templates/Log.md', 'Wind:\n');
     for (const [to, there, least] of [['#human-memory/f/Coast', '.nc-more', 1], ['#human-memory/n/Coast/Bay.md', '.sheet', 2], ['#human-memory/n/Coast/Map.canvas', '.cv-node', 2], ['#human-memory', '.nt-side, .leaf, .page', 0]]) {
       await page.evaluate((to) => window.AX.go(to), to); await page.waitForSelector(there); await page.waitForTimeout(250);
-      const drawn = await page.evaluate(() => [...document.querySelectorAll('#main button:has(> .arrow:not(.back, .on))')].filter((b) => b.getAttribute('aria-haspopup') !== 'menu' && b.checkVisibility()).map((b) => b.className + ' ' + b.textContent)); is(drawn.join(), '', to + ': an arrow and no menu said');
-      const buttons = page.locator('#main button[aria-haspopup="menu"]:visible'), n = await buttons.count(); if (n < least) throw new Error(`${to}: ${n} buttons with a menu, not ${least}`);
+      const drawn = await page.evaluate(() => [...document.querySelectorAll('#main button:has(> .arrow:not(.back, .on)), #rail-here button:has(> .arrow:not(.back, .on))')].filter((b) => b.getAttribute('aria-haspopup') !== 'menu' && b.checkVisibility()).map((b) => b.className + ' ' + b.textContent)); is(drawn.join(), '', to + ': an arrow and no menu said');
+      const buttons = page.locator('#main button[aria-haspopup="menu"]:visible, #rail-here button[aria-haspopup="menu"]:visible'), n = await buttons.count(); if (n < least) throw new Error(`${to}: ${n} buttons with a menu, not ${least}`);
       for (let i = 0; i < Math.min(n, 4); i++) { const b = buttons.nth(i); await b.focus(); is(await b.getAttribute('aria-expanded'), 'false', to + ': closed'); await page.keyboard.press('ArrowDown'); await menus.waitFor(); is(await b.getAttribute('aria-expanded'), 'true', to + ': open'); await page.keyboard.press('Escape'); is(await menus.count(), 0, to + ': after Esc'); is(await b.evaluate((x) => x === document.activeElement), true, to + ': the focus'); }
     }
   });
