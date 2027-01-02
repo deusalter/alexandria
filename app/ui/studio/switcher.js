@@ -36,8 +36,8 @@ export function makeStudioSwitcher({
     const siblings = (cur?.works || []).filter((w) => w.id !== msId);
     const others = all.filter((p) => p !== cur);
     const targets = [
-      ...siblings.map((w) => ({ label: w.title || UNTITLED, words: lastWords(w, 60), href: `#studio/${w.id}/${surface}` })),
-      ...others.map((p) => ({ label: p.title || UNTITLED, words: lastWords(p.leadWork, 60), href: projectHref(p, surface) })),
+      ...siblings.map((w) => ({ label: w.title || UNTITLED, words: lastWords(w, 46), href: `#studio/${w.id}/${surface}` })),
+      ...others.map((p) => ({ label: p.title || UNTITLED, words: lastWords(p.leadWork, 46), href: projectHref(p, surface) })),
     ];
     menuEl.replaceChildren(
       ...targets.map((t) => h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, h('span', { class: 'sh-works-name' }, t.label), t.words ? h('span', { class: 'sh-works-words' }, t.words) : null)),

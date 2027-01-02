@@ -78,7 +78,7 @@ export function mountProjects(host, route, ctx) {
     const line = ({ p, w, name }) => h('li', null,
       h('a', { class: 'sp-row', href: homeOf(p, w), ...(w?.id ? { 'data-ms': w.id } : {}) },
         h('span', { class: 'sp-name' }, name),
-        h('span', { class: 'sp-words' }, lastWords(w, 140))));
+        h('span', { class: 'sp-words' }, lastWords(w, 76))));
     const list = (some, label) => h('ul', { class: 'sp-list', 'aria-label': label }, ...some.flatMap(linesOf).map(line));
 
     const stages = new Set(quiet.map((p) => p.stage));
