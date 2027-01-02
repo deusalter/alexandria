@@ -51,10 +51,10 @@ try {
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');
     }),
     runner.check('primary actions use Admiralty sounding-teal by day and night, and Studio and Search carry double neatlines', async () => {
-      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.tb-write-btn.primary');
+      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.sf-write');
       const checkAct = () => page.evaluate(() => {
-        const b = document.querySelector('.tb-write-btn.primary'), cs = getComputedStyle(b);
-        const sheet = document.querySelector('.tb-open-sheet'), sc = getComputedStyle(sheet);
+        const b = document.querySelector('.sf-write'), cs = getComputedStyle(b);
+        const sheet = document.querySelector('.sf-sheet'), sc = getComputedStyle(sheet);
         return { bg: cs.backgroundColor, color: cs.color, outline: sc.outlineStyle };
       });
       const day = await checkAct();

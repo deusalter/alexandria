@@ -1884,7 +1884,7 @@ function activeManuscriptForStudio() {
     const arg = String(r.arg || '');
     if (arg === 'new' || arg.startsWith('folder/')) return null;
     if (arg === 'projects') {
-      const delegated = document.querySelector('#main .page.studio-table[data-ms]')?.dataset?.ms;
+      const delegated = document.querySelector('#main .page.studio-front[data-ms], #main .page.studio-table[data-ms]')?.dataset?.ms;
       return delegated ? (all.find(m => m.id === delegated) || null) : null;
     }
     if (arg) {
@@ -1909,7 +1909,7 @@ function drawStudioRail(host, seq) {
   const r = state.route;
   const arg = String(r.arg || '');
   const folder = activeFolderForStudio();
-  const isProjects = r.surface === 'studio' && arg === 'projects' && !folder && !document.querySelector('#main .page.studio-table[data-ms]');
+  const isProjects = r.surface === 'studio' && arg === 'projects' && !folder && !document.querySelector('#main .page.studio-front[data-ms], #main .page.studio-table[data-ms]');
   const isNew = r.surface === 'studio' && arg === 'new';
 
   if (folder) {

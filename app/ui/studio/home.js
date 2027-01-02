@@ -160,7 +160,9 @@ export function mountFolderHome(host, route, ctx) {
 
   function renderAll({ keepFindFocus = false } = {}) {
     const pool = folderNotes(), living = pool.filter((n) => !isOldPaper(n.path, [folder]));
-    const firstThought = cleanExcerpt(living[0]?.opening || living[0]?.title || pool[0]?.opening || '', 220);
+    const newestLeaves = [...(living.length ? living : pool)]
+      .sort((a, b) => Number(b.mtime_ms || 0) - Number(a.mtime_ms || 0))
+      .slice(0, 3);
     const otherProj = studioProjects.filter((p) => !(p.notesOnly && p.folder?.toLowerCase() === folder.toLowerCase()));
     const menu = h('div', { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
       ...otherProj.map((p) => h('a', { class: 'sh-works-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED)),
@@ -173,12 +175,21 @@ export function mountFolderHome(host, route, ctx) {
     }, otherProj.length > 2 ? 'All projects' : 'More');
     const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 1).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
     headerEl.replaceChildren(
-      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
-      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, h('span', { class: 'sh-write-label' }, 'Write')))
+      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl),
+      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, h('span', { class: 'sh-write-label' }, 'Begin a draft')))
     );
-    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(),
-      h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
-        h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }), firstThought ? h('div', { class: 'sh-sheet-body is-thought' }, firstThought) : null))));
+    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage sh-leaves-stage' }, drawWaitingCords(),
+      ...(newestLeaves.length
+        ? newestLeaves.map((note, idx) => h('a', {
+            class: `sh-col sh-chapter sh-solo-col form-thought${idx === 0 ? ' is-selected' : ''}`,
+            href: '#human-memory/n/' + enc(note.path),
+          },
+            h('div', { class: 'sh-sheet form-thought sh-solo-sheet' },
+              h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }),
+              h('div', { class: 'sh-sheet-title' }, note.title || UNTITLED),
+              cleanExcerpt(note.opening || '', 190) ? h('div', { class: 'sh-sheet-body is-thought' }, cleanExcerpt(note.opening || '', 190)) : null)))
+        : [h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
+            h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' })))])));
 
     const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': folder });
     const head = h('div', { class: 'sh-notes-head' }, h('h2', { class: 'sh-notes-head-title' }, `The notes of this project · ${num(pool.length)}`), h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes'));

@@ -1,5 +1,5 @@
 // Studio's new front page (#studio, #studio/<id>/home, #studio/<id>/table):
-//   1. Head: book title with quiet switcher (▾) and one Write button.
+//   1. Head: book title with quiet switcher and one Write button.
 //   2. Top stage: your real sheet where you stopped + newest letter at the right
 //      (or an open book of two facing pages when no letter stands yet; one empty sheet with caret if no words yet).
 //   3. Bottom strip: the whole book drawn from its own sentences on a single canvas,

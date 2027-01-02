@@ -5,7 +5,7 @@ await t.runner.check('The first margin note is the first reason to colour a Stud
   const a = await t.archive();
   const p = t.watch(await (await t.context({ viewport: { width: 1600, height: 960 } })).newPage());
   await p.goto(a.base + '/ui/index.html?theme=mordant&nohint#studio');
-  await p.waitForSelector('.tb-open-sheet');
+  await p.waitForSelector('.sf-sheet');
   await p.evaluate(async id => {
     const { Wash } = await import('/ui/themes/mordant/wash.js');
     const away = Wash.away;

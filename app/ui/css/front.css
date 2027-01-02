@@ -24,6 +24,10 @@
 }
 
 /* Top-bar navigation already offsets #main by --bar-h; keep normal breathing room. */
+/* When the left bar is folded or overlays, clear the top-left unfold button cleanly. */
+html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page.studio-front {
+  padding-top: max(48px, clamp(18px, 2.4vh, 28px));
+}
 
 .page.studio-front button {
   font: inherit;

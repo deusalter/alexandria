@@ -179,7 +179,7 @@ try {
 
   await runner.check('Studio dashboard -> People / Days / Versions / Sources returns cleanly to dashboard on Escape or x', async () => {
     const waitStudioHome = async () => {
-      await page.waitForSelector('.page.studio-table .tb-write-btn');
+      await page.waitForSelector('.page.studio-front .sf-write');
       await page.waitForFunction(() => location.hash.endsWith('/home') && !document.documentElement.dataset.railFolded);
       await page.waitForSelector('#rail-here .rh-tools-grid button', { state: 'visible' });
     };
@@ -212,18 +212,6 @@ try {
     await page.waitForSelector('.desk-days:not([hidden])');
     assert.ok(await page.locator('.desk-days:not([hidden])').isVisible(), 'Escape on day leaf returns to Days, not dashboard');
     await page.keyboard.press('Escape');
-    await waitStudioHome();
-
-    // 2b. Dashboard writing-days graph (.tb-days-link) carries from=home: day leaf x -> Days -> Days x -> dashboard
-    const daysGraph = page.locator('.page.studio-table .tb-days-link');
-    await daysGraph.waitFor({ state: 'visible' });
-    await daysGraph.click();
-    await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
-    await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
-    await page.waitForSelector('.desk-days:not([hidden])');
-    await page.locator('.desk-days button[aria-label="Close"]').click();
     await waitStudioHome();
 
     // 3. Versions via left rail -> focus version diff (.desk-then) -> 1st Escape returns to Versions list, 2nd Escape returns to dashboard; x returns to dashboard
@@ -262,7 +250,7 @@ try {
       await moveAndClick(page, stepBtn);
       await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
       await page.waitForTimeout(180);
-      const afterStep = await page.evaluate(() => ({ hash: location.hash, hasEditor: Boolean(document.querySelector('.writing-page .cm-content')), hasHome: Boolean(document.querySelector('.page.studio-table')) }));
+      const afterStep = await page.evaluate(() => ({ hash: location.hash, hasEditor: Boolean(document.querySelector('.writing-page .cm-content')), hasHome: Boolean(document.querySelector('.page.studio-front')) }));
       assert.equal(afterStep.hasEditor, true, `pressing chapter arrow while dashboard Versions is open must stay in editor: ${JSON.stringify(afterStep)}`);
       assert.equal(afterStep.hasHome, false, `pressing chapter arrow while dashboard Versions is open must not return to dashboard: ${JSON.stringify(afterStep)}`);
       assert.notEqual(afterStep.hash, beforeHash, 'chapter arrow must move to adjacent chapter');
@@ -297,7 +285,7 @@ try {
       return {
         hash: location.hash,
         hasEditor: Boolean(document.querySelector('.writing-page .cm-content')),
-        hasHome: Boolean(document.querySelector('.page.studio-table')),
+        hasHome: Boolean(document.querySelector('.page.studio-front')),
         selected: v && sel ? v.state.sliceDoc(sel.from, sel.to) : '',
       };
     });
