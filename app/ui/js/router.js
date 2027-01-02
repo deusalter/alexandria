@@ -1,5 +1,5 @@
 import { pageRange } from './page-range.js';
-import { estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
+import { displayHeadingTitle, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -593,7 +593,11 @@ export function savedScroll(r) {
 /** The text of a book you were last in, or null. */
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
-export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+export const chapterCount = w => {
+  const hds = headingsOf(w);
+  if (hds.length) return hds.filter(h => !h.opening).length || hds.length;
+  return w.chapterCount || (w.anchorTexts || []).length;
+};
 /** The chapter of a manuscript you wrote in last, or its first chapter. */
 export function lastChapterOf(w) {
   if (!w) return null;
@@ -672,7 +676,17 @@ export function openLabel(w) {
   if (w.id.startsWith('ms-')) return 'Write';
   if (through(w)) return 'Read again';
   const text = leftAt(w);
-  if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  const place = store.get('place.' + w.id, null);
+  if (text || place) {
+    const hds = headingsOf(w);
+    if (hds.length) {
+      const hd = headingAt(w, place || (text ? { textId: text.id } : null));
+      const name = hd && !hd.opening ? displayHeadingTitle(hd.title) : '';
+      return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
+    }
+    if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+    return 'Continue';
+  }
   return chapterCount(w) ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */

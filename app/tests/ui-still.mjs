@@ -51,7 +51,7 @@ try {
     await app.page.evaluate(async () => {
       const { GRAPHS } = await import('/ui/js/places/graph.js'), { store } = await import('/ui/js/store.js'), { url } = GRAPHS.planet;
       GRAPHS.planet.url = () => url() + '&calm=0.3';
-      store.set('graph.mordant', 'planet');
+      store.set('graph.of.mordant', 'planet');
     });
     await app.go('#graph');
     await app.page.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 60000 });

@@ -14,6 +14,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
+import { partSheet } from '../loader.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
@@ -65,7 +66,8 @@ export const timelineOf = () => '/api/graph/timeline' + ((graphHost.gid || curre
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
 let pictures = null, dayByDay = null;
-const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)), daysHere = () => import('../mind/graph-days.js').then(m => (dayByDay = m));
+const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)),
+  daysHere = () => Promise.all([import('../mind/graph-days.js'), partSheet('edge')]).then(([m]) => (dayByDay = m));
 /** The place is drawn once what draws it is here. */
 function late(main, app, fetched) {
   let left = false;
@@ -208,6 +210,7 @@ const putDown = () => {
   if (!card || !card.close()) return false;
   state.about = null;
   tell({ op: 'clear', back: true });
+  if (old && !askOpen()) scheduleChange(null);
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
@@ -237,6 +240,12 @@ const graphRest = () => {
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
+    const sh = shadowByWin(ev.source);
+    if (sh) {
+      if (Array.isArray(m.index)) sh.index = m.index;
+      finishShadow(sh);
+      return;
+    }
     const gid = G.gidOf(ev.source);
     if (gid) {
       wire(G.frames[gid].frame, G.frames[gid]);
@@ -245,13 +254,17 @@ window.addEventListener('message', ev => {
     }
     return;
   }
+  if (m.type === 'graph.controlled' && m.op === 'update') {
+    if (ev.source === G.win()) finishLiveUpdate(m.count);
+    return;
+  }
   if (m.type === 'graph.index') {
     const gid = G.gidOf(ev.source);
     if (gid && Array.isArray(m.nodes)) G.frames[gid].index = m.nodes;
     return;
   }
   if (ev.source !== G.win()) return;
-  if (m.type === 'graph.whole') return void (old && changed());
+  if (m.type === 'graph.whole') return void (old && scheduleChange(null));
   if (m.type === 'graph.legend') {
     hear(m.on);
     if (m.on || !G.shown || document.activeElement !== G.frame || before === G.frame) return;
@@ -516,7 +529,8 @@ G.hide = function () {
   for (const id of Object.keys(G.frames)) {
     if (!G.frames[id].ready) forget(id);
   }
-  if (old) drop();
+  for (const id of [...shadows.keys()]) cancelShadow(id);
+  if (old || pendingDirty) drop();
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
 // ---------- the place ----------
@@ -546,18 +560,48 @@ export function recentGraphs() {
   return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
 }
 
-// The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
-// While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
-// all of it again: an answer is a change too, and the new drawing may have put everything elsewhere.
-// Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
+// The archive changed:
+// - When the graph is hidden, drop cached frames immediately so returning opens fresh.
+// - While the graph is open, coalesce bursts (at most one update every ~2.4 s while changes keep arriving, plus one at the end).
+// - On the Atlas, changes flow into the living iframe in place (same iframe, view, choice, "Only this", drag, and Ctrl+Z stay).
+// - On older drawings (or any full redraw), the old frame stays visible until a shadow frame stands at the same view, then swaps softly.
+const GRAPH_KINDS = new Set(['note-doc', 'note-file', 'work', 'text', 'annotation', 'manuscript', 'memory', 'discovery']);
+const QUIET_MS = 350;
+const BURST_INTERVAL = 2400;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let old = false;
 let written = null; // whether there is a note of yours: asked when there is nothing else to draw
+let quietTimer = 0, burstTimer = 0, lastUpdateAt = 0, updateInFlight = false;
+let pendingChanges = [], pendingDirty = false;
+const shadows = new Map(); // gid -> shadowRec
+
+function shadowByWin(win) {
+  for (const sh of shadows.values()) {
+    try { if (!sh.dead && sh.frame.contentWindow === win) return sh; } catch {}
+  }
+  return null;
+}
+function cancelShadow(gid) {
+  const sh = shadows.get(gid);
+  if (!sh) return;
+  sh.dead = true;
+  shadows.delete(gid);
+  try { sh.frame.contentWindow?.stop?.(); } catch {}
+  try { sh.frame.src = 'about:blank'; } catch {}
+  sh.frame.remove();
+}
 function drop() {
   old = false;
   written = null;
+  clearTimeout(quietTimer); quietTimer = 0;
+  clearTimeout(burstTimer); burstTimer = 0;
+  pendingChanges = []; pendingDirty = false;
+  updateInFlight = false;
+  for (const id of [...shadows.keys()]) cancelShadow(id);
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
+  cancelShadow(id);
   const rec = G.frames[id];
   if (rec) {
     rec.dead = true;
@@ -569,13 +613,157 @@ function forget(id) {
   }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-function changed() {
+function finishLiveUpdate(count) {
+  updateInFlight = false;
+  lastUpdateAt = Date.now();
+  if (foot && typeof count === 'number' && (count > 0) !== !foot.bare) {
+    firstOrLast();
+  }
+  if (pendingDirty) scheduleChange(null);
+}
+/** Double-buffered soft swap for drawings that must redraw whole: keeps old frame visible until new stands at the same view. */
+function swapFrame(gid) {
+  const prev = G.frames[gid];
+  if (!prev || prev.dead || !prev.ready) return;
+  cancelShadow(gid);
+  const g = GRAPHS[gid];
+  const snapView = G.api()?.view?.() ?? null;
+  const snapAway = Boolean(G.api()?.away?.());
+  const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+  const calm = reducedMotion();
+  Object.assign(f.style, {
+    opacity: '0',
+    pointerEvents: 'none',
+    transition: calm ? 'none' : 'opacity 220ms ease',
+    zIndex: '2',
+  });
+  const sh = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [], gid, snapView, snapAway };
+  shadows.set(gid, sh);
+  host.append(f);
+  f.addEventListener('load', () => { if (!sh.dead) wire(f, sh); });
+  f.src = sh.url;
+}
+async function finishShadow(sh) {
+  if (sh.dead || shadows.get(sh.gid) !== sh || !sh.frame.isConnected) return;
+  const gid = sh.gid;
+  const prev = G.frames[gid];
+  if (!G.shown || G.gid !== gid || !prev || prev.dead) {
+    cancelShadow(gid);
+    return;
+  }
+  wire(sh.frame, sh);
+  const c = due(gid);
+  if (c) {
+    sh.wears = pictureOf(c);
+    await putOn(sh, c);
+    if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected) return;
+  }
+  sh.ready = true;
+  // Re-read the live camera right before swapping so panning/zooming during load is never lost.
+  const curView = G.api()?.view?.() ?? sh.snapView;
+  const curAway = Boolean(G.api()?.away?.() ?? sh.snapAway);
+  const postTo = (msg) => { try { sh.frame.contentWindow?.postMessage(msg, '*'); } catch {} };
+  const stage = document.querySelector('.graph-stage')?.getBoundingClientRect();
+  const ft = document.querySelector('.gfoot')?.getBoundingClientRect();
+  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ft?.height ? Math.ceil(stage.bottom - ft.top) + 4 : 64, line: ft?.height ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
+  if (sh.url !== GRAPHS[gid].url()) {
+    postTo({ type: 'graph.control', op: 'late', on: isNight() });
+    sh.url = GRAPHS[gid].url();
+  }
+  if (curView != null) {
+    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway });
+  }
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
+    cancelShadow(gid);
+    return;
+  }
+  shadows.delete(gid);
+  G.frames[gid] = sh;
+  G.frame = sh.frame;
+  G.ready = true;
+  host.dataset.state = 'ready';
+  hand.replayGraph(gid);
+  days?.ready();
+  sh.frame.style.pointerEvents = '';
+  sh.frame.style.opacity = '1';
+  const removeOld = () => {
+    sh.frame.style.zIndex = '';
+    sh.frame.style.transition = '';
+    prev.dead = true;
+    try { prev.frame.contentWindow?.stop?.(); } catch {}
+    try { prev.frame.src = 'about:blank'; } catch {}
+    prev.frame.remove();
+  };
+  if (reducedMotion()) removeOld();
+  else setTimeout(removeOld, 240);
+  finishLiveUpdate();
+}
+function flushChange() {
+  clearTimeout(quietTimer); quietTimer = 0;
+  clearTimeout(burstTimer); burstTimer = 0;
   const open = G.shown && G.gid;
-  if (open && (state.about || askOpen() || (!foot?.bare && G.api()?.away?.()))) { old = true; return; }
+  const changes = pendingChanges;
+  pendingChanges = [];
+  pendingDirty = false;
+  if (!open) {
+    drop();
+    return;
+  }
+  const rec = G.frames[open];
+  // Drop any parked hidden frames for other drawings so they open fresh later.
+  for (const id of Object.keys(G.frames)) {
+    if (id !== open) forget(id);
+  }
+  // Atlas updates in place on the living iframe: view, choice, "Only this", drag, and Ctrl+Z stay intact.
+  if (open === 'atlas' && rec && !rec.dead && rec.ready) {
+    old = false;
+    updateInFlight = true;
+    lastUpdateAt = Date.now();
+    G.post({ type: 'graph.control', op: 'update', changes: changes.length ? changes : null }, 'atlas');
+    days?.again();
+    // Safety release if iframe never answers (e.g. hidden mid-update).
+    setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
+    return;
+  }
+  // Older drawings (or a still-loading frame): defer while card/Ask is open, else soft double-buffered swap.
+  if (state.about || askOpen()) {
+    old = true;
+    return;
+  }
+  if (rec && !rec.dead && rec.ready) {
+    old = false;
+    updateInFlight = true;
+    lastUpdateAt = Date.now();
+    swapFrame(open);
+    days?.again();
+    firstOrLast();
+    return;
+  }
   drop();
-  if (open) G.show(open);
+  G.show(open);
   days?.again();
-  if (open) firstOrLast();
+  firstOrLast();
+}
+function scheduleChange(changes) {
+  if (Array.isArray(changes) && changes.length) {
+    if (pendingChanges.length < 200) pendingChanges.push(...changes.slice(0, 200 - pendingChanges.length));
+  }
+  if (!G.shown || !G.gid) {
+    drop();
+    return;
+  }
+  pendingDirty = true;
+  if (updateInFlight) return;
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(flushChange, QUIET_MS);
+  if (!burstTimer) {
+    const wait = Math.max(QUIET_MS, BURST_INTERVAL - (Date.now() - lastUpdateAt));
+    burstTimer = setTimeout(flushChange, wait);
+  }
+}
+function changed(payload) {
+  scheduleChange(payload?.changes || null);
 }
 /** There is nothing in the archive but, perhaps, notes of yours. */
 let foot = null; // of the open graph: { bare, again }
@@ -589,7 +777,12 @@ async function firstOrLast() {
 const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
+heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
+heed('elsewhere', ({ changes, own } = {}) => {
+  if (own) return;
+  if (changes && !changes.some(c => GRAPH_KINDS.has(c.kind))) return;
+  scheduleChange(changes || null);
+});
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward

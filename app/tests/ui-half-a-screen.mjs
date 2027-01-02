@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Half-a-screen & narrow-window geometry, plus small left-bar/Reader mends:
 // 1. Narrow windows (1024x768, 960x1040, 720x900 — including small text size and pharos-rail-in) keep the left bar folded
-//    unasked; #rail-edge svg clears top-left page titles and hides over panels and folded Notes .nt-col.
+//    unasked; #rail-corner clears top-left page titles and hides over panels.
 // 2. Studio writing at 960x1040 with Find open shifts .writing-page beside the panel (0px manuscript overlap).
 // 3. Reader foot keeps the book title legible beside a long "Back to …" jump label at 960x1040.
 // 4. Bar over a book at 1920x1080 keeps Contents / Notes / Marks tabs on a single line.
@@ -61,7 +61,7 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e)));
 
-  await runner.check('1. Narrow windows (1024, 960, 720) keep left bar folded unasked and #rail-edge svg clears titles, panels, and Notes .nt-col', async () => {
+  await runner.check('1. Narrow windows (1024, 960, 720) keep left bar folded unasked and #rail-corner clears titles, panels, and Notes .nt-col', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
 
@@ -88,8 +88,8 @@ try {
     assert.deepEqual(narrowCheck, { folded: true, peek: false, headRight: narrowCheck.headRight, bookReachable: true });
     assert.ok(narrowCheck.headRight <= 0, `folded bar at 1024px must stay off-screen, got headRight=${narrowCheck.headRight}`);
 
-    // At 960x1040 and 720x900, #rail-edge svg clears top-left page titles
-    for (const [w, h] of [[960, 1040], [720, 900]]) {
+    // At 1024x768, 960x1040, and 720x900, #rail-corner is visible and clears top-left page titles
+    for (const [w, h] of [[1024, 768], [960, 1040], [720, 900]]) {
       await page.setViewportSize({ width: w, height: h });
       for (const [hash, sel] of [
         ['#library', '.page.library .lib-lead h1'],
@@ -100,24 +100,49 @@ try {
         await page.waitForSelector(sel, { timeout: 10000 });
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const geo = await page.evaluate((s) => {
-          const svg = document.querySelector('#rail-edge svg');
+          const corner = document.getElementById('rail-corner');
           const el = document.querySelector(s);
-          const sr = svg && getComputedStyle(svg).display !== 'none' ? svg.getBoundingClientRect() : null;
+          const sr = corner && !corner.hidden && getComputedStyle(corner).display !== 'none' ? corner.getBoundingClientRect() : null;
           const er = el.getBoundingClientRect();
           const cs = getComputedStyle(el);
           const textLeft = er.left + parseFloat(cs.paddingLeft || '0');
-          return { svgRight: sr ? Math.round(sr.right) : 0, textLeft: Math.round(textLeft), svgBottom: sr ? Math.round(sr.bottom) : 0, textTop: Math.round(er.top) };
+          return {
+            cornerW: sr ? Math.round(sr.width) : 0,
+            cornerH: sr ? Math.round(sr.height) : 0,
+            cornerRight: sr ? Math.round(sr.right) : 0,
+            cornerBottom: sr ? Math.round(sr.bottom) : 0,
+            textLeft: Math.round(textLeft),
+            textTop: Math.round(er.top),
+          };
         }, sel);
-        assert.ok(geo.svgRight === 0 || geo.textLeft >= geo.svgRight + 2 || geo.textTop >= geo.svgBottom, `${w}x${h} ${hash}: #rail-edge svg overlapped ${sel}: ${JSON.stringify(geo)}`);
+        assert.ok(geo.cornerW > 0 && geo.cornerH > 0, `${w}x${h} ${hash}: #rail-corner must be visible: ${JSON.stringify(geo)}`);
+        assert.ok(geo.textLeft >= geo.cornerRight + 2 || geo.textTop >= geo.cornerBottom, `${w}x${h} ${hash}: #rail-corner overlapped ${sel}: ${JSON.stringify(geo)}`);
       }
     }
 
-    // Notes folded at 960x1040: #rail-edge svg hides so it never lies over .nt-col Find
+    // Notes folded at 960x1040: #rail-corner stays visible and sits cleanly above .nt-col controls
     await page.setViewportSize({ width: 960, height: 1040 });
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#main .nts > .nt-col', { timeout: 10000 });
-    const notesSvgHidden = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display === 'none');
-    assert.equal(notesSvgHidden, true, 'folded Notes with .nt-col in #main must hide #rail-edge svg');
+    const notesCorner = await page.evaluate(() => {
+      const corner = document.getElementById('rail-corner');
+      const visible = Boolean(corner && !corner.hidden && getComputedStyle(corner).display !== 'none');
+      const cr = visible ? corner.getBoundingClientRect() : null;
+      const first = document.querySelector('#main .nts > .nt-col :is(input, button, a)');
+      const fr = first ? first.getBoundingClientRect() : null;
+      return {
+        visible,
+        cornerW: cr ? Math.round(cr.width) : 0,
+        cornerBottom: cr ? Math.round(cr.bottom) : 0,
+        cornerRight: cr ? Math.round(cr.right) : 0,
+        firstTop: fr ? Math.round(fr.top) : null,
+        firstLeft: fr ? Math.round(fr.left) : null,
+      };
+    });
+    assert.ok(notesCorner.visible && notesCorner.cornerW > 0, `folded Notes must keep #rail-corner visible: ${JSON.stringify(notesCorner)}`);
+    if (notesCorner.firstTop !== null) {
+      assert.ok(notesCorner.firstTop >= notesCorner.cornerBottom - 1 || notesCorner.firstLeft >= notesCorner.cornerRight + 1, `folded Notes #rail-corner overlapped .nt-col: ${JSON.stringify(notesCorner)}`);
+    }
 
     // Choosing a place from the overlaid bar at 960x1040 dismisses the overlay
     await page.locator('#rail-edge').click();
@@ -127,21 +152,29 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
   });
 
-  await runner.check('2. Studio Find panel at 960x1040 clears manuscript prose and hides #rail-edge svg', async () => {
+  await runner.check('2. Studio Find panel at 960x1040 clears manuscript prose and hides #rail-corner', async () => {
     await page.setViewportSize({ width: 960, height: 1040 });
     await page.evaluate(id => window.AX.go(`#studio/${id}/01`), msId);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+    const cornerBefore = await page.evaluate(() => {
+      const corner = document.getElementById('rail-corner');
+      if (!corner || corner.hidden || getComputedStyle(corner).display === 'none') return { visible: false, w: 0, h: 0 };
+      const r = corner.getBoundingClientRect();
+      return { visible: true, w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    assert.ok(cornerBefore.visible && cornerBefore.w > 0 && cornerBefore.h > 0, `Studio writing must show #rail-corner before Find opens: ${JSON.stringify(cornerBefore)}`);
     await page.keyboard.press('Control+f');
     await page.waitForSelector('.desk-panel:not([hidden])', { timeout: 8000 });
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const desk = await page.evaluate(() => {
       const panel = document.querySelector('.desk-panel:not([hidden])').getBoundingClientRect();
       const line = document.querySelector('.writing-page .cm-content .cm-line').getBoundingClientRect();
-      const svgDisp = getComputedStyle(document.querySelector('#rail-edge svg')).display;
-      return { panelRight: Math.round(panel.right), lineLeft: Math.round(line.left), svgDisp };
+      const corner = document.getElementById('rail-corner');
+      const cornerDisp = corner ? getComputedStyle(corner).display : 'none';
+      return { panelRight: Math.round(panel.right), lineLeft: Math.round(line.left), cornerDisp };
     });
     assert.ok(desk.lineLeft >= desk.panelRight - 1, `Studio Find must not cover manuscript at 960x1040: ${JSON.stringify(desk)}`);
-    assert.equal(desk.svgDisp, 'none', '#rail-edge svg must hide while Studio panel is open');
+    assert.equal(desk.cornerDisp, 'none', '#rail-corner must hide while Studio panel is open');
     await page.keyboard.press('Escape');
   });
 

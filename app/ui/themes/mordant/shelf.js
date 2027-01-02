@@ -54,7 +54,7 @@ function widthOf(text, px, face = 'spine') {
   const key = face + text; let w = widths.get(key);
   if (w == null) {
     if (widths.size > 20000) widths.clear();
-    pen.font = face === 'spine' ? `${100 * .47 / .531}px "Libre Caslon Text"` : `italic ${100 * .47 / .44}px "IM Fell Double Pica"`;
+    pen.font = face === 'spine' ? `${100 * .47 / .531}px "Libre Caslon Text"` : face === 'author' ? `italic 100px "Alegreya"` : `italic ${100 * .47 / .44}px "IM Fell Double Pica"`;
     widths.set(key, w = pen.measureText(text).width / 100);
   }
   return w * px;
@@ -74,8 +74,32 @@ function coverType(title, room, height, u) {
   return { px: px * u, lines };
 }
 
+/** Counts wrapped lines conservatively so cover drawings always keep clear of titles and multi-line authors. */
+function wrappedLines(text, px, room, face) {
+  const s = String(text || '').trim();
+  if (!s || room <= 0) return 0;
+  const words = s.split(/\s+/), limit = room * .9;
+  let x = 0, lines = 1;
+  for (const word of words) {
+    const m = widthOf(word, px, face), gap = .24 * px;
+    if (m > limit) {
+      if (x) { lines++; x = 0; }
+      const chunks = Math.max(1, Math.ceil(m / limit));
+      lines += chunks - 1;
+      x = m - (chunks - 1) * limit;
+    } else if (x && x + gap + m > limit) {
+      lines++; x = m;
+    } else {
+      x += m + (x ? gap : 0);
+    }
+  }
+  return lines;
+}
+
+const hasDraftLine = (w) => Boolean(w?.id?.startsWith('ms-') && (w._hasInk || w.words > 0 || (w.chapters || []).some((c) => String(c?.rawText || '').trim() || (c?.text || []).length > 0)));
+
 /** What a binder stamps on a board: four antique copperplate bindings with a botanical vignette wherever the title leaves room. */
-function stamp(b, cover, colour, u) {
+function stamp(b, cover, colour, u, w, noSprig = false) {
   const r = G.rng('board' + b.id), kind = G.hashStr(b.id) % 4, m = 22 * u, L = m, R = b.w - m * .7, T = m - b.h, B = -m, out = [];
   const rule = (x0, y0, x1, y1, w = .9, a = .55) => out.push({ ...G.line(x0, y0, x1, y1, w * u, w * .9 * u, colour), a });
   // Hinge groove beside the spine
@@ -99,23 +123,38 @@ function stamp(b, cover, colour, u) {
       }
     }
   }
-  // Open vertical band between title and author (in book coordinates where y runs from -b.h at top to 0 at foot)
-  const topY = -(b.h - (38 * u + cover.lines * cover.px * 1.14 + 14 * u));
-  const botY = -(60 * u);
-  const avail = botY - topY;
-  if (avail < 44 * u || R - L < 56 * u) return out;
+  if (noSprig) return { strokes: out, sprigBox: null };
 
-  const cx = (L + R) / 2, span = Math.min(avail * .84, (R - L) * .72);
-  const foot = (topY + botY) / 2 + span * .48, top = foot - span, sprig = [];
+  // Open vertical band between title (plus any label border) and author (which may wrap onto multiple lines).
+  const textRoom = Math.max(40 * u, b.w - 60 * u);
+  const shownTitle = onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, cover.px, (text, px) => widthOf(text, px, 'cover'));
+  const tLines = Math.max(cover.lines, wrappedLines(shownTitle, cover.px, textRoom, 'cover'));
+  const authorText = !w.id.startsWith('ms-') ? String(w.author || '').trim() : '';
+  const aLines = authorText ? wrappedLines(authorText, 15 * u, textRoom, 'author') : 0;
+  const clearTop = 38 * u + tLines * cover.px * 1.15 + 24 * u;
+  const clearBotFromBottom = aLines ? (34 * u + aLines * 22 * u + 16 * u) : 36 * u;
+  const topY = -(b.h - clearTop);
+  const botY = -clearBotFromBottom;
+  const avail = botY - topY;
+  if (avail < 52 * u || R - L < 56 * u) return { strokes: out, sprigBox: null };
+
+  const cx = (L + R) / 2;
+  const tipPad = Math.min(16 * u, (R - L) * .2);
+  const basePad = 4 * u;
+  const stemAvail = avail - tipPad - basePad;
+  if (stemAvail < 32 * u) return { strokes: out, sprigBox: null };
+  const span = Math.min(stemAvail * .88, (R - L) * .72);
+  const midBand = (topY + tipPad + botY - basePad) / 2;
+  const foot = midBand + span * .5, top = midBand - span * .5, sprig = [];
   if (kind === 1) {
     // Antique binder's botanical cartouche: curved double-arched leaves flanking a delicate vertical stem
-    const mid = (foot + top) / 2, rY = span * .42, leafL = Math.min(20 * u, (R - L) * .22);
+    const mid = (foot + top) / 2, rY = span * .44, leafL = Math.min(20 * u, (R - L) * .22);
     sprig.push(G.line(cx, mid + rY, cx, mid - rY, 1.15 * u, .75 * u, colour));
     for (const s of [-1, 1]) {
       sprig.push(...G.leaf(r, cx + s * 2 * u, mid + rY * .32, -Math.PI / 2 + s * .72, leafL, { ink: colour, w: .9 * u, mis: 0 }).strokes);
       sprig.push(...G.leaf(r, cx + s * 2 * u, mid - rY * .18, -Math.PI / 2 + s * .58, leafL * .82, { ink: colour, w: .85 * u, mis: 0 }).strokes);
     }
-    sprig.push(...G.leaf(r, cx, mid - rY, -Math.PI / 2, leafL * .58, { ink: colour, w: .8 * u, mis: 0 }).strokes);
+    sprig.push(...G.leaf(r, cx, mid - rY, -Math.PI / 2, Math.min(tipPad * .9, leafL * .58), { ink: colour, w: .8 * u, mis: 0 }).strokes);
   } else {
     // Etched botanical sprig (paired leaves, alternating branch, or tall frond)
     const steps = 20, stem = [];
@@ -129,9 +168,23 @@ function stamp(b, cover, colour, u) {
       const sides = kind === 3 ? [i % 2 ? 1 : -1] : [1, -1];
       for (const s of sides) sprig.push(...G.leaf(r, stem[k], stem[k + 1], -Math.PI / 2 + s * (.92 - t * .32), maxL * (1 - t * .45), { ink: colour, w: .95 * u, mis: 0 }).strokes);
     }
-    sprig.push(...G.leaf(r, stem[steps * 3], stem[steps * 3 + 1], -Math.PI / 2, Math.min(14 * u, maxL * .65), { ink: colour, w: .9 * u }).strokes);
+    sprig.push(...G.leaf(r, stem[steps * 3], stem[steps * 3 + 1], -Math.PI / 2, Math.min(tipPad * .9, maxL * .65), { ink: colour, w: .9 * u }).strokes);
   }
-  return [...out, ...sprig.map((s) => ({ ...s, a: .58 }))];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const s of sprig) {
+    const p = s.p;
+    for (let i = 0; i < p.length; i += 3) {
+      const sx = p[i], sy = p[i + 1] + b.h, sw = p[i + 2] * .6;
+      if (sx - sw < minX) minX = sx - sw;
+      if (sx + sw > maxX) maxX = sx + sw;
+      if (sy - sw < minY) minY = sy - sw;
+      if (sy + sw > maxY) maxY = sy + sw;
+    }
+  }
+  if (!Number.isFinite(minY) || minY < clearTop - 2 || maxY > b.h - clearBotFromBottom + 2) {
+    return { strokes: out, sprigBox: null };
+  }
+  return { strokes: [...out, ...sprig.map((s) => ({ ...s, a: .58 }))], sprigBox: { top: minY, bottom: maxY, left: minX, right: maxX } };
 }
 
 /** What you did to a book, as a plant on its top edge. Unmarked, it is a seedling; every reading is a blossom. */
@@ -191,9 +244,14 @@ function drawing(w, b, p, { u, night, small, noPlant = false }) {
     }
   }
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
-  if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
+  let sprigBox = null;
+  if (cover && !hasPicture(w)) {
+    const stamped = stamp(b, cover, lettering, u, w, hasDraftLine(w));
+    sprigBox = stamped.sprigBox;
+    strokes.push(...stamped.strokes.map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
+  }
   if (!noPlant && !b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
-  return { strokes, blobs, bare, dark, cover, cloth, over };
+  return { strokes, blobs, bare, dark, cover, cloth, over, sprigBox };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
 const hasPicture = (w) => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered && (w.filled ?? 1) === 1;
@@ -398,6 +456,14 @@ export function shelf(el, ctx) {
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
+    if (d.sprigBox) it.dataset.artBox = [d.sprigBox.top, d.sprigBox.bottom, d.sprigBox.left, d.sprigBox.right].map((n) => Math.round(n)).join(',');
+    it._onInk = () => {
+      if (!w._hasInk && d.sprigBox) {
+        w._hasInk = true;
+        if (p?.mode === 'case') { const r = rowOf(w.id); if (r) paintCase(r); }
+        else if (el.isConnected) draw();
+      }
+    };
     now.bind?.(it, w, b);
     return it;
   }
