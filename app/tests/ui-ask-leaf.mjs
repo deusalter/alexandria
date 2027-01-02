@@ -561,6 +561,10 @@ try {
     fs.mkdirSync(propDir, { recursive: true });
     fs.mkdirSync(sumDir, { recursive: true });
 
+    const chapterData = await (await fetch(`${base}/api/texts/${textId}`, { headers })).json();
+    const blockIds = (chapterData.blocks || []).map((b) => b.id);
+    assert.ok(blockIds.length >= 18, `Expected >= 18 blocks in chapter, got ${blockIds.length}`);
+
     // Seed an untaken two-agent conversation and an Ask answer alongside taken notes of 20, 34, 35, 40, and 80 words
     // plus a 35-word reading-report claim and a 35-word taken claim from two agents.
     const twoId = 's-two-clamp-1';
@@ -571,7 +575,7 @@ try {
       date: '2026-01-02',
       prompt: 'Do the two soundings agree?',
       parting: { by: 'claude', against: 'codex', text: wordsOf(35, 'TwoAgent35') },
-      anchor: { workId: work.id, textId, block: `${textId}:8`, quote: '' },
+      anchor: { workId: work.id, textId, block: blockIds[14], quote: '' },
       turns: [],
       response: [wordsOf(35, 'TwoAgent35')],
     }, null, 2));
@@ -582,7 +586,7 @@ try {
       agent: 'claude',
       date: '2026-01-02',
       prompt: 'What marks the tide?',
-      anchor: { workId: work.id, textId, block: `${textId}:9`, quote: '' },
+      anchor: { workId: work.id, textId, block: blockIds[16], quote: '' },
       turns: [
         { id: 'q-c1', by: 'you', text: 'What marks the tide?', status: 'done' },
         { id: 'a-c1', by: 'claude', text: wordsOf(20, 'Ask20'), status: 'done' },
@@ -591,13 +595,13 @@ try {
     }, null, 2));
 
     const takenRows = [
-      { id: 'pn-20', block: `${textId}:1`, text: wordsOf(20, 'Taken20') },
-      { id: 'pn-34', block: `${textId}:2`, text: wordsOf(34, 'Taken34') },
-      { id: 'pn-35', block: `${textId}:3`, text: wordsOf(35, 'Taken35') },
-      { id: 'pn-40', block: `${textId}:4`, text: wordsOf(40, 'Taken40') },
-      { id: 'pn-80', block: `${textId}:5`, text: wordsOf(80, 'Taken80') },
-      { id: 'pn-report-35', block: `${textId}:6`, text: wordsOf(35, 'Report35'), reason: 'e-701: reading report claim' },
-      { id: 'pn-two-35', block: `${textId}:7`, text: wordsOf(35, 'FromTwo35'), from: 's-two-other' },
+      { id: 'pn-20', block: blockIds[0], text: wordsOf(20, 'Taken20') },
+      { id: 'pn-34', block: blockIds[2], text: wordsOf(34, 'Taken34') },
+      { id: 'pn-35', block: blockIds[4], text: wordsOf(35, 'Taken35') },
+      { id: 'pn-40', block: blockIds[6], text: wordsOf(40, 'Taken40') },
+      { id: 'pn-80', block: blockIds[8], text: wordsOf(80, 'Taken80') },
+      { id: 'pn-report-35', block: blockIds[10], text: wordsOf(35, 'Report35'), reason: 'e-701: reading report claim' },
+      { id: 'pn-two-35', block: blockIds[12], text: wordsOf(35, 'FromTwo35'), reason: `${twoId}: from two agents` },
     ];
     fs.writeFileSync(
       path.join(propDir, 'notes.jsonl'),
@@ -608,7 +612,6 @@ try {
         agent: 'claude',
         target: r.block,
         note: r.text,
-        ...(r.from ? { from: r.from } : {}),
         ...(r.reason ? { reason: r.reason } : {}),
         date: '2026-01-02',
       })).join('\n') + '\n',
@@ -658,6 +661,7 @@ try {
 
     // Open scrolled reading in Mordant at 1280x800 first.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('about:blank');
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
     if (await page.locator('.reading-host.turning').count()) {
@@ -671,6 +675,7 @@ try {
 
     // Expanding the 35-word taken note via its button shows every word; Show less folds it back.
     const taken35 = page.locator('.book .margin > .gloss[data-taken="pn-35"]');
+    await taken35.scrollIntoViewIfNeeded();
     await taken35.locator('.gloss-toggle').click();
     await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-35"]')?.classList.contains('is-expanded'));
     const expanded35 = await taken35.evaluate((el) => {
@@ -691,6 +696,7 @@ try {
 
     // Clicking the body text of the 35-word reading-report claim opens it too.
     const report35 = page.locator('.book .margin > .gloss[data-taken="pn-report-35"]');
+    await report35.scrollIntoViewIfNeeded();
     await report35.locator('.gx').click();
     await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-report-35"]')?.classList.contains('is-expanded'));
     await report35.locator('.gloss-toggle').click();
@@ -698,6 +704,7 @@ try {
 
     // Keyboard Enter on the 35-word two-agent claim's button opens it.
     const fromTwo35 = page.locator('.book .margin > .gloss[data-taken="pn-two-35"]');
+    await fromTwo35.scrollIntoViewIfNeeded();
     await fromTwo35.locator('.gloss-toggle').focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-two-35"]')?.classList.contains('is-expanded'));

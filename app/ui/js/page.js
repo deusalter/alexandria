@@ -143,7 +143,7 @@ export function agentGloss(agent, opts) {
     toggle._expandable = true;
     toggle._alwaysHasRest = Boolean(fullHtml);
   }
-  const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
+  const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : '') + (opts.asked ? ' has-q' : ''), 'data-agent': agent },
     opts.asked ? h('div', { class: 'gq' }, opts.asked) : null,
     h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')),
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,

@@ -163,8 +163,8 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* Resting margin answers stay short (two or three lines) beside a calm spread and open on a press. */
 .book .margin > .gloss:not(.ex-sign, .is-expanded) { padding-block: calc(6 * var(--u, 1px)); }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gq .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book .margin > .gloss:not(.ex-sign, .is-expanded):has(> .gq) > .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book .margin > .gloss:not(.ex-sign, .is-expanded):not(:has(> .gq)) > .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.book .margin > .gloss.has-q:not(.ex-sign, .is-expanded) > .gx { -webkit-line-clamp: 2; }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx > p { margin: 0; }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gloss-toggle { margin-top: calc(2 * var(--u, 1px)); font-size: var(--t-1); line-height: 1.3; }
 .gloss .gloss-toggle[hidden] { display: none; }
