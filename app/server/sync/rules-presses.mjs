@@ -834,6 +834,11 @@ export function applyOnePress(state, press, { includeOpen = true, revoked = null
     } else {
       if (revoked) revoked.delete(key);
       if (autoAllows) autoAllows.delete(allowKey);
+      if (press.ref === 'note-folder:.' && autoScopes) {
+        for (const x of state.items) {
+          if (NOTE_SCOPES.includes(x.ref)) autoScopes.add(x.ref);
+        }
+      }
     }
     const keepSet = new Set(press.keepFromRename || []);
     const items = state.items.filter((x) => {
