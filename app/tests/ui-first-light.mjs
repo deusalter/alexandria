@@ -10,8 +10,7 @@ import { startRealServer, launchBrowser, authenticateContext, createRunner, ALL_
 const runner = createRunner();
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-first-light-'));
 await generateSyntheticArchive({ archiveDir: archive, books: 3, chapters: 3, notes: 6, manuscripts: 1, memories: 4, seed: 11, force: true });
-const srv = await startRealServer({ archiveDir: archive, keepArchive: true });
-const browser = await launchBrowser();
+const [srv, browser] = await Promise.all([startRealServer({ archiveDir: archive, keepArchive: true }), launchBrowser()]);
 
 /** Opens the app with its faces arriving late, and writes down, frame by frame, how wide the words are that can be seen. */
 async function open(theme, hash, late = 120) {

@@ -7,3 +7,5 @@ const plain = part => {
   return part;
 };
 export const dec = way => way.split('/').map(plain).join('/');
+/** The two-digit chapter id shared by the app and server (`<msId>/02`). */
+export const chapterId = (msId, n) => `${msId}/${String(n).padStart(2, '0')}`;

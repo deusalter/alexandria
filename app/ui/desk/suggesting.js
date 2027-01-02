@@ -11,7 +11,7 @@ import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { yourAgents } from '../js/yours.js';
 import { announce } from '../js/pieces.js';
 import { newRun, stopRun } from '../js/stream.js';
-import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
+import { indexAt, section, sectionOf, sections } from '../studio/text.js';
 import { FURTHER } from '../team/back.js';
 import { anchor, locate, runs } from './passage.js';
 
@@ -24,10 +24,21 @@ export function makeSuggesting(room) {
 
   // ---- where each of them stands ----
   const right = (state, x) => x.from != null && x.to != null && x.to - x.from === x.words.length && state.doc.sliceString(x.from, x.to) === x.words;
+  const reanchor = (state, x, ch) => {
+    if (!ch || x.from == null || x.to == null || x.from < ch.body || x.to > ch.end) return x;
+    if (!x.ok) return { ...x, at: Math.max(0, x.from - ch.body) };
+    const p = anchor(state.doc.sliceString(ch.body, ch.end), x.from - ch.body, x.to - ch.body);
+    return { ...x, before: p.before, after: p.after, at: p.at };
+  };
   function place(state, x, extraChapters = null) {
     const own = sectionOf(state, 'chapter', x.chapter);
-    const look = (s) => { const i = locate(state.doc.sliceString(s.body, s.end), x); return i < 0 ? null : { ...x, chapter: s.n, from: s.body + i, to: s.body + i + x.words.length, ok: true, gone: false }; };
-    if (!own) return { ...x, from: null, to: null, ok: false, gone: true };
+    const look = (s) => { const i = locate(state.doc.sliceString(s.body, s.end), x); return i < 0 ? null : reanchor(state, { ...x, chapter: s.n, from: s.body + i, to: s.body + i + x.words.length, ok: true, gone: false }, s); };
+    if (!own) {
+      if (extraChapters?.size) {
+        for (const s of sections(state)) if (s.kind === 'chapter' && extraChapters.has(s.n)) { const y = look(s); if (y) return y; }
+      }
+      return { ...x, from: null, to: null, ok: false, gone: true };
+    }
     let y = look(own);
     if (!y && extraChapters?.size) {
       for (const s of sections(state)) if (s.kind === 'chapter' && extraChapters.has(s.n) && (y = look(s))) break;
@@ -43,16 +54,33 @@ export function makeSuggesting(room) {
     update(v, tr) {
       let { list } = v; const { state } = tr;
       if (tr.docChanged && list.length) {
-        const moved = tr.annotation(structural);
-        const added = moved ? new Set(sections(state).filter((s) => s.kind === 'chapter' && !sectionOf(tr.startState, 'chapter', s.n)).map((s) => s.n)) : null;
+        const added = new Set(sections(state).filter((s) => s.kind === 'chapter' && !sectionOf(tr.startState, 'chapter', s.n)).map((s) => s.n));
+        const joinedInto = new Map();
+        for (const oldCh of sections(tr.startState)) {
+          if (oldCh.kind !== 'chapter' || sectionOf(state, 'chapter', oldCh.n) || oldCh.end <= oldCh.body) continue;
+          const a = tr.changes.mapPos(oldCh.body, 1), b = tr.changes.mapPos(oldCh.end, -1);
+          if (b <= a) continue;
+          const dest = section(state, indexAt(state, a));
+          if (dest && dest.kind === 'chapter' && a >= dest.body && b <= dest.end) joinedInto.set(oldCh.n, dest.n);
+        }
         list = list.map((x) => {
-          const own = sectionOf(state, 'chapter', x.chapter);
+          const joined = joinedInto.get(x.chapter);
+          const own = sectionOf(state, 'chapter', joined ?? x.chapter);
           if (!own) return { ...x, from: null, to: null, ok: false, gone: true };
-          if (x.gone) return place(state, { ...x, from: null, to: null, gone: false }, null);
-          const y = { ...x, from: tr.changes.mapPos(x.from, 1), to: tr.changes.mapPos(x.to, -1), gone: false };
+          if (x.gone) return place(state, { ...x, chapter: own.n, from: null, to: null, gone: false }, null);
+          const y = { ...x, chapter: own.n, from: tr.changes.mapPos(x.from, 1), to: tr.changes.mapPos(x.to, -1), gone: false };
           if (y.to < y.from) y.to = y.from;
+          if (added.size && (y.from < own.body || y.to > own.end)) {
+            const movedTo = section(state, indexAt(state, y.from));
+            if (movedTo && movedTo.kind === 'chapter' && added.has(movedTo.n) && y.from >= movedTo.body && y.to <= movedTo.end) {
+              y.chapter = movedTo.n;
+              y.ok = right(state, y);
+              return y.ok || x.state !== 'open' ? reanchor(state, y, movedTo) : place(state, y, null);
+            }
+          }
           y.ok = y.from >= own.body && y.to <= own.end && right(state, y);
-          return y.ok || x.state !== 'open' ? y : place(state, y, added);
+          const out = y.ok || x.state !== 'open' ? y : place(state, y, added);
+          return out.chapter !== x.chapter ? reanchor(state, out, sectionOf(state, 'chapter', out.chapter)) : out;
         });
       }
       for (const e of tr.effects) {
@@ -104,14 +132,16 @@ export function makeSuggesting(room) {
     if (changed) sides.soon();
   }
   const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } const prev = new Map(u.startState.field(field).list.map((x) => [x.id, x])); const moved = new Map(); for (const x of u.state.field(field).list) { const was = prev.get(x.id); if (was && !x.gone && x.chapter !== was.chapter) moved.set(x.id, x.ok ? { chapter: x.chapter, before: x.before, after: x.after, at: x.at } : { chapter: x.chapter, at: x.at ?? 0 }); } if (moved.size) tellPlaces(moved); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
 
   // ---- what was decided goes to the archive ----
-  const owed = new Map(); let telling = null, retry = 0;
+  const owed = new Map(), movedOwed = new Map(); let telling = null, retry = 0;
   function tell(states) { for (const [id, s] of states) owed.set(id, s); send(); }
+  function tellPlaces(places) { for (const [id, p] of places) movedOwed.set(id, p); send(); }
   function send() {
-    clearTimeout(retry); if (telling || !owed.size) return telling; const now = new Map(owed);
-    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; room.settled?.(); if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
+    clearTimeout(retry); if (telling || (!owed.size && !movedOwed.size)) return telling; const nowStates = new Map(owed), nowPlaces = new Map(movedOwed);
+    const body = { ...(nowStates.size && { states: Object.fromEntries(nowStates) }), ...(nowPlaces.size && { places: Object.fromEntries(nowPlaces) }) };
+    return telling = room.api('PATCH', url, body, { keepalive: true }).then(() => { for (const [id, s] of nowStates) if (owed.get(id) === s) owed.delete(id); for (const [id, p] of nowPlaces) if (movedOwed.get(id) === p) movedOwed.delete(id); telling = null; room.settled?.(); if (owed.size || movedOwed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
   }
 
   // ---- taking and leaving ----
@@ -207,5 +237,5 @@ export function makeSuggesting(room) {
   }
   const focusId = (id) => { const view = room.view(); const x = view && open(view.state).find((y) => y.id === id); if (!x) return false; see(x); return true; };
   const hush = () => { const view = room.view(); if (!view || !current(view.state)) return false; view.dispatch({ effects: dismiss.of(null) }); return true; };
-  return { extensions: [field, decided, shown, press, watch], start, ready: () => readyP || start(), strip, focusId, hush, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+  return { extensions: [field, decided, shown, press, watch], start, ready: () => readyP || start(), strip, focusId, hush, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size || movedOwed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
 }

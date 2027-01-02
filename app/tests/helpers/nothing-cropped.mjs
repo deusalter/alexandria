@@ -2,7 +2,6 @@
 // at 1024x768, 1280x800, and 1920x1080 (day and night), failing on cut or overlapping words.
 //   clipped-text  visible text cut off without a working ellipsis or intentional fade mask
 //   text-overlap  visible text runs overlapping other text runs, or Reader margin items colliding
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +14,7 @@ import {
   createSampleEpub,
   importEpubApi,
   launchBrowser,
+  seedStarterArchive,
   startRealServer,
 } from '../ui-harness.mjs';
 
@@ -69,10 +69,9 @@ export function isAllowed(fault, place) {
 }
 
 /** Build a temporary archive with seeded classics, full fixtures, reading sessions, and long/multilingual titles. */
-export async function buildAuditArchive() {
+export async function buildAuditArchive({ extraBooks = 0, env } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-crop-'));
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: APP_DIR, encoding: 'utf8' });
-  if (seed.status !== 0) throw new Error(`seed failed: ${seed.stderr || seed.stdout}`);
+  seedStarterArchive(dir);
   await filled.files(dir, APP_DIR);
   readings(dir, 7);
 
@@ -109,22 +108,8 @@ export async function buildAuditArchive() {
     fs.writeFileSync(path.join(notesDir, name), body, 'utf8');
   }
 
-  const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  const missing = await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers });
-  if (missing.length) throw new Error(`fixture send errors: ${missing.join('; ')}`);
-
-  const epubLong = createSampleEpub({
-    title: MULTILINGUAL.longEn,
-    author: `Clara Fenwick & ${MULTILINGUAL.german}`,
-    year: '1894',
-    chapters: [
-      { title: MULTILINGUAL.longEn, body: ['Every coast begins with a mark cut into stone above the highest tide.', MULTILINGUAL.german + ' stood in the harbour ledger.'] },
-      { title: MULTILINGUAL.arabic, body: [MULTILINGUAL.arabic, MULTILINGUAL.chinese, MULTILINGUAL.devanagari] },
-    ],
-  });
-  const imported = await importEpubApi(srv.baseUrl, epubLong, 'long-soundings.epub');
-
   // PDF-sourced chapter with printed page number, highlight, margin note, footnote, and agent answer on one line
+  // Written before server startup so no restart is needed.
   const pdfBookDir = path.join(dir, 'books', 'w-coastal-survey');
   fs.mkdirSync(path.join(pdfBookDir, 'text'), { recursive: true });
   fs.writeFileSync(path.join(pdfBookDir, 'meta.json'), JSON.stringify({
@@ -159,11 +144,26 @@ export async function buildAuditArchive() {
       { id: 't2', by: 'claude', text: 'Because tidal drift shifts the lead line between soundings.', date: '2026-12-28T00:00:00Z', status: 'done' },
     ],
   }));
-  const srv2 = await srv.restart();
+  if (extraBooks > 0) seedExtraBooks(dir, extraBooks);
+
+  const srv = await startRealServer({ archiveDir: dir, keepArchive: true, ...(env ? { env } : {}) });
+  const missing = await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers });
+  if (missing.length) throw new Error(`fixture send errors: ${missing.join('; ')}`);
+
+  const epubLong = createSampleEpub({
+    title: MULTILINGUAL.longEn,
+    author: `Clara Fenwick & ${MULTILINGUAL.german}`,
+    year: '1894',
+    chapters: [
+      { title: MULTILINGUAL.longEn, body: ['Every coast begins with a mark cut into stone above the highest tide.', MULTILINGUAL.german + ' stood in the harbour ledger.'] },
+      { title: MULTILINGUAL.arabic, body: [MULTILINGUAL.arabic, MULTILINGUAL.chinese, MULTILINGUAL.devanagari] },
+    ],
+  });
+  const imported = await importEpubApi(srv.baseUrl, epubLong, 'long-soundings.epub');
 
   return {
     dir,
-    srv: srv2,
+    srv,
     longWorkId: imported.work.id,
     longTextId: imported.texts[0],
     surveyTextId: 't-coastal-survey-1',
@@ -172,12 +172,25 @@ export async function buildAuditArchive() {
   };
 }
 
-async function settle(page, waitMs = 80) {
+async function settle(page, waitMs = 40) {
   await page.evaluate(async (ms) => {
     await document.fonts.ready;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    await new Promise((r) => setTimeout(r, ms));
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (ms > 0) {
+      await new Promise((done) => {
+        let last = performance.now();
+        const start = last;
+        const limit = Math.max(300, ms * 4);
+        const obs = new MutationObserver(() => { last = performance.now(); });
+        obs.observe(document.body, { subtree: true, childList: true, attributes: true });
+        (function check() {
+          const now = performance.now();
+          if (now - last >= ms || now - start >= limit) { obs.disconnect(); done(); }
+          else setTimeout(check, 20);
+        })();
+      });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
   }, waitMs);
 }
 
@@ -207,13 +220,10 @@ export async function auditPage(page, opts = {}) {
       if (!el || el.nodeType !== 1) return true;
       if (el.closest('[aria-hidden="true"], [inert], .sr-only, .sr, #skip, #say, #graph-host, #ornament, svg, template, script, style, noscript')) return true;
       if (!el.checkVisibility || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
-      for (let cur = el; cur && cur.nodeType === 1 && cur !== document.body; cur = cur.parentElement) {
-        const cs = getComputedStyle(cur);
-        if (cs.clipPath === 'inset(50%)') return true;
-        const r = cur.getBoundingClientRect();
-        if (r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow)) return true;
-      }
-      return false;
+      const cs = getComputedStyle(el);
+      if (cs.clipPath === 'inset(50%)') return true;
+      const r = el.getBoundingClientRect();
+      return r.width <= 1.5 && r.height <= 1.5 && /hidden|clip/.test(cs.overflow);
     };
 
     const activeModal = (() => {
@@ -513,9 +523,8 @@ export async function auditPage(page, opts = {}) {
 /** Run the layout audit for one theme across all pages, day and night, at 1024, 1280, and 1920. */
 export async function runThemeAudit(theme, lightsOverride = null) {
   const runner = createRunner();
-  const fixture = await buildAuditArchive();
+  const [fixture, browser] = await Promise.all([buildAuditArchive(), launchBrowser()]);
   const { dir, srv, longWorkId, longTextId, surveyTextId, waldenTextId, msId } = fixture;
-  const browser = await launchBrowser();
   const pageErrors = [];
 
   try {
@@ -544,7 +553,7 @@ export async function runThemeAudit(theme, lightsOverride = null) {
     const go = async (hash, readySel) => {
       await page.evaluate(async (to) => { (await import('/ui/js/router.js')).go(to); }, hash);
       if (readySel) await page.waitForSelector(readySel, { timeout: 12000 });
-      await settle(page, 80);
+      await settle(page);
     };
 
     const sweepPlace = async (placeName) => {
@@ -553,7 +562,7 @@ export async function runThemeAudit(theme, lightsOverride = null) {
         await setLight(light);
         for (const vp of VIEWPORTS) {
           await page.setViewportSize({ width: vp.width, height: vp.height });
-          await settle(page, 30);
+          await settle(page);
           for (const f of await auditPage(page)) {
             if (isAllowed(f, placeName)) continue;
             localFaults.push({ theme, light, viewport: vp.id, place: placeName, ...f });
@@ -609,7 +618,7 @@ export async function runThemeAudit(theme, lightsOverride = null) {
       await go(`#reader/${longTextId}`, '.page.reader .blk');
       found.push(...await sweepPlace('reader-multilingual'));
 
-      await go(`#reader/${surveyTextId}`, '.book .blk');
+      await go(`#reader/${surveyTextId}`, '.book .leaf-no');
       await page.locator('.book .note .nt').first().focus().catch(() => {});
       found.push(...await sweepPlace('reader-margins'));
       return found;
@@ -677,21 +686,23 @@ export async function runThemeAudit(theme, lightsOverride = null) {
       await page.click('#to-search');
       await page.waitForSelector('#finder:not([hidden]) input');
       await page.fill('#finder input', 'Soundings');
-      await settle(page, 150);
+      await page.waitForSelector('#finder:not([hidden]) .fi-hit, #finder:not([hidden]) .fi-empty', { timeout: 5000 });
+      await settle(page);
       found.push(...await sweepPlace('search'));
       await page.keyboard.press('Escape');
 
       await page.click('#ask');
-      await settle(page, 150);
+      await page.waitForSelector('.dl-dock:not([hidden]), section.dlg:not([hidden]), .summon.composer:not([hidden])', { timeout: 5000 });
+      await settle(page);
       found.push(...await sweepPlace('ask'));
       await page.keyboard.press('Escape');
 
       await go('#library/classics', '.page.library');
-      await settle(page, 150);
+      await settle(page);
       found.push(...await sweepPlace('onboarding-library'));
 
       await go('#pharos?from=settings', '.page');
-      await settle(page, 150);
+      await settle(page);
       found.push(...await sweepPlace('onboarding-pharos'));
       return found;
     });
@@ -807,7 +818,7 @@ async function setLeftBar(page, wantOpen) {
     const shown = h.getAttribute('data-rail-folded') !== 'true' || h.getAttribute('data-rail-peek') === 'true';
     return shown === open;
   }, wantOpen, { timeout: 2500 }).catch(() => {});
-  await settle(page, 120);
+  await settle(page);
 }
 
 /**
@@ -818,12 +829,11 @@ async function setLeftBar(page, wantOpen) {
  */
 export async function runWholeScreenAudit(theme, light, { part = 'all', reportOnly = process.env.CROP_WHOLE_REPORT === '1' } = {}) {
   const runner = createRunner();
-  const fixture = await buildAuditArchive();
-  const { dir, longWorkId, surveyTextId, waldenTextId, msId } = fixture;
-  await fixture.srv.stop(false);
-  seedExtraBooks(dir, 60);
-  const srv = await startRealServer({ archiveDir: dir, keepArchive: true, env: { ...process.env, ALEXANDRIA_AGENTS: 'none' } });
-  const browser = await launchBrowser();
+  const [fixture, browser] = await Promise.all([
+    buildAuditArchive({ extraBooks: 60, env: { ...process.env, ALEXANDRIA_AGENTS: 'none' } }),
+    launchBrowser(),
+  ]);
+  const { dir, srv, longWorkId, surveyTextId, waldenTextId, msId } = fixture;
   const pageErrors = [];
   const allFaults = [];
 
@@ -884,14 +894,14 @@ export async function runWholeScreenAudit(theme, light, { part = 'all', reportOn
     const go = async (hash, readySel) => {
       await page.evaluate(async (to) => { (await import('/ui/js/router.js')).go(to); }, hash);
       if (readySel) await page.waitForSelector(readySel, { timeout: 12000 });
-      await settle(page, 80);
+      await settle(page);
     };
 
     const sweep = async (placeName, { barStates = [false, true] } = {}) => {
       const local = [];
       for (const vp of WHOLE_VIEWPORTS) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
-        await settle(page, 120);
+        await settle(page);
         for (const barOpen of barStates) {
           await setLeftBar(page, barOpen);
           const barLabel = barOpen ? 'bar-open' : 'bar-folded';

@@ -37,10 +37,46 @@ const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$
 export async function addSuggestions(archiveDir, id, items) {
   await exists(archiveDir, id); const date = new Date().toISOString(); return change(archiveDir, id, (list) => items.map((s) => { const it = { id: idOf(nextNo(list)), date, kind: '', ...s, state: 'open' }; list.push(it); return it.id; }));
 }
-// states: { "<id>": "taken" | "left" | "open" }
-export async function settleSuggestions(archiveDir, id, states) {
-  await exists(archiveDir, id); if (!states || typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s))) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
-  return change(archiveDir, id, (list) => { const now = new Date().toISOString(); let settled = 0; for (const s of list) if (Object.hasOwn(states, s.id)) { s.state = states[s.id]; if (s.state === 'open') delete s.settled; else s.settled = now; settled++; } return { settled }; });
+// states: { "<id>": "taken" | "left" | "open" }, places: { "<id>": { chapter, before?, after?, at? } }
+export async function settleSuggestions(archiveDir, id, states, places = null) {
+  await exists(archiveDir, id);
+  const hasStates = states !== undefined && states !== null;
+  const hasPlaces = places !== undefined && places !== null;
+  if (!hasStates && !hasPlaces) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
+  if (hasStates && (typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s)))) {
+    throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
+  }
+  if (hasPlaces) {
+    if (typeof places !== 'object' || Array.isArray(places)) throw fail(400, 'places must map suggestion ids to { chapter, ... }.');
+    for (const p of Object.values(places)) {
+      if (!p || typeof p !== 'object' || Array.isArray(p) || !Number.isInteger(p.chapter) || p.chapter < 1) {
+        throw fail(400, 'Each place must have a positive integer chapter.');
+      }
+      if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
+      if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
+      if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
+    }
+  }
+  return change(archiveDir, id, (list) => {
+    const now = new Date().toISOString();
+    let settled = 0, moved = 0;
+    for (const s of list) {
+      if (hasStates && Object.hasOwn(states, s.id)) {
+        s.state = states[s.id];
+        if (s.state === 'open') delete s.settled; else s.settled = now;
+        settled++;
+      }
+      if (hasPlaces && Object.hasOwn(places, s.id)) {
+        const p = places[s.id];
+        s.chapter = p.chapter;
+        if (p.before !== undefined) s.before = p.before;
+        if (p.after !== undefined) s.after = p.after;
+        if (p.at !== undefined) s.at = p.at;
+        moved++;
+      }
+    }
+    return hasPlaces ? { settled, moved } : { settled };
+  });
 }
 /** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
 export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }

@@ -19,6 +19,7 @@ import { chapterNameAt, displayHeadingTitle } from '../book-headings.mjs';
 import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
+import { formatChapterId } from '../manuscripts/paths.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
 import { pointedAtNow, readOnce, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -1501,7 +1502,7 @@ async function readStudioChapterPlan(archiveDir, msId, chapterNum, budget) {
   const clean = given(raw).trim();
   if (!clean) return null;
   return {
-    ref: `${msId}/${String(chapterNum).padStart(2, '0')}:plan`,
+    ref: `${formatChapterId(msId, chapterNum)}:plan`,
     file: target.name,
     kind: 'chapter-plan',
     title: `Plan of Chapter ${chapterNum}`,
@@ -1531,8 +1532,7 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
 
   const candidates = [];
   for (const n of wanted) {
-    const pad = String(n).padStart(2, '0');
-    const ch = all.find((t) => t?.id === `${msId}/${pad}`) || all[n - 1];
+    const ch = all.find((t) => t?.id === formatChapterId(msId, n)) || all[n - 1];
     if (!ch?.id) continue;
     if (leftOutSet?.has(ch.id) || isExcluded(ch.id, { manuscriptId: msId, kind: 'chapter' })) continue;
     const raw = (ch.blocks || []).map((b) => b.text).filter(Boolean).join('\n\n').trim();
@@ -1948,7 +1948,7 @@ export async function gatherContext(
     const baseMsRef = cleanMsRef.split(/[:#]/)[0];
     const [msId, chapPart] = baseMsRef.split('/');
     const chapNum = chapPart && /^\d+$/.test(chapPart) ? Number(chapPart) : null;
-    const chapterId = chapNum != null ? `${msId}/${String(chapNum).padStart(2, '0')}` : null;
+    const chapterId = chapNum != null ? formatChapterId(msId, chapNum) : null;
 
     const [exclusions, leftOutDoc] = await Promise.all([
       exclusionsForAgents(resolvedArchiveDir),
@@ -2075,7 +2075,7 @@ export async function gatherContext(
           if (synopsis) overviewParts.push(`Synopsis: ${synopsis}`);
           const chapLines = [];
           for (const ch of allChs) {
-            const chRef = ch?.id || (Number.isInteger(ch?.n) ? `${msId}/${String(ch.n).padStart(2, '0')}` : '');
+            const chRef = ch?.id || (Number.isInteger(ch?.n) ? formatChapterId(msId, ch.n) : '');
             if (!chRef || isMsExcluded(chRef, { kind: 'chapter' }) || leftOutSet.has(chRef)) continue;
             const chTitle = given(ch.title || '').trim();
             const chSum = given(ch.summary || '').trim();
