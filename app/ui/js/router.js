@@ -5,7 +5,7 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
-import { stoppedChapterOf } from '../studio/basics.js';
+import { stoppedChapterOf } from './stopped.js';
 import { emit, on } from './bus.js';
 import { isMac } from './commands.js';
 import { pageRoots } from './dom.js';
@@ -81,6 +81,7 @@ export function stepName(entry) {
     const ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
+  if (r.surface === 'studio' && /^[^/]+\/letters(\/|$)/.test(r.arg || '')) { const m = A.manuscripts?.find(x => x.id === r.arg.split('/')[0]); return (m?.title ? m.title + ' · ' : '') + 'Letters'; }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
     const c = A.get(r.arg), m = c && A.get(c.manuscriptId || r.arg.split('/')[0]);
     if (m && c) return (m.title || 'Studio') + ' · ' + (c.title || 'Chapter ' + c.n);
@@ -390,7 +391,7 @@ export function goPlace(id) {
 
 /** Draws the open place again, where you are in it. waits: you did not ask for it yourself (an agent did, or something came), so it is
     not drawn again under a field you are writing in, but once you have left that. */
-export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route', { keepScroll, waits });
+export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route', { keepScroll, waits, redraw: true });
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */

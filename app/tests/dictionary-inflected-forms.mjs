@@ -171,6 +171,62 @@ check('review follow-up verb, imperative, relative-clause, and participial cases
   }
 });
 
+check('thirteen common irregular past forms lead with the base verb after a person subject and keep the other reading when called for', () => {
+  const pairs = [
+    // saw: past of see vs tool / cutting verb
+    ['saw', 'I', 'the trees.', 'see', 'verb'],
+    ['saw', 'I', 'a tree.', 'see', 'verb'],
+    ['saw', 'John', 'the trees along the ridge.', 'see', 'verb'],
+    ['saw', 'She', 'a log on the shore.', 'see', 'verb'],
+    ['saw', 'He', 'the timber in the yard.', 'see', 'verb'],
+    ['saw', 'He will', 'the timber before dusk.', 'saw', 'verb'],
+    ['saw', 'The rusty', 'hung on the shed wall.', 'saw', 'noun'],
+    // left: past of leave vs direction
+    ['left', 'I', 'the house before dawn.', 'leave', 'verb'],
+    ['left', 'Turn to the', 'at the corner.', 'left', 'noun'],
+    // felt: past of feel vs fabric
+    ['felt', 'I', 'the cold wind on my face.', 'feel', 'verb'],
+    ['felt', 'She bought green', 'for the hat.', 'felt', 'noun'],
+    // found: past of find vs establish
+    ['found', 'I', 'the brass key under the mat.', 'find', 'verb'],
+    ['found', 'They plan to', 'a library in the town.', 'found', 'verb'],
+    // lay: past of lie vs place down
+    ['lay', 'I', 'down on the warm grass.', 'lie', 'verb'],
+    ['lay', 'I', 'the letter on the desk.', 'lay', 'verb'],
+    // bore: past of bear vs drill / weary
+    ['bore', 'I', 'the heavy pack up the hill.', 'bear', 'verb'],
+    ['bore', 'They', 'a hole in the oak plank.', 'bore', 'verb'],
+    // wound: past of wind vs injury / injure
+    ['wound', 'I', 'the brass clock before bed.', 'wind', 'verb'],
+    ['wound', 'The deep', 'healed slowly.', 'wound', 'noun'],
+    // ground: past of grind vs earth
+    ['ground', 'I', 'the coffee beans fresh.', 'grind', 'verb'],
+    ['ground', 'He sat down on the cold', '.', 'ground', 'noun'],
+    // rose: past of rise vs flower
+    ['rose', 'I', 'early before sunrise.', 'rise', 'verb'],
+    ['rose', 'She picked a white', 'from the garden.', 'rose', 'noun'],
+    // bound: past of bind vs headed / leap
+    ['bound', 'I', 'the letters with twine.', 'bind', 'verb'],
+    ['bound', 'The ferry is', 'for Lisbon.', 'bound', 'adjective'],
+    // lit: past of light vs illuminated adjective
+    ['lit', 'I', 'the lamp at dusk.', 'light', 'verb'],
+    ['lit', 'A brightly', 'room welcomed them.', 'lit', 'adjective'],
+    // shot: past of shoot vs gunfire noun
+    ['shot', 'I', 'an arrow at the target.', 'shoot', 'verb'],
+    ['shot', 'A single', 'echoed through the woods.', 'shot', 'noun'],
+    // fell: past of fall vs cut down trees
+    ['fell', 'I', 'down the narrow stairs.', 'fall', 'verb'],
+    ['fell', 'John', 'silent at once.', 'fall', 'verb'],
+    ['fell', 'The lumberjacks', 'tall pines for timber.', 'fell', 'verb'],
+  ];
+
+  for (const [word, before, after, wantWord, wantPos] of pairs) {
+    const got = top(word, { before, after });
+    assert.equal(got.word, wantWord, `${word} in "${before} [${word}] ${after}": expected ${wantWord}, got ${got.word} (${got.pos})`);
+    assert.equal(got.pos, wantPos, `${word} in "${before} [${word}] ${after}": expected ${wantPos}, got ${got.pos}`);
+  }
+});
+
 check('unknown inflected forms return empty without inventing a lemma or sense', () => {
   assert.deepEqual(lookup('glorped'), []);
   assert.deepEqual(lookup('glorped', { before: 'He', after: 'at the door.' }), []);

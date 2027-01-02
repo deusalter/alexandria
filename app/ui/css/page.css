@@ -773,6 +773,20 @@ html[data-theme] .scan .book .reading-body::after { display: none; }
 .book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; overflow-wrap: anywhere; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
 .be-book [data-name] { visibility: hidden; }   /* its name stands under it */
 .book .book-end a:is(:hover, :focus-visible) .be-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+
+/* Facing pages: a chapter that begins on a right page has an empty column before it (reader/facing.js). An opening
+   of two chapters is both pages laid on each other, each column cut to its half. */
+.book:is(.turned, .leaf-turned) .column > .lead { break-after: column; height: 1px; margin: 0; }
+.book.turned.partner { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.book.turned.partner.off { visibility: hidden; pointer-events: none; }
+.book.turned.partner.off * { visibility: hidden !important; pointer-events: none !important; }
+html .book.turned.partner, html .book.turned.partner :is(.reading-body, .margin, .furniture, .tethers) { pointer-events: none; }
+html .book.turned.partner :is(.column, .margin > *) { pointer-events: auto; }
+.book.turned.partner > .furniture { visibility: hidden; }
+.book.turned.partner .column { user-select: none; }
+.book.turned[data-half=left] > .reading-body > .column, .leaf-mate[data-half=left] { clip-path: inset(-40px 50% -40px -60px); }
+.book.turned[data-half=right] > .reading-body > .column, .leaf-mate[data-half=right] { clip-path: inset(-40px -60px -40px 50%); }
+
 /* A row's name takes the room it needs on one line; the ring of a measure is the one round its knob. */
 .type-sheet .type-choices .type-group { grid-template-columns: max-content minmax(0, 1fr); }
 .type-sheet .type-name { white-space: nowrap; }

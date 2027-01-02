@@ -233,11 +233,39 @@ try {
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(160);
 
-        const spines = await checkSpines(page);
+        // Scroll through the virtualized shelf rows so separated shelf groups (e.g. Waiting below Finished at 1280x800) are checked too.
+        const platedById = new Map(), unplatedById = new Map(), bad = [];
+        let overflow = 0;
+        const rowStep = await page.evaluate(() => {
+          const shelf = document.querySelector('.page.library .shelf.stand');
+          const info = shelf?._rows?.();
+          return { rowH: info?.rowH || 300, maxScroll: Math.max(0, (shelf?.scrollHeight || 0) - (shelf?.clientHeight || 0)) };
+        });
+        const stops = [0];
+        if (rowStep.maxScroll > 10) {
+          stops.push(Math.min(rowStep.maxScroll, Math.round(rowStep.rowH * 1.2)));
+          if (rowStep.maxScroll > rowStep.rowH * 2) stops.push(Math.min(rowStep.maxScroll, Math.round(rowStep.rowH * 2.4)));
+        }
+        for (const y of stops) {
+          await page.evaluate((top) => {
+            const shelf = document.querySelector('.page.library .shelf.stand');
+            if (shelf) shelf.scrollTop = top;
+          }, y);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const sp = await checkSpines(page);
+          overflow = Math.max(overflow, sp.overflow);
+          bad.push(...sp.bad);
+          for (const item of sp.plated) platedById.set(item.id, item);
+          for (const item of sp.unplated) unplatedById.set(item.id, item);
+        }
+        if (stops.length > 1) {
+          await page.evaluate(() => { const shelf = document.querySelector('.page.library .shelf.stand'); if (shelf) shelf.scrollTop = 0; });
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        }
         const tag = `glossa/${light} ${count}books ${vp.width}x${vp.height}`;
-        ok(spines.overflow <= 1, `${tag}: overflow ${spines.overflow}px`);
-        ok(!spines.bad.length, `${tag}: ${spines.bad.slice(0, 5).join('; ')}`);
-        ok(spines.plated.length >= 2 && spines.unplated.length >= 2, `${tag}: expected both plated and unplated spines`);
+        ok(overflow <= 1, `${tag}: overflow ${overflow}px`);
+        ok(!bad.length, `${tag}: ${bad.slice(0, 5).join('; ')}`);
+        ok(platedById.size >= 2 && unplatedById.size >= 2, `${tag}: expected both plated (${platedById.size}) and unplated (${unplatedById.size}) spines`);
 
         // Click "On Attentive Inferences" (book #5) to open the details flap and confirm its miniature cover never breaks a word mid-word
         if (count === 40 && vp.width === 1280) {

@@ -238,7 +238,7 @@ export async function runFoldedCornerSuite(themes, { shotsDir = '' } = {}) {
         name: 'Studio dashboard',
         go: async () => {
           await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
-          await page.waitForSelector('#main .page.studio-table .tb-title-text', { timeout: 15000 });
+          await page.waitForSelector('#main .page.studio-front .sf-title', { timeout: 15000 });
         },
       },
       {

@@ -200,7 +200,7 @@ try {
       name: 'Studio dashboard',
       go: async () => {
         await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), msId);
-        await page.waitForSelector('.page.studio-table .tb-title-text', { timeout: 15000 });
+        await page.waitForSelector('.page.studio-front .sf-title', { timeout: 15000 });
       },
     },
     {

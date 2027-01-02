@@ -60,8 +60,12 @@ export function keyName(e) {
 /** Whether a press is held with Ctrl or Alt, so that it is a command while you write, too. */
 export const heldKey = e => /^(Ctrl|Alt) /.test(keyName(e)) && !optionWrites(e);
 const LETTERED = /(?<!Ctrl )\bAlt (?=(Shift )?[A-Z0-9]\b|\+ key)/g; // 'Alt T' and 'Alt + key', not 'Alt ←' or 'Ctrl Alt M'
+const PLUS_MOD = /\b(Ctrl|Alt|Shift)\+(?=[A-Za-z0-9←→↑↓/\\,.\[\]?])/g;
 /** The same, as it is written on this computer's keyboard. */
-export const keyLabel = key => (mac ? String(key).replace(LETTERED, '⌃⌘ ').replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);
+export const keyLabel = key => {
+  const clean = String(key).replace(PLUS_MOD, '$1 ');
+  return mac ? clean.replace(LETTERED, '⌃⌘ ').replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : clean;
+};
 /** The same, as aria-keyshortcuts says it. */
 export const ariaKeys = key => String(key).replace(LETTERED, mac ? 'Control+Meta+' : 'Alt+').replace(/\bCtrl /g, mac ? 'Meta+' : 'Control+').replace(/\bAlt /g, 'Alt+').replace(/\bShift /g, 'Shift+').replace(/[←→↑↓]|\bEsc\b/g, k => SAID[k]);
 const SAID = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', Esc: 'Escape' };

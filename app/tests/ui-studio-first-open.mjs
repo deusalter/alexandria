@@ -110,12 +110,12 @@ try {
     });
 
     await dashPage.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&fresh=1#studio/${encodeURIComponent(ms.id)}/home`, { waitUntil: 'domcontentloaded' });
-    await dashPage.waitForSelector('.page.studio-table .tb-sheet', { timeout: 10000 });
+    await dashPage.waitForSelector('.page.studio-front .sf-sheet', { timeout: 10000 });
 
     const editorMods = dashReqs.filter(r => /\/ui\/(vendor\/codemirror\/|studio\/(?:index|editor|setting|text|sheet)\.js$|desk\/(?:index|near|copy-quote)\.js$|js\/aloud\.js$)/.test(r));
-    assert.deepEqual(editorMods, [], `Studio Dashboard pulled editor/CodeMirror modules before Write: ${editorMods.join(', ')}`);
+    assert.deepEqual(editorMods, [], `Studio Front pulled editor/CodeMirror modules before Write: ${editorMods.join(', ')}`);
 
-    await dashPage.click('.tb-write-btn');
+    await dashPage.click('.sf-write');
     await dashPage.waitForSelector('.writing-page .cm-content', { timeout: 10000 });
     assert.ok(dashReqs.includes('/ui/studio/index.js'), 'pressing Write should load studio/index.js on demand');
     await dashCtx.close();
@@ -127,7 +127,7 @@ try {
     const page = await own.newPage();
     await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nav=left&light=day&fresh=1#studio/${encodeURIComponent(ms.id)}/home`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.page.studio-table');
+    await page.waitForSelector('.page.studio-front');
     const row = page.locator('#rail-here a[data-ch="2"]');
     await row.waitFor();
     await press(row, page);

@@ -17,7 +17,7 @@ export function opening(el, ctx) {
   const maxArcR = Math.min(topSafe - 22 * u, cx - L - 26 * u, rightMax - cx - 26 * u, 210 * u);
   const drawArc = topSafe >= 92 * u && maxArcR >= 68 * u;
   const scaleRight = ctx.surface === 'settings' ? Math.min(ctx.head.w, rightMax) : ctx.head.w;
-  const drawLinearAbove = !drawArc && topSafe >= 34 * u && scaleRight >= 100 * u;
+  const drawLinearAbove = !drawArc && topSafe >= (ctx.surface === 'settings' ? 24 * u : 34 * u) && scaleRight >= 100 * u;
   const drawLinearBelow = !drawArc && !drawLinearAbove && belowGap >= 42 * u && scaleRight >= 100 * u;
   if (!drawArc && !drawLinearAbove && !drawLinearBelow && !I) return;
 

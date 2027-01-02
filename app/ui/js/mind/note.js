@@ -572,8 +572,9 @@ export async function note(P, at) {
     const text = body.text();
     if (!P.path) return make(text, opts);
     if (text === saved) return;
+    sent = text;
     try {
-      sent = text;
+      const wantedRev = await contentRevOf(text);
       const applyClosed = Boolean((begun?.startClosed || templateStartedClosed) && !closed && text.trim());
       const payload = {
         path: P.path,
@@ -585,8 +586,7 @@ export async function note(P, at) {
       };
       const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
       if (ka) visKeepaliveSent = putSig(P.path, '', text);
-      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
-      const wantedRev = await contentRevOf(text);
+      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined);
       const ackRev = s?.note?.rev || null;
       const ackMatches = wantedRev
         ? Boolean(ackRev && ackRev === wantedRev)
@@ -607,12 +607,14 @@ export async function note(P, at) {
         if (begun) begun.startClosed = false;
         templateStartedClosed = false;
       }
+      const prevSaved = saved;
       mtime = s.note.mtimeMs;
       if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
       rev = ackRev;
-      body?.refreshFront?.();
-      wroteIn({ path: P.path }, saved, text);
       saved = text;
+      sent = null;
+      body?.refreshFront?.();
+      wroteIn({ path: P.path }, prevSaved, text);
       if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
       learn(s.note);
       aside.say(s.note);
@@ -627,6 +629,7 @@ export async function note(P, at) {
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
+      sent = null;
       if (e.data?.now) return calledNow(e.data.now).then(() => write(opts, tries));
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');

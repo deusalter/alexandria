@@ -19,8 +19,10 @@ export function opening(el, ctx) {
     // Beside the title where there is clean room; otherwise above it, scaled to fit; never over the letters.
     const availRight = rightEdge - (titleRight + gap), availH = Math.min(foot - 10 * u, 310 * u);
     const availAbove = titleTop - 14 * u - 6 * u;
+    const minSide = ctx.surface === 'settings' ? 44 * u : 88 * u;
+    const minWide = ctx.surface === 'settings' ? 44 * u : 64 * u;
     let x = 0, y = 0, wide = 0;
-    if (availRight >= 88 * u && availH >= 88 * u) {
+    if (availRight >= minSide && availH >= minSide) {
       wide = Math.min(availH, availRight, 310 * u);
       x = titleRight + gap + Math.min((availRight - wide) / 2, 34 * u);
       y = Math.max(8 * u, Math.min(foot - wide, (titleTop + titleBot - wide) / 2));
@@ -34,7 +36,7 @@ export function opening(el, ctx) {
         y = Math.max(6 * u, titleTop - 14 * u - wide);
       }
     }
-    if (wide >= 64 * u) {
+    if (wide >= minWide) {
       const hold = document.createElement('div');
       hold.className = 'hb-plate';
       Object.assign(hold.style, { left: Math.round(x) + 'px', top: Math.round(y) + 'px', width: Math.round(wide) + 'px', height: Math.round(wide) + 'px' });

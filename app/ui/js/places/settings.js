@@ -1050,7 +1050,7 @@ function shortcuts() {
     chapters.append(g.pick);
     g.heading = h('h3', null, g.name);
     g.rows = g.rows.map(([key, what]) => {
-      const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
+      const label = keyLabel(key), one = /^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
       const aliases = [

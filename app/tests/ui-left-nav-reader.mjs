@@ -205,6 +205,7 @@ try {
           return { headR: Math.round(h.right), colL: Math.round(col.left), colR: Math.round(col.right), colTop: Math.round(col.top), colH: Math.round(col.height), tsL: Math.round(ts.left), tsR: Math.round(ts.right), vw: innerWidth, layout };
         });
         assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+        assert.ok(typeGeo.tsR <= typeGeo.vw + 1, `Type sheet clipped off right edge (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
         assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
         assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
         assert.ok(Math.abs(typeGeo.colTop - beforeCol.colTop) <= 1 && Math.abs(typeGeo.colH - beforeCol.colH) <= 1, `Reading column reflowed vertically when Type opened (${c.theme} ${c.width}): before=${JSON.stringify(beforeCol)} after=${JSON.stringify(typeGeo)}`);

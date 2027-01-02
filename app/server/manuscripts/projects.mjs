@@ -1,9 +1,12 @@
 // Studio Projects: groups works and shared note folders via belongs.json (single binding) for #studio/projects.
 import fs from 'node:fs/promises';
 import { readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
+import { sentences } from '../../ui/desk/sentences.js';
+import { buildSourceIndex, replaceCitationsInText } from '../../ui/js/cite-plain.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
 import { projectNotes } from '../notes/store.mjs';
+import { getCachedSourcesMap } from '../scholar/sources.mjs';
 import { inFolders, isLivingCore, isOldPaper, novelOf } from '../team/novel.mjs';
 import { formatChapterKey, isManuscriptId, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
 import { listPlans } from './plans.mjs';
@@ -50,16 +53,19 @@ const STOP_WORDS = new Set([
   'Turn', 'Update', 'Use', 'Verify', 'Visit', 'Wait', 'Watch', 'Work', 'Write',
 ]);
 
-function cleanFormatted(raw, maxLen = 280) {
-  const s = String(raw || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\[\^[^\]]*\]/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/^#{1,6}[ \t]+/gm, '')
-    .replace(/^>[ \t]?/gm, '').replace(/\s+/g, ' ').trim();
+function cleanFormatted(raw, maxLen = 280, sources = null) {
+  const s = replaceCitationsInText(
+    String(raw || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\[\^[^\]]*\]/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/^#{1,6}[ \t]+/gm, '')
+      .replace(/^>[ \t]?/gm, ''),
+    sources
+  ).replace(/\s+/g, ' ').trim();
   if (!s || s.length <= maxLen) return s;
   return s.slice(0, maxLen).replace(/\s+\S*$/, '').trim() || s.slice(0, maxLen).trim();
 }
 
-function cleanText(raw, maxLen = 280) {
-  const s = cleanFormatted(raw, Infinity).replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+function cleanText(raw, maxLen = 280, sources = null) {
+  const s = cleanFormatted(raw, Infinity, sources).replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
   if (!s || s.length <= maxLen) return s;
   return s.slice(0, maxLen).replace(/\s+\S*$/, '').trim() || s.slice(0, maxLen).trim();
 }
@@ -75,14 +81,16 @@ function lastPageExcerpt(prose, maxChars = 420, cleanFn = cleanText) {
     if (chosen.length >= 3 || total >= maxChars) break;
   }
   if (chosen.length === 1 && chosen[0].length > maxChars) {
-    const tail = chosen[0], sentences = tail.match(/[^.!?]+(?:[.!?]+|$)/g)?.map((s) => s.trim()).filter(Boolean) || [tail], kept = [];
-    for (let i = sentences.length - 1, len = 0; i >= 0; i--) {
-      if (kept.length && len + sentences[i].length + 1 > maxChars) break;
-      kept.unshift(sentences[i]);
-      len += sentences[i].length + 1;
+    const tail = chosen[0];
+    const parts = sentences(tail).map(([from, to]) => tail.slice(from, to).trim()).filter(Boolean);
+    const kept = [];
+    for (let i = parts.length - 1, len = 0; i >= 0; i--) {
+      if (kept.length && len + parts[i].length + 1 > maxChars) break;
+      kept.unshift(parts[i]);
+      len += parts[i].length + 1;
       if (len >= maxChars) break;
     }
-    const joined = kept.join(' ');
+    const joined = kept.join(' ') || tail;
     if (joined.length <= maxChars) return [joined];
     const slice = joined.slice(joined.length - maxChars).replace(/^\S+\s+/, '').trim();
     return [slice ? `… ${slice}` : joined.slice(joined.length - maxChars).trim()];
@@ -101,15 +109,15 @@ function formOf(ch, plan) {
   return plan?.status === 'thought' && !plan?.plan?.trim() && !plan?.scenes?.length && !plan?.lines?.length ? 'thought' : 'plan';
 }
 
-function previewOf(prose, plan, summary) {
-  const p = cleanText(prose, 280);
+function previewOf(prose, plan, summary, sources = null) {
+  const p = cleanText(prose, 280, sources);
   if (p) return { preview: p, previewKind: 'prose' };
-  const pl = cleanText(plan?.plan, 260);
+  const pl = cleanText(plan?.plan, 260, sources);
   if (pl) return { preview: pl, previewKind: 'plan' };
-  if (plan?.scenes?.length) return { preview: cleanText(plan.scenes.slice(0, 4).join(' · '), 240), previewKind: 'plan' };
-  if (plan?.questions?.length) return { preview: cleanText(plan.questions[0], 240), previewKind: 'thought' };
-  if (plan?.lines?.length) return { preview: cleanText(plan.lines[0], 240), previewKind: 'plan' };
-  if (summary?.trim()) return { preview: cleanText(summary, 240), previewKind: 'plan' };
+  if (plan?.scenes?.length) return { preview: cleanText(plan.scenes.slice(0, 4).join(' · '), 240, sources), previewKind: 'plan' };
+  if (plan?.questions?.length) return { preview: cleanText(plan.questions[0], 240, sources), previewKind: 'thought' };
+  if (plan?.lines?.length) return { preview: cleanText(plan.lines[0], 240, sources), previewKind: 'plan' };
+  if (summary?.trim()) return { preview: cleanText(summary, 240, sources), previewKind: 'plan' };
   return { preview: '', previewKind: 'empty' };
 }
 
@@ -261,7 +269,7 @@ export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, lates
   return candidates[0] || null;
 }
 
-async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null) {
+async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null, getSources = null) {
   const msPath = manuscriptDir(archiveDir, msId);
   const metaFile = manuscriptMetaPath(archiveDir, msId);
   const [meta, metaStat] = await Promise.all([
@@ -287,6 +295,8 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
   let totalWords = 0;
   const gatherings = [], proseByN = new Map();
 
+  const rawProseByN = new Map();
+  let anyCite = false;
   for (let i = 0; i < chapters.length; i++) {
     const ch = chapters[i], n = Number(ch.n) || i + 1, plan = plans[formatChapterKey(n)] || null;
     let w = Number(ch.words || 0), prose = '', chMtimeMs = 0;
@@ -310,8 +320,16 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
       }
     }
     if (prose.trim()) proseByN.set(n, prose);
+    rawProseByN.set(n, { ch, n, plan, w, prose, i });
+    if (
+      prose.includes('@') ||
+      String(plan?.plan || '').includes('@') ||
+      String(ch.summary || '').includes('@') ||
+      (plan?.scenes || []).some((s) => String(s || '').includes('@')) ||
+      (plan?.questions || []).some((q) => String(q || '').includes('@')) ||
+      (plan?.lines || []).some((l) => String(l || '').includes('@'))
+    ) anyCite = true;
     totalWords += w;
-    const form = formOf({ ...ch, words: w }, plan), { preview, previewKind } = previewOf(prose, plan, ch.summary);
     const chDate = String(ch.lastEdited || '');
     const chMs = momentOf(chDate, chMtimeMs);
     if (chMs > maxChMs) {
@@ -324,6 +342,13 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
       latestDraftText = prose;
       latestDraftMs = chMs;
     }
+  }
+
+  const sources = anyCite && getSources ? await getSources() : null;
+  const cleanTextWithSources = (raw, maxLen = 280) => cleanText(raw, maxLen, sources);
+  const cleanFormattedWithSources = (raw, maxLen = 280) => cleanFormatted(raw, maxLen, sources);
+  for (const { ch, n, plan, w, prose, i } of rawProseByN.values()) {
+    const form = formOf({ ...ch, words: w }, plan), { preview, previewKind } = previewOf(prose, plan, ch.summary, sources);
     gatherings.push({ n, index: i + 1, title: ch.title || '', form, words: w, scenesCount: plan?.scenes?.length || 0, thick: form === 'draft' ? draftThickness(w) : 0, preview, previewKind });
   }
 
@@ -338,17 +363,17 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
   const stoppedIdx = chapters.findIndex((c) => Number(c.n) === stoppedN);
   const stoppedTitle = stoppedCh?.title || (stoppedCh ? `Chapter ${Math.max(1, stoppedIdx + 1)}` : '');
   const chosenProse = proseByN.get(stoppedN) || (savedCh ? '' : latestDraftText);
-  let lastPage = lastPageExcerpt(chosenProse, 420), lastPageFormatted = lastPageExcerpt(chosenProse, 420, cleanFormatted), lastPageKind = 'prose';
+  let lastPage = lastPageExcerpt(chosenProse, 420, cleanTextWithSources), lastPageFormatted = lastPageExcerpt(chosenProse, 420, cleanFormattedWithSources), lastPageKind = 'prose';
   if (!lastPage.length && latestDraftText && !savedCh) {
-    lastPage = lastPageExcerpt(latestDraftText, 420);
-    lastPageFormatted = lastPageExcerpt(latestDraftText, 420, cleanFormatted);
+    lastPage = lastPageExcerpt(latestDraftText, 420, cleanTextWithSources);
+    lastPageFormatted = lastPageExcerpt(latestDraftText, 420, cleanFormattedWithSources);
   }
   if (!lastPage.length) {
     const ordered = savedCh ? [savedCh, ...chapters.filter((c) => c !== savedCh)] : chapters;
     for (const ch of ordered) {
       const p = plans[formatChapterKey(Number(ch.n) || 1)];
       const candidate = p?.questions?.[0] || p?.plan || p?.scenes?.[0] || p?.lines?.[0] || ch.summary || '';
-      if (candidate) { lastPage = [cleanText(candidate, 240)]; lastPageFormatted = [cleanFormatted(candidate, 240)]; lastPageKind = 'thought'; break; }
+      if (candidate) { lastPage = [cleanTextWithSources(candidate, 240)]; lastPageFormatted = [cleanFormattedWithSources(candidate, 240)]; lastPageKind = 'thought'; break; }
     }
   }
 
@@ -373,7 +398,9 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
   const msIds = entries.filter((e) => e.isDirectory() && isManuscriptId(e.name)).map((e) => e.name);
   const allNotes = await projectNotes(archiveDir).catch(() => []);
   const placeMap = places instanceof Map ? places : new Map();
-  const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null)))).filter(Boolean);
+  let sourcesPromise = null;
+  const getSources = () => (sourcesPromise ||= getCachedSourcesMap(archiveDir).then((r) => buildSourceIndex(r?.sourceMap)).catch(() => null));
+  const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null, getSources)))).filter(Boolean);
 
   // Union-find across all folders in belongs.json so works sharing any folder group regardless of folder order
   const parent = works.map((_, i) => i);

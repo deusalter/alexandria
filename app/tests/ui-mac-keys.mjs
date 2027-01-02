@@ -106,7 +106,7 @@ for (const run of [
     await p.waitForFunction(() => AX.state.route.surface === 'library');
     // On Studio Home, Option+P (π) does not open switcher, while ⌃⌘P does.
     await p.evaluate((ms) => AX.go(`#studio/${ms}/home`), t.MS);
-    await p.waitForSelector('.page.studio-table .tb-head');
+    await p.waitForSelector('.page.studio-front .sf-head');
     await press(ALT, 'π', 'KeyP', 'π');
     await new Promise((r) => setTimeout(r, 150));
     equal(await p.locator('.tb-switcher-menu:visible').count(), 0, 'Option+P does not open switcher');
