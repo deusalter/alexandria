@@ -526,6 +526,7 @@ export function chooser(page) {
     key,
     beyond,
     now: chosen,
+    select: choose,
     shown,
     destroy() {
       removeEventListener('pointermove', move);

@@ -1,14 +1,17 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
+import { formatBar, textRectsOf, visible } from '../format-bar.js';
 import { announce } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
+import { store } from '../store.js';
+import { activeFormatsInText, formatKeyKind, toggleFormatInText } from '../../studio/format.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
 import { carry, endsOf, plain, withEnds } from './line-ends.js';
 import { readFrontProp, writeFrontProp } from './front-edit.js';
-import { blocksOf, draw, ended, headOf, linksByName, sourceOffset, starred } from './markdown.js';
+import { blocksOf, draw, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
@@ -44,7 +47,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
+export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '', ask = null, tell = () => {} }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -211,38 +214,35 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
+    box.focus({ preventScroll: true });
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
-  // Italics and bold: for the words chosen or the word at the caret, and off again when they have it.
-  function emphasise(box, n) {
-    const s = box.value, m = '*'.repeat(n), a = s.lastIndexOf('\n', box.selectionStart - 1) + 1, at = box.selectionStart, z = /[^\n]*/.exec(s.slice(at))[0].length + at;
-    let [from, to] = [at, box.selectionEnd];
-    if (from === to) {
-      const e = ended(s.slice(a, at), s.slice(at, z), n);
-      if (e) {
-        if (e.back) put(box, e.insert, at - e.back, at + e.ahead);
-        return box.setSelectionRange(at + e.caret, at + e.caret);
-      }
-      from -= /[\p{L}\p{N}\p{M}'’]*$/u.exec(s.slice(a, at))[0].length;
-      to += /^[\p{L}\p{N}\p{M}'’]*/u.exec(s.slice(at, z))[0].length;
+  // Italic, bold, underline and mark via the shared Studio formatting engine.
+  let quietSel = false;
+  function formatOpen(box, kind) {
+    const wasEmpty = box.selectionStart === box.selectionEnd;
+    const res = toggleFormatInText(box.value, box.selectionStart, box.selectionEnd, kind);
+    if (!res) return;
+    if (wasEmpty) {
+      quietSel = true;
+      setTimeout(() => { quietSel = false; }, 0);
     }
-    const run = (t, end) => (end ? /\*+$/ : /^\*+/).exec(t)?.[0].length || 0, k = Math.min(run(s.slice(0, from), true), run(s.slice(to), false));
-    if (from < to && (k === n || k === 3)) {
-      put(box, s.slice(from, to), from - n, to + n);
-      return box.setSelectionRange(from - n, to - n);
-    }
-    const [f, l] = starred(s, from, to, n) || [];
-    if (l) {
-      const [i, j] = [at, box.selectionEnd]; // it goes from all the words that have it, and you stay where you are
-      put(box, s.slice(f + n, l), f, l + n);
-      return box.setSelectionRange(i - n, j - n);
-    }
-    put(box, m + s.slice(from, to) + m, from, to);
-    box.setSelectionRange(from + n, to + n);
+    if (res.changed) put(box, res.insert, res.editFrom, res.editTo);
+    box.setSelectionRange(res.from, res.to);
+  }
+  function formatChosen(kind) {
+    const c = chosen.now();
+    if (!c || CODE.has(blocks[c.a]?.kind)) return false;
+    const res = toggleFormatInText(src, c.words, c.to, kind);
+    if (!res || !res.changed) return false;
+    swap(res.editFrom, res.editTo, res.insert);
+    chosen.select(res.from, res.to);
+    return true;
   }
   const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
+    bar?.hide();
     if (bare()) {
       if (before.at(-1)?.src === src) before.pop();
       say(open.was);
@@ -379,12 +379,18 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       change();
       suggest(box);
     });
-    box.addEventListener('blur', () => {
+    box.addEventListener('blur', e => {
+      if (bar?.el.contains(e.relatedTarget) || bar?.el.contains(document.activeElement)) return;
       if (open && open.box === box && !box.isSameNode(document.activeElement)) {
         shut();
         if (pressing) stale = true;
         else paint();
       }
+    });
+    box.addEventListener('select', () => {
+      if (open?.box !== box || quietSel) return;
+      if (!bar?.el.hidden) { bar.sync(); bar.move(); }
+      else bar?.later();
     });
     box.addEventListener('keydown', keys);
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
@@ -421,6 +427,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
     if ((choosing && pick(e)) || shutting(e)) return;
+    if (bar?.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
     if (chosen.beyond(e) || (open.cell && cells.key(e))) return;
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -479,9 +486,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       if (to.words === box.value.slice(to.from, to.to)) return;
       put(box, to.words, to.from, to.to);
       box.setSelectionRange(to.a, to.b);
-    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
+    } else if (!CODE.has(open.kind) && formatKeyKind(e)) {
       e.preventDefault();
-      emphasise(box, /b/i.test(e.key) ? 2 : 1);
+      formatOpen(box, formatKeyKind(e));
+      if (!bar?.el.hidden) { bar.sync(); bar.move(); }
     } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
       // nothing left to take back here: on to what was done before it
       const back = /z/i.test(e.key) && !e.shiftKey;
@@ -681,6 +689,84 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     onEdgeLine,
     draws: () => el.querySelectorAll(':scope > .md-block'),
   });
+  const barHost = () => el.closest('.page.mind, .desk-beside, .desk-host') || el.closest('.scroller') || el.parentElement;
+  const barScroll = () => el.closest('.scroller') || el.parentElement;
+  const bar = formatBar({
+    root: barHost,
+    scrollEl: barScroll,
+    contentEl: el,
+    enabled: () => store.get('studio.selectionBar', true),
+    hasSelection() {
+      if (composing) return false;
+      if (open) {
+        if (CODE.has(open.kind)) return false;
+        const { selectionStart: a, selectionEnd: b, value } = open.box;
+        return a !== b && !!value.slice(a, b).trim();
+      }
+      const c = chosen.now();
+      return !!(c && !CODE.has(blocks[c.a]?.kind) && src.slice(c.words, c.to).trim());
+    },
+    editorFocused: () => (open ? document.activeElement === open.box : !!chosen.now()),
+    active() {
+      if (open) return activeFormatsInText(open.box.value, open.box.selectionStart, open.box.selectionEnd);
+      const c = chosen.now();
+      return c ? activeFormatsInText(src, c.words, c.to) : {};
+    },
+    toggle(kind, { fromBar }) {
+      if (open) {
+        formatOpen(open.box, kind);
+        if (!fromBar) open.box.focus({ preventScroll: true });
+      } else {
+        formatChosen(kind);
+        if (!fromBar) el.focus({ preventScroll: true });
+      }
+    },
+    geometry: () => sheetBarGeometry(el, open, barHost(), barScroll()),
+    focusBack: () => (open ? open.box : el).focus({ preventScroll: true }),
+    ask,
+    say: msg => tell(msg),
+  });
+  bar.el.addEventListener('focusout', e => {
+    if (open && !bar.el.contains(e.relatedTarget) && !open.box.isSameNode(e.relatedTarget)) {
+      shut();
+      if (pressing) stale = true;
+      else paint();
+    }
+  });
+  const onSelection = () => {
+    if (!el.isConnected || quietSel) return;
+    if (open) {
+      if (document.activeElement === open.box) {
+        if (open.box.selectionStart !== open.box.selectionEnd) {
+          if (!bar.el.hidden) { bar.sync(); bar.move(); }
+          else bar.later();
+        } else {
+          bar.hide();
+        }
+      }
+    } else if (chosen.now()) {
+      if (!bar.el.hidden) { bar.sync(); bar.move(); }
+      else bar.later();
+    } else if (!bar.el.hidden) {
+      bar.hide();
+    }
+  };
+  document.addEventListener('selectionchange', onSelection);
+  const onBarKey = e => {
+    if (!el.isConnected) return;
+    if (bar.el.contains(e.target) || (!open && chosen.now())) {
+      if (bar.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
+      const fk = !open && formatKeyKind(e);
+      if (fk && chosen.now()) {
+        e.preventDefault();
+        e.stopPropagation();
+        formatChosen(fk);
+        if (!bar.el.hidden) { bar.sync(); bar.move(); }
+      }
+    }
+  };
+  document.addEventListener('keydown', onBarKey, true);
+
   el.addEventListener('keydown', e => {
     // In the field of a property the keys are for its words, not for the page around it.
     if (open || activeProp || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -1007,6 +1093,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     },
     destroy() {
       hide();
+      bar.destroy();
+      document.removeEventListener('selectionchange', onSelection);
+      document.removeEventListener('keydown', onBarKey, true);
       chosen.destroy();
       removeEventListener('pointerup', released);
       removeEventListener('pointercancel', released);
@@ -1084,4 +1173,158 @@ function seeCaret(box) {
     v = s.getBoundingClientRect();
   if (c.y > v.bottom - 40) s.scrollTop += c.y - v.bottom + 80;
   else if (c.y < v.top + 60) s.scrollTop -= v.top + 90 - c.y;
+}
+
+// Measure per-line visual rects of `[from, to]` inside a textarea using its mirrored twin.
+function selectionRectsOf(box, from, to) {
+  if (from >= to) return [];
+  const span = h('span', null, box.value.slice(from, to));
+  const m = copyOf(box, box.parentElement, box.value.slice(0, from), span, box.value.slice(to));
+  const mr = m.getBoundingClientRect(), br = box.getBoundingClientRect();
+  const dx = br.left - mr.left - box.scrollLeft, dy = br.top - mr.top - box.scrollTop;
+  const rects = [...span.getClientRects()]
+    .filter(r => r.width > 0.5 && r.height > 0.5)
+    .map(r => ({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy, width: r.width, height: r.height }));
+  m.remove();
+  return rects;
+}
+
+function sheetBarGeometry(el, open, host, sc) {
+  if (!host || !sc) return null;
+  const hr = host.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+  const box = { left: hr.left, right: hr.right, top: Math.max(hr.top, sr.top), bottom: Math.min(hr.bottom, sr.bottom) };
+  let rects, activeEdge, col;
+  if (open) {
+    const b = open.box;
+    rects = selectionRectsOf(b, b.selectionStart, b.selectionEnd);
+    if (!rects.length) return null;
+    activeEdge = b.selectionDirection === 'backward' ? rects[0] : rects.at(-1);
+    const br = b.getBoundingClientRect();
+    col = { left: br.left, right: br.right };
+  } else {
+    const s = getSelection();
+    if (!s.rangeCount || s.isCollapsed) return null;
+    rects = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 0.5 && r.height > 0.5);
+    if (!rects.length) return null;
+    activeEdge = rects.at(-1);
+    const er = el.getBoundingClientRect();
+    col = { left: er.left, right: er.right };
+  }
+  const lineBlocks = [], textLines = [], headings = [], leftObs = [], rightObs = [];
+  for (const child of el.querySelectorAll(':scope > .md-block, :scope > .md-edit')) {
+    const r = visible(child);
+    if (!r || r.bottom < box.top || r.top > box.bottom) continue;
+    lineBlocks.push({ el: child, r });
+    if (child.classList.contains('md-edit')) {
+      textLines.push({ el: child, r });
+    } else {
+      const tr = textRectsOf(child, box);
+      for (const t of tr) textLines.push({ el: child, r: t });
+      if (/^H[1-6]$/.test(child.tagName)) for (const t of (tr.length ? tr : [r])) headings.push(t);
+    }
+  }
+  for (const obs of host.querySelectorAll('.nt-col, .db-date')) {
+    const r = visible(obs);
+    if (r) leftObs.push(r);
+  }
+  for (const obs of host.querySelectorAll('.nt-side .mg > *, .nt-side .nearby-note, .nt-side > :not(.mg)')) {
+    const r = visible(obs);
+    if (r) rightObs.push(r);
+  }
+  return { rects, activeEdge, col, box, lineBlocks, textLines, headings, leftObs, rightObs };
+}
+
+/** Attaches the shared format bar and Ctrl I/B/U + Ctrl Shift H keys to a standalone note textarea (e.g. Today). */
+export function attachFormatBar(box, { say = () => {} } = {}) {
+  const host = () => box.closest('.page.mind, .desk-beside, .desk-host') || box.closest('.scroller') || box.parentElement;
+  const scroll = () => box.closest('.scroller') || box.parentElement;
+  let quietSel = false;
+  const apply = kind => {
+    const wasEmpty = box.selectionStart === box.selectionEnd;
+    const res = toggleFormatInText(box.value, box.selectionStart, box.selectionEnd, kind);
+    if (!res) return;
+    if (wasEmpty) {
+      quietSel = true;
+      setTimeout(() => { quietSel = false; }, 0);
+    }
+    if (res.changed) {
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(res.editFrom, res.editTo);
+      document.execCommand(res.insert ? 'insertText' : 'delete', false, res.insert);
+    }
+    box.setSelectionRange(res.from, res.to);
+  };
+  const bar = formatBar({
+    root: host,
+    scrollEl: scroll,
+    contentEl: box,
+    enabled: () => store.get('studio.selectionBar', true),
+    hasSelection: () => box.selectionStart !== box.selectionEnd && !!box.value.slice(box.selectionStart, box.selectionEnd).trim(),
+    editorFocused: () => document.activeElement === box,
+    active: () => activeFormatsInText(box.value, box.selectionStart, box.selectionEnd),
+    toggle(kind, { fromBar }) {
+      apply(kind);
+      if (!fromBar) box.focus({ preventScroll: true });
+    },
+    geometry: () => {
+      const hEl = host(), sc = scroll();
+      if (!hEl || !sc) return null;
+      const hr = hEl.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+      const vp = { left: hr.left, right: hr.right, top: Math.max(hr.top, sr.top), bottom: Math.min(hr.bottom, sr.bottom) };
+      const rects = selectionRectsOf(box, box.selectionStart, box.selectionEnd);
+      if (!rects.length) return null;
+      const br = box.getBoundingClientRect();
+      const leftObs = [...hEl.querySelectorAll('.nt-col, .db-date')].map(visible).filter(Boolean);
+      const rightObs = [...hEl.querySelectorAll('.nt-side .mg > *, .nt-side .nearby-note')].map(visible).filter(Boolean);
+      return {
+        rects,
+        activeEdge: box.selectionDirection === 'backward' ? rects[0] : rects.at(-1),
+        col: { left: br.left, right: br.right },
+        box: vp,
+        lineBlocks: [{ el: box, r: br }],
+        textLines: [{ el: box, r: br }],
+        headings: [],
+        leftObs,
+        rightObs,
+      };
+    },
+    focusBack: () => box.focus({ preventScroll: true }),
+    say,
+  });
+  const onSel = () => {
+    if (quietSel) return;
+    if (document.activeElement === box) {
+      if (box.selectionStart !== box.selectionEnd) {
+        if (!bar.el.hidden) { bar.sync(); bar.move(); }
+        else bar.later();
+      } else {
+        bar.hide();
+      }
+    }
+  };
+  const onKey = e => {
+    if (!box.isConnected) return;
+    if (bar.el.contains(e.target) || document.activeElement === box) {
+      if (bar.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
+      const fk = formatKeyKind(e);
+      if (fk && document.activeElement === box) {
+        e.preventDefault();
+        e.stopPropagation();
+        apply(fk);
+        if (!bar.el.hidden) { bar.sync(); bar.move(); }
+      }
+    }
+  };
+  box.addEventListener('select', onSel);
+  document.addEventListener('selectionchange', onSel);
+  document.addEventListener('keydown', onKey, true);
+  return {
+    hide: bar.hide,
+    destroy() {
+      bar.destroy();
+      box.removeEventListener('select', onSel);
+      document.removeEventListener('selectionchange', onSel);
+      document.removeEventListener('keydown', onKey, true);
+    },
+  };
 }

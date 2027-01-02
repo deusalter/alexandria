@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from '../ui/vendor/codemirror/state.js';
 import { history, undo } from '../ui/vendor/codemirror/commands.js';
 import { bodyOf, join, manuscript, section } from '../ui/studio/text.js';
 import { pieces } from '../ui/studio/setting.js';
-import { activeFormats, toggleFormat } from '../ui/studio/format.js';
+import { activeFormats, activeFormatsInText, formatKeyKind, toggleFormat, toggleFormatInText } from '../ui/studio/format.js';
 
 // Parse each line with setting.js's real inline parser: asserts zero literal markup leaks
 // and returns the rendered style set for each requested word.
@@ -527,6 +527,121 @@ check('with nothing chosen, keys act on the word at the caret or insert a pair a
   equal(edM.text(), 'One ====', 'empty mark pair');
   edM.toggle('mark');
   equal(edM.text(), 'One ', 'empty mark pair removed on second press');
+});
+
+check('plain-text Notes adapter handles frontmatter, code fences, tasks, callouts, overlaps, and key matching', () => {
+  equal(formatKeyKind({ ctrlKey: true, key: 'i' }), 'em', 'Ctrl+I');
+  equal(formatKeyKind({ metaKey: true, key: 'b' }), 'strong', 'Cmd+B');
+  equal(formatKeyKind({ ctrlKey: true, key: 'u' }), 'underline', 'Ctrl+U');
+  equal(formatKeyKind({ ctrlKey: true, shiftKey: true, key: 'H' }), 'mark', 'Ctrl+Shift+H');
+  equal(formatKeyKind({ ctrlKey: true, altKey: true, key: 'i' }), null, 'Alt ignored');
+  equal(formatKeyKind({ ctrlKey: true, shiftKey: true, key: 'i' }), null, 'Shift+I ignored');
+
+  const note = [
+    '---',
+    'title: Salt notes',
+    '---',
+    '',
+    '### Harbour',
+    '',
+    '- [ ] check the lanterns',
+    '> [!note] Keep dry',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    'Plain *water* flows.',
+  ].join('\n');
+
+  // Frontmatter and code fence are untouched.
+  const fmIdx = note.indexOf('Salt notes');
+  equal(toggleFormatInText(note, fmIdx, fmIdx + 4, 'em'), null, 'frontmatter skipped');
+  const codeIdx = note.indexOf('const x');
+  equal(toggleFormatInText(note, codeIdx, codeIdx + 5, 'strong'), null, 'code fence skipped');
+
+  // Task checkbox and callout leads stay outside delimiters.
+  const taskFrom = note.indexOf('check the lanterns'), taskTo = taskFrom + 'check the lanterns'.length;
+  const r1 = toggleFormatInText(note, taskFrom, taskTo, 'underline');
+  equal(r1.text.includes('- [ ] <u>check the lanterns</u>'), true, 'task checkbox lead preserved');
+  equal(activeFormatsInText(r1.text, r1.from, r1.to).underline, true, 'underline active');
+
+  // Partial-word mixed overlap widens cleanly through the same shared engine.
+  const wFrom = note.indexOf('ter* fl'), wTo = wFrom + 'ter* fl'.length;
+  const r2 = toggleFormatInText(note, wFrom, wTo, 'strong');
+  equal(r2.text.includes('Plain ***water*** **flows**.'), true, 'shared overlap widening works in Notes');
+
+  // Caret inside word wraps and toggles back off.
+  const cAt = note.indexOf('Harbour') + 3;
+  const r3 = toggleFormatInText(note, cAt, cAt, 'mark');
+  equal(r3.text.includes('### ==Harbour=='), true, 'caret word mark on heading');
+  const r4 = toggleFormatInText(r3.text, r3.from, r3.to, 'mark');
+  equal(r4.text.includes('### Harbour'), true, 'second caret mark removes ==');
+});
+
+check('format only prose, preserving destinations, code and table syntax', () => {
+  for (const [kind, left, right] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
+    const f = t => left + t + right;
+    for (const [body, word] of [['[[Other|the other]]', 'the other'], ['[here](url)', 'here'], ['two `a ** b` three', 'three']]) {
+      const src = 'One ' + f(body) + ' four';
+      const ed = make(src);
+      ed.pick(word);
+      ed.toggle(kind);
+      const start = src.indexOf(word);
+      const result = toggleFormatInText(src, start, start + word.length, kind);
+      equal(result?.text, ed.text(), kind + ' same result in both editors');
+      equal(ed.text(), 'One ' + (word !== 'three' ? body : f('two `a ** b`') + ' three') + ' four', kind + ' remove across protected content');
+      ed.undo();
+      equal(ed.text(), src, kind + ' restore protected content');
+    }
+    const protectedLine = 'One ' + f('two `foo` three') + ' four.';
+    for (const [pick, expected] of [['two `fo', 'two ' + f('`foo` three')], ['oo` three', f('two `foo`') + ' three']]) {
+      const start = protectedLine.indexOf(pick);
+      equal(toggleFormatInText(protectedLine, start, start + pick.length, kind)?.text,
+        'One ' + expected + ' four.', kind + ' clips at inline code');
+    }
+    const phrase = 'two `a ** b` three';
+    const marked = 'One ' + f(phrase) + ' four';
+    const caret = marked.indexOf('three') + 2;
+    const removed = toggleFormatInText(marked, caret, caret, kind);
+    equal(removed?.text, 'One ' + phrase + ' four', kind + ' preserves inline code');
+    equal([removed.from, removed.to], [caret - left.length, caret - left.length], kind + ' keeps caret');
+    const table = '| Left | Right |\n| --- | --- |\n| Red | Blue |';
+    for (const [src, pick, expected = src] of [
+      ['See [[Other]] now.', 'Other', 'See ' + f('[[Other]]') + ' now.'],
+      ['[[Other|the other]]', 'Other'],
+      ['[[Other|the other]]', 'the other', '[[Other|' + f('the other') + ']]'],
+      ['[here](https://a.b/c_d)', 'c_d'],
+      ['See [here](url)', 'See [he', f('See') + ' [' + f('he') + 're](url)'],
+      ['https://a.b/c_d', 'c_d'], ['![alt](pic.png)', 'alt'],
+      ['<span>word</span>', 'span'], ['[^note]', 'note'],
+      ['| Head |\n| --- |\n| Body |', '| --- |'],
+      ['My Heading\n==========\n\nBody text', '=========='],
+      [table, table, table.replace(/Left|Right|Red|Blue/g, f)],
+      [table, 'Red | Blue', table.replace(/Red|Blue/g, f)],
+      ['```js\nword\n```', 'word'],
+      ['Use `**foo**` here', 'Use `**foo**` here', f('Use') + ' `**foo**` ' + f('here')],
+      ['%%secret%%', 'secret'], ['A %%secret%% B', 'A %%secret%% B', f('A %%secret%% B')],
+    ]) {
+      const start = src.indexOf(pick);
+      const on = toggleFormatInText(src, start, start + pick.length, kind);
+      equal(on?.text ?? src, expected, kind + ' Notes on ' + src);
+      if (expected !== src) {
+        equal(toggleFormatInText(on.text, on.from, on.to, kind)?.text, src, kind + ' Notes off ' + src);
+      }
+      const ed = make(src);
+      ed.pick(pick);
+      ed.toggle(kind);
+      equal(ed.text(), expected, kind + ' on ' + src);
+      if (expected !== src) {
+        equal(ed.active()[kind], true, kind + ' active ' + src);
+        ed.toggle(kind);
+        equal(ed.text(), src, kind + ' off ' + src);
+        ed.undo();
+        equal(ed.text(), expected, kind + ' undo ' + src);
+      }
+    }
+  }
 });
 
 console.log(`${passed} passed, ${failed} failed`);
