@@ -1,0 +1,670 @@
+/* Studio's new front page (.page.studio-front):
+   Head (title + quiet switcher + one Write button), top stage (your real sheet + newest letter,
+   or an open book of two facing pages when no letter stands yet), and the whole book along the
+   bottom drawn from its own sentences. No cards, no rounded boxes, no captions, no counts. */
+
+.page.studio-front {
+  --sf-sheet: var(--pf-sheet, var(--md-sheet, var(--lg-sheet, var(--leaf, var(--ground-2)))));
+  --sf-edge: var(--pf-edge, var(--md-edge, var(--lg-edge, var(--rule))));
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, var(--ground));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100%;
+  max-width: none;
+  margin: 0;
+  padding: clamp(18px, 2.4vh, 28px) clamp(26px, 3.4vw, 64px) clamp(14px, 1.8vh, 24px);
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--ground);
+  color: var(--ground-ink, var(--ink));
+  outline: none;
+}
+
+/* Top-bar navigation already offsets #main by --bar-h; keep normal breathing room. */
+/* When the left bar is folded or overlays, clear the top-left unfold button cleanly. */
+html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page.studio-front {
+  padding-top: max(48px, clamp(18px, 2.4vh, 28px));
+}
+
+/* When the agents' hand stands open at the right, keep the front page and Write button clear of it. */
+body.hand-open .page.studio-front {
+  width: calc(100% - var(--hand-w));
+  margin-inline: 0 auto;
+}
+
+.page.studio-front button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.page.studio-front a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.page.studio-front :focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 3px;
+}
+
+/* ---- 1. Head ---- */
+.sf-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: clamp(44px, 5.4vh, 62px);
+  margin-bottom: clamp(14px, 2vh, 26px);
+}
+
+.sf-title-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sf-title {
+  margin: 0 0 -0.14em;
+  padding-bottom: 0.14em;
+  font-family: var(--f-display);
+  font-style: var(--title-style, normal);
+  font-weight: var(--title-weight, 400);
+  font-size: clamp(28px, calc(44 * var(--u, 1px)), 48px);
+  line-height: 1.24;
+  letter-spacing: -0.012em;
+  color: var(--ground-ink, var(--ink));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sf-switch {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  font-family: var(--f-label);
+  font-size: 14px;
+  color: var(--ground-soft, var(--ink-soft));
+  transition: color var(--m-1, 120ms);
+}
+.sf-switch:hover,
+.sf-switch[aria-expanded="true"] {
+  color: var(--ground-ink, var(--ink));
+}
+
+.sf-head-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(16px, 1.8vw, 26px);
+}
+
+.page.studio-front .sf-have-read {
+  font-family: var(--f-label);
+  font-size: clamp(13px, calc(15 * var(--u, 1px)), 16px);
+  letter-spacing: var(--label-track, 0.02em);
+  color: var(--ground-soft, var(--ink-soft));
+  padding: 6px 2px;
+  border-bottom: 1px solid transparent;
+  transition: color var(--m-1, 120ms), border-color var(--m-1, 120ms);
+}
+.page.studio-front .sf-have-read:hover,
+.page.studio-front .sf-have-read:focus-visible {
+  color: var(--ground-ink, var(--ink));
+  border-bottom-color: currentColor;
+}
+
+.page.studio-front .sf-write {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(40px, 4.6vh, 52px);
+  padding: 0 clamp(20px, 1.6vw, 28px);
+  background: var(--sf-act);
+  color: var(--sf-on-act);
+  font-family: var(--f-label);
+  font-size: clamp(15px, calc(18 * var(--u, 1px)), 20px);
+  font-weight: 400;
+  letter-spacing: var(--label-track, 0.03em);
+  border-radius: 0;
+  transition: filter var(--m-1, 120ms), transform var(--m-1, 120ms);
+}
+.page.studio-front .sf-write:hover {
+  filter: brightness(1.08);
+}
+
+/* Switcher menu */
+.page.studio-front .tb-switcher-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 40;
+  min-width: 220px;
+  max-width: min(360px, 80vw);
+  padding: 6px 0;
+  box-sizing: border-box;
+  max-height: 70vh; /* set to the room there is as it opens */
+  color: var(--ink);
+  background: var(--sf-sheet);
+  border: 1px solid var(--sf-edge);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+}
+.page.studio-front .tb-switcher-menu[hidden] { display: none; }
+.page.studio-front .sh-works-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+html .page.studio-front .sh-works-list .sh-works-item:focus-visible { outline-offset: -2px !important; box-shadow: none !important; } /* the list would cut a ring drawn outside the row (shell.css draws it there) */
+.page.studio-front .sh-works-acts { flex: none; display: flex; flex-direction: column; }
+.page.studio-front .sh-works-list + .sh-works-acts { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
+.page.studio-front .sh-works-item {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  text-align: left;
+  font-family: var(--f-text);
+  font-size: 15px;
+  color: var(--ink);
+}
+.page.studio-front .sh-works-name, .page.studio-front .sh-works-words { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+.page.studio-front .sh-works-words { font-family: var(--f-you); font-size: 13px; color: var(--ink-soft); }
+.page.studio-front .sh-works-item:hover,
+.page.studio-front .sh-works-item:focus-visible {
+  background: var(--wash-1);
+  outline: none;
+}
+.page.studio-front .sh-works-all,
+.page.studio-front .sh-works-new,
+.page.studio-front .sh-works-bring,
+.page.studio-front .sh-works-thought {
+  font-family: var(--f-label);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+/* ---- 2. Top Stage (Sheet + Letter, or Facing-Page Open Book) ---- */
+.sf-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  margin-bottom: clamp(18px, 2.8vh, 42px);
+}
+
+.sf-stage.has-letter {
+  grid-template-columns: minmax(0, 1.68fr) minmax(280px, 1fr);
+  gap: clamp(28px, 3.8vw, 70px);
+}
+
+.sf-stage.is-empty {
+  grid-template-columns: minmax(0, 880px);
+}
+
+/* Open book of two facing pages when no letter is present */
+.sf-spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: 100%;
+  max-width: 1760px;
+  min-height: 0;
+  height: 100%;
+  position: relative;
+}
+
+.sf-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: clamp(22px, 3.2vh, 44px) clamp(26px, 3vw, 56px) clamp(20px, 2.6vh, 36px);
+  background: var(--sf-sheet);
+  border: 1px solid var(--sf-edge);
+  color: var(--ink);
+  overflow: hidden;
+  cursor: text;
+  transition: border-color var(--dur, 120ms) var(--ease, ease);
+}
+
+.sf-sheet:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--sf-edge));
+}
+
+/* Facing pages join cleanly at a spine hairline */
+.sf-spread .sf-page-prev {
+  border-right-color: color-mix(in srgb, var(--rule) 82%, transparent);
+}
+.sf-spread .sf-page-now {
+  border-left: 0;
+  box-shadow: inset 18px 0 24px -22px rgba(0, 0, 0, 0.28);
+}
+html[data-light="day"] .sf-spread .sf-page-now {
+  box-shadow: inset 18px 0 24px -22px rgba(24, 20, 16, 0.14);
+}
+.sf-spread .sf-page-prev.is-verso {
+  cursor: default;
+  justify-content: center;
+  align-items: center;
+}
+.sf-spread .sf-page-prev.is-verso:hover {
+  border-color: var(--sf-edge);
+  border-right-color: color-mix(in srgb, var(--rule) 82%, transparent);
+}
+.sf-verso-mark {
+  font-family: var(--f-display);
+  font-style: var(--title-style, italic);
+  font-weight: var(--title-weight, 400);
+  font-size: clamp(22px, 2vw, 30px);
+  color: var(--ink-soft);
+  opacity: 0.45;
+  text-align: center;
+  padding: 0 10%;
+}
+
+.sf-sheet-head {
+  flex: 0 0 auto;
+  margin-bottom: clamp(12px, 1.6vh, 20px);
+}
+
+/* Quiet printed-book running head when an open spread starts mid-chapter */
+.sf-running {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: -6px 0 clamp(10px, 1.3vh, 16px);
+  color: var(--ink-soft);
+  opacity: 0.72;
+}
+.sf-running-no {
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: var(--label-track, 0.04em);
+  color: var(--accent);
+}
+.sf-running-title {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+.sf-sheet-head[hidden] { display: none; }
+
+.sf-ch-no {
+  font-family: var(--f-label);
+  font-size: clamp(11.5px, calc(13 * var(--u, 1px)), 13.5px);
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  line-height: 1.2;
+}
+
+.sf-ch-title {
+  margin: 2px 0 0;
+  font-family: var(--f-display);
+  font-style: var(--title-style, normal);
+  font-weight: var(--title-weight, 400);
+  font-size: clamp(22px, calc(32 * var(--u, 1px)), 34px);
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.sf-prose {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  max-width: var(--measure, 66ch);
+  font-family: var(--f-draft, var(--f-you, var(--f-text)));
+  font-size: clamp(16px, var(--write, var(--text-size, 20px)), 21px);
+  line-height: var(--leading, 1.56);
+  color: var(--ink);
+  font-variant-numeric: oldstyle-nums;
+  font-kerning: normal;
+}
+
+.sf-p {
+  margin: 0;
+  text-indent: 1.35em;
+}
+.sf-p:first-child,
+.sf-p.is-mid-para {
+  text-indent: 0;
+}
+.sf-p + .sf-p {
+  margin-top: 0;
+}
+.sf-p em { font-style: italic; }
+.sf-p em em { font-style: normal; }
+.sf-p strong { font-weight: 700; }
+.sf-p u { text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+.sf-p mark { background: var(--mark-bg); color: inherit; padding: 0.04em 0; }
+.sf-p .sc { font-variant-caps: small-caps; }
+
+.sf-ellipsis {
+  font-style: normal;
+  color: var(--ink-soft);
+}
+
+.sf-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.08em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--accent);
+}
+
+.sf-letter {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  padding-top: 6px;
+}
+.sf-letter[hidden] { display: none; }
+
+/* ---- 3. Bottom Strip (The Whole Book Drawn From Its Sentences) ---- */
+.sf-gait-wrap {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sf-gait-wrap[hidden] { display: none; }
+
+.sf-gait-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(192px, 25vh, 270px);
+  outline: none;
+}
+.sf-gait-stage:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 4px;
+}
+
+.sf-gait-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sf-gait-echo {
+  min-height: 1.5em;
+  line-height: 1.5;
+  font-family: var(--f-text);
+  font-size: clamp(13.5px, calc(15 * var(--u, 1px)), 15.5px);
+  color: var(--ground-soft, var(--ink-soft));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Responsive tightening for 1280×800, narrow, and 2560 wide ---- */
+@media (min-width: 2200px) {
+  .page.studio-front {
+    padding: 32px clamp(72px, 5vw, 128px) 28px;
+  }
+  .sf-head,
+  .sf-stage,
+  .sf-gait-wrap {
+    max-width: 1920px;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+
+@media (max-height: 840px) {
+  .page.studio-front {
+    padding: 14px clamp(22px, 2.8vw, 44px) 10px;
+  }
+  .sf-head {
+    margin-bottom: 10px;
+    min-height: 40px;
+  }
+  .sf-title {
+    font-size: clamp(26px, 2.6vw, 36px);
+  }
+  .sf-stage {
+    margin-bottom: 12px;
+  }
+  .sf-sheet {
+    padding: 18px 26px 16px;
+  }
+  .sf-ch-title {
+    font-size: clamp(20px, 2vw, 26px);
+  }
+  .sf-prose {
+    font-size: clamp(15.5px, 1.45vw, 17.5px);
+    line-height: 1.52;
+  }
+  .sf-gait-stage {
+    height: clamp(184px, 25vh, 212px);
+  }
+}
+
+@media (max-width: 960px) {
+  .sf-stage.has-letter {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .sf-spread {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sf-spread .sf-page-prev {
+    display: none;
+  }
+  .sf-spread .sf-page-now {
+    border-left: 1px solid var(--sf-edge);
+    box-shadow: none;
+  }
+}
+
+/* ---- Theme Craft: Proof, Mordant, Legenda ---- */
+
+/* Proof: crisp press-sheet stock, pixel-sharp cobalt button, exact draw-a.png proportions */
+html[data-theme="proof"] .page.studio-front {
+  --sf-sheet: var(--pf-sheet);
+  --sf-edge: var(--pf-edge);
+  --sf-act: var(--act);
+  --sf-on-act: var(--on-act);
+}
+html[data-theme="proof"] .page.studio-front .sf-write {
+  letter-spacing: 0.03em;
+}
+
+/* Mordant: warm damp wove paper (day) / wiped copper plate (night), italic Fell display, rust/ember action */
+html[data-theme="mordant"] .page.studio-front {
+  --sf-sheet: var(--md-sheet);
+  --sf-edge: var(--md-edge);
+  --sf-act: var(--accent);
+  --sf-on-act: var(--ground);
+}
+html[data-theme="mordant"][data-light="day"] .page.studio-front .sf-sheet {
+  box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 55%, transparent), 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
+}
+html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-sheet {
+  background:
+    radial-gradient(120% 70% at 28% 18%, rgba(233, 163, 107, 0.05), transparent 62%),
+    var(--md-sheet);
+  border-color: color-mix(in srgb, #6d4a33 78%, transparent);
+  outline: 1px solid color-mix(in srgb, #8a6246 42%, transparent);
+  outline-offset: -5px;
+}
+html[data-theme="mordant"][data-light="night"] .page.studio-front .sf-write {
+  --sf-on-act: #15100D;
+}
+
+/* Legenda: salt-pan codex sheet, Bodoni italic title, Admiralty-blue action, fine hairline gutter */
+html[data-theme="legenda"] .page.studio-front {
+  --sf-sheet: var(--lg-sheet);
+  --sf-edge: var(--lg-edge);
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, var(--ground));
+}
+html[data-theme="legenda"] .page.studio-front .sf-write {
+  font-family: var(--f-mono, var(--f-label));
+  font-size: clamp(14px, calc(15.5 * var(--u, 1px)), 16.5px);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+html[data-theme="legenda"] .page.studio-front .sf-ch-no {
+  font-family: var(--f-mono, var(--f-label));
+}
+
+/* Selvedge: raw linen ground, crisp hemmed sheet, deep dyed selvedge button, Jacquard display breathing room */
+html[data-theme="selvedge"] .page.studio-front {
+  --sf-sheet: color-mix(in srgb, var(--leaf) 96%, #ffffff);
+  --sf-edge: var(--rule);
+  --sf-act: var(--accent-ink, #9A5200);
+  --sf-on-act: #FAF9F6;
+}
+html[data-theme="selvedge"][data-light="night"] .page.studio-front {
+  --sf-sheet: var(--sv-paper, color-mix(in srgb, var(--leaf) 92%, #ffffff 4%));
+  --sf-edge: var(--sv-paper-edge, var(--rule));
+  --sf-act: var(--accent);
+  --sf-on-act: #141210;
+}
+html[data-theme="selvedge"] .page.studio-front .sf-title {
+  font-size: clamp(32px, calc(48 * var(--u, 1px)), 54px);
+  line-height: 1.2;
+}
+html[data-theme="selvedge"] .page.studio-front .sf-sheet {
+  border-style: solid;
+}
+
+/* Habitus: stone archival table, crisp cream index sheet, Bodoni title, carmine button */
+html[data-theme="habitus"] .page.studio-front {
+  --sf-sheet: var(--leaf);
+  --sf-edge: var(--rule);
+  --sf-act: var(--accent);
+  --sf-on-act: #F8F7F2;
+}
+html[data-theme="habitus"][data-light="night"] .page.studio-front {
+  --sf-on-act: #161412;
+}
+html[data-theme="habitus"] .page.studio-front .sf-title {
+  letter-spacing: -0.018em;
+}
+html[data-theme="habitus"] .page.studio-front .sf-write {
+  letter-spacing: 0.04em;
+}
+
+/* Fair Sheet: press-proof rag sheet on warm stone desk, slate-teal action */
+html[data-theme="fairsheet"] .page.studio-front {
+  --sf-sheet: var(--leaf);
+  --sf-edge: color-mix(in srgb, var(--rule) 78%, transparent);
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, var(--leaf));
+}
+html[data-theme="fairsheet"] .page.studio-front .sf-sheet {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--rule) 58%, transparent);
+  outline-offset: -4px;
+}
+
+/* Zwischenraum: dark hessian exhibition wall, warm bright print sheet (day) / nocturnal print (night), vermilion action */
+html[data-theme="zwischenraum"] .page.studio-front {
+  --sf-sheet: var(--leaf);
+  --sf-edge: color-mix(in srgb, var(--ground-ink) 20%, transparent);
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, #FAF7F0);
+}
+html[data-theme="zwischenraum"][data-light="day"] .page.studio-front .sf-sheet {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+}
+html[data-theme="zwischenraum"][data-light="day"] .page.studio-front .sf-spread .sf-page-prev {
+  border-right-color: rgba(30, 28, 25, 0.16);
+}
+html[data-theme="zwischenraum"] .page.studio-front .sf-write {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: clamp(13px, calc(14.5 * var(--u, 1px)), 15.5px);
+}
+
+/* Paper Engine: layered cut-paper sheet with crisp deckle drop edge, Junicode display, vermilion stamp */
+html[data-theme="engine"] .page.studio-front {
+  --sf-sheet: var(--leaf);
+  --sf-edge: var(--rule);
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, #FAF8F1);
+}
+html[data-theme="engine"][data-light="day"] .page.studio-front .sf-sheet {
+  box-shadow: 2px 3px 0 color-mix(in srgb, var(--ink) 11%, transparent);
+}
+html[data-theme="engine"][data-light="day"] .page.studio-front .sf-spread .sf-page-now {
+  box-shadow: inset 18px 0 24px -22px rgba(24, 20, 16, 0.14), 2px 3px 0 color-mix(in srgb, var(--ink) 11%, transparent);
+}
+html[data-theme="engine"][data-light="night"] .page.studio-front .sf-sheet {
+  box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.42);
+}
+
+/* Glossa: scholarly manuscript vellum, rubricated crimson button, quiet hairline edge */
+html[data-theme="glossa"] .page.studio-front {
+  --sf-sheet: color-mix(in srgb, var(--leaf) 92%, #ffffff);
+  --sf-edge: color-mix(in srgb, var(--rule) 82%, transparent);
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, #F5F1E6);
+}
+html[data-theme="glossa"][data-light="night"] .page.studio-front {
+  --sf-sheet: color-mix(in srgb, var(--leaf) 94%, #ffffff 4%);
+}
+
+/* TACET: pale slate score ground, cool paper leaf, restrained vermilion cue */
+html[data-theme="tacet"] .page.studio-front {
+  --sf-sheet: color-mix(in srgb, var(--leaf) 82%, #ffffff);
+  --sf-edge: var(--rule);
+  --sf-act: var(--accent);
+  --sf-on-act: #F6F7F8;
+}
+html[data-theme="tacet"][data-light="night"] .page.studio-front {
+  --sf-sheet: var(--t-studio-leaf, color-mix(in srgb, var(--leaf) 90%, #ffffff 5%));
+  --sf-on-act: #121418;
+}
+html[data-theme="tacet"] .page.studio-front .sf-write {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: clamp(13px, calc(14.5 * var(--u, 1px)), 15.5px);
+}
+
+/* Lucubration: midnight study desk, warm lamplit parchment sheet, Cormorant title, ember action */
+html[data-theme="lucubration"] .page.studio-front {
+  --sf-sheet: var(--luc-sheet, var(--leaf));
+  --sf-edge: var(--luc-edge, color-mix(in srgb, var(--ink) 20%, transparent));
+  --sf-act: var(--act, var(--accent));
+  --sf-on-act: var(--on-act, #F6EFE2);
+}
+html[data-theme="lucubration"][data-light="night"] .page.studio-front .sf-sheet {
+  background:
+    radial-gradient(125% 75% at 32% 16%, rgba(233, 169, 91, 0.06), transparent 64%),
+    var(--luc-sheet, var(--leaf));
+  box-shadow: 0 12px 32px var(--luc-shadow, rgba(5, 5, 12, 0.55));
+}
+html[data-theme="lucubration"] .page.studio-front .sf-title {
+  font-size: clamp(30px, calc(48 * var(--u, 1px)), 54px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page.studio-front *,
+  .page.studio-front *::before,
+  .page.studio-front *::after {
+    transition: none !important;
+  }
+}

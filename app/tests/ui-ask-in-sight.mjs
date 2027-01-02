@@ -5,7 +5,7 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
 const TEXT = Array.from({ length: 12 }, (_, i) => `Line ${i} of the road, where the lorries stood in the yard with their lamps on.`).join('\n\n');
-const PANELS = [['Control+f', 'Find'], ['Alt+c', 'Contents'], ['Alt+v', 'Versions'], ['Alt+s', 'Sources']];
+const PANELS = [['Control+f', 'Find'], ['Alt+c', 'Contents'], ['Alt+v', 'History'], ['Alt+s', 'Sources']];
 async function open(installed = true) {
   const a = await t.archive({ title: 'The Salt Road', chapters: [{ n: 1, title: 'The Weighbridge', text: TEXT }] }), p = t.watch(await (await t.context()).newPage());
   await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed, version: '1' }] }));

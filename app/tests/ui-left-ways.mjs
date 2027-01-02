@@ -150,14 +150,14 @@ try {
 
     // Clicking Studio itself still opens the Studio dashboard when not written today
     await page.locator('#places .place[href="#studio"]').click();
-    await page.waitForSelector('.page.studio-table, .tb-open-sheet', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-front, .sf-sheet', { timeout: 15000 });
     // And from the Studio dashboard, 1 press on the Studio resume still jumps straight to chapter 2
     assert.equal(await page.locator('#places .rail-resume[data-resume="studio"]').isVisible(), true);
     await page.locator('#places .rail-resume[data-resume="studio"]').click();
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
     await page.waitForFunction(id => location.hash.startsWith(`#studio/${id}/02`), msId, { timeout: 10000 });
     await page.keyboard.press('Alt+ArrowLeft');
-    await page.waitForSelector('.page.studio-table, .tb-open-sheet', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-front, .sf-sheet', { timeout: 15000 });
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
   });

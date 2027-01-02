@@ -458,8 +458,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     // 1. Lazy Alt+O (People), Alt+J (Days), Alt+V (Versions) with immediate typing
     for (const [chord, sel, typed, label] of [
       ['Alt+o', '.people-page:not([hidden])', 'Hale', 'People'],
-      ['Alt+j', '.desk-days:not([hidden])', 'Winter', 'Days'],
-      ['Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Draft', 'Versions'],
+      ['Alt+j', '.desk-panel[aria-label="History"]:not([hidden])', 'Winter', 'Days'],
+      ['Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'Draft', 'Versions'],
     ]) {
       await focusAtEnd();
       await p.keyboard.press(chord);

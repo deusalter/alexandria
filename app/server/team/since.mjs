@@ -17,6 +17,7 @@ import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
 import { novelOfNote } from './novel.mjs';
+import { afterStands } from '../readers/material.mjs';
 import { keyOf } from './reading.mjs';
 
 // A question and its answer brought to the project by “Work on this”
@@ -138,6 +139,8 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
     const got = await given(b); if (!got) return false;
     const gotCheck = got.filter((i) => (i.ref || i.workId) && i.kind !== 'request' && i.kind !== 'work' && !/^a-\d+:/.test(i.ref || ''));
     if (gotCheck.length && (await filterOutboundItems(archiveDir, gotCheck.map((i) => ({ ref: i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref, ...(i.workId ? { workId: i.workId } : {}), ...(i.kind ? { kind: i.kind } : {}) })))).excluded.length) return false;
+    // What it was told that the work is after: only while it would be told all of that today.
+    for (const i of got) if (i.kind === 'after' && !await afterStands(archiveDir, i.ref.replace(/:after$/, ''), i.text).catch(() => false)) return false;
     for (const i of gotCheck) {
       if (!(await refAllowedByBook(i.ref || i.workId, { workId: i.workId }))) return false;
     }

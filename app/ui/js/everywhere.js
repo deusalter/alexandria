@@ -21,7 +21,7 @@ export function addEverywhere() {
   command({ id: 'go.morning', name: 'Morning page', keys: ['0'], group: 'Go', run: () => go('#morning') });
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => goPlace(p.id) });
   const all = [
-    { id: 'search', name: 'Search', get keys() { return state.route?.surface === 'reader' ? ['/', 'Ctrl K'] : ['/', 'G', 'Ctrl K']; }, group: 'Go', run: () => searchFor(true) },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'open-note', name: 'Open a note', keys: ['Ctrl O'], group: 'Go', run: () => openNoteFinder() },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => goPlace('settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
