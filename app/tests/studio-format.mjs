@@ -889,6 +889,13 @@ check('plain-text Notes adapter handles frontmatter, code fences, tasks, callout
   equal(r3.text.includes('### ==Harbour=='), true, 'caret word mark on heading');
   const r4 = toggleFormatInText(r3.text, r3.from, r3.to, 'mark');
   equal(r4.text.includes('### Harbour'), true, 'second caret mark removes ==');
+
+  // Double-underscore bold (__...__) unwraps cleanly at caret while keeping single _em_.
+  const under = 'One __two three four__ and _five_';
+  const uAt = under.indexOf('three') + 2;
+  const r5 = toggleFormatInText(under, uAt, uAt, 'strong');
+  equal(r5.text, 'One two three four and _five_', 'double-underscore bold unwrapped at caret');
+  equal([r5.from, r5.to], [uAt - 2, uAt - 2], 'caret stays in place after __ unwrap');
 });
 
 check('plain-text Notes adapter matches Studio across protected syntax, code clips, caret unwrap, and Setext underlines', () => {

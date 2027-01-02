@@ -83,15 +83,37 @@ function masked(text) {
   for (const [lo, hi] of [...hardRanges, ...bridgeRanges, ...wikiRanges]) for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(chars[i])) chars[i] = 'x';
   return chars.join('');
 }
+const UNDER_PUNCT = /[\p{P}\p{S}]/u;
 function allSpansOf(text) {
+  const mText = masked(text);
   const spans = [], add = (kind, p, a, b, skip = 0) => spans.push({
     kind, openStart: p.from + skip, openEnd: p.from + skip + a, closeStart: p.to - (p.b ? skip + b : 0), closeEnd: p.to - (p.b ? skip : 0),
     ...(kind === 'em' && { delim: text[p.from] }), ...(p.open && { unclosed: true }),
   });
-  for (const p of pieces(masked(text), 0, [], { open: true })) {
+  for (const p of pieces(mText, 0, [], { open: true })) {
     if (p.kind === 'em' || p.kind === 'strong' || p.kind === 'mark') add(p.kind, p, p.a, p.b);
     else if (p.kind === 'u') add('underline', p, p.a, p.b);
     else if (p.kind === 'both') { add('em', p, 1, 1); add('strong', p, 2, 2, 1); }
+  }
+  // CommonMark __bold__ (inline.js parses single _em_, not double __strong__).
+  let openUnder = null;
+  for (let i = 0; i < mText.length; i++) {
+    if (mText[i] !== '_') continue;
+    let n = 1; while (mText[i + n] === '_') n++;
+    if (n === 2) {
+      const prev = i > 0 ? mText[i - 1] : '', next = i + 2 < mText.length ? mText[i + 2] : '';
+      const ps = !prev || /\s/.test(prev), ns = !next || /\s/.test(next);
+      const pp = !ps && UNDER_PUNCT.test(prev), np = !ns && UNDER_PUNCT.test(next);
+      const left = !ns && (!np || ps || pp), right = !ps && (!pp || ns || np);
+      const canOpen = left && (!right || pp), canClose = right && (!left || np);
+      if (openUnder != null && canClose && i > openUnder + 2) {
+        spans.push({ kind: 'strong', openStart: openUnder, openEnd: openUnder + 2, closeStart: i, closeEnd: i + 2, delim: '_' });
+        openUnder = null;
+      } else if (openUnder == null && canOpen) {
+        openUnder = i;
+      }
+    }
+    i += n - 1;
   }
   // A <u> or == that begins the paragraph and is never closed shows as signs; the keys still take it away.
   for (const kind of ['underline', 'mark']) for (const s of parsePaired(text, kind)) if (s.unclosed && !spans.some((x) => x.openStart === s.openStart)) spans.push(s);
