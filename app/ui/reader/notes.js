@@ -68,24 +68,9 @@ export function makeNotes(o) {
     // Escape leaves you on the sentence the note is written at. A note left empty goes, so then the paragraph keeps the keys.
     it.back = (quiet) => {
       const mark = find();
-      if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return;
-      mark.tabIndex = -1;
-      if (mark._quietWake) { mark.removeEventListener('focusout', mark._quietWake); mark.removeEventListener('keydown', mark._quietWake); mark._quietWake = null; }
-      delete mark.dataset.quietFocus;
-      if (quiet) {
-        mark.dataset.quietFocus = '';
-        const wake = (e) => {
-          if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta|ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) return;
-          delete mark.dataset.quietFocus;
-          mark.removeEventListener('focusout', wake);
-          mark.removeEventListener('keydown', wake);
-          if (mark._quietWake === wake) mark._quietWake = null;
-        };
-        mark._quietWake = wake;
-        mark.addEventListener('focusout', wake);
-        mark.addEventListener('keydown', wake);
-      }
-      mark.focus({ preventScroll: true });
+      if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return false;
+      page.land(m.block, { quiet, on: mark });
+      return true;
     };
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0, pointerFocus = false, afterPointer = null;
@@ -127,7 +112,7 @@ export function makeNotes(o) {
     });
     words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) setOpen(false); lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { setOpen(false); flow().settle(page); } });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; setOpen(false); words.blur(); page.land(m.block, { quiet }); it.back(quiet); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; setOpen(false); words.blur(); if (!it.back(quiet)) page.land(m.block, { quiet }); } });
     m._words = words; m._syncEmpty = syncEmpty; return it;
   }
   function items(page) {

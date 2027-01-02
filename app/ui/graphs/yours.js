@@ -915,18 +915,18 @@ export function yours(archive) {
       },
       at,
       view: () => ({ books: ops.view(), yours: painter.view() }),
-      giveBack(v) {
+      giveBack(v, o) {
         if (!v) return;
         const bv = 'books' in v ? v.books : v;
-        if (bv != null) ops.giveBack(bv);
+        if (bv != null) ops.giveBack(bv, o);
         if ('yours' in v) painter.giveBack(v.yours);
       },
-      restore(v) {
+      restore(v, o) {
         if (!v) return;
         const bv = 'books' in v ? v.books : v;
         if (bv != null) {
-          if (ops.restore) ops.restore(bv);
-          else ops.giveBack(bv);
+          if (ops.restore) ops.restore(bv, o);
+          else ops.giveBack(bv, o);
         }
         if ('yours' in v) painter.giveBack(v.yours);
       },

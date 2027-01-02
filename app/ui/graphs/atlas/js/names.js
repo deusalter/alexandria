@@ -24,7 +24,7 @@ export function createNames(canvas, init) {
     for (let a = k; a >= 0; a = lands[a].parent) if (a === anc) return true;
     return false;
   };
-  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [];
+  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [], noteOrder = [];
   let topIdx = new Int32Array(0), bookIdx = [];
   let worldGeom = null, worldGeomGen = -1, worldGeomAt = null;
   let layEdgeBuf = [], layBotBuf = [];
@@ -67,6 +67,9 @@ export function createNames(canvas, init) {
     if (oldLandShownById) lands.forEach((l, k) => { const v = oldLandShownById.get(l.id); if (v) landShown[k] = v; });
     said = lands.map(l => (oldSaidById?.get(l.id) ? { ...oldSaidById.get(l.id) } : { px: 0, dx: NaN, dy: NaN, side: null }));
     order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
+    noteOrder = [];
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'note') noteOrder.push(i);
+    noteOrder.sort((a, b) => rank[b] - rank[a] || a - b);
     topIdx = new Int32Array(lands.length);
     for (let k = 0; k < lands.length; k++) topIdx[k] = topOf(k);
     bookIdx = [];
@@ -817,11 +820,26 @@ export function createNames(canvas, init) {
         const dy = bb < R.t ? R.t - bb : bt > R.b ? bt - R.b : 0;
         return Math.hypot(dx, dy);
       };
-      const ownsSpot = (k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNb) => {
+      const ownsSpot = (k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNb, isEdgeSignpost = false) => {
         const ownR = landBounds[k];
         if (!ownR) return true;
         const ownCenterD = ptToRect(cx, cy, ownR);
         const ownEdgeD = rectToRect(bl, bt, br, bb, ownR);
+        // Edge signposts for partially or wholly off-screen neighbours stand at the viewport edge pointing toward them;
+        // do not reject them for their off-screen distance or for standing beside the viewport-filling land you are inside.
+        if (isEdgeSignpost) {
+          const ownDepth = lands[k].depth;
+          for (let j = 0; j < lands.length; j++) {
+            if (j === k || j === standing || isAncOf(standing, j)) continue;
+            const otherR = landBounds[j];
+            if (!otherR) continue;
+            if (ownDepth === 0 && lands[j].depth > 0 && !otherR.shut) continue;
+            if (isAncOf(k, j) || isAncOf(j, k)) continue;
+            // Only guard against sitting directly on top of another visible neighbour's contour.
+            if (rectToRect(bl, bt, br, bb, otherR) <= 2) return false;
+          }
+          return true;
+        }
         // Never float detached in empty space away from own land.
         if (ownEdgeD > maxEdgeGap) return false;
         const maxCenterReach = isNb
@@ -833,6 +851,7 @@ export function createNames(canvas, init) {
         const ownDepth = lands[k].depth;
         for (let j = 0; j < lands.length; j++) {
           if (j === k) continue;
+          if (isNb && (j === standing || isAncOf(standing, j))) continue;
           const otherR = landBounds[j];
           if (!otherR) continue;
           if (ownDepth === 0 && lands[j].depth > 0 && !otherR.shut) continue;
@@ -923,6 +942,7 @@ export function createNames(canvas, init) {
           const stepY = pxTry * 1.15;
           return { px: pxTry, lines: lns, wide: wd, high: pxTry + (lns.length - 1) * stepY, lineStep: stepY };
         };
+        const isEdgeSignpost = isNeighbour && (!landVisible || landL < 0 || landR > end || landT < 0 || landB > h);
         const tryPlace = (m, strictNotes) => {
           if (m.wide > end - 12) return null;
           const inBounds = (cx, cy) => cx - m.wide / 2 >= 4 && cx + m.wide / 2 <= end - 4 && cy - m.high * 0.55 >= 4 && cy + m.high * 0.55 <= h - 4;
@@ -932,17 +952,25 @@ export function createNames(canvas, init) {
           const clampX = v => Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, v));
           const clampY = v => Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, v));
           if (isNeighbour) {
-            // Keep neighbour signposts anchored cleanly at their own visible edge, never pulled across the viewport.
-            const edgeX = clampX(visCx);
-            const edgeY = clampY(visCy);
-            if (landT > 6 + m.high + padY) cands.push([edgeX, landT - padY - m.high / 2]);
-            if (landB < h - 6 - m.high - padY) cands.push([edgeX, landB + padY + m.high / 2]);
+            // Keep neighbour signposts anchored cleanly at their own visible edge or facing wall, never pulled across the viewport.
+            const edgeX = clampX(landVisible ? visCx : landCx);
+            const edgeY = clampY(landVisible ? visCy : landCy);
+            if (Math.abs(x - visCx) <= Math.max(80, Math.max(0, visLandR - visLandL) * 0.5 + m.wide * 0.5)
+                && Math.abs(y - visCy) <= Math.max(80, Math.max(0, visLandB - visLandT) * 0.5 + m.high * 0.5)) {
+              cands.push([clampX(x), clampY(y)]);
+            }
+            if (landL >= end) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
+            if (landR <= 0) cands.push([6 + m.wide / 2 + 4, edgeY]);
+            if (landT >= h) cands.push([edgeX, h - 6 - m.high / 2 - 4]);
+            if (landB <= 0) cands.push([edgeX, 6 + m.high / 2 + 4]);
+            if (landT > 6 + m.high + padY && landT < h) cands.push([edgeX, landT - padY - m.high / 2]);
+            if (landB < h - 6 - m.high - padY && landB > 0) cands.push([edgeX, landB + padY + m.high / 2]);
             if (visCx < end / 2) {
               if (landL < 60) cands.push([6 + m.wide / 2 + 4, edgeY]);
-              if (landR < end - m.wide - 14) cands.push([landR + padX + m.wide / 2, edgeY]);
+              if (landR < end - m.wide - 14 && landR > 0) cands.push([landR + padX + m.wide / 2, edgeY]);
             } else {
               if (landR > end - 60) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
-              if (landL > m.wide + 14) cands.push([landL - padX - m.wide / 2, edgeY]);
+              if (landL > m.wide + 14 && landL < end) cands.push([landL - padX - m.wide / 2, edgeY]);
             }
             cands.push([edgeX, edgeY]);
           } else {
@@ -958,6 +986,10 @@ export function createNames(canvas, init) {
               if (seenSide.has(sd) || !bySide[sd]) continue;
               seenSide.add(sd);
               cands.push(bySide[sd]);
+            }
+            // When zoomed into this folder and its top contour is near/above the viewport edge, keep its title near the top edge rather than dropping onto subfolders.
+            if (isHere && landT - padY - m.high / 2 < 4) {
+              cands.push([clampX(visCx), clampY(landT - padY - m.high / 2)]);
             }
             // Also try left/right-aligned along top & bottom edges (still hugging own land) if centered is blocked.
             const topEdgeY = landT - padY - m.high / 2;
@@ -975,7 +1007,7 @@ export function createNames(canvas, init) {
             const [cx, cy] = cands[ci];
             const bl = cx - m.wide / 2, bt = cy - m.high * 0.45, br = cx + m.wide / 2, bb = cy + m.high * 0.45;
             if (!inBounds(cx, cy) || !free(bl, bt, br, bb)) continue;
-            if (!ownsSpot(k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNeighbour)) continue;
+            if (!ownsSpot(k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNeighbour, isEdgeSignpost)) continue;
             const bm = hitsBookMark(bl, bt, br, bb);
             const ns = otherNotesScore(k, bl, bt, br, bb);
             if (!bm && ns === 0) return { x: cx, y: cy, ...m };
@@ -1057,7 +1089,7 @@ export function createNames(canvas, init) {
         }
         const { px: usePx, lines, wide, high, lineStep } = chosenLayout;
         x = chosenLayout.x; y = chosenLayout.y;
-        if (goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
+        if (goal >= 0.02 && (stillDrifting || Math.abs(landShown[k] - goal) > 1e-3)) moving = true;
         if (landShown[k] < 0.02) continue;
         if (isInside && usePx > standingMaxPx) standingMaxPx = usePx;
         const on = hoverLand === k;
@@ -1081,7 +1113,7 @@ export function createNames(canvas, init) {
       wantStamp = (wantStamp + 1) & 255;
       if (wantStamp === 0) { wantMark.fill(0); wantStamp = 1; }
       const nextActiveShown = [];
-      const place = (i, full, strong) => {
+      const place = (i, full, strong, trySides = false) => {
         const wx = at[2 * i], wy = at[2 * i + 1];
         if (wx < visL || wx > visR || wy < visT || wy > visB) return false;
         const x = (wx - cam.x) * cam.k + w / 2, y = (wy - cam.y) * cam.k + h / 2;
@@ -1089,13 +1121,15 @@ export function createNames(canvas, init) {
         if (!s) return (moving = true), false;
         const isBook = nodes[i].type === 'work';
         let left = inside(x, s), top = y + r + (isBook ? 4 : 1);
-        if (isBook) {
-          // Place book titles cleanly around their book mark so no book title lies over any book's mark.
+        if (isBook || trySides) {
+          // Place book titles and standout hub-note titles cleanly around their mark so they never overlap a land name or book mark.
+          const gapY = isBook ? 4 : 2;
+          const gapX = isBook ? r * 0.74 + 5 : r + 4;
           const cands = [
-            [inside(x, s), y + r + 4],
-            [inside(x, s), y - r - 4 - (s.h - 4)],
-            [x + r * 0.74 + 5 - 2, y - (s.h - 4) / 2],
-            [x - r * 0.74 - 5 - (s.w - 2), y - (s.h - 4) / 2],
+            [inside(x, s), y + r + gapY],
+            [inside(x, s), y - r - gapY - (s.h - 4)],
+            [x + gapX - 2, y - (s.h - 4) / 2],
+            [x - gapX - (s.w - 2), y - (s.h - 4) / 2],
           ];
           let picked = null;
           for (let ci = 0; ci < cands.length; ci++) {
@@ -1129,6 +1163,25 @@ export function createNames(canvas, init) {
       };
       if (focus >= 0) place(focus, true, true);
       for (const i of firsts) if (wantMark[i] !== wantStamp) place(i, false, false);
+      // At rest, the biggest tied note on the map (and any peer standout hubs) always keeps its name readable where room allows.
+      if (dim <= 0.05 && noteOrder.length) {
+        let topNote = -1;
+        for (let oi = 0; oi < noteOrder.length; oi++) {
+          const i = noteOrder[oi];
+          if (seen[i] >= 0.4 && rank[i] > 0) { topNote = i; break; }
+        }
+        if (topNote >= 0) {
+          if (wantMark[topNote] !== wantStamp) place(topNote, false, false, true);
+          const bar = Math.max(4, rank[topNote] * 0.72);
+          let extra = 0;
+          for (let oi = 0; oi < noteOrder.length && extra < 2; oi++) {
+            const i = noteOrder[oi];
+            if (i === topNote) continue;
+            if (rank[i] < bar) break;
+            if (wantMark[i] !== wantStamp && seen[i] >= 0.4 && place(i, false, false, true)) extra++;
+          }
+        }
+      }
       const gate = 2.15 / Math.max(0.05, cam.k * 0.62 + cam.k ** 0.5 * 0.38);
       const useFullTitle = !zooming && cam.k > 5;
       // those that stand out first, then those that were there a moment ago, then the weightiest
