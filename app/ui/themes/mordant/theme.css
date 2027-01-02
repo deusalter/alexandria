@@ -390,43 +390,6 @@ html[data-theme=mordant] .page.studio-table .tb-sheet-slip {
   border-top: 2px solid var(--accent);
 }
 
-/* Multi-project desk: copperplate plate-mark folios and madder cadence ink */
-html[data-theme=mordant] .page.studio-projects {
-  --sp-draft-paper: #FAF5E8;
-  --sp-draft-edge: color-mix(in srgb, #3B2416 28%, var(--rule));
-  --sp-draft-pile: #EFE7D4;
-  --sp-slip-bg: #F2E9D6;
-  --sp-slip-edge: color-mix(in srgb, #8E2F12 28%, var(--rule));
-  --sp-meter-ink: #8E2F12;
-}
-html[data-theme=mordant][data-light=night] .page.studio-projects {
-  --sp-draft-paper: #211915;
-  --sp-draft-edge: #7A543A;
-  --sp-draft-pile: #16110E;
-  --sp-slip-bg: #271E19;
-  --sp-slip-edge: rgba(233, 163, 107, .4);
-  --sp-meter-ink: #E9A36B;
-}
-html[data-theme=mordant][data-light=day] .page.studio-projects .sp-folio.is-last .sp-leaf-front {
-  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, .65), 3px 3px 0 var(--sp-draft-pile), 3px 3px 0 1px var(--sp-draft-edge), 0 8px 22px rgba(36, 26, 18, .09);
-}
-html[data-theme=mordant][data-light=night] .page.studio-projects .sp-folio.is-last .sp-leaf-front {
-  background:
-    radial-gradient(110% 75% at 24% 14%, rgba(233, 163, 107, .065), transparent 62%),
-    repeating-linear-gradient(0deg, rgba(255, 236, 210, .009) 0 1px, transparent 1px 3px),
-    var(--sp-draft-paper);
-  outline: 1px solid rgba(233, 163, 107, .16);
-  outline-offset: -7px;
-}
-html[data-theme=mordant] .page.studio-projects .sp-leaf-head {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: max(14.5px, var(--t-2));
-}
-html[data-theme=mordant] .page.studio-projects .sp-thought-slip {
-  border-left: 2px solid var(--accent);
-}
-
 /* Book details: focused passage reads as a copperplate commonplace folio */
 html[data-theme=mordant] .page.library.book-sheet .bs-focus {
   background: var(--md-sheet) var(--paper, none);

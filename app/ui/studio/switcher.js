@@ -5,6 +5,7 @@ import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './basics.js';
+import { lastWords } from './last-words.js';
 
 export function projectHref(p, surface = 'home') {
   if (!p) return '#studio/projects';
@@ -35,14 +36,14 @@ export function makeStudioSwitcher({
     const siblings = (cur?.works || []).filter((w) => w.id !== msId);
     const others = all.filter((p) => p !== cur);
     const targets = [
-      ...siblings.map((w) => ({ label: w.title || UNTITLED, href: `#studio/${w.id}/${surface}` })),
-      ...others.map((p) => ({ label: p.title || UNTITLED, href: projectHref(p, surface) })),
+      ...siblings.map((w) => ({ label: w.title || UNTITLED, words: lastWords(w, 60), href: `#studio/${w.id}/${surface}` })),
+      ...others.map((p) => ({ label: p.title || UNTITLED, words: lastWords(p.leadWork, 60), href: projectHref(p, surface) })),
     ];
     menuEl.replaceChildren(
-      ...targets.map((t) => h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, t.label)),
+      ...targets.map((t) => h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, h('span', { class: 'sh-works-name' }, t.label), t.words ? h('span', { class: 'sh-works-words' }, t.words) : null)),
       others.length ? h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects', onclick: () => closeSwitcher() }, 'All projects') : null,
       h('button', { type: 'button', class: 'sh-works-item sh-works-thought', role: 'menuitem', onclick: () => toggleThought(true) }, 'Note a thought'),
-      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New project'),
+      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New'),
       h('a', { class: 'sh-works-item sh-works-bring', role: 'menuitem', href: '#bring-in', onclick: () => closeSwitcher() }, 'Bring in')
     );
     return targets.length > 0 || all.length > 0;

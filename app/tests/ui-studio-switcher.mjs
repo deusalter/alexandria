@@ -63,6 +63,10 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   // 3. Alt+P opens project switcher menu; Note a thought keeps a thought for The Essay without leaving Volume I
   await p.keyboard.press(`${ALT}+p`);
   await p.waitForSelector('.tb-switcher-menu:not([hidden])');
+  const essayItem = p.locator('.tb-switcher-menu .sh-works-item', { has: p.locator('.sh-works-name', { hasText: 'Volume II' }) });
+  equal(await essayItem.count(), 1, 'the other piece of this project stands in the menu');
+  equal(await p.locator('.tb-switcher-menu .sh-works-new').textContent(), 'New');
+  equal(await p.locator('.tb-switcher-menu .sh-works-bring').textContent(), 'Bring in');
   await p.click('.sh-works-thought');
   await p.waitForSelector('.sp-quick-form');
   await p.selectOption('.sp-quick-select', 'folder:essays');
@@ -82,8 +86,8 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.waitForFunction(() => !document.body.classList.contains('only-page'));
   ok(p.url().includes(`#studio/${t.MS}`) && !p.url().includes('/projects'), 'the key leaves you where you write');
   await p.evaluate(() => { location.hash = '#studio/projects'; });
-  await p.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio');
-  await p.locator('.sp-folio-title:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
+  await p.waitForSelector('.page.studio.studio-projects .sp-list .sp-row');
+  await p.locator('.sp-name:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
 
   await p.click('.sp-divider-thought');
   await p.waitForSelector('.sp-quick-form');
@@ -104,7 +108,7 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.click('.sp-quick-cancel');
 
   // 5. Open notes-only Glass Islands -> living folder before Old paper -> Begin a draft creates a bound manuscript
-  await p.click('.sp-folio-title:has-text("Glass Islands")');
+  await p.click('.sp-name:has-text("Glass Islands")');
   await p.waitForSelector('.page.studio-home.is-notes-only .sh-solo-sheet');
   ok(ruleUrls.some((u) => u.includes('folder=Glass+Islands') || u.includes('folder=Glass%20Islands')), 'notes-only project passes { folder } to renderProjectRules');
   const glassFolders = await p.locator('.sh-folder-lines .sh-folder-name').allTextContents();

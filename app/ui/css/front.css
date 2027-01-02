@@ -167,6 +167,8 @@ html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) .page.st
   font-size: 15px;
   color: var(--ink);
 }
+.page.studio-front .sh-works-name, .page.studio-front .sh-works-words { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+.page.studio-front .sh-works-words { font-family: var(--f-you); font-size: 13px; color: var(--ink-soft); }
 .page.studio-front .sh-works-item:hover,
 .page.studio-front .sh-works-item:focus-visible {
   background: var(--wash-1);

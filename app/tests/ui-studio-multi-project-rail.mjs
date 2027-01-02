@@ -194,7 +194,7 @@ try {
 
   await ctx.close();
 
-  await runner.check('looking at a 40-chapter dashboard never moves stopped chapter to 1; card, bar, All projects, and Write all agree on chapter 40', async () => {
+  await runner.check('looking at a 40-chapter dashboard never moves stopped chapter to 1; sheet, bar, All projects, and Write all agree on chapter 40', async () => {
     const MS_FORTY = 'ms-00-forty';
     const fortyChapters = Array.from({ length: 40 }, (_, i) => {
       const n = i + 1;
@@ -245,7 +245,7 @@ try {
     assert.equal(cardFirst.lastStudio, '', `visiting front page must not write last.studio: ${JSON.stringify(cardFirst)}`);
     assert.equal(cardFirst.place, null, `visiting front page must not write place: ${JSON.stringify(cardFirst)}`);
 
-    // 3. Go to Library and return to Studio: bar, sheet, All projects Continue, and Write all still agree on chapter 40.
+    // 3. Go to Library and return to Studio: bar, sheet, All projects' words, and Write all still agree on chapter 40.
     await p.evaluate(() => window.AX.go('#library'));
     await p.waitForFunction(() => location.hash === '#library');
     const barAfter = await p.evaluate(() => {
@@ -264,18 +264,15 @@ try {
     assert.equal(cardSecond.title, 'The Outer Light', `front page after Library -> Studio: ${JSON.stringify(cardSecond)}`);
     assert.equal(cardSecond.folio, '40', `front page chapter no after Library -> Studio: ${JSON.stringify(cardSecond)}`);
 
-    // 4. All projects: the card shows the page of chapter 40 under its title, and Continue links to /40.
+    // 4. All projects: its line ends with the words of chapter 40, and leads to the front page.
     await p.evaluate(() => window.AX.go('#studio/projects'));
-    await p.waitForSelector('.page.studio-projects a[href*="' + MS_FORTY + '"]');
-    const projContinue = await p.evaluate((id) => {
-      const links = [...document.querySelectorAll('.page.studio-projects a.sp-continue-btn, .page.studio-projects a.sp-continue-quiet')];
-      const match = links.find((a) => (a.getAttribute('href') || '').startsWith(`#studio/${id}/`));
-      return match ? { text: match.textContent.trim(), href: match.getAttribute('href'), leaf: match.closest('.sp-folio')?.querySelector('.sp-leaf-head')?.textContent?.trim() } : null;
+    await p.waitForSelector('.page.studio-projects a.sp-row[data-ms="' + MS_FORTY + '"]');
+    const line = await p.evaluate((id) => {
+      const a = document.querySelector('.page.studio-projects a.sp-row[data-ms="' + id + '"]');
+      return { words: a.querySelector('.sp-words').textContent, href: a.getAttribute('href') };
     }, MS_FORTY);
-    assert.ok(projContinue, 'missing Continue link for Forty Bearings on All projects');
-    assert.equal(projContinue.leaf, 'The Outer Light', `All projects shows another chapter's page: ${JSON.stringify(projContinue)}`);
-    assert.equal(projContinue.text, 'Continue', `All projects Continue label: ${JSON.stringify(projContinue)}`);
-    assert.equal(projContinue.href, `#studio/${MS_FORTY}/40`, `All projects Continue href: ${JSON.stringify(projContinue)}`);
+    assert.ok(line.words.includes('Prose for chapter 40 '), `All projects shows another chapter's words: ${JSON.stringify(line)}`);
+    assert.equal(line.href, `#studio/${MS_FORTY}/home`, `All projects line: ${JSON.stringify(line)}`);
 
     // 5. Return to front page and click Write: opens chapter 40 (never chapter 1).
     await p.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_FORTY);

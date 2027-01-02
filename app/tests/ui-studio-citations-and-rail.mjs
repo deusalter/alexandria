@@ -78,10 +78,10 @@ await check('citations read as (Author, year, page) and server last-page tails r
   await p.setViewportSize({ width: 1920, height: 1080 });
 
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/projects`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-projects .sp-leaf-prose');
+  await p.waitForSelector('.page.studio-projects .sp-words');
   const allProjText = await p.locator('.page.studio-projects').textContent();
-  ok(allProjText.includes('(Thoreau, 1854,'), 'All projects desk formats citations');
-  ok(!allProjText.includes('[@'), `All projects desk leaked raw citation syntax: ${allProjText}`);
+  ok(allProjText.includes('(Thoreau, 1854,'), 'All projects formats citations');
+  ok(!allProjText.includes('[@'), `All projects leaked raw citation syntax: ${allProjText}`);
 
   await p.keyboard.press('Control+k');
   const searchInput = p.locator('#finder input');
