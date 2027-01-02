@@ -699,8 +699,14 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (self === 'fancy' && pos === 'noun' && (/\b(?:take|takes|took|taken|taking)\s+(?:a|my|his|her|their|your|our)\s*$/i.test(cleanBefore) || (/\b(?:take|takes|took|taken|taking)\s+a\s+[a-z]+\s*$/i.test(cleanBefore) && nextWord === 'to'))) {
       if (promoteMatching(/predisposition to like/i)) return true;
     }
-    if (self === 'running' && pos === 'noun' && /^of\s+(?:(?:the|a|an|this|that|my|his|her|our|their)\s+)?(?:[a-z]+\s+)?(?:business|farm|house|household|inn|shop|store|office|company|companies|estate|mill|factory|government|affairs|establishment|school|college|hotel|bank|railway|railroad|enterprise|kitchen|tavern|mine|works|ship|vessel)\b/i.test(cleanAfter.trimStart())) {
-      if (promoteMatching(/administering or being in charge/i)) return true;
+    if (self === 'running' && pos === 'noun') {
+      const runObj = /^of\s+(?:(?:the|a|an|this|that|my|his|her|our|their)\s+)?(?:[a-z]+\s+)?(?:business|farm|house|household|inn|shop|store|office|company|companies|estate|mill|factory|government|affairs|establishment|school|college|hotel|bank|railway|railroad|enterprise|kitchen|tavern|mine|works)(?=$|[\s,.;:!?\u2014\u2013)])(?:\s+([a-z]+))?/i.exec(cleanAfter.trimStart());
+      if (runObj) {
+        const tail = (runObj[1] || '').toLowerCase();
+        const isNounCompoundTail = Boolean(tail) && !/^(?:wore|took|fell|kept|cost|costs|left|gave|made|requires|required|demands|demanded|seemed|proved|was|were|is|are|has|had|have|will|would|can|could|must|shall|should|may|might|in|at|on|for|with|by|from|to|and|or|but|that|which|alone|itself)$/.test(tail)
+          && Boolean(hasPos && (hasPos(tail, 'n') || (tail.endsWith('s') && hasPos(tail.slice(0, -1), 'n'))));
+        if (!isNounCompoundTail && promoteMatching(/administering or being in charge/i)) return true;
+      }
     }
     if (self === 'dole' && pos === 'noun' && (nearSet.has('charity') || nearSet.has('parish') || nearSet.has('alms') || nearSet.has('bread') || nearSet.has('coals') || nearSet.has('poor'))) {
       if (promoteMatching(/charitably given/i)) return true;
@@ -1278,7 +1284,9 @@ export function lookup(spelled, opts = null) {
       if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-') && !(oldBook && /^(?:hove|heave)-to$/i.test(foldedSpelled)))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
-        const { pos, sure } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true } : null);
+        const verbCount = entry.groups.find((g) => g.pos === 'verb')?.senses?.length || 0;
+        const nounCount = entry.groups.find((g) => g.pos === 'noun')?.senses?.length || 0;
+        const { pos, sure } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true, verbFavored: verbCount > nounCount } : null);
         if (pos && can.has(pos)) {
           const idx = entry.groups.findIndex((g) => g.pos === pos);
           if (idx > 0) {

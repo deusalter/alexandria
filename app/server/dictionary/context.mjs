@@ -36,6 +36,25 @@ const NUMBERS = new Set(`two three four five six seven eight nine ten eleven twe
 const MEASURE_AFTER = new Set(`deep long wide high tall broad thick away off apart`.split(' '));
 const IMP_NEXT = new Set([...TO_DET_OBJ, ...REFLEXIVE, 'here', 'not', 'unto']);
 
+const EXCEPT_BEFORE_BUT = new Set(`nothing none nobody naught aught all everything only else little scarce scarcely`.split(' '));
+const FINITE_PAST = new Set(`rang rattled arrived fell came went stood sat lay rose shone began spoke grew blew ran held kept left made took gave heard saw knew felt found met sent built brought thought caught taught fought sought wrote drove rode broke chose froze stole wore tore swore bore drew flew knew threw blew grew proved seemed appeared remained became looked turned moved passed opened closed stopped started waited lasted hung lay laid`.split(' '));
+
+/** True when the words following `word` inside the same clause already contain a finite verb
+ *  (e.g. "The church [bells] in the valley rang.", "The city [walls] to the north had fallen."). */
+function afterHasFiniteVerb(after, hasPos) {
+  const clause = clean(after).trimStart().split(/[,.;:!?\u2014\u2013\n]/)[0] || '';
+  const words = (clause.toLowerCase().match(/[a-z]+(?:'[a-z]+)*/g) || []);
+  for (let i = 1; i < words.length && i < 10; i++) {
+    const t = words[i];
+    if (CONJ.has(t)) break;
+    if (BE_AUX.has(t) || HAVE.has(t) || MODALS.has(t) || FINITE_PAST.has(t)) return true;
+    if (t.length > 4 && t.endsWith('ed') && !DET.has(words[i - 1]) && !PREPS.has(words[i - 1]) && !hasPos(t, 'n') && !hasPos(t, 'a')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const CLOSED = new Set([...DET, ...MODALS, ...HAVE, ...LINK, ...PREPS, ...CONJ, ...PRON, 'to', 'not', 'there', 'here', 'then', 'now']);
 
 function clean(s) {
@@ -380,13 +399,26 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
       return { pos: 'verb', sure: false };
     }
     // 3rd-person singular finite verb in pre-1950 books ("The road passes from one valley to another",
-    // "not strictly confined to a single subject, but passes from one to another").
-    const thirdSingVerb = oldBook && w.length > 3 && w.endsWith('s') && !/(?:ss|us|is|ous)$/.test(w);
-    if (thirdSingVerb && !hasComma && next && next !== 'of' && (PREPS.has(next) || next === 'to' || ADV_AFTER.has(next) || INTRANS_AFTER.has(next) || PERSON_OBJ.has(next) || REFLEXIVE.has(next))) {
-      if (tokens.length === 2 && DET.has(prev2) && !CLOSED.has(prev) && !prev.endsWith('s') && hasPos(prev, 'n') && !hasPos(prev, 'a')) {
+    // "The river runs to the sea", "His mother calls from the doorway", "not strictly confined ..., but passes from one to another").
+    // Only when the word is predominantly a verb (`verbFavored`) and no finite verb already follows in the clause;
+    // where both noun-compound and verb readings are possible ("The church bells in…", "The city walls to…"), the noun wins.
+    const thirdSingVerb = oldBook && Boolean(opts?.verbFavored) && w.length > 3 && w.endsWith('s') && !/(?:ss|us|is|ous)$/.test(w);
+    if (thirdSingVerb && !hasComma && next && next !== 'of'
+        && (PREPS.has(next) || next === 'to' || ADV_AFTER.has(next) || INTRANS_AFTER.has(next) || PERSON_OBJ.has(next) || REFLEXIVE.has(next))
+        && !afterHasFiniteVerb(after, hasPos)) {
+      const singularSubject = !CLOSED.has(prev) && !prev.endsWith('s') && !prev.endsWith("'s") && hasPos(prev, 'n') && !hasPos(prev, 'a');
+      const detOrAdjSubject = singularSubject && (
+        (tokens.length === 2 && (DET.has(prev2) || hasPos(prev2, 'a')))
+        || (tokens.length === 3 && DET.has(tokens[0]) && hasPos(prev2, 'a'))
+      );
+      if (detOrAdjSubject) {
         return { pos: 'verb', sure: false };
       }
-      if ((prev === 'but' || ((prev === 'and' || prev === 'or') && /,\s*(?:and|or)\s*$/i.test(rawBefore))) && (!prev2 || !prev2.endsWith('s'))) {
+      const isExceptBut = prev === 'but' && tokens.slice(0, -1).some((t) => EXCEPT_BEFORE_BUT.has(t));
+      const startsWithPrep = PREPS.has(tokens[0] || '');
+      if (!isExceptBut && !startsWithPrep
+          && (prev === 'but' || ((prev === 'and' || prev === 'or') && /,\s*(?:and|or)\s*$/i.test(rawBefore)))
+          && (!prev2 || !prev2.endsWith('s'))) {
         return { pos: 'verb', sure: false };
       }
     }

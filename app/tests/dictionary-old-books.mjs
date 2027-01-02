@@ -471,12 +471,25 @@ await check('sentence context decides before book age, while book age still deci
     ['pass', 'He showed his written', 'granting permission to enter.', { year: 1851 }, /written leave|permission|authorization/i, /mountains/i, '1851 written pass not forced to mountain pass'],
     ['passes', 'not strictly confined to a single subject, but', 'from one to another with the natural freedom of conversation.', { year: -370 }, /go across or through|move past/i, /\(sports\)|throwing the ball/i, 'Phaedrus passes from one to another'],
     ['passes', 'The road', 'from one valley to another.', { year: 1850 }, /go across or through|move past/i, /\(sports\)|throwing the ball/i, '1850 road passes from one valley to another'],
+    ['bells', 'The church', 'in the valley rang.', { year: 1840 }, /hollow device made of metal|sound of a bell/i, /attach a bell/i, '1840 church bells in valley rang'],
+    ['bells', 'The church', 'in the valley', { year: 1840 }, /hollow device made of metal|sound of a bell/i, /attach a bell/i, '1840 church bells in (truncated)'],
+    ['walls', 'The city', 'to the north had fallen.', { year: 1851 }, /architectural partition|embankment|masonry|enclosing/i, /surround with a wall/i, '1851 city walls to north had fallen'],
+    ['walls', 'The city', 'to the east', { year: 1851 }, /architectural partition|embankment|masonry|enclosing/i, /surround with a wall/i, '1851 city walls to (truncated)'],
+    ['bells', 'the ship’s', 'in the fog.', { year: 1851 }, /bell/i, /attach a bell/i, '1851 ship’s bells'],
+    ['walls', 'the garden', 'of the abbey.', { year: 1851 }, /wall/i, /surround with a wall/i, '1851 garden walls of'],
+    ['pots', 'The chimney', 'on the roof rattled.', { year: 1840 }, /metal or earthenware cooking vessel|container/i, /plant in a pot/i, '1840 chimney pots on roof rattled'],
+    ['ruins', 'Nothing was left but', 'on every side.', { year: 1840 }, /destroyed|remains|irrecoverable|downfall/i, /destroy completely/i, '1840 nothing was left but ruins'],
+    ['paddles', 'With oars apeak, and', 'down.', { year: 1851 }, /short light oar|blade|wooden/i, /propel with a paddle/i, 'Moby-Dick oars apeak and paddles down'],
     ['awful', 'by an', 'and unspeakable intimation with his twisted hand', { year: 1851 }, /causing fear or dread/i, /exceptionally bad/i, 'Moby-Dick awful and unspeakable'],
     ['wit', 'His', 'was in his own power', { year: 1841 }, /mental ability/i, /evoke laughter/i, 'Emerson wit in his own power'],
     ['running', 'The', 'of the business wore him out.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the business'],
     ['running', 'The', 'of the farm took all his strength.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the farm'],
     ['running', 'The', 'of the house fell to her.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the house'],
     ['running', 'The', 'of an inn kept him busy.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of an inn'],
+    ['running', 'the', 'of the house dogs across the yard.', { year: 1850 }, /act of running|traveling on foot/i, /administering/i, '1850 running of the house dogs'],
+    ['running', 'the', 'of the inn servants to and fro.', { year: 1850 }, /act of running|traveling on foot/i, /administering/i, '1850 running of the inn servants'],
+    ['running', 'the', 'of the tavern boy down the lane.', { year: 1850 }, /act of running|traveling on foot/i, /administering/i, '1850 running of the tavern boy'],
+    ['running', 'the', 'of the mill race through the sluice.', { year: 1850 }, /act of running|traveling on foot/i, /administering/i, '1850 running of the mill race'],
     ['coffer', 'A gilded', 'recessed into the domed ceiling.', { year: 1851 }, /sunken panel.*ceiling or dome/i, /chest/i, '1851 ceiling coffer'],
     ['wit', 'His sharp', 'provoked laughter across the table.', { year: 1818 }, /evoke laughter/i, /mental ability/i, '1818 wit with laughter'],
     ['let', 'He served a', 'that struck the tennis net.', { year: 1900 }, /serve that strikes the net/i, /hindrance|retarding/i, '1900 tennis let'],
@@ -491,6 +504,28 @@ await check('sentence context decides before book age, while book age still deci
     if (!ok) misses.push(`[${note}] ${word}: "${def.slice(0, 90)}"`);
   }
   assert.deepEqual(misses, [], `${misses.length} misses:\n${misses.join('\n')}`);
+
+  // -s forms after a noun: verb only when the noun before it is a subject with a determiner/adjective and no finite verb follows;
+  // where both noun-compound and verb readings are possible, the noun wins.
+  const posChecks = [
+    ['passes', 'The road', 'from one valley to another.', 'verb'],
+    ['runs', 'The river', 'to the sea.', 'verb'],
+    ['calls', 'His mother', 'from the doorway.', 'verb'],
+    ['bells', 'The church', 'in the valley rang.', 'noun'],
+    ['bells', 'The church', 'in the valley', 'noun'],
+    ['walls', 'The city', 'to the north had fallen.', 'noun'],
+    ['walls', 'The city', 'to the east', 'noun'],
+    ['bells', 'the ship’s', 'in the fog.', 'noun'],
+    ['walls', 'the garden', 'of the abbey.', 'noun'],
+    ['pots', 'The chimney', 'on the roof rattled.', 'noun'],
+    ['coaches', 'The stage', 'from London arrived late.', 'noun'],
+    ['ruins', 'Nothing was left but', 'on every side.', 'noun'],
+    ['paddles', 'With oars apeak, and', 'down.', 'noun'],
+  ];
+  for (const [word, before, after, expectPos] of posChecks) {
+    const gotPos = lookup(word, { before, after, year: 1850 })[0]?.groups?.[0]?.pos;
+    assert.equal(gotPos, expectPos, `${before} [${word}] ${after}: expected ${expectPos}, got ${gotPos}`);
+  }
 });
 
 await check(`modern books (after 1950) and undated lookups match the pre-PR baseline across all ${MODERN_BASELINE.length} cases`, () => {
