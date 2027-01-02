@@ -36,7 +36,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   }),
   () => check('a theme that lays a sheet under the text lays a whole one, when you come from the Library, with little on it, and with the hand open', async () => {
     const a = await t.archive({ title: 'Salt', kind: 'novel', chapters: [{ n: 1, title: 'The Quay', text: 'Nobody spoke.' }] }), p = await open(a, '/' + t.MS + '/01'), whole = (theme) => p.waitForFunction(() => { const s = document.querySelector('.desk-host .furniture > :is(.luc-well, .hb-leaf)')?.getBoundingClientRect(), f = document.querySelector('.desk-host .read-foot')?.getBoundingClientRect(); return s && f && s.top < 120 && s.bottom >= f.top - 2; }, null, { timeout: 6000 }).catch(() => { throw new Error('a strip, in ' + theme); });
-    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.click('.tb-write-btn'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
+    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.click('.sf-write'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
   }),
   () => check('contents: the headings of the chapter you are in lead there, and a section is moved by them, with the keys or the mouse', async () => {
     const TEXT = 'Begin.\n\n## The *mole*\n\nBuilt twice.\n\n### Stone\n\nFrom the hill.\n\n## The bar\n\nIt moves.\n', a = await t.archive({ title: 'Harbours', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: 'Nothing *at all*.\n\n***\n\n## The buoy\n\nGreen.\n\n### Its bell\n\nCracked.\n' }] }), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Begin.');
@@ -314,13 +314,20 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const c = await t.context({ viewport: { width: 1920, height: 1080 } });
     const p = t.watch(await c.newPage());
     await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
-    await p.waitForSelector('.page.studio-table .tb-open-sheet');
-    // 1. Opening a chapter from Dashboard shows that chapter's title (no spurious Back to Part I)
-    await p.locator('.tb-part-tab').nth(1).click();
-    await p.waitForSelector('.tb-sheet[data-n="13"] .tb-sheet-open');
-    await p.click('.tb-sheet[data-n="13"] .tb-sheet-open');
+    await p.waitForSelector('.page.studio-front .sf-sheet');
+    // 1. Opening chapter 13 from the left bar shows that chapter's title (no spurious Back to Part I)
+    await p.waitForSelector('#rail-here a[data-ch="13"]');
+    await p.click('#rail-here a[data-ch="13"]');
     await here(p);
     await p.waitForFunction(() => document.querySelector('.desk-host .read-name')?.textContent?.includes('Chapter 13'));
+    equal(
+      await p.evaluate(() => ({
+        folded: document.documentElement.dataset.railFolded === 'true',
+        peek: Boolean(document.documentElement.dataset.railPeek),
+      })),
+      { folded: true, peek: false },
+      'opening a chapter from the Studio front page left bar folds the bar away instead of leaving it peeking over the page'
+    );
     equal(await p.locator('.desk-host .way-back').count(), 0, 'opening a chapter from Dashboard shows no spurious Back to Part I');
 
     // Type a line in Chapter 13 so we have an active writing place

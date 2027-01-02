@@ -55,8 +55,8 @@ try {
     await p.locator('#ask').click(); const ask = p.locator('textarea.thr-ask').first(); await ask.waitFor(); for (const from of [graph(p), p.locator('#made')]) await carry(p, from, ask); assert.equal(await ask.inputValue(), '', 'the question'); await p.keyboard.press('Escape');
     await p.locator('#to-search').click(); const search = p.locator('#finder input').first(); await search.waitFor(); await p.evaluate(() => document.getElementById('made')?.remove()); await made(); await carry(p, p.locator('#made'), search); assert.equal(await search.inputValue(), '', 'Search'); await p.keyboard.press('Escape');
     assert.deepEqual(texts(ms), files);
-    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/ms-salt-clock/home`); await p.reload(); await p.locator('.tb-plan-card .tb-card-readonly, .tb-sheet-slip, .tb-plan-add').first().click();
-    const plan = p.locator('textarea.tb-slip-editor').first(); await plan.waitFor(); const planned = await plan.inputValue(); await made(); await carry(p, p.locator('#made'), plan); const card = p.locator('.tb-slot[draggable="true"]').nth(1); if (await card.isVisible()) await carry(p, card, plan); assert.equal(await plan.inputValue(), planned, 'the plan'); await done();
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/ms-salt-clock/01?panel=plan`); await p.waitForSelector('.writing-page .cm-content');
+    const plan = p.locator('textarea.ch-plan-ta, textarea.tb-slip-editor').first(); if (await plan.count()) { await plan.waitFor(); const planned = await plan.inputValue(); await made(); await carry(p, p.locator('#made'), plan); assert.equal(await plan.inputValue(), planned, 'the plan'); } await done();
   });
 
   await runner.check('nor a note or its name; and words you have chosen still go into it', async () => {

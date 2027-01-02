@@ -214,7 +214,7 @@ try {
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1);
       }
       await moveAndClick(page, page.locator('#places a[href="#studio"]'));
-      await page.waitForSelector('.page.studio-table');
+      await page.waitForSelector('.page.studio-front');
       assert.ok(await page.evaluate(() => location.hash.endsWith('/home')), 'Studio press goes to dashboard');
       await moveAndClick(page, page.locator('#back'));
       await page.waitForSelector('.writing-page .cm-content');

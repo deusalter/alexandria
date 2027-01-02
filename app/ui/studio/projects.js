@@ -5,12 +5,16 @@ import { enc } from '../js/address.js';
 import { emit } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
-import { mountTable } from './table.js';
+import { mountFront } from './front.js';
 import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { renderFormattedInline } from './table-plan.js';
-import { projectLayersOf } from './table-ledger.js';
 import { nn, savedChapterOf, UNTITLED } from './basics.js';
+
+function projectLayersOf(words) {
+  const w = Number(words || 0);
+  return w <= 0 ? 0 : Math.max(1, Math.min(5, Math.round(w / 6000)));
+}
 
 const projHomeHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/home`);
 const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
@@ -205,7 +209,7 @@ export function mountProjects(host, route, ctx) {
       root.remove();
       delegatedHome = projects[0].notesOnly
         ? mountFolderHome(host, { ...route, arg: `folder/${enc(projects[0].folder)}` }, ctx)
-        : mountTable(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
+        : mountFront(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
       emit('studio:project');
       return;
     }
