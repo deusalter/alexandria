@@ -615,9 +615,10 @@ function buildTrail(folderNorm) {
 async function forDisplay(archiveDir, sync, partial) {
   if (!sync && partial && getActiveArchiveIndex(archiveDir)?.readingFolder()) {
     const db = await openNoteIndex(archiveDir);
-    return { db, folders: db.prepare('SELECT path FROM folders ORDER BY path').all().map(row => row.path) };
+    return { db, folders: db.prepare('SELECT path FROM folders ORDER BY path').all().map(row => row.path), partial: true };
   }
-  return ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  const ready = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  return { ...ready, partial: false };
 }
 
 /**
@@ -674,7 +675,7 @@ export async function getNotesTree(
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders: allFolders } = await forDisplay(archiveDir, sync, partial && !forAgents);
+  const { db, folders: allFolders, partial: isPartial } = await forDisplay(archiveDir, sync, partial && !forAgents);
   const privacyDoc = await readPrivacyDoc(archiveDir);
 
   const prefix = folderNorm ? `${folderNorm}/` : '';
@@ -850,6 +851,7 @@ export async function getNotesTree(
     root: folderNorm,
     folder: folderNorm,
     exists: folderExists,
+    ...(isPartial ? { reading: true } : {}),
     ...(movedTo ? { movedTo } : {}),
     allowAgents: currentAllowAgents,
     trail,
@@ -883,7 +885,7 @@ export async function getNotesCatalogue(
   archiveDir,
   { recent = 4, perFolder = 7, looseLimit = 21, sort = 'name', sync = false } = {}
 ) {
-  const { db, folders: allFolders } = await forDisplay(archiveDir, Boolean(sync), true);
+  const { db, folders: allFolders, partial: isPartial } = await forDisplay(archiveDir, Boolean(sync), true);
   const recentLimit = Math.max(0, Math.min(12, Number(recent) || 4));
   const folderLimit = Math.max(1, Math.min(24, Number(perFolder) || 7));
   const looseCap = Math.max(folderLimit, Math.min(5000, Number(looseLimit) || 21));
@@ -1013,6 +1015,7 @@ export async function getNotesCatalogue(
   const recentLoose = recentRows.filter((r) => !r.folder).length;
   return {
     total,
+    ...(isPartial ? { reading: true } : {}),
     recent: recentRows.map((r) => ({
       path: r.path,
       folder: r.folder,
@@ -1095,7 +1098,7 @@ export async function listNotes(
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders } = await forDisplay(archiveDir, sync, partial);
+  const { db, folders, partial: isPartial } = await forDisplay(archiveDir, sync, partial);
   const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
     version: 1,
     updated: null,
@@ -1178,6 +1181,7 @@ export async function listNotes(
     }
     return {
       ...(search && finder === 'notes' && !off ? { fileCount, folders: named } : {}),
+      ...(isPartial ? { reading: true } : {}),
       total,
       limit: cap,
       offset: off,
@@ -1273,6 +1277,7 @@ export async function listNotes(
     total: Math.max(0, (totalRow?.c || 0) - hiddenWaiting),
     limit: cap,
     offset: off,
+    ...(isPartial ? { reading: true } : {}),
     ...(tagged ? { tagged: true } : {}),
     notes: visibleRows.map((r) => ({
       id: `note:${r.path}`,
