@@ -888,6 +888,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       },
       onEvent(kind, data) {
         if (curSession.run?.name !== name) return true;
+        if (kind === 'started' && data?.outboundId) curSession.sent = data.outboundId;   // also for one that you stop and keep
         if (kind === 'delta') {
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {

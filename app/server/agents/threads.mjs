@@ -885,8 +885,7 @@ function compactTurnAnchor(anchor) {
 async function aimsNoLongerTold(archiveDir, list, records) {
   const sent = new Map(records.map((r) => [r.id, r])), known = new Map(), out = new Map();
   for (const [idx, pt] of list.entries()) {
-    if (!pt?.outboundId) continue;
-    const rec = sent.get(pt.outboundId), told = ((rec || pt.knows)?.items || []).filter((i) => i?.kind === 'after' && i.ref);
+    const rec = pt?.outboundId && sent.get(pt.outboundId), told = ((rec || pt?.knows)?.items || []).filter((i) => i?.kind === 'after' && i.ref);
     for (const { ref, text } of told) {
       const key = `${ref}\n${rec ? text : ''}`;
       // Without the record of what went out nobody knows what it was told.
@@ -994,7 +993,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const threadWorkId = await workIdOfRef(thread?.anchor?.ref || thread?.anchor?.textId, thread?.anchor?.workId);
 
   // An answer that was told what a work is after goes along only while it may be told all of that today, closed or left out or not.
-  const ofManuscript = [...candidateWorkIds].some((id) => id.startsWith('ms-')) && list.some((pt) => pt?.outboundId);
+  const ofManuscript = [...candidateWorkIds].some((id) => id.startsWith('ms-')) && list.some((pt) => pt?.outboundId || pt?.knows);
   let outboundRecords = ofManuscript ? await listOutbound(archiveDir, { limit: 1000 }) : null;
   const toldOtherwise = ofManuscript ? await aimsNoLongerTold(archiveDir, list, outboundRecords) : new Map();
 
@@ -2890,8 +2889,9 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir);
   const nowIso = new Date().toISOString();
   const paras = splitParagraphs(response);
-  // What it was told is found again by what went out for it, so that it is held back with that.
+  // What it was told is found again by what went out for it, so that it is held back with that. Where nobody knows, it stays here.
   const sent = typeof rawBody?.outboundId === 'string' && (await listOutbound(resolvedArchiveDir, { agent, limit: 1000 })).find((r) => r.id === rawBody.outboundId);
+  const ms = /^ms-[^/:]+/.exec(resolvedAnchor.ref || '')?.[0], after = sent ? sent.items.find((i) => i?.kind === 'after' && i.ref)?.ref : ms && `${ms}:after`;
 
   return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     const id = await nextThreadId(resolvedArchiveDir);
@@ -2910,7 +2910,7 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
       response: paras,
       turns: [
         { id: 'turn-1', by: 'you', text: prompt, ...(compactTurnAnchor(resolvedAnchor) ? { anchor: compactTurnAnchor(resolvedAnchor) } : {}), at: nowIso, status: 'done' },
-        { id: 'turn-2', by: agent, text: response, ...(model ? { model } : {}), at: nowIso, status: 'done', ...(sent ? { outboundId: sent.id } : {}) },
+        { id: 'turn-2', by: agent, text: response, ...(model ? { model } : {}), at: nowIso, status: 'done', ...(sent ? { outboundId: sent.id } : {}), ...(after ? { knows: { items: [{ kind: 'after', ref: after }] } } : {}) },
       ],
       crux: null,
       followups: [],

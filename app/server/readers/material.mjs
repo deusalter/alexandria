@@ -95,8 +95,8 @@ async function look(archiveDir, ms) {
   return { draft, allow, list, may, open, readable, text, names: [draft.manuscript.title, ...list.filter(readable).map((c) => c.title)].map((t) => line(given(t))).filter(Boolean), all: list.map((c) => ({ n: c.n, raw: text(c), open: readable(c) })) };
 }
 
-/** Whether words stand in a text only within a note to yourself. */
-const hiddenIn = (raw, words) => { const w = line(words); return !!w && line(raw).includes(w) && !line(openIn(raw).replaceAll('\0', ' ')).includes(w); };
+/** Whether words stand in a text only within a note to yourself, or with one among them. */
+const hiddenIn = (raw, words) => { const w = line(words); return !!w && line(raw.replace(/<!--|-->|%%/g, ' ')).includes(w) && !line(openIn(raw).replaceAll('\0', ' ')).includes(w); };
 
 /**
  * What you said the work is after, as it may be told at this moment: [{ n?, says }]. at: see look; entries: those to go through.
@@ -110,9 +110,9 @@ function meantNow(ms, at, hits, entries) {
     if (e.kind !== MEANT || (e.n && !(c && sameNumbers(draft.manuscript, e) && readable(c)))) continue;
     const plain = line(given(e.says)); if (!plain) continue;   // a note to yourself in it stays with you
     const words = e.n && line(given(e.place?.words || '')); if (words && hiddenIn(at.text(c), words)) continue;
-    const says = `- ${c ? `Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words && line(openIn(at.text(c))).includes(words) ? `, at “${cut(words, 200)}”` : ''}: ` : ''}${plain}`;
+    const of = c ? `- Of ${nameOf({ n: c.n, title: line(given(c.title)) })}` : '- ', rest = c ? `: ${plain}` : plain, says = `${of}${words && line(openIn(at.text(c))).includes(words) ? `, at “${cut(words, 200)}”` : ''}${rest}`;
     if (hits(says).size || (words && standing(closedSince(momentOf([{ raw: words, open: true }]), momentOf(all.filter((x) => x.open && x.n === e.n)), today), says, today).length)) continue;
-    out.push({ ...(c && { n: c.n }), says });
+    out.push({ ...(c && { n: c.n }), says, of, rest });
   }
   return out;
 }
@@ -137,14 +137,16 @@ export async function afterNow(archiveDir, ms, n = null) {
 
 /**
  * Whether an answer that was told this (the text of what went along, as it was written down then) may still go out: only while each
- * statement would be told today word for word, and the words you kept are in no note to yourself and closed nowhere. That you have
- * written over those since is no reason to hold it back.
+ * statement would be told today word for word, and the words it is about, and those you kept, are in no note to yourself and closed
+ * nowhere. That you have written over those words since is no reason to hold it back.
  */
 export async function afterStands(archiveDir, ms, told) {
   const lines = String(told || '').split('\n').filter(Boolean); if (!lines.length) return true;
   const [entries, at] = await Promise.all([getPoetics(archiveDir, ms), look(archiveDir, ms)]); if (!at.allow.mayGo(afterIt(ms).ref, 'after')) return false;
-  const hits = await closedNow(archiveDir, ms, [], at.allow), today = new Set(meantNow(ms, at, hits, entries).map((m) => m.says)), texts = [...at.all.map((c) => c.raw), ...entries.map((e) => e.says || '')];
-  return lines.every((l) => { if (today.has(l)) return true; const words = /^- “(.*)”$/.exec(l)?.[1].replace(/ …$/, ''); return !!words && !hits(words).size && !texts.some((t) => hiddenIn(t, words)); });
+  const hits = await closedNow(archiveDir, ms, [], at.allow), today = meantNow(ms, at, hits, entries), texts = [...at.all.map((c) => c.raw), ...entries.map((e) => e.says || '')];
+  const open = (quoted) => { const words = quoted?.replace(/ …$/, ''); return !!words && !hits(words).size && !texts.some((t) => hiddenIn(t, words)); };
+  const about = (l, m) => l.startsWith(m.of) && l.endsWith(m.rest) && /^, at “(.*)”$/.exec(l.slice(m.of.length, -m.rest.length))?.[1];
+  return lines.every((l) => today.some((m) => m.says === l || open(about(l, m) || '')) || open(/^- “(.*)”$/.exec(l)?.[1]));
 }
 
 /**

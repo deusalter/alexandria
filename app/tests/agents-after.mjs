@@ -45,34 +45,39 @@ await check('there is room for some of it, and what is told is told whole', asyn
 
 // An answer that says what it was told, and what becomes of it when that changes: asked further, asked anew, worked on.
 const SAID = 'The crimson ledger proves the mayor bribed the harbour master.', NAMED = 'crimson ledger proves';
-async function answered(a, { aim = SAID, n, quick: fast } = {}) {
-  const entry = await mean(a, aim, n), p = answering(`So it holds: ${aim}`), r = await ask(a, fast ? quick : {}); ok(p[0].includes(NAMED), 'it was told');
-  if (fast) { const sent = done(r).outbound.id; const kept = await a.api('POST', '/api/conversations/keep', { agent: 'claude', prompt: quick.prompt, response: `So it holds: ${aim}`, anchor: quick.anchor, place: 'studio', outboundId: sent }); equal(kept.status < 300, true, kept.text); return { entry, id: (kept.conversation || kept.summon).id, turn: 'turn-2' }; }
+async function answered(a, { aim = SAID, n, quick: fast, unknown, entry: its } = {}) {
+  const entry = its || await mean(a, aim, n), p = answering(`So it holds: ${aim}`), r = await ask(a, fast ? quick : {}); ok(p[0].includes(NAMED), 'it was told');
+  if (fast) { const sent = done(r).outbound.id; const kept = await a.api('POST', '/api/conversations/keep', { agent: 'claude', prompt: quick.prompt, response: `So it holds: ${aim}`, anchor: quick.anchor, place: 'studio', ...(!unknown && { outboundId: sent }) }); equal(kept.status < 300, true, kept.text); return { entry, id: (kept.conversation || kept.summon).id, turn: 'turn-2' }; }
   const { thread, conversation, turn } = done(r); return { entry, id: (thread || conversation).id, turn: turn.id };
 }
 async function goesOn(a, { id, turn }) {
-  const out = []; let p = answering(); await a.api('POST', `/api/conversations/${id}/turns`, { agent: 'claude', model: 'sonnet', prompt: 'And now?' }); equal(p.length, 1); if (p[0].includes(NAMED)) out.push('asked further');
-  p = answering(); await ask(a, { prompt: 'What does the crimson ledger do here?' }); equal(p.length, 1); if (p[0].split('\n').some((l) => l.includes(NAMED) && !l.includes('And now?'))) out.push('asked anew');
+  const out = []; let p = answering(); await a.api('POST', `/api/conversations/${id}/turns`, { agent: 'claude', model: 'sonnet', prompt: 'And now?' }); equal(p.length, 1); if (p[0].includes('So it holds')) out.push('asked further');
+  p = answering(); await ask(a, { prompt: 'What does the crimson ledger do here?' }); equal(p.length, 1); if (p[0].includes('So it holds')) out.push('asked anew');
   if ((await answerCheck(a.dir, { threadId: id, replyToTurnId: turn })).allowed) out.push('worked on'); return out;
 }
 const write = (a, n, fn) => { const f = a.file(n); fs.writeFileSync(f, fn(fs.readFileSync(f, 'utf8'))); }, leaveOut = (a, ref, kind) => setBookLeftOut(a.dir, MS, { ref, kind, label: ref });
 const note = (a, text) => { const f = path.join(a.dir, 'memory', 'notes', 'Backstory.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 await check('an answer that was told it goes on while it may be told today, and no longer', async () => {
   const all = ['asked further', 'asked anew', 'worked on']; let a = await open(); equal(await goesOn(a, await answered(a)), all, 'nothing has changed'); a = await open(); equal(await goesOn(a, await answered(a, { quick: true })), all, 'nor for a quick one that was kept');
-  for (const [name, change, how = {}, before] of [
+  for (const [name, change, how = {}, before, stands] of [
     ['left out of this book', (x) => leaveOut(x, `${MS}:after`, 'after')], ['a quick one that was kept, left out', (x) => leaveOut(x, `${MS}:after`, 'after'), { quick: true }],
+    ['a quick one of which nobody knows what it was told', () => {}, { quick: true, unknown: true }, null, true], ['a quick one that is older than what went out', (x) => fs.rmSync(path.join(x.dir, 'privacy', 'outbound.jsonl')), { quick: true }, null, true], ['one that is older than what went out', (x) => fs.rmSync(path.join(x.dir, 'privacy', 'outbound.jsonl')), {}, null, true],
     ['a note to yourself in the statement', (x, { entry }) => x.ms('PATCH', `/poetics/${entry}`, { says: `Mayors lie. <!-- ${SAID} -->` })],
     ['a note to yourself in this chapter', (x) => write(x, 1, (t) => t.replace(SAID, `<!-- ${SAID} -->`)), {}, (x) => write(x, 1, (t) => `${t}\n\n${SAID}`)],
     ['a note to yourself in another chapter', (x) => write(x, 2, (t) => t.replace(SAID, `%% ${SAID} %%`)), {}, (x) => write(x, 2, (t) => `${t}\n\n${SAID}`)],
     ['another chapter left out', (x) => leaveOut(x, `${MS}/02`, 'chapter'), {}, (x) => write(x, 2, (t) => `${t}\n\n${SAID}`)], ['another chapter private', (x) => setExclusion(x.dir, `${MS}/02`, true), {}, (x) => write(x, 2, (t) => `${t}\n\n${SAID}`)],
     ['a note left out', (x) => leaveOut(x, 'note:Backstory.md', 'note'), {}, (x) => note(x, SAID)], ['all notes left out', (x) => leaveOut(x, 'kind:notes', 'notes'), {}, (x) => note(x, SAID)],
-  ]) { const b = await open(); before?.(b); const it = await answered(b, how); equal(it && await change(b, it) !== 'x' && await goesOn(b, it), [], name); const p = answering(); await ask(b); ok(!p[0].includes(NAMED), name + ', told again'); }
+  ]) { const b = await open(); before?.(b); const it = await answered(b, how); equal(it && await change(b, it) !== 'x' && await goesOn(b, it), [], name); const p = answering(); await ask(b); equal(p[0].includes(NAMED), !!stands, name + ', told again'); }
 });
 await check('the words a statement is about are named only while they stand open', async () => {
   const a = await open(), { entry } = await a.ms('POST', '/poetics', { says: 'It is meant.', n: 1, place: { words: 'I counted seven.', before: '', after: '', at: 0 } }); ok(entry);
   const f = path.join(a.at, 'poetics.json'), all = JSON.parse(fs.readFileSync(f, 'utf8')); const its = (all.entries || all).find((e) => e.id === entry.id); its.place = { words: 'Lorn said', before: '', after: '', at: 0 }; fs.writeFileSync(f, JSON.stringify(all));
   const at = async () => { const p = answering(); await ask(a); return /Of chapter 1[^\n]*It is meant\./.exec(p[0])?.[0] || ''; }; ok((await at()).includes('at “Lorn said”'));
   write(a, 1, (t) => t.replace('Lorn said', 'somebody <!-- Lorn said --> said')); equal(await at(), '', 'in a note to yourself'); write(a, 1, (t) => t.replace('<!-- Lorn said --> ', '')); ok((await at()) && !(await at()).includes('Lorn said'), 'written over');
+  // An answer that was told them goes on when they were written over, and stays here when one of them was closed.
+  const every = ['asked further', 'asked anew', 'worked on'], placed = async (b) => { const id = await mean(b, SAID, 1), g = path.join(b.at, 'poetics.json'), list = JSON.parse(fs.readFileSync(g, 'utf8')); (list.entries || list).find((e) => e.id === id).place = { words: 'I counted seven.', before: '', after: '', at: 0 }; fs.writeFileSync(g, JSON.stringify(list)); return id; };
+  for (const [name, to, goes] of [['written over', 'I counted nine.', every], ['in a note to yourself', 'He did. <!-- I counted seven. -->', []], ['with one of them in a note to yourself', 'I <!-- counted --> seven.', []]]) {
+    const b = await open(), it = await answered(b, { entry: await placed(b) }); write(b, 1, (t) => { ok(t.includes('I counted seven.')); return t.replace('I counted seven.', to); }); equal(await goesOn(b, it), goes, name); }
 });
 
 await end();
