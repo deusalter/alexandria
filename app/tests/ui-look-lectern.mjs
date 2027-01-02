@@ -25,7 +25,7 @@ try {
   await runner.check('11 real themes use 1 shelf and 5 real graphs use 1 column; lectern stays fixed; no scroll needed for chooser at 1280x800', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#settings/look`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.look-lectern .look-words');
-    await page.waitForSelector('.set-graph-plate .sgp-art svg');
+    await page.waitForSelector('.set-graph-plate .sgp-art canvas.sgp-canvas');
     await page.waitForTimeout(250);
 
     const before = await page.evaluate(() => {
