@@ -9,7 +9,7 @@ const BOOK = (text) => ({ title: 'Long Tide', parts: [], chapters: [{ n: 1, titl
 async function open(a, hash) {
   const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
   await p.goto(`${a.base}/ui/index.html?nav=left&theme=proof&light=night&nohint#studio/${t.MS}/${hash}`, { timeout: 45000 });
-  await p.waitForSelector(hash === 'home' ? '.page.studio-table' : '.writing-page .cm-content');
+  await p.waitForSelector(hash === 'home' ? '.page.studio-front' : '.writing-page .cm-content');
   if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
   await p.waitForSelector('#rail-here.is-studio .rh-tools-grid .rh-item');
   return p;

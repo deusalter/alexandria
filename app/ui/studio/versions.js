@@ -33,10 +33,10 @@ export function makeVersions(o) {
   const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
   async function load(key) {
     const mine = ++asked; await draft.save(); let l, wrote; try { [l, wrote] = await Promise.all([draft.versions(), draft.days().catch(() => null)]); } catch { if (open) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); } return; } if (mine !== asked || !open) return; list = l; const waiting = document.activeElement === el;
-    if (!list.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) name.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
-    const day = wanted?.day && !key ? 'd:' + wanted.day : null, want = day || [key, on].find((k) => list.some((v) => v.id === k)) || list[0].id; if (wanted) wanted.day = null;
+    if (!list.length && !wrote?.days?.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) name.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
+    const day = wanted?.day && !key ? 'd:' + wanted.day : null, want = day || [key, on].find((k) => list.some((v) => v.id === k)) || list[0]?.id; if (wanted) wanted.day = null;
     if (!strip) { strip = makeTimeline({ choose: (k) => see(k), num: o.num }); box.replaceChildren(strip.el); }
-    strip.set(list, wrote?.days); const id = strip.choose(want); if (waiting) line().focus({ preventScroll: true }); see(id, day ? wanted.n : undefined);   /* on the chapter you wrote first that day */
+    strip.set(list, wrote?.days); const id = want ? strip.choose(want) : strip.choose('d:' + wrote.days.at(-1).day); if (!list.length) { foot.hidden = true; page(null); strip.beneath(h('p', { class: 'vs-same' }, 'No versions yet')); } if (waiting) line().focus({ preventScroll: true }); see(id, day ? wanted.n : undefined);   /* on the chapter you wrote first that day */
   }
   const line = () => box.querySelector('.ht-list');
   // Whether there is more of the chapters than you see. Their room changes when the foot comes, and with the window.

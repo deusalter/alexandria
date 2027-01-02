@@ -26,7 +26,7 @@ export function makeTimeline({ choose, num = String }) {
   let all = [], rows = [], on = null;
 
   // A day stands for the version it began with, or the last one before it.
-  const ofDay = (versions, day) => (versions.findLast((v) => dayOf(new Date(v.at)) === day) || versions.find((v) => dayOf(new Date(v.at)) < day) || versions.at(-1)).id;
+  const ofDay = (versions, day) => (versions.findLast((v) => dayOf(new Date(v.at)) === day) || versions.find((v) => dayOf(new Date(v.at)) < day) || versions.at(-1))?.id ?? null;
 
   function set(versions, days) {
     const record = new Map((days || []).map((d) => [d.day, d]));
