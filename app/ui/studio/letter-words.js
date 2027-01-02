@@ -1,6 +1,6 @@
 // What the card on the front page and the page of a letter share: names, days, the words of a letter with its quotations, and
 // where on a page the words stand that somebody speaks of.
-import { curly, h } from '../js/dom.js';
+import { curly, h, shape } from '../js/dom.js';
 
 export const UNSAID = 'A stranger';
 /** The day a letter came, as one would say it. */
@@ -42,15 +42,16 @@ export function beginning(text, least = 24) {
 const LETTER = /[\p{L}\p{N}]/u;
 /** Only what a quotation has to have in common with the page: its letters and figures. -> { bare, at: [place of each] } */
 const bare = (text) => { let s = ''; const at = []; for (let i = 0; i < text.length; i++) if (LETTER.test(text[i])) { s += text[i].toLowerCase(); at.push(i); } return { s, at }; };
-/** Where words stand in an element, as letters of its text: { from, to } or null. near: 0 to 1, which of several is meant. */
-export function standing(el, words, near = 0) {
-  const text = el.textContent, a = bare(text), b = bare(words).s;
+/** Where words stand in a text: { from, to } or null. near: 0 to 1, which of several is meant. Signs and spaces may differ. */
+export function standsIn(text, words, near = 0) {
+  const a = bare(text), b = bare(words).s;
   if (!b) return null;
   const all = []; for (let i = a.s.indexOf(b); i >= 0; i = a.s.indexOf(b, i + 1)) all.push(i);
   if (!all.length) return null;
   const i = all.reduce((x, y) => (Math.abs(y / a.s.length - near) < Math.abs(x / a.s.length - near) ? y : x));
   return { from: a.at[i], to: a.at[i + b.length - 1] + 1 };
 }
+export const standing = (el, words, near = 0) => standsIn(el.textContent, words, near);
 /** Puts an element around part of a text, one for each piece of writing it runs through, and says which. */
 export function around(el, { from, to }, make) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let at = 0;
@@ -72,3 +73,17 @@ export const drawn = (text, find = () => null, tag = 'p') => paragraphs(curly(te
   const go = find(x.quote);
   return go ? pressed('lt-q', go, null, x.text) : h('span', { class: 'lt-q' }, x.text);
 })));
+
+// ---- a remark, as it stands beside your words: on the page of its letter, and where you write ----
+export const KIND = { works: 'Let it stand', fails: 'Does not come off', more: 'More', less: 'Less', open: 'A question' };
+export const SETTLED = { meant: 'Meant', left: 'Set aside', done: 'Done', withdrawn: 'Taken back' };
+// The signs, each in a square of sixteen.
+const SIGN = { works: 'M2 12.5h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M4.5 6.5l2.4 2.6 4.8-6', fails: 'M1.5 9q1.6-4 3.2 0t3.2 0 3.2 0 3.2 0', more: 'M2.5 13L8 4.5 13.5 13', less: 'M3 13.2c5 .6 9.400-3.600 8-7.700C9.900 2.300 5.800 3.200 6.300 6.300c.5 3 4.700 3.300 7.200-.8', open: 'M5 5.600c.1-3.600 6.200-3.400 6 .1-.1 2.300-3 2.400-3 5M8 13.600h.01' };
+export const signOf = (kind) => { const s = shape('svg', { class: 'lt-sign', viewBox: '0 0 16 16', 'aria-hidden': 'true' }); s.append(shape('path', { d: SIGN[kind] || SIGN.open })); return s; };
+export const act = (label, fn) => h('button', { type: 'button', onclick: fn }, label);
+/** Its sign and what it says, folded to the first sentence, and what can be said against it. whole: all of it is there, and only hidden. */
+export function remarkParts(r, { open, press, whole = false }) {
+  const says = curly(r.says), first = beginning(says), rest = says.slice(first.length);
+  return [h('button', { type: 'button', class: 'lt-r-says', 'aria-expanded': String(open), 'aria-label': `${KIND[r.kind]}: ${first}`, onclick: press }, signOf(r.kind), h('span', null, open ? says : first, whole && !open && rest ? h('span', { class: 'lt-rest' }, rest) : null)),
+    (open || whole) && r.against ? h('p', { class: 'lt-r-against' }, curly(r.against)) : null].filter(Boolean);
+}

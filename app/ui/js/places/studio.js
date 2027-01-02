@@ -21,6 +21,7 @@ import { askServer } from '../stream.js';
 import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountFront } from '../../studio/front.js';
 import { mountLetters } from '../../studio/letter-page.js';
+import { lettersNear } from '../../studio/letters-near.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited, nn } from '../../studio/basics.js';
 import '../project-rules.js';
@@ -111,7 +112,7 @@ on('elsewhere', ({ changes, own }) => {
   if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
     now.studio.followProjects?.();
   }
-  if (id && now?.studio.letters && (!changes || changes.some(c => c.kind === 'letters' && c.id === id))) now.studio.followLetters();
+  if (id && (!changes || changes.some(c => c.kind === 'letters' && c.id === id))) { near.load(id); now.studio.letters && now.studio.followLetters(); }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
     deskNow?.asked.load();
     if (now?.studio.table) now.studio.follow?.(own);
@@ -126,10 +127,11 @@ on('elsewhere', ({ changes, own }) => {
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
-const remarks = id => answersFor(to => {
+const near = lettersNear({ api, go, announce, changed: id => { if (now?.studio.id === id) now.studio.sides?.remarks(); } });
+const remarks = id => [...answersFor(to => {
   const [ms, n] = String(to.textId || to.block || to.ref || '').split(/[:#]/)[0].split('/');
   return ms === id ? { n: Number(n) || 1, quote: to.quote || '' } : null;
-}).map(({ target, ...x }) => ({ ...x, ...target }));
+}).map(({ target, ...x }) => ({ ...x, ...target })), ...(id ? near.of(id) : [])];
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
@@ -389,7 +391,7 @@ export function mount(main, route, shell) {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
       if (it.studio.home || it.studio.projects || it.studio.table) { it.studio.follow(); return; }
       it.studio.book?.reader?.follow?.();
-      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
+      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.find ? '' : r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },

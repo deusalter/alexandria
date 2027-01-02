@@ -104,9 +104,9 @@ html[data-theme=zwischenraum][data-light=day] .lt-sheet { --v-claude: #423659; -
 .lt-of { margin: 0 0 .3em; font: italic 400 var(--lt-small)/1.4 var(--f-text); color: var(--ink-soft); }
 .page.studio-front button.lt-of { display: block; font: italic 400 var(--lt-small)/1.4 var(--f-text); text-align: start; color: var(--ink-soft); } .page.studio-front button.lt-of:hover { color: var(--ink); }
 .lt-hears { padding-left: 1.2em; font-family: var(--f-you, var(--f-text)); font-style: italic; color: var(--ink-soft); }
-.page.studio-front .lt-side textarea, .page.studio-front .lt-sheet textarea { display: block; width: 100%; box-sizing: border-box; field-sizing: content; min-height: 1.9em; padding: .22em 0; margin: 0; resize: none; overflow: hidden; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: none; outline: none; font: 400 1em/1.5 var(--f-you, var(--f-text)); color: var(--ink); caret-color: var(--accent); }
-.page.studio-front .lt-side textarea:focus, .page.studio-front .lt-sheet textarea:focus { border-bottom-color: var(--accent); }
-.lt-side textarea::placeholder, .lt-sheet textarea::placeholder { color: var(--ink-soft); opacity: .8; }
+.page.studio-front .lt-side textarea, .page.studio-front .lt-sheet textarea, .lt-near.lt-near textarea { display: block; width: 100%; box-sizing: border-box; field-sizing: content; min-height: 1.9em; padding: .22em 0; margin: 0; resize: none; overflow: hidden; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: none; outline: none; font: 400 1em/1.5 var(--f-you, var(--f-text)); color: var(--ink); caret-color: var(--accent); }
+.page.studio-front .lt-side textarea:focus, .page.studio-front .lt-sheet textarea:focus, .lt-near.lt-near textarea:focus { border-bottom-color: var(--accent); }
+.lt-side textarea::placeholder, .lt-sheet textarea::placeholder, .lt-near textarea::placeholder { color: var(--ink-soft); opacity: .8; }
 .page.studio-front .lt-x { min-width: 24px; min-height: 24px; font: 400 17px/1 var(--f-text); color: var(--ink-soft); } .page.studio-front .lt-x:hover { color: var(--ink); }
 .lt-side .lt-ways { margin: 1.5em 0 0; }
 .lt-others { list-style: none; margin: 2.2em 0 0; padding: 1.1em 0 0; border-top: 1px solid var(--rule); font-size: var(--lt-small); }
@@ -138,3 +138,20 @@ html[data-theme=zwischenraum][data-light=day] .lt-sheet { --v-claude: #423659; -
 
 @media (prefers-reduced-motion: reduce) { .lt-r, .lt-w, .lt-knot::before { transition: none; } .lt-doing::after { animation: none; } }
 @media (forced-colors: active) { .lt-w { text-decoration-color: currentColor; } .lt-sign { stroke: CanvasText; } }
+
+/* ---- Beside your words, while you write ---- */
+.lt-near { --lt-small: clamp(13.5px, calc(14.5 * var(--u, 1px)), 15.5px); }
+.writing-page .margin.left > .lt-near { padding: 0 12px 0 0; border: 0; background: none; box-shadow: none; }
+.lt-near :is(.lt-r-says, .lt-acts button) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; cursor: pointer; }
+.lt-near .lt-r-says { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 7px; width: 100%; padding: 0; text-align: start; font: inherit; letter-spacing: normal; text-transform: none; color: inherit; text-wrap: pretty; }
+.lt-near .lt-acts button { padding: 3px 0; font: 400 var(--lt-small)/1.4 var(--f-label); letter-spacing: var(--label-track, .02em); color: var(--ink-soft); border-bottom: 1px solid color-mix(in srgb, currentColor 34%, transparent); }
+.lt-near .lt-acts button:hover { color: var(--ink); border-bottom-color: currentColor; }
+.margin > .lt-near:not(.is-open) > :not(.lt-r-says), .margin > .lt-near:not(.is-open) .lt-rest { display: none; }
+html[data-theme="habitus"] .writing-page .margin.left > .lt-near { padding-inline-end: 24px; }   /* its leaf begins inside the margin */
+.writing-page .margin > .lt-near { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }   /* beside the leaf, on the ground */
+.desk-dock > .lt-near { font-size: calc(var(--lt-small) + 1px); }
+.writing-page { --lt-lit: var(--accent); }
+::highlight(remark) { background-color: color-mix(in srgb, var(--lt-lit) 18%, transparent); }
+.desk-sides .said-spot[data-sign] { color: var(--v-claude, var(--p-claude)); } .desk-sides .said-spot[data-sign][data-agent="codex"] { color: var(--v-codex, var(--p-codex)); } .desk-sides .said-spot[data-sign][data-agent="antigravity"] { color: var(--v-antigravity, var(--p-antigravity)); }
+.said-spot[data-sign]::before { content: none; } .said-spot[data-sign] .lt-sign { display: block; width: 16px; height: 16px; margin: auto; stroke: currentColor; } .said-spot[data-sign]:is(:hover, [aria-expanded="true"]) .lt-sign { stroke-width: 2.2; }
+@media (forced-colors: active) { ::highlight(remark) { background-color: Highlight; color: HighlightText; } }

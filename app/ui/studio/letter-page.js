@@ -9,18 +9,13 @@ import { proseBlocksOf } from './front.js';
 import { nn, UNTITLED } from './basics.js';
 import { placeIn } from './laid.js';
 import { renderFormattedInline } from './table-plan.js';
-import { aboutOf, around, beginning, doing, drawn, nameOf, paragraphs, pressed, shortName, standing, UNSAID, whenOf } from './letter-words.js';
+import { aboutOf, act, around, beginning, doing, drawn, KIND, nameOf, paragraphs, pressed, remarkParts, SETTLED, shortName, standing, UNSAID, whenOf } from './letter-words.js';
 
-const KIND = { works: 'Let it stand', fails: 'Does not come off', more: 'More', less: 'Less', open: 'A question' };
-const SETTLED = { meant: 'Meant', left: 'Set aside', done: 'Done', withdrawn: 'Taken back' };
 const FELT = { held: 'held', lost: 'lost', drifting: 'drifting', struck: 'struck', doubting: 'in doubt' };
-// The signs, each in a square of sixteen.
-const SIGN = { works: 'M2 12.5h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M4.5 6.5l2.4 2.6 4.8-6', fails: 'M1.5 9q1.6-4 3.2 0t3.2 0 3.2 0 3.2 0', more: 'M2.5 13L8 4.5 13.5 13', less: 'M3 13.2c5 .6 9.400-3.600 8-7.700C9.900 2.300 5.800 3.200 6.300 6.300c.5 3 4.700 3.300 7.200-.8', open: 'M5 5.600c.1-3.600 6.200-3.400 6 .1-.1 2.300-3 2.400-3 5M8 13.600h.01' };
-const sign = (kind) => { const s = shape('svg', { class: 'lt-sign', viewBox: '0 0 16 16', 'aria-hidden': 'true' }); s.append(shape('path', { d: SIGN[kind] || SIGN.open })); return s; };
 const WIDE = 1120, GAP = 14;
 
 export function mountLetters(host, route, ctx) {
-  const [id, , rest = ''] = String(route.arg || '').split('/'), at = `/api/manuscripts/${encodeURIComponent(id)}`;
+  const [id, , rest = '', spoken = ''] = String(route.arg || '').split('/'), at = `/api/manuscripts/${encodeURIComponent(id)}`;
   const reads = new AbortController(), get = (url) => ctx.api('GET', url, null, { signal: reads.signal }), agents = ctx.agents;
   let dead = false, draft = null, letters = [], it = null, entries = [], here = null, tab = rest === 'after' ? 'after' : 'letter', asking = null;
   let open = null, spot = null, shown = null, toCome = '', behind = false, answering = null, unsent = '', timer = 0, problem = '', laid = 0;
@@ -70,18 +65,15 @@ export function mountLetters(host, route, ctx) {
     marks.set(x.id, { els, el, what: x, kind, p });
   }
   function remark(r) {
-    const on = open === r.id, says = curly(r.says), first = beginning(says), more = says.slice(first.length).trim(), settled = SETTLED[r.state];
-    const words = h('button', { type: 'button', class: 'lt-r-says', 'aria-expanded': String(on), 'aria-label': `${KIND[r.kind]}: ${first}`, onclick: () => show(on ? null : r.id) }, sign(r.kind), h('span', null, on ? says : first));
+    const on = open === r.id, settled = SETTLED[r.state];
     const mine = entries.find((e) => e.from?.letter === it.id && e.from?.remark === r.id);
-    return h('article', { class: `lt-r${on ? ' is-open' : ''}${more && !on ? ' has-more' : ''}`, 'data-id': r.id, 'data-kind': r.kind, 'data-state': r.state }, words,
-      on && r.against ? h('p', { class: 'lt-r-against' }, curly(r.against)) : null,
+    return h('article', { class: `lt-r${on ? ' is-open' : ''}`, 'data-id': r.id, 'data-kind': r.kind, 'data-state': r.state }, remarkParts(r, { open: on, press: () => show(on ? null : r.id) }),
       settled && (on || mine) ? h('p', { class: 'lt-r-state' }, mine && r.state === 'meant' ? mine.says : settled) : null,
       on ? answering?.meant === r.id ? meantLine(r) : h('p', { class: 'lt-acts' }, r.state === 'open'
         ? [act('This is meant', () => { answering = { meant: r.id }; drawSheet(); sheet.querySelector('.lt-meant')?.focus(); }), act('Set aside', () => settle(r, 'left')), r.kind === 'works' ? null : act('Done', () => settle(r, 'done')), act('Answer', () => { answering = { remark: r.id }; drawSide(); side.querySelector('.lt-answer')?.focus(); })]
         : [act('Open again', () => settle(r, 'open')), act('Answer', () => { answering = { remark: r.id }; drawSide(); side.querySelector('.lt-answer')?.focus(); })]) : null);
   }
   const press = (x, kind) => { if (kind === 'e') { spot = x.id; lay(); } else show(x.id, true); };
-  const act = (label, fn) => h('button', { type: 'button', onclick: fn }, label);
   const settle = (r, state, says) => send('PATCH', `/letters/${it.id}/remarks/${r.id}`, { state, ...(says && { says }) }).then(() => { answering = null; return readEntries(); }).then(() => { if (!dead) drawSheet(); }).catch(say);
   function meantLine(r) {
     const line = grows(h('textarea', { class: 'lt-meant', rows: 1, 'aria-label': 'What is meant', placeholder: 'What is meant?' }), (text) => settle(r, 'meant', text), () => { answering = null; drawSheet(); focusOn(r.id); });
@@ -263,6 +255,8 @@ export function mountLetters(host, route, ctx) {
     if (dead) return;
     if (tab === 'letter' && (!it || route.query?.has?.('ask'))) asking = begun();
     drawAll(); seen(); watch(); if (asking) plan();
+    // From beside your words, where you write, to the answer you want to give it.
+    if (it?.state === 'done' && it.reading?.remarks.some((r) => r.id === spoken)) { answering = { remark: spoken }; if (marks.has(spoken)) show(spoken, true); drawSide(); side.querySelector('.lt-answer')?.focus({ preventScroll: true }); side.querySelector('.lt-answer')?.scrollIntoView({ block: 'nearest' }); }
     document.fonts?.ready?.then?.(() => { if (!dead) lay(); });
   }
 
