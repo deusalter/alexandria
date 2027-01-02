@@ -110,7 +110,7 @@ await onTheShelf(async () => {
         const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect();
         const visible = [...shelf.querySelectorAll('[role=option]')].filter(b => {
           const r = b.getBoundingClientRect();
-          return r.top >= S.top - 2 && r.bottom <= S.top + 320 && r.width > 0;
+          return r.top >= S.top - 2 && r.bottom <= S.bottom + 2 && r.width > 0 && r.height > 0;
         });
         visible.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
         return visible[0]?.id || '';
