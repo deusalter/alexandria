@@ -39,8 +39,8 @@ try {
       const got = await p.evaluate(() => {
         const title = document.querySelector('.lib-title');
         const by = document.querySelector('.lib-by');
-        const pTitle = document.querySelector('.p-title[dir=rtl]');
-        const pAuthor = document.querySelector('.p-author[dir=rtl]');
+        const pTitle = document.querySelector('.p-cov-title[dir=rtl], .p-title[dir=rtl]');
+        const pAuthor = document.querySelector('.p-cov-author[dir=rtl], .p-author[dir=rtl]');
         const grp = [...document.querySelectorAll('.st-group, .m-name')].find(el => el.textContent.trim() === 'ا');
         return {
           titleDir: title?.dir,

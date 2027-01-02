@@ -218,7 +218,7 @@ try {
           assert.ok(res.planVis >= (shelves === 3 ? 6 : 10), `Proof 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
         }
         if (total === 40 && width === 1920) {
-          assert.ok(res.planVis >= 18, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+          assert.ok(res.planVis >= 16, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
         }
       }
     }

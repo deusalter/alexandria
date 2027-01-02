@@ -708,10 +708,8 @@ try {
     await p3.waitForSelector('.page.library .shelf [role=option]');
     await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const spot = await p3.evaluate((tb) => {
-      const xs = [tb.x + tb.width * 0.25, tb.x + tb.width * 0.5, tb.x + tb.width * 0.75];
-      const ys = [tb.y + tb.height * 0.4, tb.y + tb.height * 0.6];
-      for (const x of xs) {
-        for (const y of ys) {
+      for (let x = tb.x + 6; x <= tb.x + tb.width - 6; x += 14) {
+        for (const y of [tb.y + 8, tb.y + tb.height * 0.5, tb.y + tb.height - 8]) {
           const opt = document.elementFromPoint(x, y)?.closest?.('.shelf [role=option]');
           if (opt && !opt.id.startsWith('book-ms-')) return { id: opt.id.slice(5), x, y };
         }
