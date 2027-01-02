@@ -52,7 +52,7 @@ await check('what is closed while the pages are read is not told to whoever come
   const b = await open({ texts: [LONG] }); calls = standIn({ reading: () => ({ ...READING, seen: [], laws: [], remarks: [] }), doubting: () => ({ remarks: [] }), writing: async () => { await setExclusion(b.dir, `${MS}/01`, true); return PLAIN; } });
   equal((await b.read({ agent: 'antigravity' })).state, 'stopped'); ok(!calls.some((c) => c.step === 'checking')); ok(calls.find((c) => c.step === 'writing').prompt.includes('Helena counted'), 'with no remark the letter still has pages before it');
   // Left out while the stranger reads: the editor is told what may be told then.
-  const c = await open(); calls = standIn({ cold: async () => { await setBookLeftOut(c.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; } }); equal((await c.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((x) => x.prompt.includes('Put your face down')), 'the end of the chapter before');
+  const c = await open(); calls = standIn({ cold: async () => { await setBookLeftOut(c.dir, MS, { ref: `${MS}/01`, kind: 'chapter', label: 'x' }); return { going_on: 'x', who: 'y', moments: [], expect: '', stays: 'z' }; }, writing: () => PLAIN }); equal((await c.read({ about: { chapters: [2] } })).state, 'done'); ok(!calls.some((x) => x.prompt.includes('Put your face down')), 'the end of the chapter before');
 });
 await check('a passage you marked follows what you left out of its book and of this one', async () => {
   for (const [work, ref] of [['w-tide', 'kind:notes'], ['w-tide', 't-tide-1:1'], [MS, 'w-tide']]) {
@@ -112,7 +112,7 @@ await check('two halves of a mark that come together when a note between them is
   const raw = 'Before it <!<!-- x -->-- a secret word --> and after it.', [p] = paragraphsOf(raw), place = placeIn(raw, p, 'Before it  and after it.'); ok(!/secret/.test(place.words), place.words); equal(raw.slice(p.from, p.to), raw);
 });
 await check('a marked passage of which nobody can say where all of it stands does not go along', async () => {
-  for (const [target, more, ref, goes] of [['t-tide-1:1', { further: [{ block: null }] }, 't-tide-1:2', false], ['t-tide-1#1', {}, 't-tide-1#1', false], ['t-tide-1#1', {}, 't-tide-1:1', false], ['t-tide-1:1', {}, 't-tide-1:2', true]]) {
+  for (const [target, more, ref, goes] of [['t-tide-1:1', { further: [{ block: null }] }, 't-tide-1:2', false], ['t-tide-1#1', {}, 't-tide-1#1', false], ['t-tide-1#1', {}, 't-tide-1:1', false], ['t-tide-1:1', {}, 't-tide-1#1', false], ['t-tide-1:1', {}, 't-tide-1:2', true]]) {
     const a = await open({ book: true }); await a.api('POST', '/api/annotations', { textId: 't-tide-1', block: 't-tide-1:1', start: 0, end: 48, quote: LOVED.slice(0, 48), kind: 'note', note: 'this' });
     const at = path.join(a.dir, 'notes'), file = fs.readdirSync(at, { recursive: true }).map((f) => path.join(at, String(f))).find((f) => f.endsWith('.jsonl') && fs.readFileSync(f, 'utf8').includes('t-tide-1:1')), row = JSON.parse(fs.readFileSync(file, 'utf8').trim());
     fs.writeFileSync(file, JSON.stringify({ ...row, target, ...more }) + '\n'); await setBookLeftOut(a.dir, 'w-tide', { ref, kind: 'item', label: 'x' });
