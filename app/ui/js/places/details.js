@@ -512,16 +512,16 @@ export function mountDetails(page, app, w) {
         ? (Number.isFinite(nextHd.bookFrac) ? nextHd.bookFrac : (pageModel.byId.get(nextHd.textId)?.f0 ?? 1))
         : 1;
       acc += hd.chars || 0;
-      const startPage = ch
+      const startPage = pageModel.headingPage ? pageModel.headingPage(hd) : (ch
         ? ch.startPage + Math.min(ch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, hd.frac || 0)) * ch.pages))
-        : pageModel.pageForFraction(f0);
+        : pageModel.pageForFraction(f0));
       const nextPage = nextHd
-        ? (() => {
+        ? (pageModel.headingPage ? pageModel.headingPage(nextHd) : (() => {
             const nch = pageModel.byId.get(nextHd.textId);
             return nch
               ? nch.startPage + Math.min(nch.pages - 1, Math.floor(Math.max(0, Math.min(0.9999, nextHd.frac || 0)) * nch.pages))
               : pageModel.pageForFraction(f1);
-          })()
+          })())
         : pageModel.total + 1;
       return {
         id: hd.textId,

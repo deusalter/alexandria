@@ -44,6 +44,7 @@ html[data-theme] .book .book-title ~ .text-title { font-size: clamp(calc(24 * va
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book :is(.text-title, .book-title):dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
+.book .chunk-spacer { display: block; margin: 0; padding: 0; border: 0; width: 1px; break-inside: avoid; }
 .book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
 .book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
 .book .dash { white-space: nowrap; }

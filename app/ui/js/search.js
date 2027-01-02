@@ -75,6 +75,7 @@ export function asSpoken(s) {
   return out.trim();
 }
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
+  .replace(/\r\n?/g, '\n')
   .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /-->[ \t]/.test(m) ? ' ' : ''))
   .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
   .split(/\n\n+/).map(asSpoken).filter(Boolean);
@@ -202,8 +203,14 @@ const inside = () => {
   ].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
 };
 
-/** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either. */
-const inPlace = (x, loose) => { const some = x.within ? loose.filter(t => !isSmall(t.s)) : [], own = some.filter(t => seek(x.folded, t) >= 0); return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose); };
+/** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either unless the whole name is made of small words. */
+const inPlace = (x, loose) => {
+  if (!x.within) return false;
+  const hasBig = x.within.split(/\s+/).some(w => w && !isSmall(w));
+  const some = hasBig ? loose.filter(t => !isSmall(t.s)) : loose;
+  const own = some.filter(t => seek(x.folded, t) >= 0);
+  return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose);
+};
 
 /** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
 const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
@@ -535,6 +542,12 @@ function find(typed) {
   hits.notes = written;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
   if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
+  const markedBlocks = new Set(hits.marked.map(x => x.block).filter(Boolean));
+  if (markedBlocks.size) {
+    const before = hits.words.length;
+    hits.words = hits.words.filter(x => !markedBlocks.has(x.block));
+    total = Math.max(hits.words.length, total - (before - hits.words.length));
+  }
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
@@ -709,7 +722,7 @@ function lately(full) {
 
 // ---------- the screen ----------
 let directory = null, browse, notesFirst = false, newest = []; // on the commands page, keep the search to return to; notesFirst: Ctrl+O opens notes first
-let groups = [], field, make, chips, list, see, from = null;        // its parts, and what had the focus before
+let groups = [], field, make, chips, list, listbox, see, from = null;        // its parts, and what had the focus before
 let typed = '', only = 'all', terms = [], nearTerms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let asks = false; // you have typed since it was opened, or said where to look
 let soon = 0; // the list is a moment behind the typing
@@ -938,7 +951,17 @@ function fitList(fixedThrough) {
     el.dataset.i = i; el.id = 'hit-' + i; return x;
   });
   shown = rows.length; chosen = Math.max(0, rows.indexOf(current));
+  syncListbox();
   field.setAttribute('aria-activedescendant', 'hit-' + chosen);
+}
+
+function syncListbox() {
+  if (!listbox || !list) return;
+  const ids = [...list.querySelectorAll('.fi-hit[role="option"]')].map(el => el.id).filter(Boolean);
+  if (ids.length) listbox.setAttribute('aria-owns', ids.join(' '));
+  else listbox.removeAttribute('aria-owns');
+  listbox.setAttribute('aria-label', list.getAttribute('aria-label') || 'Found');
+  listbox.setAttribute('aria-busy', list.getAttribute('aria-busy') || 'false');
 }
 
 // Groups with all the words precede those with only some. Passages follow the other groups.
@@ -956,7 +979,7 @@ function look(afresh = true) {
     if (got.notes.total == null) {
       syncChips();
       list.setAttribute('aria-busy', 'true');
-      rows = []; shown = 0; list.replaceChildren(); mark(false);
+      rows = []; shown = 0; list.replaceChildren(); syncListbox(); mark(false);
       return;
     }
   }
@@ -971,17 +994,16 @@ function look(afresh = true) {
   groups = some.map(([id, name]) => ({ id, name, count: found.count(id) }));
   const passages = new Map();
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
+  for (const m of found.hits.marked) if (m.work && m.chapter && !m.less && !passages.has(m.work)) passages.set(m.work, m);
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
-  const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
   rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
     const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
-    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id];
+    const all = found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
     const before = locked && id !== was?.group && all.some(keep);
     const first = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)))
       .slice(0, Math.max(limit, locked ? all.filter(keep).length : 0));
     if (!before && id === 'notes' && all.at(-1)?.expand && !first.includes(all.at(-1))) first.push(all.at(-1));
-    if (id === 'marked') for (const x of first) marks.add(x.block);
     return first;
   });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
@@ -1007,6 +1029,7 @@ function look(afresh = true) {
   if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   more(drawn, false); if (held) keep(held);
   if (list.classList.contains('fi-short')) fitList(locked ? chosen : 0);
+  syncListbox();
   wide = list.clientWidth; high = list.clientHeight;
   putBack(list, at, '.fi-hit');
   mark(afresh);
@@ -1074,13 +1097,14 @@ function resume(x, read) {
 function sampleOf(w, match) {
   const p = store.get('place.' + w.id, null);
   if (!p?.textId || !p.block) return match;
-  return { chapter: { id: p.textId }, block: p.block, hash: '#reader/' + p.textId + '?at=' + p.block, saved: true, match };
+  return { chapter: { id: p.textId }, block: p.block, hash: '#reader/' + p.textId + '?at=' + p.block, saved: true, match, work: w };
 }
 function sample(p) {
   const t = A.get(p.chapter.id), block = t?.blocks?.find(b => b.id === p.block);
   if (!block?.text && p.match) return sample(p.match);
   if (!block?.text && p.saved) {
-    const first = t?.blocks?.find(b => b.text?.length > 50) || t?.blocks?.find(b => b.text?.trim());
+    const fall = t || (p.work && firstChapter(A.get(p.work.id) || p.work));
+    const first = fall?.blocks?.find(b => b.text?.length > 50) || fall?.blocks?.find(b => b.text?.trim());
     if (first) return h('p', { class: 'fi-text' }, passageText(first.text, first));
   }
   if (!block?.text && !p.line) return null;
@@ -1108,6 +1132,7 @@ function more(upTo = shown + 60, loadMore = true) {
   }
   if (!first && only === 'all') for (const g of groups) if (!rows.some(x => x.group === g.id)) list.append(heading(g));
   if (!make.hidden && make !== list.lastChild) list.append(make);
+  syncListbox();
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
@@ -1152,7 +1177,10 @@ function firstWords(piece) {
 }
 /** Fetches what `show` needs of a chapter, or of the chapter a book begins with. Fails when there is none, so that it is not asked for twice. */
 async function bring(x) {
-  if (x.chapter) return A.loadText(x.chapter.id, { prefetch: false });
+  if (x.chapter) {
+    try { return await A.loadText(x.chapter.id, { prefetch: false }); }
+    catch (e) { if (!x.work) throw e; }
+  }
   await openBook(x.work.id); const t = firstChapter(A.get(x.work.id) || x.work);
   if (!t || hasWords(t.id)) throw new Error('nothing more'); await A.loadText(t.id, { prefetch: false });
 }
@@ -1264,10 +1292,14 @@ function showIt(x, failed) {
     return;
   }
   if (!x || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
-  const book = x.work, begins = book && !x.chapter && x.group === 'books' && !x.passage, chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
+  const book = x.work, begins = book && !x.chapter && x.group === 'books' && !x.passage;
+  const rawChapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
+  const staleChapter = !!(x.chapter && book && !rawChapter && A.isWorkTextsLoaded(book.id));
+  const chapter = rawChapter || (staleChapter ? firstChapter(book) : null);
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
+  const passageReady = x.passage && (hasWords(x.passage.chapter.id) || (x.passage.work && A.isWorkTextsLoaded(x.passage.work.id) && !A.get(x.passage.chapter.id) && hasWords(firstChapter(A.get(x.passage.work.id) || x.passage.work)?.id)));
   let coming = null;
-  if (x.passage && !hasWords(x.passage.chapter.id)) coming = () => bring(x.passage);
+  if (x.passage && !passageReady) coming = () => bring(x.passage);
   else if (!read && (x.chapter || begins)) coming = () => bring(x);
   else if (x.note && !x.drawn) coming = () => readNote(x, was);
   if (coming && !failed) { const then = no => { if (searching() && (aside || rows[chosen]) === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
@@ -1363,7 +1395,7 @@ function commandsPage() {
 let savedSearch = null;
 /** Opens the quick note switcher (Ctrl+O): notes first, and in Studio opens the chosen note beside the page. */
 export function openNoteFinder() {
-  if (!notesFirst && !savedSearch) savedSearch = { typed, only, chosen };
+  if (!notesFirst && !savedSearch) savedSearch = directory ? { ...directory } : { typed, only, chosen };
   notesFirst = true;
   typed = ''; only = 'all'; chosen = 0;
   if (!host.hidden) {
@@ -1384,23 +1416,36 @@ export function openNoteFinder() {
 let listResize = null, hoverTimer = 0;
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
 export function searchFor(show = host.hidden, keepFocus = false, words = null, forNotes = false) {
+  const switchingFromNotes = show && !forNotes && notesFirst;
   if (show) notesFirst = !!forNotes;
-  if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
-  if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
+  if (show && words != null) { typed = words; only = 'all'; chosen = 0; if (!forNotes) savedSearch = null; }
+  else if (switchingFromNotes && savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; }
+  if (show === !host.hidden) {
+    if (show) {
+      if (directory) { directory = null; browse.firstChild.textContent = 'Commands'; }
+      field.value = typed;
+      field.placeholder = notesFirst ? 'Open a note' : 'Search';
+      look();
+      field.focus();
+      field.select();
+    }
+    return;
+  }
   if (show) from = document.activeElement;
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   emit('search:visibility', show);
-  if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; listbox = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
   host.hidden = false;
-  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits-options', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
   make = h('button', { type: 'button', class: 'fi-make', 'aria-label': 'New note', hidden: true, ...keyed('Shift Enter'), onclick: toNamed });
-  chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
+  chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', 'aria-label': 'Found' }); listbox = h('div', { class: 'sr-only', id: 'hits-options', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', { 'aria-hidden': 'true' }, 'F2'));
   const sheet = h('div', { class: 'fi-sheet' },
     h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')),
     chips,
+    listbox,
     h('div', { class: 'fi-body' }, list, see),
   );
   host.append(sheet);
@@ -1446,6 +1491,7 @@ host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'o') { openNoteFinder(); }
+  else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { searchFor(true); }
   else if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
   else if (e.key === 'Escape') searchFor(false);
   else if (e.target.matches('.fi-group') && /^Arrow/.test(e.key)) {

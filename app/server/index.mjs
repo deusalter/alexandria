@@ -45,7 +45,6 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishSplit },
@@ -55,7 +54,6 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
-  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./notes/split.mjs'),
@@ -376,6 +374,7 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
             parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/reading/open' &&
             parsedUrl.pathname !== '/api/book-pages' &&
+            parsedUrl.pathname !== '/api/chunk-cuts' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== '/api/studio/notes' &&

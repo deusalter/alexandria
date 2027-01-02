@@ -167,8 +167,37 @@ function below(tr, sel) {
   const to = tr.changes.mapPos(from, 1), at = sel.main.head; return at < to && at === tr.changes.mapPos(was.head, -1) ? EditorSelection.cursor(to) : null;
 }
 const reordered = StateEffect.define();
-const trackReorder = invertedEffects.of((tr) => (tr.annotation(structural) && tr.docChanged ? [reordered.of(true)] : []));
+const trackReorder = invertedEffects.of((tr) => {
+  const m = tr.effects.find((e) => e.is(reordered));
+  if (m) return [reordered.of(m.value)];
+  return tr.annotation(structural) && tr.docChanged ? [reordered.of(null)] : [];
+});
 const placesSig = (st) => st.field(places).map((e) => (e.kind === 'part' ? 'p' : 'c') + e.n).join(',');
+const kindsSig = (st) => placesSig(st).split(',').sort().join(',');
+function findMovedChapter(oldState, newState) {
+  const a = oldState.field(places).filter((e) => e.kind === 'chapter').map((e) => e.n);
+  const b = newState.field(places).filter((e) => e.kind === 'chapter').map((e) => e.n);
+  let best = null, bestDist = 0;
+  for (let i = 0; i < b.length; i++) {
+    const j = a.indexOf(b[i]), d = Math.abs(i - j);
+    if (d > bestDist) { bestDist = d; best = b[i]; }
+  }
+  return best ?? b[0] ?? null;
+}
+function inProse(state, pos) {
+  const s = section(state, indexAt(state, Math.min(pos, state.doc.length)));
+  return s && s.kind === 'chapter' && pos >= s.body ? { n: s.n, off: pos - s.body } : null;
+}
+function proseAt(state, ref) {
+  const s = ref && sectionOf(state, 'chapter', ref.n);
+  return s ? Math.min(s.end, Math.max(s.body, s.body + ref.off)) : null;
+}
+function movedFirstLine(tr) {
+  const movedN = tr.effects.find((e) => e.is(reordered))?.value ?? findMovedChapter(tr.startState, tr.state);
+  const ch = (movedN != null && sectionOf(tr.state, 'chapter', movedN))
+    || sections(tr.state).find((s) => s.kind === 'chapter');
+  return ch ? onset(tr.state, ch) : null;
+}
 function sameRange(oldState, newState, oldRange, newRange) {
   if (newRange.empty) return true;
   if (oldRange.empty) return false;
@@ -194,10 +223,32 @@ function guardOrderSelection(tr) {
 }
 export function orderSelectionAfter(tr) {
   if (!tr?.docChanged) return null;
+  const hist = tr.isUserEvent('undo') || tr.isUserEvent('redo');
+  const orderChanged = placesSig(tr.startState) !== placesSig(tr.state);
   const isOrder = tr.annotation(structural)
     || tr.effects.some((e) => e.is(reordered))
-    || ((tr.isUserEvent('undo') || tr.isUserEvent('redo')) && placesSig(tr.startState) !== placesSig(tr.state));
-  return isOrder ? guardOrderSelection(tr) : null;
+    || (hist && orderChanged);
+  if (!isOrder) return null;
+  const guarded = guardOrderSelection(tr);
+  const baseSel = guarded || tr.newSelection;
+  if (!hist || !orderChanged) return guarded;
+  // Joined, split, taken away or begun is no move: the caret stays where that was done.
+  if (kindsSig(tr.startState) !== kindsSig(tr.state)) return guarded;
+  if (!baseSel.main.empty) return guarded;
+  // On undo/redo of a chapter or part move, keep the caret in prose where it stood before the move,
+  // never in a title; if it had no place in prose, land on the first line of the chapter that moved.
+  const oldProse = inProse(tr.startState, tr.startState.selection.main.head);
+  const newProse = inProse(tr.state, baseSel.main.head);
+  let target = null;
+  if (tr.isUserEvent('redo')) {
+    target = proseAt(tr.state, oldProse) ?? movedFirstLine(tr);
+  } else {
+    target = newProse ? baseSel.main.head : (movedFirstLine(tr) ?? proseAt(tr.state, oldProse));
+  }
+  if (target == null) return guarded;
+  const safePos = clear(tr.newDoc, target);
+  if (safePos === baseSel.main.head && baseSel.ranges.length === 1) return guarded;
+  return EditorSelection.cursor(safePos);
 }
 function emptiesWholeChapter(tr) {
   if (!tr.docChanged || tr.annotation(structural)) return false;
@@ -257,7 +308,8 @@ export function move(state, i, to) {
   const out = last ? { from: from - 1, to: len } : { from, to: end + 1 };
   const into = to < l.length ? { from: l[to].pos, insert: words.append(nl) } : { from: len, insert: nl.append(words) };
   const tr = state.update(change(state, [out, into])); const at = tr.changes.mapPos(into.from, -1) + (to < l.length ? 0 : 1);
-  return change(state, [out, into], { selection: { anchor: at + l[i].len }, scrollIntoView: true });
+  const movedChapter = l.slice(i, i + k).find((e) => e.kind === 'chapter')?.n ?? null;
+  return change(state, [out, into], { selection: { anchor: at + l[i].len }, effects: reordered.of(movedChapter), scrollIntoView: true });
 }
 export function add(state, after, kind, n, title = '') {
   const s = section(state, after), mark = markOf(kind, n), insert = (s ? '\n' : '') + mark + oneLine(title) + (kind === 'chapter' ? '\n' : '') + (!s && state.doc.length ? '\n' : ''), at = s ? s.end : 0;
