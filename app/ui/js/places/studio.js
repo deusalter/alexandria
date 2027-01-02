@@ -160,6 +160,7 @@ const context = shell => ({
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
+  backFromPanel: (homeHash) => { const p = behind(); if (p && p.hash === homeHash) shell.back(); else shell.go(homeHash); },
   canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && p.state.at === at); },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
