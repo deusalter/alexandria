@@ -9,9 +9,11 @@ import {
   searchTextsByName,
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
-import { readingsFor } from '../import/readings.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { inTurn } from '../turns.mjs';
+
+let readingsModPromise = null;
+const loadReadings = () => (readingsModPromise ||= import('../import/readings.mjs'));
 
 const gzipAsync = promisify(zlib.gzip);
 const MAX_BATCH_TEXT_IDS = 20;
@@ -130,6 +132,7 @@ export const routes = [
       if (!text) {
         throw httpError(404, 'Chapter not found.');
       }
+      const { readingsFor } = await loadReadings();
       if (await readingsFor(archiveDir, text.workId)) text = await getTextById(archiveDir, params.id);
       sendJson(res, 200, text);
     },
