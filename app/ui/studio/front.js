@@ -462,7 +462,7 @@ export function mountFront(host, route, ctx) {
 
     const writeBtn = h('button', {
       type: 'button',
-      class: 'sf-write',
+      class: 'sf-write primary',
       onclick: () => openStoppedForWriting(),
     }, 'Write');
 
@@ -1325,6 +1325,25 @@ export function mountFront(host, route, ctx) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.repeat) return;
+      // Holding Enter on the front page must open the chapter without leaking repeated Enter keys as blank lines into the editor.
+      const swallow = (ev) => {
+        if (ev.key === 'Enter' && ev.repeat) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      };
+      const release = (ev) => {
+        if (!ev || ev.key === 'Enter') {
+          clearTimeout(guardTimer);
+          window.removeEventListener('keydown', swallow, true);
+          window.removeEventListener('keyup', release, true);
+          window.removeEventListener('blur', release);
+        }
+      };
+      const guardTimer = setTimeout(() => release(null), 900);
+      window.addEventListener('keydown', swallow, true);
+      window.addEventListener('keyup', release, true);
+      window.addEventListener('blur', release);
       openStoppedForWriting();
     }
   };

@@ -119,9 +119,11 @@ await check('head, Proof cobalt Write, descender room, seamless facing-page spli
     const spread = await p.evaluate(() => {
       const clean = (el) => {
         if (!el) return '';
-        const clone = el.cloneNode(true);
-        clone.querySelectorAll('.sf-caret, .sf-ellipsis').forEach((n) => n.remove());
-        return clone.textContent.replace(/\s+/g, ' ').trim();
+        return [...el.querySelectorAll('.sf-p')].map((pEl) => {
+          const clone = pEl.cloneNode(true);
+          clone.querySelectorAll('.sf-caret, .sf-ellipsis').forEach((n) => n.remove());
+          return clone.textContent.replace(/\s+/g, ' ').trim();
+        }).filter(Boolean).join(' ');
       };
       const left = clean(document.querySelector('.sf-page-prev .sf-prose'));
       const right = clean(document.querySelector('.sf-page-now .sf-prose'));
@@ -212,7 +214,7 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
 
   // Back to front page (last opened chapter 1 -> ArrowLeft wraps to planned chapter 3) and press Enter -> opens ?panel=plan
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-front .sf-gait-canvas');
+  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]');
   await p.locator('.sf-gait-stage').focus();
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The ledger'));
