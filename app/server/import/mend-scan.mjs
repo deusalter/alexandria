@@ -867,33 +867,47 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
       }
     }
 
-    // Also normalize ligatures / unambiguous OCR faults inside footnote paragraphs.
+    // Also normalize ligatures / unambiguous OCR faults inside footnote paragraphs (recording exact edits for Step back).
     for (const fn of ch.footnotes || []) {
       if (!Array.isArray(fn.paragraphs)) continue;
+      const fnEdits = [];
+      let origParaOffset = 0;
       for (let pi = 0; pi < fn.paragraphs.length; pi++) {
         const p = fn.paragraphs[pi];
-        const hasLig = LIGATURE_RE.test(p);
+        const origLen = typeof p === 'string' ? p.length : 0;
+        const hasLig = p ? LIGATURE_RE.test(p) : false;
         LIGATURE_RE.lastIndex = 0;
-        const hasCaret = p.includes('^');
-        const hasOne = p.includes('1');
-        const hasOcr = UNAMBIGUOUS_OCR_RE.test(p);
+        const hasCaret = p ? p.includes('^') : false;
+        const hasOne = p ? p.includes('1') : false;
+        const hasOcr = p ? UNAMBIGUOUS_OCR_RE.test(p) : false;
         UNAMBIGUOUS_OCR_RE.lastIndex = 0;
-        if (!(hasLig || hasCaret || hasOne || hasOcr)) continue;
-        if (!hasLig && !hasCaret && chapExplicitEn === false) continue;
-        if (hasCaret || chapExplicitEn === null) ensureVocab();
-        const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
-        const res = mendInlineScanFaults(p, {
-          isEnglish,
-          bookWords: vocab ? vocab.words : null,
-          isDictWord,
-          protectedRanges: fn._code?.[pi],
-        });
-        if (res.count > 0) {
-          fn.paragraphs[pi] = res.text;
-          remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
-          totalMends += res.count;
-          chapChanged = true;
+        if ((hasLig || hasCaret || hasOne || hasOcr) && (hasLig || hasCaret || chapExplicitEn !== false)) {
+          if (hasCaret || chapExplicitEn === null) ensureVocab();
+          const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
+          const res = mendInlineScanFaults(p, {
+            isEnglish,
+            bookWords: vocab ? vocab.words : null,
+            isDictWord,
+            protectedRanges: fn._code?.[pi],
+          });
+          if (res.count > 0) {
+            fn.paragraphs[pi] = res.text;
+            remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
+            for (const ed of res.edits || []) {
+              fnEdits.push({ start: origParaOffset + ed.start, end: origParaOffset + ed.end, replace: ed.replace });
+            }
+            totalMends += res.count;
+            chapChanged = true;
+          }
         }
+        origParaOffset += origLen + 1; // +1 for '\n' joining fn.paragraphs
+      }
+      if (fnEdits.length && report && fn.id) {
+        if (!report.fnOpsByChapter) report.fnOpsByChapter = new Map();
+        let chMap = report.fnOpsByChapter.get(ch.id);
+        if (!chMap) { chMap = Object.create(null); report.fnOpsByChapter.set(ch.id, chMap); }
+        if (!chMap[fn.id]) chMap[fn.id] = [];
+        chMap[fn.id].push(fnEdits);
       }
     }
 

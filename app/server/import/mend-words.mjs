@@ -815,29 +815,44 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
       }
     }
 
-    // Also mend footnote paragraphs (preserving per-paragraph inline ranges).
+    // Also mend footnote paragraphs (preserving per-paragraph inline ranges and recording exact edits for Step back).
     for (const fn of ch.footnotes || []) {
       if (!Array.isArray(fn.paragraphs)) continue;
+      const fnEdits = [];
+      let origParaOffset = 0;
       for (let pi = 0; pi < fn.paragraphs.length; pi++) {
         const pText = fn.paragraphs[pi];
-        if (!pText || !FAST_CANDIDATE_RE.test(pText)) continue;
-        const res = mendBlockText(pText, {
-          isEnglish: chapIsEnglish,
-          keepPunctSpace: chapIsFrench,
-          keepColumnSpaces,
-          bookWords: vocab.words,
-          bookHyphenated: vocab.hyphenated,
-          dict,
-          protectedRanges: Array.isArray(fn._code?.[pi]) && fn._code[pi].length ? fn._code[pi] : null,
-        });
-        if (res.count > 0) {
-          fn.paragraphs[pi] = res.text;
-          remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
-          totalMends += res.count;
-          totalBrokenWords += res.brokenWords;
-          addExtraBrokenWords(ch.id, res.brokenWords);
-          chapChanged = true;
+        const origLen = typeof pText === 'string' ? pText.length : 0;
+        if (pText && FAST_CANDIDATE_RE.test(pText)) {
+          const res = mendBlockText(pText, {
+            isEnglish: chapIsEnglish,
+            keepPunctSpace: chapIsFrench,
+            keepColumnSpaces,
+            bookWords: vocab.words,
+            bookHyphenated: vocab.hyphenated,
+            dict,
+            protectedRanges: Array.isArray(fn._code?.[pi]) && fn._code[pi].length ? fn._code[pi] : null,
+          });
+          if (res.count > 0) {
+            fn.paragraphs[pi] = res.text;
+            remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
+            for (const ed of res.edits || []) {
+              fnEdits.push({ start: origParaOffset + ed.start, end: origParaOffset + ed.end, replace: ed.replace });
+            }
+            totalMends += res.count;
+            totalBrokenWords += res.brokenWords;
+            addExtraBrokenWords(ch.id, res.brokenWords);
+            chapChanged = true;
+          }
         }
+        origParaOffset += origLen + 1; // +1 for '\n' joining fn.paragraphs
+      }
+      if (fnEdits.length && report && fn.id) {
+        if (!report.fnOpsByChapter) report.fnOpsByChapter = new Map();
+        let chMap = report.fnOpsByChapter.get(ch.id);
+        if (!chMap) { chMap = Object.create(null); report.fnOpsByChapter.set(ch.id, chMap); }
+        if (!chMap[fn.id]) chMap[fn.id] = [];
+        chMap[fn.id].push(fnEdits);
       }
     }
 

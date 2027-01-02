@@ -22,6 +22,7 @@ import {
   replayOffsetOnChapter,
   replaySpanOnChapter,
   reverseNoteOnChapter,
+  reverseSpanByEdits,
 } from './mend-places.mjs';
 import {
   editJsonlLines,
@@ -944,12 +945,16 @@ function undoNotes(current, backup, { chaptersAfterByFile = null } = {}) {
     const fnAfterMap = backup.footnotesAfter?.[oldCh.id]
       ? new Map(Object.entries(backup.footnotesAfter[oldCh.id]))
       : (afterCh ? new Map((afterCh.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')])) : oldFootnotes);
+    const fnOpsMap = backup.fnOpsByChapter?.[oldCh.id]
+      ? new Map(Object.entries(backup.fnOpsByChapter[oldCh.id]))
+      : null;
     chapterCtx.set(oldCh.id, {
       oldBlocksById,
       newBlocksById,
       steps: replay?.steps || null,
       oldFootnotes,
       newFootnotes: fnAfterMap,
+      fnOps: fnOpsMap,
     });
   }
 
@@ -995,15 +1000,16 @@ function undoNotes(current, backup, { chaptersAfterByFile = null } = {}) {
       if (typeof n.quote !== 'string' || !n.quote.trim()) return line;
       if (Number.isInteger(n.start) && Number.isInteger(n.end)) {
         if (oldText.slice(n.start, n.end) === n.quote && newText?.slice(n.start, n.end) !== n.quote) return line;
-        if (typeof newText === 'string') {
-          const mapped = mapSpanByDiff(newText, oldText, n.start, n.end);
-          if (mapped) {
-            n.start = mapped.start;
-            n.end = mapped.end;
-            n.quote = mapped.quote;
-            delete n.was;
-            return JSON.stringify(n);
-          }
+        const fnEdits = ctx.fnOps?.get(id) || null;
+        const mapped = fnEdits
+          ? reverseSpanByEdits(oldText, fnEdits, n.start, n.end)
+          : (typeof newText === 'string' ? mapSpanByDiff(newText, oldText, n.start, n.end) : null);
+        if (mapped) {
+          n.start = mapped.start;
+          n.end = mapped.end;
+          n.quote = mapped.quote;
+          delete n.was;
+          return JSON.stringify(n);
         }
       }
       return keepAsParagraphNote(n);
@@ -1297,6 +1303,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const changedChapters = [];
     const safeOpsByChapter = {};
     const safeFootnotesAfter = {};
+    const safeFnOpsByChapter = {};
     let safeMendCount = 0;
     let safeBrokenWords = 0;
     const safeMergedMap = new Map(); // fromId -> final intoId
@@ -1314,6 +1321,8 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         safeOpsByChapter[chId] = chOps;
         if (JSON.stringify(origFiles[i].data.footnotes || []) !== JSON.stringify(builtTexts[i].data.footnotes || [])) {
           safeFootnotesAfter[chId] = Object.fromEntries((builtTexts[i].data.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')]));
+          const fnOps = report.fnOpsByChapter?.get(chId);
+          if (fnOps && Object.keys(fnOps).length) safeFnOpsByChapter[chId] = fnOps;
         }
         for (const op of chOps) {
           safeMendCount += op.type === 'edit' ? op.edits.length : 1;
@@ -1420,6 +1429,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       chapterHashes,
       opsByChapter: safeOpsByChapter,
       ...(Object.keys(safeFootnotesAfter).length ? { footnotesAfter: safeFootnotesAfter } : {}),
+      ...(Object.keys(safeFnOpsByChapter).length ? { fnOpsByChapter: safeFnOpsByChapter } : {}),
       notesRawBefore: refs.notesRaw,
       notesAfter: notesAfterRaw,
       ...(wordsEdit.changed ? { wordsLines: wordsEdit.changedLines } : {}),
