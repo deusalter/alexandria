@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { replaceCitationsInText } from '../studio/cite-plain.js';
+import { replaceCitationsInText } from './cite-plain.js';
 import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';

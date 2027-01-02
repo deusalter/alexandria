@@ -7,7 +7,7 @@ import { inlineMarkdownHtml } from '../plain-markdown.js';
 import { hand } from '../hand.js';
 import { keepSettled } from '../mind/join.js';
 import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
-import { replaceCitationsInText } from '../../studio/cite-plain.js';
+import { replaceCitationsInText } from '../cite-plain.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
