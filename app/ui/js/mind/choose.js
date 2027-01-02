@@ -1,10 +1,55 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { carry, endsOf, plain, withEnds } from './line-ends.js';
 import { linksByName } from './markdown.js';
+import { mergeText } from './merge.js';
 import { lettersIn, lettersOf } from './places.js';
 
 const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?/,
+  HIDDEN_COMMENT = /(?:%%[\s\S]*?%%|<!--[\s\S]*?-->)/,
   STEPS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'backward', ArrowDown: 'forward', Home: 'backward', End: 'forward', PageUp: 'backward', PageDown: 'forward' };
+
+/**
+ * Restores a removed piece back into `nowRaw` using a three-way merge (`after` -> `now` + `after` -> `before`),
+ * keeping any edits made since (whether typed here or written on disk). If the merge cannot place it cleanly,
+ * places the removed piece beside its old neighbour paragraph — never returning nothing and never discarding later edits.
+ */
+export function restoreRemoval(rec, nowRaw) {
+  if (nowRaw === rec.after) return rec.before;
+  const merged = mergeText(rec.after, nowRaw, rec.before);
+  if (merged && merged.text != null) return merged.text;
+
+  const sign = nowRaw.startsWith('\uFEFF') ? '\uFEFF' : rec.before.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const nowPlain = plain(nowRaw).replace(/^\uFEFF/, '');
+  const piece = plain(rec.removed || '').replace(/^\uFEFF/, '');
+  if (!piece) return nowRaw;
+  const blockLike = Boolean(rec.whole || piece.includes('\n'));
+  let nextPlain;
+
+  const beforeIdx = rec.anchorBefore ? nowPlain.indexOf(rec.anchorBefore) : -1;
+  const afterIdx = beforeIdx < 0 && rec.anchorAfter ? nowPlain.indexOf(rec.anchorAfter) : -1;
+  if (beforeIdx >= 0) {
+    let end = nowPlain.indexOf('\n\n', beforeIdx + rec.anchorBefore.length);
+    if (end < 0) end = nowPlain.length;
+    const head = nowPlain.slice(0, end), tail = nowPlain.slice(end);
+    const sep = blockLike ? '\n\n' : head && !/\s$/.test(head) && !/^\s/.test(piece) ? ' ' : '';
+    nextPlain = head + sep + piece + tail;
+  } else if (afterIdx >= 0) {
+    let start = nowPlain.lastIndexOf('\n\n', afterIdx);
+    start = start < 0 ? 0 : start + 2;
+    const head = nowPlain.slice(0, start), tail = nowPlain.slice(start);
+    const sep = blockLike ? '\n\n' : tail && !/\s$/.test(piece) && !/^\s/.test(tail) ? ' ' : '';
+    nextPlain = head + piece + sep + tail;
+  } else if (!nowPlain.trim()) {
+    nextPlain = piece;
+  } else {
+    const trimmed = nowPlain.replace(/\n+$/, '');
+    const trailing = nowPlain.slice(trimmed.length);
+    nextPlain = trimmed + '\n\n' + piece + trailing;
+  }
+  const fullPlain = sign + nextPlain;
+  return withEnds(fullPlain, carry(endsOf(nowRaw), plain(nowRaw), fullPlain));
+}
 
 /* page: { el, src, blocks, open, close, replace, write, paint, moved, onEdgeLine } of sheet.js */
 export function chooser(page) {
@@ -136,8 +181,9 @@ export function chooser(page) {
       if (a.i < first() || !holds(r, el.children[a.i])) return null; // part of a table, a formula: the browser's own
       return { from: start(a), to: end(a), words: start(a), bare: end(a), a: a.i, z: a.i, all: true, cut: [], into: [], next: [] };
     }
+    const hasHiddenTail = !whole(z) && HIDDEN_COMMENT.test(page.src.slice(z.to, end(z)));
     let from = whole(a) ? start(a) : a.from,
-      to = whole(z) || (z.last && (across || !a.last)) ? end(z) : z.to; // behind the last word stands only space, and what is not seen stays
+      to = whole(z) || (z.last && (across || !a.last) && !hasHiddenTail) ? end(z) : z.to; // behind the last word stands only space, and what is not seen stays
     // What is left of a heading keeps the line under it.
     const under = z.last && !(a.last && !across) && z.L?.under;
     if (under && z.L.to.at(-1) <= under.to && from > start(z) + z.L.from.find(x => x >= under.from)) to = start(z) + under.to;
@@ -263,28 +309,49 @@ export function chooser(page) {
     if (c.keeps) words = words.replace('\n', () => first + c.keeps + '\n');
     page.replace(a, b, words + before + after, a + words.length);
   }
-  function take(c) {
+  function take(c, msg = '') {
     const { src, blocks } = page,
       { from, to } = c;
+    const beforeRaw = msg && page.onRemove && page.raw ? page.raw() : null;
+    const bodyStart = blocks.length ? blocks[top()].start : 0;
+    const lineBefore = beforeRaw != null ? src.slice(bodyStart, from).split('\n').map(l => l.trim()).findLast(Boolean) || '' : '';
+    const lineAfter = beforeRaw != null ? src.slice(to).split('\n').map(l => l.trim()).find(Boolean) || '' : '';
+    const removedPiece = beforeRaw != null ? src.slice(from, to) : '';
+    const offerBack = () => {
+      if (beforeRaw != null && page.onRemove && (c.z > c.a || c.all)) {
+        page.onRemove({
+          msg,
+          before: beforeRaw,
+          after: page.raw(),
+          removed: removedPiece,
+          anchorBefore: lineBefore,
+          anchorAfter: lineAfter,
+          whole: Boolean(c.all || c.z > c.a),
+        });
+      }
+    };
     if (c.all) {
       // Whole paragraphs leave their place, for others or for none.
       const sign = src.startsWith('\uFEFF') ? '\uFEFF' : '', // it stands before the first words, and is none of them
         [above, below] = [src.slice(sign.length, from), src.slice(to)],
         [up, down] = [/\n*$/.exec(above)[0], /^\n*/.exec(below)[0]],
         [a, b] = [above.slice(0, above.length - up.length), below.slice(down.length)];
-      return page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
+      page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
+      offerBack();
+      return;
     }
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
       lines = src[from - 1] === '\n' || from === first,
       ends = to === last || src[to] === '\n',
       apart = blocks[c.a].kind === blocks[c.z].kind || to === last ? '' : '\n'; // what is left of a quotation does not go on in a list
-    if (lines && ends && from > first) return page.replace(from - 1, to, apart, from - 1); // lines of a list, a quotation, a paragraph
-    if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) return page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length);
-    if (lines && src[to - 1] === '\n') return page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length);
+    if (lines && ends && from > first) { page.replace(from - 1, to, apart, from - 1); offerBack(); return; } // lines of a list, a quotation, a paragraph
+    if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) { page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length); offerBack(); return; }
+    if (lines && src[to - 1] === '\n') { page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length); offerBack(); return; }
     const [before, after, a, b] = mended(c, ''),
       two = (src.slice(0, a) + before).endsWith('$') && (after + src.slice(b)).startsWith('$') ? ' ' : ''; // two formulas stay two
     page.replace(a, b, before + two + after, a + before.length);
+    offerBack();
   }
 
   // ---------- by keyboard ----------
@@ -428,14 +495,14 @@ export function chooser(page) {
       return !(writing = false);
     }
     const c = chosen(),
-      letter = writing && !ctrl && !e.altKey && [...e.key].length === 1,
-      composed = writing && /^(Process|Dead)$/.test(e.key); // the letter comes by itself, into the place made for it
+      letter = !ctrl && !e.altKey && [...e.key].length === 1,
+      composed = /^(Process|Dead)$/.test(e.key); // the letter comes by itself, into the place made for it
     if (!c) return false;
-    if (/^(Delete|Backspace)$/.test(e.key)) take(c);
-    else if (writing && /^Arrow/.test(e.key) && !ctrl && !e.altKey) page.write(/Left|Up/.test(e.key) ? c.words : c.to);
+    if (/^(Delete|Backspace)$/.test(e.key)) take(c, 'Removed.');
+    else if (/^Arrow/.test(e.key) && !ctrl && !e.altKey) page.write(/Left|Up/.test(e.key) ? c.words : c.to);
     else if (letter) over(c, e.key);
     else if (composed) over(c, '');
-    else if (writing && e.key === 'Enter' && !ctrl) over(c, '\n');
+    else if (e.key === 'Enter' && !ctrl && !e.altKey) over(c, '\n');
     else return false;
     writing = false;
     if (!composed) e.preventDefault();
@@ -459,21 +526,61 @@ export function chooser(page) {
     e.clipboardData.setData('text/plain', copy(c));
     e.clipboardData.setData('text/html', drawn.innerHTML);
     e.preventDefault();
-    if (e.type === 'cut') take(c);
+    if (e.type === 'cut') take(c, 'Cut.');
   };
   for (const name of ['copy', 'cut', 'paste']) el.addEventListener(name, clip);
 
   // ---------- with the mouse ----------
-  let dragged = null; // where a press in the paragraph you write in began, until it leaves it
+  let dragged = null, // where a press in the paragraph you write in began, until it leaves it
+    pageDrag = null,
+    dragX = 0,
+    dragY = 0;
   const under = e => {
     const p = document.caretPositionFromPoint?.(e.clientX, e.clientY);
     return p && el.contains(p.offsetNode) && !p.offsetNode.closest?.('.sheet-end') ? [p.offsetNode, p.offset] : null;
   };
+  /** Clamps a pointer position outside `.sheet` to the nearest line/edge at height `y`, never jumping across untouched blocks. */
+  function pointAt(x, y) {
+    const f = top(),
+      l = page.blocks.length - 1;
+    if (l < f) return null;
+    const firstEl = el.children[f],
+      lastEl = el.children[l];
+    if (!firstEl || !lastEl) return null;
+    const fr = firstEl.getBoundingClientRect(),
+      lr = lastEl.getBoundingClientRect(),
+      box = el.getBoundingClientRect();
+    if (y < fr.top) return [el, f];
+    if (y > lr.bottom) return [el, page.blocks.length];
+    const side = x < box.left ? 'left' : x > box.right ? 'right' : 'in';
+    const cx = Math.min(box.right - 2, Math.max(box.left + 2, x));
+    const direct = under({ clientX: cx, clientY: y });
+    if (direct && !(first() && el.children[0].contains(direct[0])) && direct[0] !== el) return direct;
+    for (let i = f; i <= l; i++) {
+      const child = el.children[i];
+      if (!child || child.hidden) continue;
+      const r = child.getBoundingClientRect();
+      if (y >= r.top && y <= r.bottom) {
+        const probeX = side === 'left' ? r.left + 2 : side === 'right' ? r.right - 2 : Math.min(r.right - 2, Math.max(r.left + 2, x));
+        const probeY = Math.min(r.bottom - 1, Math.max(r.top + 1, y));
+        const hit = under({ clientX: probeX, clientY: probeY });
+        if (hit && child.contains(hit[0])) return hit;
+        const b = page.blocks[i],
+          at = page.moved(b.start);
+        return spot(side === 'left' ? at : at + b.end - b.start);
+      }
+      if (y < r.top) return [el, i];
+    }
+    return [el, page.blocks.length];
+  }
   /** Where the other end of the choice stays; from a cell the whole table goes along. */
   const start = down => (page.open.cell ? page.open[down ? 'start' : 'end'] : (page.open.box.selectionDirection === 'backward' ? page.open.box.selectionEnd : page.open.box.selectionStart) + page.open.start);
   function down(e) {
     if (e.button) return;
     writing = false;
+    dragX = e.clientX;
+    dragY = e.clientY;
+    pageDrag = !page.open && !e.target.closest?.('a, button, input, .md-front') ? { anchor: under(e), x: e.clientX, y: e.clientY } : null;
     dragged = page.open && e.target === page.open.box && !e.shiftKey ? { box: page.open.box, x: e.clientX, y: e.clientY } : null;
     if (!e.shiftKey || !page.open || e.target === page.open.box) return;
     const to = under(e);
@@ -486,7 +593,9 @@ export function chooser(page) {
     choose(from, p.to);
   }
   function move(e) {
-    if (!(e.buttons & 1)) return void (dragged = null);
+    if (!(e.buttons & 1)) { dragged = null; pageDrag = null; return; }
+    dragX = e.clientX;
+    dragY = e.clientY;
     if (!dragged) {
       if (!getSelection().isCollapsed && el.contains(getSelection().anchorNode)) page.paint();
       return;
@@ -504,23 +613,60 @@ export function chooser(page) {
     }
     const to = under(e),
       box = el.closest('.scroller'),
-      v = box?.getBoundingClientRect(),
-      r = el.getBoundingClientRect();
+      v = box?.getBoundingClientRect();
     if (to && !(first() && el.children[0].contains(to[0]))) getSelection().extend(...to);
-    else if (to || e.clientY < r.top) getSelection().extend(el, first());
-    else if (el.children[page.blocks.length - 1]?.getBoundingClientRect().bottom < e.clientY) getSelection().extend(el, page.blocks.length);
+    else {
+      const pt = pointAt(e.clientX, e.clientY);
+      if (pt) getSelection().extend(...pt);
+    }
     if (v && e.clientY > v.bottom - 30) box.scrollTop += 24;
     else if (v && e.clientY < v.top + 30) box.scrollTop -= 24;
   }
-  const up = () => {
+  const finishDrag = (e, fromMouseUp) => {
     const s = getSelection();
-    if (dragged && !dragged.box && s.anchorNode && s.focusNode && !el.contains(s.focusNode)) s.extend(el, el.compareDocumentPosition(s.focusNode) & 2 ? first() : page.blocks.length); // let go outside the page
-    dragged = null;
-    if (!page.open) snap();
+    const wasPage = pageDrag;
+    const wasDragged = dragged && !dragged.box;
+    const x = e?.clientX ?? dragX,
+      y = e?.clientY ?? dragY;
+    if (fromMouseUp) {
+      pageDrag = null;
+      dragged = null;
+    }
+    if (wasPage && (fromMouseUp || e?.pointerType !== 'mouse')) {
+      const box = el.getBoundingClientRect();
+      const moved = Math.hypot(x - wasPage.x, y - wasPage.y) > 2;
+      const outside = !el.contains(s.focusNode) || !el.contains(s.anchorNode) || Boolean(s.focusNode?.closest?.('.sheet-end')) || x < box.left || x > box.right || y < box.top || y > box.bottom;
+      if (moved && outside) {
+        const anchor = el.contains(s.anchorNode) && !s.anchorNode?.closest?.('.sheet-end') ? [s.anchorNode, s.anchorOffset] : wasPage.anchor;
+        const pt = pointAt(x, y);
+        if (anchor && pt) s.setBaseAndExtent(...anchor, ...pt);
+      }
+    } else if (wasDragged && s.anchorNode && s.focusNode) {
+      const box = el.getBoundingClientRect();
+      const outside = !el.contains(s.focusNode) || Boolean(s.focusNode.closest?.('.sheet-end')) || x < box.left || x > box.right || y < box.top || y > box.bottom;
+      if (el.contains(s.anchorNode) && outside) {
+        const pt = pointAt(x, y);
+        if (pt) s.extend(...pt);
+      }
+    } else if (!wasPage && !wasDragged && s.anchorNode && s.focusNode && !el.contains(s.anchorNode) && el.contains(s.focusNode) && !s.isCollapsed) {
+      const above = el.compareDocumentPosition(s.anchorNode) & 2;
+      s.setBaseAndExtent(el, above ? first() : page.blocks.length, s.focusNode, s.focusOffset);
+    }
+    if (!fromMouseUp && e?.pointerType !== 'mouse') {
+      pageDrag = null;
+      dragged = null;
+    }
+    if (!page.open) {
+      snap();
+      if (inside() && document.activeElement !== el) el.focus({ preventScroll: true });
+    }
   };
+  const up = e => finishDrag(e, false);
+  const mouseUp = e => finishDrag(e, true);
   el.addEventListener('mousedown', down);
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
+  addEventListener('mouseup', mouseUp);
 
   return {
     key,
@@ -530,6 +676,7 @@ export function chooser(page) {
     destroy() {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
+      removeEventListener('mouseup', mouseUp);
     },
   };
 }
