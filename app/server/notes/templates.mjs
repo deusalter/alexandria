@@ -105,7 +105,7 @@ export function asTemplateText(content) {
     const mark = /^[ \t]*(`{3,}|~{3,})/.exec(line);
     if (mark && (!fence || mark[1].startsWith(fence))) fence = fence ? null : mark[1];
     if (fence || mark) lines.push(line);
-    else if (!/^[ \t]*\^[A-Za-z0-9-]+[ \t]*\r?\n?$/.test(line)) lines.push(line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*(?=\r?\n?$)/, ''));
+    else if (!/^[ \t]*\^[A-Za-z0-9_-]+[ \t]*\r?\n?$/.test(line)) lines.push(line.replace(/[ \t]+\^[A-Za-z0-9_-]+[ \t]*(?=\r?\n?$)/, ''));
   }
   return bom + front + lines.join('');
 }

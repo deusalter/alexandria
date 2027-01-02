@@ -921,6 +921,10 @@ html[data-theme=zwischenraum] .page.graph .gfoot {
   outline: 1px solid #2e2d2a;
 }
 
+/* Settings Look graph plate footer sits on warm cream by day: keep "On your graph" legible in leaf ink. */
+html[data-theme=zwischenraum] .sgp-foot .look-try { color: var(--ink-soft); }
+html[data-theme=zwischenraum] .sgp-foot .look-try:is(:hover, :focus-visible) { color: var(--ink); }
+
 /* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */
 html[data-nav="left"][data-theme=zwischenraum] #head {
   background: #080807;
