@@ -249,6 +249,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-book span { min-width: 0; overflow-wrap: break-word; }
 .nc-book + :not(.nc-book) { margin-top: var(--s-3); }
 .nc-more { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: var(--s-2); }
+:is(.nc-more, .nc-row-act) > .more-dots { width: calc(14 * var(--u)); height: calc(14 * var(--u)); display: block; flex: none; }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
 .nc-name { display: block; width: calc(100% - var(--s-3)); margin-left: var(--s-3); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
 .nc-name:focus { outline: none; }

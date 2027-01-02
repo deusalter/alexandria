@@ -54,6 +54,21 @@ function atlasSig(g) {
   return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
 }
 
+function hasUnseenInFresh(freshG, curG) {
+  if (!freshG || !Array.isArray(freshG.nodes) || !curG || !Array.isArray(curG.nodes)) return false;
+  const curNodes = new Map(curG.nodes.map(n => [n.id, n]));
+  for (const n of freshG.nodes) {
+    const cur = curNodes.get(n.id);
+    if (!cur || cur.label !== n.label || (cur.land ?? '') !== (n.land ?? '')) return true;
+  }
+  const curLands = new Map((curG.lands || []).map(l => [l.id, l]));
+  for (const l of (freshG.lands || [])) {
+    const cur = curLands.get(l.id);
+    if (!cur || cur.name !== l.name || (cur.parent ?? '') !== (l.parent ?? '')) return true;
+  }
+  return false;
+}
+
 function primaryFamily(stack) {
   const first = String(stack || '').split(',')[0].trim();
   if (!first || /^(serif|sans-serif|monospace|system-ui|ui-serif|ui-sans-serif|ui-monospace)$/i.test(first)) return '';
@@ -191,6 +206,9 @@ async function begin() {
 
   let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
   let shutEasing = false, onlyEasing = false, colourT = 1, growing = false, fading = [];
+  let stalePending = Boolean(graphRes?.stale);
+  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false;
+  let liveGen = 0;
 
   // ---------- the scheduler, the view ----------
   const cam = { x: 0, y: 0, k: 0.5 }, to = { x: 0, y: 0, k: 0.5 };
@@ -202,8 +220,17 @@ async function begin() {
     busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
-    onShow: () => { worker.postMessage({ op: 'sleep', on: false }); },
-    onHide: () => { worker.postMessage({ op: 'sleep', on: true }); keepPlaces(true); },
+    onShow: () => {
+      staleHidden = false;
+      worker.postMessage({ op: 'sleep', on: false });
+      retryStaleNow();
+    },
+    onHide: () => {
+      staleHidden = true;
+      clearStaleTimer();
+      worker.postMessage({ op: 'sleep', on: true });
+      keepPlaces(true);
+    },
     travels: () => travels && !drag,
     onGrain: k => { grain = k; resize(true); },
   });
@@ -346,7 +373,70 @@ async function begin() {
   }
   let links = buildSimLinks();
   const worker = new Worker(new URL('./sim.js', import.meta.url));
-  onGone(() => { keepPlaces(true); worker.terminate(); });
+  function clearStaleTimer() {
+    if (staleRetryTimer) {
+      clearTimeout(staleRetryTimer);
+      staleRetryTimer = 0;
+    }
+  }
+  function scheduleStaleRetry() {
+    if (!stalePending || staleDisposed || staleHidden || staleRetryTimer || staleFetchInFlight) return;
+    const delays = [400, 1000, 2500, 5000];
+    const wait = delays[Math.min(staleRetryAttempts, delays.length - 1)];
+    staleRetryAttempts++;
+    staleRetryTimer = setTimeout(() => {
+      staleRetryTimer = 0;
+      if (stalePending && !staleDisposed && !staleHidden) void fetchFreshStale();
+    }, wait);
+  }
+  async function settleFresh(freshGraph, startedGen) {
+    if (staleDisposed) return;
+    if (!freshGraph || !Array.isArray(freshGraph.nodes)) {
+      if (stalePending) scheduleStaleRetry();
+      return;
+    }
+    if (liveUpdating) {
+      staleReaskAfterLive = true;
+      return;
+    }
+    if (liveGen > startedGen) {
+      if (hasUnseenInFresh(freshGraph, graph)) {
+        void fetchFreshStale();
+        return;
+      }
+      stalePending = false;
+      staleRetryAttempts = 0;
+      clearStaleTimer();
+      return;
+    }
+    stalePending = false;
+    staleRetryAttempts = 0;
+    clearStaleTimer();
+    if (atlasSig(freshGraph) === atlasSig(graph)) return;
+    await applyLiveUpdate(null, freshGraph, { fromStale: true });
+  }
+  async function fetchFreshStale() {
+    if (!stalePending || staleDisposed || staleFetchInFlight) return;
+    clearStaleTimer();
+    staleFetchInFlight = true;
+    const startedGen = liveGen;
+    let freshGraph = null;
+    try {
+      freshGraph = await fetch('/api/graph?shape=atlas', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+    } finally {
+      staleFetchInFlight = false;
+    }
+    await settleFresh(freshGraph, startedGen);
+  }
+  function retryStaleNow() {
+    if (!stalePending || staleDisposed || staleFetchInFlight) return;
+    staleRetryAttempts = 0;
+    clearStaleTimer();
+    void fetchFreshStale();
+  }
+  onGone(() => { staleDisposed = true; clearStaleTimer(); keepPlaces(true); worker.terminate(); });
   const landsFor = () => lands.map(l => { const [nw, nh] = names.ofLand(l); return { x: l.x, y: l.y, hx: l.hx, hy: l.hy, ox: l.ox, oy: l.oy, r: l.r, ownR: l.ownR, parent: l.parent, gap: l.parent < 0 ? 60 : 12, ny: l.ny, nw: nw / 2 + 4, nh: nh / 2 + 3 }; });
   const start = alpha => worker.postMessage({ op: 'start', places: at.slice(0, 2 * N), size: size, weight, land: landOf, lands: landsFor(), links: Float32Array.from(links), alpha });
   worker.onmessage = ({ data }) => {
@@ -618,7 +708,7 @@ async function begin() {
     if (res.entry.by === 'you') {
       if (res.entry.kind !== 'only') saveUserAtlas();
     } else {
-      window.parent.postMessage({ type: 'graph.undid', entryId: res.entry.id }, location.origin);
+      window.parent.postMessage({ type: 'graph.undid', entryId: res.entry.id, redoAt: res.entry.redoAt }, location.origin);
     }
     return true;
   }
@@ -1168,6 +1258,7 @@ async function begin() {
       sched.wake();
     },
     onLandMoveRestore: posMap => applyLandPositionsToSim(posMap),
+    onHistoryBranch: () => window.parent.postMessage({ type: 'graph.branched' }, location.origin),
   });
   arranged.hydrateUser(rawAtlas);
   dress();
@@ -1240,7 +1331,8 @@ async function begin() {
     return best;
   }
 
-  async function applyLiveUpdate(changesHint = null, prefetchedGraph = null) {
+  async function applyLiveUpdate(changesHint = null, prefetchedGraph = null, opts = null) {
+    const fromStale = Boolean(opts?.fromStale);
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1617,6 +1709,7 @@ async function begin() {
       if (prevN === 0 && N > 0 && follows && !drag) jump(whole_());
       keptAt = null;
       liveUpdates++;
+      if (!fromStale) liveGen++;
       const elapsed = performance.now() - tStart;
       if (elapsed > maxUpdateMs) maxUpdateMs = elapsed;
       sched.wake();
@@ -1627,6 +1720,9 @@ async function begin() {
         const nextHint = queuedLiveChanges;
         queuedLiveChanges = null;
         void applyLiveUpdate(nextHint);
+      } else if (staleReaskAfterLive && stalePending) {
+        staleReaskAfterLive = false;
+        retryStaleNow();
       }
     }
   }
@@ -1662,12 +1758,16 @@ async function begin() {
     const m = ev.data;
     if (ev.source !== window.parent || !m) return;
     if (m.type === 'graph.direct') {
-      const res = await arranged.direct(m.list || [], { entryId: m.entryId, at: m.at, replay: m.replay });
+      const res = await arranged.direct(m.list || [], { entryId: m.entryId, at: m.at, replay: m.replay, undone: Boolean(m.undone), redoAt: m.redoAt });
       window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
     }
-    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update', 'goLand'].includes(m.op)) {
+    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update', 'goLand', 'shown'].includes(m.op)) {
       let ok = true;
       if (m.op === 'late') dress();
+      else if (m.op === 'shown') {
+        staleHidden = false;
+        retryStaleNow();
+      }
       else if (m.op === 'goLand') {
         const k = lands.findIndex(l => l.id === m.land);
         ok = k >= 0;
@@ -1698,11 +1798,19 @@ async function begin() {
   // If the first open used the disk cache from the last start, reconcile any background diff
   // in place via applyLiveUpdate so the frame, camera view, active drags, and any user
   // arrangements made while the cached picture stood are preserved without reloading.
-  if (graphRes?.stale && preload.freshP) {
-    preload.freshP.then(async freshGraph => {
-      if (!freshGraph || !Array.isArray(freshGraph.nodes)) return;
-      if (atlasSig(freshGraph) === atlasSig(graph)) return;
-      await applyLiveUpdate(null, freshGraph);
-    }).catch(() => {});
+  if (stalePending && preload.freshP) {
+    const startedGen = liveGen;
+    preload.freshP.then(
+      freshGraph => {
+        staleFetchInFlight = false;
+        return settleFresh(freshGraph, startedGen);
+      },
+      () => {
+        staleFetchInFlight = false;
+        if (stalePending) scheduleStaleRetry();
+      },
+    );
+  } else if (stalePending) {
+    void fetchFreshStale();
   }
 }

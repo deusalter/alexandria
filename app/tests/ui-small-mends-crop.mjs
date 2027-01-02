@@ -115,15 +115,25 @@ try {
     }
   });
 
-  await runner.check('Notes folder tree .nc-more and row action buttons are at least 24px wide', async () => {
+  await runner.check('Notes folder tree .nc-more and row action buttons are at least 24px wide and draw SVG dots without U+22EF fallback', async () => {
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
       await open(theme, light, 'human-memory/f/Field', { width: 1280, height: 800 });
       await page.waitForSelector('.nc-here-row > .nc-here-acts > .nc-more');
-      const hereW = await page.evaluate(() => document.querySelector('.nc-here-row > .nc-here-acts > .nc-more').getBoundingClientRect().width);
-      assert.ok(hereW >= 23.5, `${theme}/${light}: .nc-more width is ${hereW.toFixed(1)}px (< 24px)`);
+      const here = await page.evaluate(() => {
+        const b = document.querySelector('.nc-here-row > .nc-here-acts > .nc-more');
+        return { w: b.getBoundingClientRect().width, dots: b.querySelectorAll('svg.more-dots circle').length, hasChar: b.textContent.includes('\u22ef') };
+      });
+      assert.ok(here.w >= 23.5, `${theme}/${light}: .nc-more width is ${here.w.toFixed(1)}px (< 24px)`);
+      assert.equal(here.dots, 3, `${theme}/${light}: .nc-more should draw 3 SVG dots`);
+      assert.equal(here.hasChar, false, `${theme}/${light}: .nc-more must not emit U+22EF`);
       await page.waitForSelector('.nc-note-row > .nc-row-act');
-      const actW = await page.evaluate(() => document.querySelector('.nc-note-row > .nc-row-act').getBoundingClientRect().width);
-      assert.ok(actW >= 23.5, `${theme}/${light}: .nc-row-act width is ${actW.toFixed(1)}px (< 24px)`);
+      const act = await page.evaluate(() => {
+        const b = document.querySelector('.nc-note-row > .nc-row-act');
+        return { w: b.getBoundingClientRect().width, dots: b.querySelectorAll('svg.more-dots circle').length, hasChar: b.textContent.includes('\u22ef') };
+      });
+      assert.ok(act.w >= 23.5, `${theme}/${light}: .nc-row-act width is ${act.w.toFixed(1)}px (< 24px)`);
+      assert.equal(act.dots, 3, `${theme}/${light}: .nc-row-act should draw 3 SVG dots`);
+      assert.equal(act.hasChar, false, `${theme}/${light}: .nc-row-act must not emit U+22EF`);
     }
   });
 

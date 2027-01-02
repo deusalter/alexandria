@@ -5,8 +5,9 @@ import { h } from '../reader/set.js';
 import { fit } from '../reader/type.js';
 import { kinds } from './begin.js';
 import { letters, TYPE } from './letters.js';
-import { nn } from './text.js';
+import { awaited, begins, nn, setHanding, UNTITLED as NONE, WORDS } from './basics.js';
 import { capitals, fitOf } from '../js/script.js';
+export { awaited };
 
 // What was typed or pasted while the archive made room for it, as if it had been typed in the Studio.
 function write(view, what) {
@@ -19,10 +20,6 @@ function write(view, what) {
 }
 // The text of the new piece, and not the name of its chapter, wherever the Studio puts the caret.
 const inText = (view) => view.dispatch({ selection: { anchor: view.state.doc.length } });
-const WORDS = 'first.words', NONE = 'Untitled'; let handing = false;   // the words are kept there while they are nowhere else
-const begins = (kept, ms) => !!kept && !handing && (kept.id ? kept.id === ms.id : ms.title === (kept.sent || kept.title.trim() || NONE)) && !(ms.chapters || []).some((c) => (c.rawText || '').trim());
-/** The piece your first words still wait to go into, or undefined. */
-export const awaited = (all, store) => { const kept = store.get(WORDS, null); return kept ? (all || []).find((ms) => begins(kept, ms)) : undefined; };
 /** The window was closed before the Studio had your first words: they go into the piece they began. */
 export function firstWords(view, ms, store, entitle) {
   const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!view || !begins(kept, ms)) return;
@@ -62,15 +59,15 @@ export function blankSheet(host, { ctx, open, table }) {
     said.textContent = ''; return going ||= (async () => {
       try {
         if (!made) { sent = title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
-        root.classList.add('blank-over'); handing = true; under = open(made.id); await under.ready; if (dead) return;
+        root.classList.add('blank-over'); setHanding(true); under = open(made.id); await under.ready; if (dead) return;
         await rested(); if (!dead) handed();
-      } catch (e) { handing = false; under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
+      } catch (e) { setHanding(false); under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
     })();
   }
   // The Studio stands under the sheet, with the same line at the same place: your words go into it, the caret too, and only the edge of the sheet goes.
   function handed() {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
-    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); inText(view); view.focus(); if (late()) under.entitle(late());   // in this order: the name of the chapter is said when the keyboard comes to it
+    dead = true; setHanding(false); off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); inText(view); view.focus(); if (late()) under.entitle(late());   // in this order: the name of the chapter is said when the keyboard comes to it
     const parts = all(), last = parts.at(-1), to = text.value.startsWith(shown) ? text.selectionStart - shown.length : -1; if (to < 0 || to >= last.length) for (const x of parts) write(view, x); else { for (const x of [...parts.slice(0, -1), last.slice(0, to)]) write(view, x); const { head } = view.state.selection.main; write(view, last.slice(to)); view.dispatch({ selection: { anchor: head } }); }   // the caret where you had put it
     ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
@@ -93,7 +90,7 @@ export function blankSheet(host, { ctx, open, table }) {
     follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; off(); root.remove(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
     // You left before the Studio had them: they go into the archive all the same.
     destroy() {
-      if (dead) return under ? under.destroy() : null; dead = true; handing = false; off(); root.remove(); hurry?.(); const last = text.value, title = late(); if (!going) return null;
+      if (dead) return under ? under.destroy() : null; dead = true; setHanding(false); off(); root.remove(); hurry?.(); const last = text.value, title = late(); if (!going) return null;
       return making.then(async (r) => { made ||= r.manuscript; const closed = await under?.destroy(), its = '/api/manuscripts/' + encodeURIComponent(made.id), url = its + '/draft'; if (title) await ctx.api('PATCH', its, { title }); if (!last.trim()) return closed; const got = await ctx.api('GET', url), k = nn(got.manuscript.chapters[0]?.n ?? 1), rev = got.texts[k]?.rev;
         await ctx.api('PUT', url, { base: rev ? { [k]: rev } : {}, order: [{ n: Number(k), title: '' }], texts: { [k]: last.trim().replace(/\r\n?/g, '\n').replace(/\n+/g, '\n\n') + '\n' } }); ctx.store.set(WORDS, null); await ctx.made?.(made); return true; }).catch(() => false);   // then they are kept here
     } };

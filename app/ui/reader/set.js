@@ -31,7 +31,7 @@ export const wordsOf = (b) => textOf(b).trim() ? textOf(b) : [b.headers, b.rows,
 // Of the spans, those that hold (a dash with its letter) are never cut: what else begins or ends in them stands inside.
 function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
   if (!spans.length && !points.length && !readings.length) {
-    parent.append(document.createTextNode(soften(text.slice(from, to))));
+    if (to > from) parent.append(document.createTextNode(soften(text.slice(from, to))));   // an empty line holds nothing: a place in it is after it
     return;
   }
   readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans.filter((q) => !q.holds || q.e <= s || q.s >= e || (q.s >= s && q.e <= e)), { s, e }];

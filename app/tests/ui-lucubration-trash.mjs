@@ -40,6 +40,10 @@ try {
     let go; const late = new Promise((done) => { go = done; }), p = await open('night', { late }); await p.waitForSelector('.tr-row'); await openDaybook(p); await p.evaluate(() => { location.hash = '#human-memory/trash'; }); await p.waitForSelector('.tr-row');
     go(); await until(p, 5); assert.deepEqual(await p.evaluate(() => [document.querySelectorAll('.luc-beside').length, document.querySelectorAll('.luc-beside canvas').length]), [1, 1]); await p.context().close();
   });
+  await runner.check('the drawing that is kept is not empty when you come back from another place', async () => {
+    const p = await open('night'); await until(p, 5); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.evaluate(() => { location.hash = '#human-memory/trash'; }); await p.waitForSelector('.tr-row'); await until(p, 5);
+    assert.ok(await p.evaluate(() => document.querySelector('.luc-beside canvas').width) > 100, 'nothing is drawn any more'); await p.context().close();
+  });
   await runner.check('what is put back takes its candle along, and an empty trash has none', async () => {
     const p = await open('night');
     for (let n = 5; n > 1; n--) { await until(p, n); if (n === 5) await p.evaluate(() => { window.before = document.querySelector('.luc-beside canvas'); }); if (n === 4) assert.equal(await p.evaluate(() => window.before === document.querySelector('.luc-beside canvas')), true, 'the others stay as they were drawn'); await p.locator('.tr-row > button').first().click(); }

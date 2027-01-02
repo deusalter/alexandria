@@ -10,7 +10,7 @@ export const length = (year, now) => Math.min(1, Math.sqrt(between(year, now) / 
 let kept = null; // the last picture: choosing another source changes only the frame round it
 function draw(el, all, at) {
   const { w, h, u, night } = at, key = JSON.stringify([at, devicePixelRatio, new Date().getFullYear(), all.map((s) => [s.id, s.year, s.work && [s.work.spineColor, s.work.heightMm, s.work.pages]])]);
-  if (kept?.key !== key) kept = { key, ...picture(el, all, at) }; else el.append(kept.canvas); el.dataset.long = kept.books.map((b) => b.long.toFixed(1)).join(' ');
+  if (kept?.key !== key) { kept = { key, ...picture(el, all, at) }; kept.canvas.dataset.kept = ''; } else el.append(kept.canvas); el.dataset.long = kept.books.map((b) => b.long.toFixed(1)).join(' ');
   const i = all.findIndex((s) => s.on); if (i < 0) return; const { x, y, high, wide, thick } = kept.books[i], up = thick * .34, pen = sheet(el, { w, h }, 'at'); pen.strokeStyle = night ? '#ffd796' : '#b4472f'; pen.lineWidth = 2.4 * u; pen.strokeRect(x - wide / 2 - 4 * u, y - high - up - 4 * u, wide + thick + 8 * u, high + up + 8 * u);
 }
 function picture(el, all, { w, h, u, night, under }) {

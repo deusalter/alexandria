@@ -167,7 +167,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
 }
 
 const SOON = 5000; // what comes within five seconds is waited for
-const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const ONCE = /^setTimeout (6000 js\/main\.js|\d{1,5} js\/router\.js)/; // asks once, soon after the start, what the check of your files found; after ten seconds a page the app opened by itself is one you are on
 const CLOCK = /^setInterval 5000 reader\/pace\.js/; // says every five seconds that you are still reading, and draws nothing
 const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
 

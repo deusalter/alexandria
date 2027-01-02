@@ -1,7 +1,7 @@
 // Pure helpers for the Studio Dashboard: excerpting, inline prose rendering, caret offset tracking,
 // first-letter typing handoff, plan text formatting, and safe chapter-order payloads.
 import { h } from '../js/dom.js';
-import { pieces } from './setting.js';
+import { pieces } from './inline.js';
 
 const SCENE_BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
 const FOOTNOTE_DEF = /^\[\^[^\]\s]+\]:/;
