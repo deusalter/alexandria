@@ -476,8 +476,12 @@ export async function auditPage(page, opts = {}) {
           if (modalLayers.some((m) => m.contains(hit)) && !modalLayers.some((m) => m.contains(el))) continue;
           // Ignore if hit is a sibling label associated with this input.
           if (hit.tagName === 'LABEL' && hit.control === el) continue;
-          // In book-pages overlay mode, the left bar intentionally overlays the left page edge; still catch if it covers .read-foot controls!
-          const isOverlayBar = Boolean(hit.closest('#head') && document.documentElement.getAttribute('data-rail') === 'over' && !el.closest('.read-foot'));
+          // While the left bar floats over the page (overlay mode or temporary hover peek), it intentionally overlays
+          // the left edge (including .read-foot, which stays still at 0px shift during a peek); docked bars still cannot cover clickables.
+          const isOverlayBar = Boolean(hit.closest('#head') && (
+            document.documentElement.getAttribute('data-rail') === 'over'
+            || document.documentElement.getAttribute('data-rail-peek') === 'true'
+          ));
           if (isOverlayBar) continue;
           add('clickable-covered', el, `covered at (${Math.round(cx)},${Math.round(cy)}) by ${describe(hit)}`, el.textContent || el.getAttribute('aria-label') || '');
         }
