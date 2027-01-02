@@ -456,7 +456,7 @@ await notesSuite(({ check, open, kept }) => [
         ['top', 110],
         ['middle', Math.round(h * 0.45)],
         ['bottom', h - 180],
-        ['above-edge', -70],
+        ['above-edge', 'above'],
       ]) {
         // Reset note to closed before each position so every press opens it fresh.
         await pl.evaluate((ch) => {
@@ -465,17 +465,19 @@ await notesSuite(({ check, open, kept }) => [
         }, chLong);
         await pl.keyboard.press('Escape');
         await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
-        const clickInfo = await pl.evaluate(([bid, wantY]) => {
+        const clickInfo = await pl.evaluate(([bid, want]) => {
           const sc = document.querySelector('.page-run');
           const mk = document.querySelector(`[data-block="${bid}"] mark.hl`);
           const r0 = mk.getBoundingClientRect();
+          const wantY = want === 'above' ? -Math.max(24, Math.min(Math.round(r0.height * 0.45), 70)) : want;
           sc.scrollTop = Math.max(0, sc.scrollTop + r0.top - wantY);
           const r1 = mk.getBoundingClientRect();
-          const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 32 && q.bottom <= innerHeight - 64);
+          const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 16 && q.bottom <= innerHeight - 64);
           const hit = rects[0];
           return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(r1.top) } : null;
         }, [tallPara, targetY]);
         ok(clickInfo, `scrolled ${w}x${h} tall note (${posName}): found clickable rect`);
+        if (posName === 'above-edge') ok(clickInfo.markTop < 0, `scrolled ${w}x${h} tall note (above-edge): highlight starts above top edge (${clickInfo.markTop})`);
         await pl.mouse.click(clickInfo.x, clickInfo.y);
         await pl.waitForTimeout(80);
         const after = await pl.evaluate((ch) => {
