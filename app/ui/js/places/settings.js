@@ -30,6 +30,8 @@ import { startGraphTrial, startThemeTrial } from '../try-look.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
+import { clearOpening, drawOpeningAt } from '../page.js';
+import { createBookPageModel } from './book-pages-count.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
@@ -65,25 +67,134 @@ function skin(id, light) {
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--title-style': 'normal', '--title-weight': '400' };
-// Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
-const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
-/** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
-    are, or from the start, that has a few lines of verse or a long enough paragraph. */
+// Before you have a book open: the opening terzinas of the Divine Comedy that comes with Alexandria.
+const FIRST = {
+  verse: true,
+  book: 'The Divine Comedy',
+  chapter: 'Inferno: Canto I',
+  pageLabel: 'p.\u00a01',
+  seed: 'look-divine-comedy-1',
+  part: { n: 1, of: 34 },
+  mark: 'For the straightforward pathway had been lost.',
+  paragraphs: [
+    'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.',
+    'Ah me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.',
+    'So bitter is it, death is little more;\nBut of the good to treat, which there I found,\nSpeak will I of the other things I saw there.',
+    'I cannot well repeat how there I entered,\nSo full was I of slumber at the moment\nIn which I had abandoned the true way.',
+    'But after I had reached a mountain’s foot,\nAt that point where the valley terminated,\nWhich had with consternation pierced my heart,',
+    'Upward I looked, and I beheld its shoulders,\nVested already with that planet’s rays\nWhich leadeth others right by every road.',
+    'Then was the fear a little quieted\nThat in my heart’s lake had endured throughout\nThe night, which I had passed so piteously.',
+  ],
+  words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.',
+};
+
+const SKIP_BLOCK_RE = /^(h|heading|image|img|figure|break|hr|table|chapter-marker|pdf-page)$/;
+const APP_NOTICE_RE = /appears to be scanned pages with no text layer/i;
+
+function pickUserMark(paragraphs, chapterId) {
+  if (!chapterId || !Array.isArray(A.annotations)) return '';
+  const joined = paragraphs.join('\n\n');
+  for (const a of A.annotations) {
+    if (a.textId !== chapterId || a.waits) continue;
+    const q = String(a.quote || '').trim();
+    const idx = q.length >= 2 && q.length <= 160 ? joined.indexOf(q) : -1;
+    if (idx >= 0 && idx < 240) return q;
+  }
+  return '';
+}
+
+function renderWithMark(text, markText) {
+  if (!markText) return [text];
+  const at = text.indexOf(markText);
+  if (at < 0) return [text];
+  const out = [];
+  if (at > 0) out.push(text.slice(0, at));
+  out.push(h('mark', { class: 'hl' }, markText));
+  if (at + markText.length < text.length) out.push(text.slice(at + markText.length));
+  return out;
+}
+
+/** Words from the book you were reading, so that you judge a theme by it: consecutive real paragraphs
+    or verse lines from where you are (including short lines, never dropping text in the middle, never
+    showing app notices or invented highlights). Falls back to the welcome Divine Comedy lines when no
+    readable text is available. */
 async function sample() {
   const here = lastText('reader'); if (!isChapter(here)) return FIRST;
-  await openChapter(here);
-  const open = A.get(here), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
+  let open = A.get(here);
+  let work = open ? A.get(open.workId) : null;
+  const unusableWork = w => !w
+    || ((w.scanned || w.hasTextLayer === false) && !w.machineReading)
+    || (w.filled != null && w.filled < 1);
+  if (work && unusableWork(work)) return FIRST;
+  if (!open || !hasWords(here) || (A.isWorkTextsLoaded && !A.isWorkTextsLoaded(open.workId))) {
+    await openChapter(here);
+    open = A.get(here);
+    work = open ? A.get(open.workId) : null;
+  }
+  if (!open || unusableWork(work)) return FIRST;
+  const book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
+  const savedPlace = store.get('place.' + work.id);
+  const pageModel = createBookPageModel(work);
+  const isReadableBlock = b => {
+    if (!b || b.duplicateTitle || b.synthetic || b.placeholder || b.notice) return false;
+    if (SKIP_BLOCK_RE.test(b.kind || '') || SKIP_BLOCK_RE.test(b.type || '')) return false;
+    const txt = String(b.text || '').trim();
+    return txt.length > 0 && !APP_NOTICE_RE.test(txt);
+  };
   for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
-    const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) { // a block is a stanza, except in a book that keeps each line by itself
-      const some = verse.slice(0, 3).map(b => b.text), between = some.some(s => s.includes('\n')) ? '\n\n' : '\n'; let n = 0;
-      return { verse: true, words: some.join(between).trim().split('\n').filter(l => (l.trim() ? ++n <= 6 : n < 6)).join('\n').trimEnd() };
+    const rawBlocks = t?.blocks || [];
+    const readable = rawBlocks.filter(isReadableBlock);
+    if (!readable.length) continue;
+    let startIdx = 0;
+    if (savedPlace?.textId === id && savedPlace.block) {
+      const exact = readable.findIndex(b => b.id === savedPlace.block);
+      if (exact >= 0) {
+        startIdx = exact;
+      } else {
+        const rawPos = rawBlocks.findIndex(b => b.id === savedPlace.block);
+        if (rawPos >= 0) {
+          const after = rawBlocks.slice(rawPos).find(isReadableBlock);
+          const idx = after ? readable.indexOf(after) : -1;
+          if (idx >= 0) startIdx = idx;
+        }
+      }
     }
-    const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
-    let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
-    return { words: out.trim() };
+    const slice = readable.slice(startIdx);
+    const verseCount = slice.slice(0, 8).filter(b => b.kind === 'verse').length;
+    const isVerse = verseCount > Math.min(slice.length, 8) / 2;
+    const paragraphs = [];
+    let chars = 0, lineCount = 0;
+    for (const b of slice) {
+      const txt = String(b.text || '').trim();
+      paragraphs.push(txt);
+      if (isVerse) {
+        lineCount += txt.split('\n').filter(l => l.trim()).length;
+        chars += txt.length;
+        if (lineCount >= 22 || chars >= 1200) break;
+      } else {
+        chars += txt.length;
+        if (chars >= 1500 && paragraphs.length >= 4) break;
+      }
+    }
+    if (!paragraphs.length) continue;
+    const pInfo = pageModel?.pageForPlace(savedPlace?.textId === id ? savedPlace : { textId: id }, work?.progress || 0);
+    const pageLabel = pageModel?.hasPages && pInfo?.page > 0 ? `p.\u00a0${pageModel.formatPage(pInfo.page)}` : '';
+    const chIdx = Math.max(0, book.findIndex(x => x.id === id));
+    const mark = pickUserMark(paragraphs, id);
+    return {
+      verse: isVerse,
+      paragraphs,
+      words: paragraphs.join('\n'),
+      mark,
+      book: work.short || work.title || '',
+      chapter: t.short || t.title || '',
+      pageLabel,
+      work,
+      seed: id,
+      part: { n: chIdx + 1, of: Math.max(1, book.length) },
+    };
   }
   return FIRST;
 }
@@ -166,19 +277,133 @@ function look(host) {
     selectTheme(target.dataset.id);
   });
 
+  const lecternOpens = h('div', { class: 'opens', 'aria-hidden': 'true' });
   const lecternTitle = h('b', null, themes[state.theme]?.name || '');
   const lecternLine = h('i', { 'aria-hidden': 'true' });
-  const lecternIn = h('div', { class: 'look-in' }, lecternTitle, lecternLine);
+  const lecternHead = h('div', { class: 'look-head' }, lecternOpens, lecternTitle, lecternLine);
+  const lecternBody = h('div', { class: 'look-body' });
+  const lecternFootBook = h('span', { class: 'look-foot-book', dir: 'auto' });
+  const lecternFootPg = h('span', { class: 'look-foot-pg' });
+  const lecternFoot = h('div', { class: 'look-foot', hidden: true }, lecternFootBook, lecternFootPg);
+  const lecternIn = h('div', { class: 'look-in' }, lecternHead, lecternBody, lecternFoot);
   const themeTryLabel = id => `Try ${themes[id]?.name || 'this theme'} on your page`;
   const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', 'aria-label': themeTryLabel(state.theme), onclick: () => tryTheme(state.theme, '.look-lectern .look-try') }, 'On your page');
   const lectern = h('div', { class: 'look-lectern' }, lecternIn, tryThemeBtn);
   const row = h('div', { class: 'looks' }, lectern, lookCase);
-  sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
-    .then(({ words, verse }) => {
-      if (!lecternIn.isConnected) return;
-      lecternIn.querySelector('.look-words')?.remove();
-      lecternIn.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))));
+
+  let curSample = null, fitRaf = 0;
+  const fitLecternLines = () => {
+    const wordsEl = lecternBody.querySelector('.look-words');
+    if (!wordsEl || !lecternBody.isConnected) return;
+    wordsEl.style.maxHeight = '';
+    wordsEl.style.maskImage = '';
+    wordsEl.style.webkitMaskImage = '';
+    const avail = lecternBody.clientHeight;
+    if (avail < 12) return;
+    const baseTop = wordsEl.getBoundingClientRect().top;
+    const lh = parseFloat(getComputedStyle(wordsEl).lineHeight) || 24;
+    const range = document.createRange();
+    const walk = document.createTreeWalker(wordsEl, NodeFilter.SHOW_TEXT);
+    const bands = [];
+    for (let node; (node = walk.nextNode());) {
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width < 0.5 || r.height < 0.5) continue;
+        const top = r.top - baseTop, bottom = r.bottom - baseTop, mid = (top + bottom) / 2;
+        const hit = bands.find(b => Math.abs(mid - (b.top + b.bottom) / 2) < lh * 0.45);
+        if (hit) { hit.top = Math.min(hit.top, top); hit.bottom = Math.max(hit.bottom, bottom); }
+        else bands.push({ top, bottom });
+      }
+    }
+    if (!bands.length) return;
+    bands.sort((a, b) => a.top - b.top);
+    let lastFit = -1;
+    for (let i = 0; i < bands.length; i++) {
+      if (bands[i].bottom <= avail + 0.5) lastFit = i;
+      else break;
+    }
+    if (lastFit < 0) lastFit = 0;
+    const overflows = lastFit < bands.length - 1;
+    if (!overflows) return;
+    const last = bands[lastFit];
+    const next = bands[lastFit + 1];
+    const safeBottom = Math.ceil(last.bottom);
+    const nextTop = Math.floor(next.top);
+    const cut = Math.max(0, Math.min(avail, nextTop >= safeBottom ? safeBottom + Math.min(2, Math.floor((nextTop - safeBottom) / 2)) : nextTop));
+    wordsEl.style.maxHeight = cut + 'px';
+    const fadeStart = Math.max(0, Math.floor(last.top - 1));
+    const fadeEnd = Math.max(fadeStart + 4, cut);
+    const mask = `linear-gradient(to bottom, #000 0px, #000 ${fadeStart}px, rgba(0, 0, 0, 0.14) ${fadeEnd}px)`;
+    wordsEl.style.webkitMaskImage = mask;
+    wordsEl.style.maskImage = mask;
+  };
+  const drawLecternOpening = () => {
+    if (!lecternOpens.isConnected || !lecternHead.clientWidth || !lecternTitle.textContent) return;
+    const at = lecternHead.getBoundingClientRect();
+    const textRect = lecternBody.getBoundingClientRect();
+    const s = curSample || FIRST;
+    drawOpeningAt({ page: lectern }, {
+      el: lecternOpens,
+      title: lecternTitle,
+      at,
+      seed: s.seed || ('look-' + state.theme),
+      part: s.part || { n: 1, of: 12 },
+      text: textRect,
+      label: null,
+      words: () => s.words || '',
+      work: s.work || null,
+      turned: true,
     });
+  };
+  const scheduleLectern = () => {
+    if (fitRaf) cancelAnimationFrame(fitRaf);
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      if (!lectern.isConnected) return;
+      fitLecternLines();
+      drawLecternOpening();
+    });
+  };
+  const lecternSized = new ResizeObserver(scheduleLectern);
+  lecternSized.observe(lectern);
+
+  const paintSample = data => {
+    curSample = data;
+    if (!lecternBody.isConnected) return;
+    const paras = data.paragraphs?.length ? data.paragraphs : String(data.words || '').split('\n');
+    let marked = false;
+    const children = [];
+    if (data.verse) {
+      const hasStanzas = paras.some(s => s.includes('\n'));
+      paras.forEach((stanza, idx) => {
+        if (idx > 0 && hasStanzas) children.push(h('span', { class: 'look-stanza-gap', 'aria-hidden': 'true' }));
+        for (const rawLine of stanza.split('\n')) {
+          const lineText = rawLine.trim();
+          if (!lineText) continue;
+          const useMark = !marked && data.mark && lineText.includes(data.mark);
+          if (useMark) marked = true;
+          children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(lineText, data.mark) : [lineText])));
+        }
+      });
+    } else {
+      for (const p of paras) {
+        const text = p.trim();
+        if (!text) continue;
+        const useMark = !marked && data.mark && text.includes(data.mark);
+        if (useMark) marked = true;
+        children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(text, data.mark) : [text])));
+      }
+    }
+    lecternBody.replaceChildren(h('span', { class: 'look-words' + (data.verse ? ' verse' : '') }, children));
+    lecternFootBook.textContent = data.book || '';
+    lecternFootPg.textContent = data.pageLabel || '';
+    lecternFoot.hidden = !(data.book || data.pageLabel);
+    scheduleLectern();
+    document.fonts?.ready?.then(() => { if (lectern.isConnected) scheduleLectern(); });
+  };
+  sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
+    .then(paintSample);
 
   // --- Graph: standing engraving plate (left) + adaptive 1-or-2-column typographic ledger (right) ---
   const { ordered: graphIds, recentCount: recentGraphCount } = orderedIds(Object.keys(GRAPHS), recentGraphs());
@@ -292,6 +517,7 @@ function look(host) {
       change: (patch) => {
         store.set('type', fit({ ...store.get('type', {}), ...patch }));
         drawSize();
+        scheduleLectern();
       },
     }));
     if (focused) sizeSlot.querySelector('.dial')?.focus({ preventScroll: true });
@@ -324,6 +550,8 @@ function look(host) {
       lineRaf = 0;
       if (lecternLine.isConnected) handLine(lecternLine, 'look');
       if (plateLine.isConnected) handLine(plateLine, 'graph-look');
+      fitLecternLines();
+      drawLecternOpening();
     });
     faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
@@ -364,7 +592,10 @@ function look(host) {
       button.textContent = name;
       button.setAttribute('aria-label', label + ' · ' + name);
       button.style.setProperty('--cut', cut || 'var(' + key + ')');
-      if (voice === 'reading') row.style.setProperty('--sample-face', cut ? cut + ',' : '');
+      if (voice === 'reading') {
+        row.style.setProperty('--sample-face', cut ? cut + ',' : '');
+        scheduleLectern();
+      }
       resolveFace(id, say);
     };
     const button = word('', () => {
@@ -387,7 +618,7 @@ function look(host) {
   host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); if (fitRaf) cancelAnimationFrame(fitRaf); clearOpening(lecternOpens); lecternSized.disconnect(); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }
@@ -423,7 +654,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {

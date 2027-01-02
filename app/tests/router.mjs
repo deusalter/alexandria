@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAppServer, startServer } from '../server/index.mjs';
+import { BOOT_ROUTE_FILES, DEFERRED_ROUTE_HINTS, createAppServer, startServer } from '../server/index.mjs';
+import { getActiveArchiveIndex } from '../server/archive.mjs';
+import { contentRevision } from '../server/fs-atomic.mjs';
+import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { compileRoute, loadRoutes, loadRoutesTwoTier, hasRouteMatch } from '../server/router.mjs';
 
 let failed = 0;
@@ -270,6 +273,132 @@ export const routes = [
         ]);
         assert.equal(rBoot.status, 200);
         assert.equal(rDeferred.status, 200);
+      } finally {
+        await srv.close();
+      }
+    });
+
+    // 9. Every writing endpoint is ready in the boot tier, every built-in route resolves without
+    // bulk-loading all deferred modules, and warmRest respects shouldPause.
+    await check('saving routes live in the boot tier and every built-in route resolves without bulk loadRest', async () => {
+      const bootPlan = await loadRoutesTwoTier(BOOT_ROUTE_FILES, undefined, { hints: DEFERRED_ROUTE_HINTS });
+      assert.equal(bootPlan.fullRoutes, null);
+      for (const [method, samplePath] of [
+        ['PUT', '/api/memory/h-2026-01-01-shore'],
+        ['POST', '/api/memory'],
+        ['PUT', '/api/notes/file'],
+        ['PUT', '/api/manuscripts/ms-1/draft'],
+        ['PUT', '/api/manuscripts/ms-1/chapters/01'],
+        ['POST', '/api/annotations'],
+        ['PATCH', '/api/annotations/a-1'],
+        ['PUT', '/api/state'],
+      ]) {
+        assert.equal(
+          hasRouteMatch(bootPlan.bootRoutes, method, samplePath),
+          true,
+          `${method} ${samplePath} must be ready in BOOT_ROUTE_FILES`
+        );
+      }
+
+      // Every route in app/server/routes/*.mjs must resolve via BOOT_ROUTE_FILES or DEFERRED_ROUTE_HINTS
+      // without falling through to loadRest().
+      const allRoutes = await loadRoutes();
+      const byFile = new Map();
+      for (const r of allRoutes) {
+        if (!byFile.has(r.sourceFile)) byFile.set(r.sourceFile, []);
+        byFile.get(r.sourceFile).push(r);
+      }
+      for (const [fileName, fileRoutes] of byFile) {
+        if (BOOT_ROUTE_FILES.includes(fileName)) continue;
+        for (const route of fileRoutes) {
+          if (route.kind !== 'string') continue;
+          const samplePath = route.pattern.replace(/:[^/]+/g, 'sample');
+          const fresh = await loadRoutesTwoTier(BOOT_ROUTE_FILES, undefined, { hints: DEFERRED_ROUTE_HINTS });
+          const resolved = await fresh.resolve(route.methods[0], samplePath);
+          assert.equal(
+            hasRouteMatch(resolved, route.methods[0], samplePath),
+            true,
+            `${route.methods[0]} ${samplePath} (${fileName}) did not match after resolve`
+          );
+          assert.equal(
+            fresh.fullRoutes,
+            null,
+            `${route.methods[0]} ${samplePath} (${fileName}) fell through to bulk loadRest()`
+          );
+        }
+      }
+
+      // warmRest pauses immediately when shouldPause() is true and finishes once allowed.
+      const pausedPlan = await loadRoutesTwoTier(BOOT_ROUTE_FILES, undefined, { hints: DEFERRED_ROUTE_HINTS });
+      await pausedPlan.warmRest({ shouldPause: () => true });
+      assert.equal(pausedPlan.fullRoutes, null, 'warmRest must not finish while paused');
+      await pausedPlan.warmRest({ shouldPause: () => false });
+      assert.ok(pausedPlan.fullRoutes, 'warmRest must finish once unpaused');
+    });
+
+    // 10. Order of things: saving a day, a note, and a chapter never waits for cold indexing to finish.
+    await check('saving a day, a note, and a chapter finishes before cold indexing ends', async () => {
+      const coldDir = path.join(tmpRoot, 'cold-order');
+      await generateSyntheticArchive({ archiveDir: coldDir, books: 10, notes: 0, manuscripts: 0, seed: 2, force: true });
+      const dayRel = 'memory/yours/2026-01-01-shore.md';
+      const dayHead = '---\nid: h-order-shore\ndate: 2026-01-01\ntitle: Shore\n---\n\n';
+      await fs.mkdir(path.join(coldDir, 'memory', 'yours'), { recursive: true });
+      await fs.writeFile(path.join(coldDir, dayRel), dayHead + 'Low water.', 'utf8');
+
+      const msDir = path.join(coldDir, 'manuscripts', 'ms-order');
+      await fs.mkdir(msDir, { recursive: true });
+      const chBefore = 'The tide reached the outer marker before dawn.';
+      await fs.writeFile(path.join(msDir, '01-tide-1.md'), chBefore, 'utf8');
+      await fs.writeFile(
+        path.join(msDir, 'manuscript.json'),
+        JSON.stringify({ id: 'ms-order', title: 'Order', kind: 'novel', chapters: [{ n: 1, file: '01-tide-1.md', title: 'Tide 1', words: 8 }], words: 8 }),
+        'utf8'
+      );
+
+      const notesDir = path.join(coldDir, 'memory', 'notes');
+      await fs.mkdir(notesDir, { recursive: true });
+      const noteBefore = 'Station 0. See [[Station 1]].';
+      await fs.writeFile(path.join(notesDir, 'Station 0.md'), noteBefore, 'utf8');
+      for (let i = 1; i < 600; i++) {
+        await fs.writeFile(
+          path.join(notesDir, `Station ${i}.md`),
+          `The tide at station ${i}. Compare [[Station ${(i + 1) % 600}]] and [[Station ${(i + 17) % 600}]]. #shore`,
+          'utf8'
+        );
+      }
+
+      const srv = await startServer({ archiveDir: coldDir, port: 0 });
+      try {
+        const index = getActiveArchiveIndex(coldDir);
+        assert.equal(index.isColdIndexing(), true, 'archive must still be cold indexing when saves start');
+        const base = `http://127.0.0.1:${srv.port}`;
+        const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+        const timeline = [];
+        const coldDone = index.waitForColdIndex().then(() => { timeline.push('cold-index-done'); });
+
+        const putSave = async (label, url, payload, rel, expected) => {
+          const res = await fetch(`${base}${url}`, { method: 'PUT', headers, body: JSON.stringify(payload) });
+          assert.equal(res.status, 200, `${label} save failed with ${res.status}`);
+          const onDisk = await fs.readFile(path.join(coldDir, rel), 'utf8');
+          assert.equal(onDisk, expected, `${label} bytes missing on disk at reply`);
+          timeline.push(label);
+        };
+
+        const dayAfter = 'Low water. High water.';
+        const noteAfter = noteBefore + ' A new line.';
+        const chAfter = chBefore + '!';
+        await Promise.all([
+          coldDone,
+          putSave('day', '/api/memory/h-order-shore', { was: 'Low water.', body: dayAfter }, dayRel, dayHead + dayAfter),
+          putSave('note', '/api/notes/file', { path: 'Station 0.md', expectedRev: contentRevision(noteBefore), content: noteAfter }, 'memory/notes/Station 0.md', noteAfter),
+          putSave('chapter', '/api/manuscripts/ms-order/draft', { order: [{ n: 1, title: 'Tide 1' }], texts: { '01': chAfter }, base: { '01': contentRevision(chBefore) } }, 'manuscripts/ms-order/01-tide-1.md', chAfter),
+        ]);
+
+        const indexPos = timeline.indexOf('cold-index-done');
+        for (const label of ['day', 'note', 'chapter']) {
+          const savePos = timeline.indexOf(label);
+          assert.ok(savePos !== -1 && savePos < indexPos, `${label} waited for cold index (${timeline.join(' -> ')})`);
+        }
       } finally {
         await srv.close();
       }

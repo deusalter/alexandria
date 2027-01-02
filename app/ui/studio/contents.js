@@ -83,14 +83,30 @@ export function makeContents(o) {
   const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
   const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, endBar, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el); list.append(gap);
+  let endInList = false;
+  function placeEndBar() {
+    if (dead || !open || tab === 'notes' || !el.isConnected) return;
+    const hList = list.clientHeight;
+    if (!hList) return;
+    const mainRows = rows.filter((r) => !r.inner);
+    const minRows = Math.min(3, Math.max(1, mainRows.length || 3));
+    const minList = (mainRows.length
+      ? mainRows.slice(0, minRows).reduce((sum, r) => sum + (r.el?.offsetHeight || 28), 0)
+      : minRows * 28) + 12;
+    const endH = endBar.offsetHeight || 42;
+    const wantInList = endInList ? (hList - endH) < minList + 4 : hList < minList;
+    if (wantInList === endInList) return;
+    endInList = wantInList;
+    if (endInList) gap.before(endBar);
+    else list.after(endBar);
+    syncFade();
+  }
+  const endRo = typeof ResizeObserver === 'function' ? new ResizeObserver(() => placeEndBar()) : null;
+  endRo?.observe(el);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -178,7 +194,7 @@ export function makeContents(o) {
     }
     const kids = [];
     for (const elRow of out) { kids.push(elRow); if (editingKey && elRow._r?.key === editingKey && !card.hidden) kids.push(card); }
-    lay(list, [...kids, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
+    lay(list, endInList ? [...kids, endBar, gap] : [...kids, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); placeEndBar(); sums();
   }
   function sums() {
     const bookTitle = o.meta().title || UNTITLED;
@@ -410,19 +426,19 @@ export function makeContents(o) {
     isOpen: () => open && !embedded,
     onClose: (info) => shut(info),
   });
-  function resize() { if (open && !embedded) el.style.width = o.width() + 'px'; syncFade(); }
+  function resize() { if (open && !embedded) el.style.width = o.width() + 'px'; placeEndBar(); syncFade(); }
   function placeIn(target) {
     if (dead) return;
     if (target) {
       embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
       openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
       rows = []; draw();
-      centerChosen(); syncFade();
+      placeEndBar(); centerChosen(); syncFade();
       cancelAnimationFrame(postShowFrame);
       postShowFrame = requestAnimationFrame(() => {
         postShowFrame = 0;
         if (dead || !open) return;
-        centerChosen(); syncFade();
+        placeEndBar(); centerChosen(); syncFade();
         o.noteDay(); probeTools(); notes.ensure();
       });
     } else if (embedded) {
@@ -437,13 +453,13 @@ export function makeContents(o) {
     open = true; resize(); rows = []; draw();
     if (at === 'notes') { notes.ensure(); setTab('notes', false); } else setTab('chapters', false);
     el.hidden = false; if (!embedded) reg.open({ from, trigger: o.triggers?.()?.[0] || by || null }); o.onLayout?.();
-    centerChosen(); syncFade();
+    placeEndBar(); centerChosen(); syncFade();
     (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
     cancelAnimationFrame(postShowFrame);
     postShowFrame = requestAnimationFrame(() => {
       postShowFrame = 0;
       if (dead || !open) return;
-      centerChosen(); syncFade();
+      placeEndBar(); centerChosen(); syncFade();
       o.noteDay(); probeTools(); if (at !== 'notes') notes.ensure();
     });
   }
@@ -471,5 +487,5 @@ export function makeContents(o) {
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, syncHere, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, syncHere, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; endRo?.disconnect(); cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
 }

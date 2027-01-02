@@ -4,6 +4,7 @@ import {
   listAgents,
   handleSummon,
   keepQuickAnswer,
+  keepConversationAsNote,
   stopConversation,
   computeCrux,
   getConversation,
@@ -230,6 +231,15 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const conversation = await restoreConversation(archiveDir, params.id);
       sendJson(res, 200, { conversation });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/conversations/:id/keep-note',
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
+      const result = await keepConversationAsNote(archiveDir, params.id, body);
+      sendJson(res, result.created ? 201 : 200, result);
     },
   },
   {

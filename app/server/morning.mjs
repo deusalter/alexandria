@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import { passageRule } from './memory/privacy.mjs';
 import { ranges, figureWords } from '../ui/reader/annotation-ranges.js';
 import { loadArchive } from './archive.mjs';
+import { chapterNameAt } from './book-headings.mjs';
 import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from './fs-atomic.mjs';
 import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit } from './connections/judge.mjs';
 import { A_LOOK } from './connections/reads.mjs';
@@ -137,9 +138,10 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');
     const { here } = paragraphAt(text.blocks || [], place), blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.indexOf(here));
+    const chapterTitle = chapterNameAt(work, { textId: text.id, block: place?.block || blocks[i]?.id, book: place?.book }, text, { isExcluded: (ref) => !open(ref) });
     // A book of scanned pages has no words: what stands in it is the app's own (server/import/pdf.mjs).
     const openBlocks = blocks.slice(Math.max(0, i - 4), i + 1).filter((b) => open(b.id));
-    if (open(text.id) && open(work.id) && openBlocks.length && (!work.scanned || work.machineReading)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${openBlocks.at(-1)?.id}]` }, openBlocks.flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
+    if (open(text.id) && open(work.id) && openBlocks.length && (!work.scanned || work.machineReading)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${chapterTitle}`, what: `The page they stopped reading at, in [${openBlocks.at(-1)?.id}]` }, openBlocks.flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
   }
   const notes = (own.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.

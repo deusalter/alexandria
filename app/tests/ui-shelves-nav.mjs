@@ -90,6 +90,71 @@ try {
       ok(row0AboveNext && row0AboveNext !== row1Next, `${theme}: Up after Right on row 1 did not move`);
     });
   }
+
+  await runner.check('Zwischenraum trailing runs frame snugly and Paper Engine centers non-scrolling arcs beside the details flap', async () => {
+    const shelve12 = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, names = ${JSON.stringify(TITLES)};
+      const more = Array.from({ length: 11 }, (_, i) => ({
+        ...one,
+        id: 'w' + i,
+        title: names[i % names.length],
+        short: '',
+        author: ['Walt Whitman', 'Plato', 'Ralph Waldo Emerson', 'Mary Shelley'][i % 4],
+        authorSort: ['Whitman', 'Plato', 'Emerson', 'Shelley'][i % 4],
+        year: i < 1 ? 1950 : i < 7 ? 1890 : 1820,
+        spineMm: 18 + (i * 7) % 24,
+        heightMm: 195 + (i * 13) % 50,
+        status: i < 1 ? 'reading' : 'unread',
+        progress: i < 1 ? 0.4 : 0,
+        annotationCount: 0,
+        timesRead: 0,
+      }));
+      A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id);
+    })();`;
+    const p2 = await ctx.newPage();
+    await p2.route(/\/api\/corpus\.js/, (r) => r.fulfill({ contentType: 'application/javascript', body: shelve12 }));
+
+    await p2.setViewportSize({ width: 1920, height: 1080 });
+    await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=zwischenraum&light=night&nav=left&nohint&nopharos=1#library/w0`, { waitUntil: 'load' });
+    await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    await p2.waitForSelector('.page.library .shelf .z-photo');
+    await p2.waitForTimeout(250);
+    const zPhotos = await p2.evaluate(() => [...document.querySelectorAll('.z-photo')].map(p => {
+      const r = p.getBoundingClientRect();
+      const row = p.closest('.st-row') || p.closest('.st-stage');
+      const rb = [...(row?.querySelectorAll('.st-book') || [])].map(b => b.getBoundingClientRect()).filter(b => b.left >= r.left - 25 && b.right <= r.right + 25);
+      const span = rb.length ? Math.max(...rb.map(b => b.right)) - Math.min(...rb.map(b => b.left)) : 0;
+      return { w: Math.round(r.width), books: rb.length, fillPct: r.width ? Math.round(span * 100 / r.width) : 0 };
+    }));
+    ok(zPhotos.length > 0, 'Zwischenraum must draw .z-photo frames');
+    for (const p of zPhotos) {
+      ok(p.fillPct >= 55, `Zwischenraum .z-photo should not leave a mostly-empty frame: ${JSON.stringify(p)}`);
+    }
+
+    // Paper Engine non-scrolling case shelf beside details flap: centered vertically at 1920, zero top clipping at 1280.
+    for (const [w, h] of [[1920, 1080], [1280, 800]]) {
+      await p2.setViewportSize({ width: w, height: h });
+      await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=engine&light=day&nav=left&nohint&nopharos=1#library/w0`, { waitUntil: 'load' });
+      await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await p2.waitForSelector('.page.library .shelf .st-book');
+      await p2.waitForTimeout(250);
+      const em = await p2.evaluate(() => {
+        const shelf = document.querySelector('.page.library .shelf');
+        const sr = shelf.getBoundingClientRect();
+        const st = shelf.querySelector('.st-stage').getBoundingClientRect();
+        return {
+          mode: shelf.dataset.mode,
+          scrolls: shelf.dataset.scrolls,
+          topGap: Math.round(st.top - sr.top),
+          botGap: Math.round(sr.bottom - st.bottom),
+        };
+      });
+      ok(em.topGap >= -1, `Paper Engine ${w}x${h} must not clip top of stage: ${JSON.stringify(em)}`);
+      if (em.mode === 'case' && em.scrolls === 'false') {
+        ok(Math.abs(em.topGap - em.botGap) <= 24, `Paper Engine ${w}x${h} non-scrolling case should center vertically: ${JSON.stringify(em)}`);
+      }
+    }
+    await p2.close();
+  });
 } finally {
   await browser.close();
   await srv.stop();
