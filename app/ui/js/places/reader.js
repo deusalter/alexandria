@@ -163,7 +163,7 @@ const context = shell => ({
   end: bookEnd,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
-  ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  ask: sel => { closeExplain({ silent: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk({ unchosen: Boolean(sel.unchosen) }); },
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
   explainId: explainActiveId,

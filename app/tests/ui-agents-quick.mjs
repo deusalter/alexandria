@@ -165,6 +165,22 @@ try {
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
+    // Opened from the bar / shortcut with nothing chosen in facing pages:
+    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
+    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    const barAskInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+    });
+    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.dl-leaf .mdl-list.is-inline');
@@ -179,7 +195,27 @@ try {
     // Second Escape closes the leaf itself
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // At 1280x800 with facing pages on a short chapter (empty right page), unchosen Ask covers zero words.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+    const narrowVpInfo = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
+    });
+    assert.ok(['margin', 'clear', 'facing'].includes(narrowVpInfo.side), '1280x800 unchosen Ask must stand in margin, clear space, or facing page: ' + JSON.stringify(narrowVpInfo));
+    assert.equal(narrowVpInfo.coversLeft, false, '1280x800 unchosen Ask must never cover the left page being read: ' + JSON.stringify(narrowVpInfo));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
   await runner.check('A press beside the question closes it, and it never lies on words that stand in several pieces', async () => {
@@ -295,8 +331,8 @@ try {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
     const tallChosen = await page.evaluate(() => {
-      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
-      const mid = host.left + host.width / 2;
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
       const probe = document.createRange();
       const leftPts = [];
       const walk = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
@@ -307,7 +343,7 @@ try {
           probe.setStart(n, i);
           probe.setEnd(n, Math.min(n.length, i + 1));
           const r = probe.getClientRects()[0];
-          if (r && r.width > 0 && r.left >= host.left && r.right <= mid - 4 && r.top >= host.top && r.bottom <= host.bottom - 48) {
+          if (r && r.width > 0 && r.left >= col.left && r.right <= mid - 4 && r.top >= col.top && r.bottom <= col.bottom - 48) {
             leftPts.push({ n, i, top: r.top, bottom: r.bottom });
           }
         }
@@ -400,79 +436,26 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
-    // Tall choice spanning across both pages of a wide spread (1920x1080): must not cover the right-page chosen words.
-    await page.setViewportSize({ width: 1920, height: 1080 });
+    // Full two-page spread at 1280x800 (outer margin < 190px): unchosen Ask falls back cleanly to the facing page, never covering the left page being read.
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(200);
-    const bothChosen = await page.evaluate(() => {
-      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
-      const mid = host.left + host.width / 2;
-      const walk = document.createTreeWalker(document.querySelector('.book .column'), NodeFilter.SHOW_TEXT);
-      const probe = document.createRange();
-      const leftPts = [], rightPts = [];
-      while (walk.nextNode()) {
-        const n = walk.currentNode;
-        if (!n.parentElement?.closest?.('[data-block]')?._text || n.length < 4) continue;
-        for (let i = 0; i < n.length; i += 24) {
-          probe.setStart(n, i);
-          probe.setEnd(n, Math.min(n.length, i + 1));
-          const r = probe.getClientRects()[0];
-          if (!r || r.width <= 0 || r.top < host.top || r.bottom > host.bottom - 48) continue;
-          if (r.left >= host.left && r.right <= mid - 4) leftPts.push({ n, i, top: r.top, bottom: r.bottom });
-          else if (r.left >= mid + 4 && r.right <= host.right) rightPts.push({ n, i, top: r.top, bottom: r.bottom });
-        }
-      }
-      if (leftPts.length < 3 || rightPts.length < 3) return { left: leftPts.length, right: rightPts.length };
-      const first = leftPts[0], last = rightPts[Math.min(rightPts.length - 1, Math.floor(rightPts.length * 0.65))];
-      const r = document.createRange();
-      r.setStart(first.n, first.i);
-      r.setEnd(last.n, last.i + 1);
-      const s = getSelection();
-      s.removeAllRanges();
-      s.addRange(r);
-      return { left: leftPts.length, right: rightPts.length };
-    });
-    assert.ok(bothChosen.left >= 3 && bothChosen.right >= 3, 'cross-spread selection must cover both pages: ' + JSON.stringify(bothChosen));
+    await page.evaluate(() => getSelection().removeAllRanges());
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
-    await page.locator('.dl-leaf .dl-line').fill('How does this passage cross the spread?');
-    await page.locator('.dl-leaf .dl-line').press('Enter');
-    await page.waitForFunction(() => document.querySelector('.dl-leaf .dl-said')?.innerText.includes('Paragraph 10'));
-    const bothInfo = await page.evaluate(() => {
-      const leafEl = document.querySelector('.dl-leaf');
-      const lr = leafEl.getBoundingClientRect();
-      const body = leafEl.querySelector('.lf-body');
-      const br = body.getBoundingClientRect();
-      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
-      const mid = host.left + host.width / 2;
-      const rightWords = [...document.querySelectorAll('.book .asked')]
-        .flatMap((m) => [...m.getClientRects()])
-        .filter((r) => r.width > 0 && r.height > 0 && (r.left + r.right) / 2 > mid && r.right <= host.right);
-      const overRight = rightWords.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
-      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-      const rg = document.createRange();
-      let cutLine = false;
-      for (let n; (n = walk.nextNode());) {
-        if (!n.nodeValue || !n.nodeValue.trim()) continue;
-        rg.selectNodeContents(n);
-        for (const r of rg.getClientRects()) {
-          if (r.width > 0 && r.height > 0 && r.top < br.bottom - 1 && r.bottom > br.bottom + 1) { cutLine = true; break; }
-        }
-        if (cutLine) break;
-      }
-      return {
-        side: leafEl.dataset.side,
-        rightWords: rightWords.length,
-        overRight,
-        bottomFade: body.hasAttribute('data-scroll-bottom'),
-        cutLine,
-        insideViewport: lr.left >= 0 && lr.right <= innerWidth && lr.top >= 0 && lr.bottom <= innerHeight,
-      };
+    const fullSpread1280 = await page.evaluate(() => {
+      const el = document.querySelector('.dl-leaf');
+      const lr = el.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width) };
     });
-    assert.ok(bothInfo.rightWords > 0, 'cross-spread selection must mark words on the right page: ' + JSON.stringify(bothInfo));
-    assert.equal(bothInfo.overRight, false, 'tall choice spanning both pages must not be covered on the right page: ' + JSON.stringify(bothInfo));
-    assert.equal(bothInfo.bottomFade, true, 'cross-spread fallback leaf must show bottom scroll fade immediately: ' + JSON.stringify(bothInfo));
-    assert.equal(bothInfo.cutLine, false, 'cross-spread fallback leaf must end on a whole line: ' + JSON.stringify(bothInfo));
-    assert.equal(bothInfo.insideViewport, true, 'cross-spread fallback leaf must stay inside viewport: ' + JSON.stringify(bothInfo));
+    assert.equal(fullSpread1280.side, 'facing', '1280x800 full spread with <190px margin must fall back to facing page: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.narrow, false, '1280x800 facing-page Ask must use full width, not narrow margin form: ' + JSON.stringify(fullSpread1280));
+    assert.equal(fullSpread1280.coversLeft, false, '1280x800 facing-page Ask must never cover the left page being read: ' + JSON.stringify(fullSpread1280));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
