@@ -569,6 +569,9 @@ try {
           const s = document.querySelector('.page.library .lib-shelf-pane > .shelf') || document.querySelector('.page.library .shelf');
           return s && s.dataset.scrolls === 'true' && s.clientHeight > 200 && s.scrollHeight > s.clientHeight + 500 && s.querySelector('.st-book, .m-book');
         });
+        if (theme === 'mordant') {
+          await page.waitForFunction(() => !document.querySelector('.m-shelf [data-dry]'), null, { timeout: 15000 }).catch(() => {});
+        }
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(300);
         const res = await page.evaluate(async () => {

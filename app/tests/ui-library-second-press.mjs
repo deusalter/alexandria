@@ -459,7 +459,7 @@ try {
     p2.on('pageerror', e => errors.push('scroll-anchor: ' + e.message));
     const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
     const expanded = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
-      const more = Array.from({ length: 40 }, (_, i) => ({ ...one, id: 'vol-' + i, title: 'Survey Volume ' + String(i + 1).padStart(2, '0'), short: '', author: 'Author ' + (i % 8), authorSort: 'Author ' + (i % 8), year: 1840 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      const more = Array.from({ length: 40 }, (_, i) => ({ ...one, id: 'vol-' + i, workId: one.workId || one.id, title: 'Survey Volume ' + String(i + 1).padStart(2, '0'), short: '', author: 'Author ' + (i % 8), authorSort: 'Author ' + (i % 8), year: 1840 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
       A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
     await p2.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: expanded }));
 

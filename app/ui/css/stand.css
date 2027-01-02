@@ -33,7 +33,7 @@
   --bk-board-rim: var(--bk-rim, rgba(0, 0, 0, .34));
   --bk-frame-line: var(--bk-plate-rule, rgba(0, 0, 0, .28));
   --bk-contact: var(--bk-foot-shadow, rgba(0, 0, 0, .42));
-  position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none;
+  position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none; contain: layout style;
   box-shadow: 0 2px 0 var(--bk-contact), 0 0 0 1px color-mix(in srgb, var(--bk-board-rim) 72%, transparent);
 }
 html[data-light=night] .st-bound {
