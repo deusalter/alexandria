@@ -3145,7 +3145,7 @@ export function initRail() {
   }, true);
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection?.();
-    if (sel && !sel.isCollapsed && sel.anchorNode) {
+    if (sel && sel.rangeCount > 0 && !sel.getRangeAt(0).collapsed && sel.anchorNode) {
       const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
       if (el?.closest?.('.column, .cm-content')) {
         lastSelAt = Date.now();

@@ -490,6 +490,7 @@ export function makeNotes(o) {
   // ---- the four words over a selection, and over a mark ----
   const bar = calm(h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }), { from: 'fade', pace: 'quick', fadeOnly: true }); host.append(bar);
   let held = null, shownKey = null;                   // the mark the bar is about, when it is not about a selection
+  const isCollapsed = (s) => !s || !s.rangeCount || s.getRangeAt(0).collapsed;
   const barReg = registerOverlay({
     el: bar,
     group: 'selbar',
@@ -505,7 +506,7 @@ export function makeNotes(o) {
       held = null;
       shownKey = null;
       if (reason === 'escape' || reason === 'outside-page') getSelection()?.removeAllRanges();
-      if (getSelection()?.isCollapsed) light(null);
+      if (isCollapsed(getSelection())) light(null);
       if (!bar.hidden) bar.hidden = true;
     },
   });
@@ -518,6 +519,8 @@ export function makeNotes(o) {
   function show(rect, words, others, page, anchor = null) {
     let curRect = rect;
     bar.onkeydown = null;
+    // Clear and populate leaf nodes top-down so Blink never takes the subtree-insertion/removal :has() invalidation path.
+    for (const r of bar.querySelectorAll('.sel-rest')) r.replaceChildren();
     bar.replaceChildren(...words);
     bar.hidden = false;
     barReg.open();
@@ -552,7 +555,7 @@ export function makeNotes(o) {
       more.title = 'More actions';
       more.setAttribute('aria-label', 'More actions');
       more.setAttribute('aria-expanded', 'false');
-      const rest = h('div', { class: 'sel-rest', hidden: true }, others);
+      const rest = h('div', { class: 'sel-rest', hidden: true });
       const reveal = yes => {
         const label = yes ? 'Back' : 'More actions';
         more.setAttribute('aria-expanded', String(yes));
@@ -567,6 +570,7 @@ export function makeNotes(o) {
         if (e.key === 'Escape' && !rest.hidden) { e.preventDefault(); e.stopPropagation(); reveal(false); }
       };
       bar.append(rest, more);
+      for (const item of others) if (item) rest.append(item);
     }
     place();
   }
@@ -602,7 +606,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { placeBar = null; if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (getSelection()?.isCollapsed) light(null); } }
+  function hide() { placeBar = null; if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (isCollapsed(getSelection())) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
     const page = P();
@@ -617,7 +621,7 @@ export function makeNotes(o) {
   function asideSelection({ editable = false } = {}) {
     if (!o.lookUp || dead) return null;
     const s = getSelection();
-    if (!s || !s.rangeCount || s.isCollapsed) return null;
+    if (isCollapsed(s)) return null;
     const node = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     const focusNode = s.focusNode && (s.focusNode.nodeType === 1 ? s.focusNode : s.focusNode.parentElement);
     if (!node || !focusNode || !host.contains(node) || !host.contains(focusNode)) return null;
@@ -652,11 +656,11 @@ export function makeNotes(o) {
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (P()?._selectedAll) {
       const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
-      if (!s.rangeCount || s.isCollapsed || !els.length || !s.containsNode(els[0], true) || !s.containsNode(els.at(-1), true)) {
+      if (isCollapsed(s) || !els.length || !s.containsNode(els[0], true) || !s.containsNode(els.at(-1), true)) {
         P()._selectedAll = false;
       }
     }
-    if (!s.rangeCount || s.isCollapsed) { light(null); if (!held && !bar.hidden) hide(); return; }
+    if (isCollapsed(s)) { light(null); if (!held && !bar.hidden) hide(); return; }
     if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {
       light(null);
       const aside = asideSelection();
