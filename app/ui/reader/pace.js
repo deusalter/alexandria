@@ -22,20 +22,30 @@ function duration(words, rate) {
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
 
-const FLAME_SVG = '<svg class="read-year-mark" viewBox="0 0 12 16" aria-hidden="true">'
-  + '<path d="M6 1.2C7.8 4.4 10.2 6.8 10.2 9.9C10.2 12.2 8.35 13.8 6 13.8C3.65 13.8 1.8 12.2 1.8 9.9C1.8 6.8 4.2 4.4 6 1.2Z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>'
-  + '<path d="M6 6.8C6.95 8.5 7.7 9.6 7.7 10.8C7.7 11.75 6.95 12.4 6 12.4C5.05 12.4 4.3 11.75 4.3 10.8C4.3 9.6 5.05 8.5 6 6.8Z" fill="currentColor" opacity="0.55"/>'
-  + '<line x1="6" y1="13.8" x2="6" y2="15.3" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>'
-  + '</svg>';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
 
 export function readingTime({ ctx, book, flow, root, sight, place, tail = place, blocked, choosing, aside, onDraw }) {
   if (ctx.quote || ctx.trial || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
   const door = h('span', { class: 'read-door' });
   const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading', title: 'Your reading' });
-  history.innerHTML = FLAME_SVG;
   const historyLabel = h('span', { class: 'read-year-label' }, 'Your reading');
-  history.append(historyLabel);
+  const mountHistory = () => {
+    // Append leaf nodes top-down into the live DOM so Blink never takes the subtree-insertion :has() invalidation path across ancestors.
+    history.replaceChildren();
+    door.append(history);
+    const mark = svgEl('svg', { class: 'read-year-mark', viewBox: '0 0 12 16', 'aria-hidden': 'true' });
+    history.append(mark);
+    mark.append(svgEl('path', { d: 'M6 1.2C7.8 4.4 10.2 6.8 10.2 9.9C10.2 12.2 8.35 13.8 6 13.8C3.65 13.8 1.8 12.2 1.8 9.9C1.8 6.8 4.2 4.4 6 1.2Z', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linejoin': 'round' }));
+    mark.append(svgEl('path', { d: 'M6 6.8C6.95 8.5 7.7 9.6 7.7 10.8C7.7 11.75 6.95 12.4 6 12.4C5.05 12.4 4.3 11.75 4.3 10.8C4.3 9.6 5.05 8.5 6 6.8Z', fill: 'currentColor', opacity: '0.55' }));
+    mark.append(svgEl('line', { x1: '6', y1: '13.8', x2: '6', y2: '15.3', stroke: 'currentColor', 'stroke-width': '1.15', 'stroke-linecap': 'round' }));
+    history.append(historyLabel);
+  };
   let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, suspended = false, timer, skip, off = false, answered = false, idle = false, lastSign = Date.now(), sending = Promise.resolve();
   const end = book.chapters[endsWith(book.chapters)]?.id;
   const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
@@ -145,13 +155,17 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     tail.classList.toggle('is-merged', Boolean(text && merged));
     door.classList.toggle('is-time', Boolean(text));
     if (!showDoor) {
-      if (door.parentNode) { door.remove(); onDraw?.(opts); }
+      if (door.parentNode) { door.replaceChildren(); door.remove(); onDraw?.(opts); }
       return;
     }
     if (door.parentNode === tail && history.classList.contains('is-alone') === !text &&
         (!text || (button.textContent === text && Boolean(button.dataset.merged) === merged))) {
       if (opts.cycling || opts.force) onDraw?.(opts);
       return;
+    }
+    if (door.parentNode !== tail) {
+      door.replaceChildren();
+      tail.append(door);
     }
     if (text) {
       if (button.textContent !== text) button.textContent = text;
@@ -164,8 +178,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
       button.remove();
       history.classList.add('is-alone');
     }
-    if (history.parentNode !== door) door.append(history);
-    if (door.parentNode !== tail) tail.append(door);
+    if (history.parentNode !== door) mountHistory();
     onDraw?.(opts);
   }
   function tell(event, view, idleSeconds) {
