@@ -23,8 +23,8 @@ async function apiJson(server, method, urlPath, body) {
   const res = await fetch(`${server.baseUrl}${urlPath}`, {
     method,
     headers: {
+      ...server.headers,
       'Content-Type': 'application/json',
-      ...(server.token ? { 'X-Alexandria-Token': server.token } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
@@ -33,16 +33,14 @@ async function apiJson(server, method, urlPath, body) {
 }
 
 async function putState(server, key, value) {
-  await apiJson(server, 'PUT', `/api/state/${encodeURIComponent(key)}`, { value });
+  await apiJson(server, 'PUT', '/api/state', { key, value });
 }
 
 async function waitIndexed(server) {
-  await waitForCondition(async () => {
-    try {
-      const r = await apiJson(server, 'GET', '/api/archive');
-      return Array.isArray(r.works) && r.works.length >= 2;
-    } catch { return false; }
-  }, 'archive indexed', 20000);
+  for (const end = Date.now() + 60000; (await (await fetch(`${server.baseUrl}/api/health`, { headers: server.headers })).json()).indexing;) {
+    if (Date.now() >= end) throw new Error('indexing timed out');
+    await new Promise((r) => setTimeout(r, 80));
+  }
 }
 
 /** Seed 12 marks across early/mid/late blocks of Chapter 1 and later chapters of a book. */
@@ -88,6 +86,7 @@ async function seedMarksForWork(server, workId) {
     const res = await apiJson(server, 'POST', '/api/annotations', {
       workId: s.workId,
       textId: s.textId,
+      block: s.target,
       target: s.target,
       start: s.start,
       end: s.end,
@@ -221,6 +220,8 @@ try {
 
   srv = await startRealServer({ archiveDir: tmpDir, keepArchive: true });
   await waitIndexed(srv);
+  await putState(srv, 'nav', 'left');
+  await putState(srv, 'rail.folded', true);
 
   const walden = await seedMarksForWork(srv, 'w-walden');
   const frank = await seedMarksForWork(srv, 'w-frankenstein');
