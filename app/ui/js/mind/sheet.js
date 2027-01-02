@@ -6,7 +6,7 @@ import { formatBar, textRectsOf, visible } from '../format-bar.js';
 import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { store } from '../store.js';
-import { activeFormatsInText, formatKeyKind, toggleFormatInText } from '../../studio/format.js';
+import { activeFormatsInText, formatKeyKind, hasFormattableText, toggleFormatInText } from '../../studio/format.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
@@ -294,7 +294,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   }
   function formatChosen(kind) {
     const c = chosen.now();
-    if (!c || CODE.has(blocks[c.a]?.kind)) return false;
+    if (!c) return false;
     const res = toggleFormatInText(src, c.words, c.to, kind);
     if (!res || !res.changed) return false;
     swap(res.editFrom, res.editTo, res.insert);
@@ -849,7 +849,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         return a !== b && !!value.slice(a, b).trim();
       }
       const c = chosen.now();
-      return !!(c && !CODE.has(blocks[c.a]?.kind) && src.slice(c.words, c.to).trim());
+      return !!(c && hasFormattableText(src, c.words, c.to));
     },
     editorFocused: () => (open ? document.activeElement === open.box : !!chosen.now()),
     active() {

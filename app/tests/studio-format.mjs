@@ -4,7 +4,9 @@ import { EditorSelection, EditorState } from '../ui/vendor/codemirror/state.js';
 import { history, undo } from '../ui/vendor/codemirror/commands.js';
 import { bodyOf, join, manuscript, section } from '../ui/studio/text.js';
 import { pieces } from '../ui/studio/setting.js';
-import { activeFormats, activeFormatsInText, formatKeyKind, toggleFormat, toggleFormatInText } from '../ui/studio/format.js';
+import { activeFormats, activeFormatsInText, formatKeyKind, hasFormattableText, toggleFormat, toggleFormatInText } from '../ui/studio/format.js';
+import { blocksOf, CALL, headOf, INLINE, ITEM, linksByName, NOTE_DEF, opensPage, TASK_MARK } from '../ui/js/mind/markdown.js';
+import { entity } from '../ui/js/mind/html.js';
 
 // Parse each line with setting.js's real inline parser: asserts zero literal markup leaks
 // and returns the rendered style set for each requested word.
@@ -963,6 +965,334 @@ check('plain-text Notes adapter matches Studio across protected syntax, code cli
         equal(ed.text(), expected, kind + ' undo ' + src);
       }
     }
+  }
+});
+
+check('notes formatting: every block kind and pair of start/end preserves non-prose bytes, rendered words, and exact round-trip', () => {
+  // Pure-Node extractor matching markdown.js's blocksOf + INLINE so we verify the exact words shown on the page.
+  const LINK_DEF_RE = /^ {0,3}\[([^\]^\n][^\]\n]*)\]:[ \t]+(<[^>\n]*>|\S+).*$/;
+  function inlineWords(s, links) {
+    let out = '', at = 0;
+    for (const m of s.matchAll(INLINE)) {
+      if (m.index > at) out += s.slice(at, m.index);
+      at = m.index + m[0].length;
+      const g = m.groups;
+      if (g.esc) out += g.esc[1];
+      else if (g.code) out += g.code.trim() || g.code;
+      else if (g.embed) out += '\uFFFC';
+      else if (g.wiki) {
+        const [target, ...shown] = g.wiki.split('|'), alias = shown.join('|');
+        out += (shown.length && /[*_=]|<u>/i.test(alias) ? inlineWords(alias, links) : alias) || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '');
+      } else if (g.img != null) out += '\uFFFC';
+      else if (g.href) out += inlineWords(g.text, links);
+      else if (g.named) {
+        const to = links.get((g.name || g.named).toLowerCase());
+        out += to && opensPage(to) ? inlineWords(g.named, links) : '[' + inlineWords(m[0].slice(1), links);
+      } else if (g.html) out += inlineWords(g.within, links);
+      else if (g.angle) out += g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '');
+      else if (g.entity) out += entity(g.entity) ?? m[0];
+      else if (g.foot || g.ifoot || g.dmath || g.math) out += '\uFFFC';
+      else if (g.b1 || g.b2) out += inlineWords(g.b1 || g.b2, links);
+      else if (g.i1 || g.i2) out += inlineWords(g.i1 || g.i2, links);
+      else if (g.gone) out += inlineWords(g.gone, links);
+      else if (g.mark) out += inlineWords(g.mark, links);
+      else if (g.url) out += g.url.replace(/^https?:\/\/(www\.)?/, '');
+      else if (g.tag) out += '#' + g.tag;
+      else if (g.br || g.brk) out += ' ';
+      // g.hidden, g.unseen, g.id draw nothing
+    }
+    if (at < s.length) out += s.slice(at);
+    return out;
+  }
+  function drawnWords(src, part = false, links = linksByName(src)) {
+    const piecesOut = [];
+    for (const b of blocksOf(src, part)) {
+      const t = src.slice(b.start, b.end);
+      if (b.kind === 'front' || b.kind === 'comment' || b.kind === 'rule') continue;
+      if (b.kind === 'code' || b.kind === 'indented' || b.kind === 'math') { piecesOut.push(b.kind + ':' + t); continue; }
+      if (b.kind === 'head') { piecesOut.push(inlineWords(headOf(b, src).words, links)); continue; }
+      if (b.kind === 'table') {
+        const rows = t.split('\n');
+        for (let i = 0; i < rows.length; i++) if (i !== 1) piecesOut.push(rows[i].split('|').map(c => inlineWords(c.trim(), links)).join('|'));
+        continue;
+      }
+      if (b.kind === 'details') {
+        const dm = /^(\s*<details([^<>]*)>)([\s\S]*)<\/details\s*>\s*$/i.exec(t);
+        if (!dm) continue;
+        const sm = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(dm[3]);
+        if (sm) piecesOut.push(inlineWords(sm[1].trim(), links));
+        piecesOut.push(drawnWords(dm[3].slice(sm ? sm[0].length : 0), true, links));
+        continue;
+      }
+      if (b.kind === 'quote') {
+        const inner = t.split('\n').map(l => l.replace(/^ {0,3}> ?/, '')).join('\n');
+        const call = CALL.exec(inner);
+        if (call) {
+          piecesOut.push(call[3] ? inlineWords(call[3], links) : call[1]);
+          piecesOut.push(drawnWords(inner.slice(call[0].length), true, links));
+        } else {
+          piecesOut.push(drawnWords(inner, true, links));
+        }
+        continue;
+      }
+      if (b.kind === 'footnote') {
+        const ls = t.split('\n'), m = NOTE_DEF.exec(ls[0]);
+        const body = ls.map((l, i) => (i === 0 ? l.slice(m[0].length) : l.replace(/^(?: {1,4}|\t)/, ''))).join('\n');
+        piecesOut.push(drawnWords(body, true, links));
+        continue;
+      }
+      if (b.kind === 'list') {
+        const ls = t.split('\n');
+        let inCode = null, cur = [];
+        const flush = () => { if (cur.length) { piecesOut.push(drawnWords(cur.join('\n'), true, links)); cur = []; } };
+        for (let i = 0; i < ls.length; i++) {
+          const l = ls[i], m = !inCode && ITEM.exec(l);
+          if (m) {
+            flush();
+            let rest = l.slice(m[0].length);
+            const tm = TASK_MARK.exec(rest);
+            if (tm) rest = rest.slice(tm[0].length);
+            cur.push(rest);
+            const fm = /^ {0,3}(`{3,}(?!.*`)|~{3,})/.exec(rest);
+            if (fm && ls.slice(i + 1).some(x => x.trim().startsWith(fm[1]))) inCode = fm[1];
+          } else if (inCode) {
+            const stripped = l.trimStart();
+            cur.push(stripped);
+            if (stripped.startsWith(inCode) && !stripped.slice(inCode.length).replaceAll(inCode[0], '').trim()) inCode = null;
+          } else {
+            const stripped = l.trimStart();
+            cur.push(stripped);
+            const fm = /^ {0,3}(`{3,}(?!.*`)|~{3,})/.exec(stripped);
+            if (fm && ls.slice(i + 1).some(x => x.trim().startsWith(fm[1]))) inCode = fm[1];
+          }
+        }
+        flush();
+        continue;
+      }
+      if (/^\s*\^[A-Za-z0-9_-]+\s*$/.test(t)) continue;
+      if (t.split('\n').every(l => LINK_DEF_RE.test(l))) continue;
+      piecesOut.push(inlineWords(t, links));
+    }
+    return piecesOut.filter(Boolean).join('\n').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  // Note holding every block kind from markdown.js and every finding from review.
+  const fullNote = [
+    '---',
+    'title: Harbour',
+    '---',
+    '',
+    'Alpha __init__ words with `code` and $x+y$ and <span>tag</span> and [guide][s] and &mdash; here.',
+    '',
+    '%%',
+    'hidden thought, not for reading',
+    '%%',
+    '',
+    '<!--',
+    'html hidden across lines',
+    '-->',
+    '',
+    'Before <!-- mid',
+    'split comment --> after.',
+    '',
+    'Some code:',
+    '',
+    '    total = a * b',
+    '',
+    '```js',
+    'const n = 1;',
+    '```',
+    '',
+    '$$x = 1',
+    'y = 2$$',
+    '',
+    '## Section ##',
+    '',
+    'Setext Title',
+    '============',
+    '',
+    '---',
+    '',
+    '> [!tip]',
+    '> ```py',
+    '> n = 1',
+    '> ```',
+    '',
+    '> [!note]+ Watch',
+    '> Quoted prose.',
+    '',
+    '- [ ] Task item',
+    '    ```py',
+    '    k = 2',
+    '    ```',
+    '- Plain item',
+    '',
+    '| Left | Right |',
+    '| --- | --- |',
+    '| Red | Blue |',
+    '',
+    '<details><summary>Folded</summary>',
+    '',
+    'Inside details.',
+    '</details>',
+    '',
+    'See this line. ^keep-me',
+    '',
+    '^alone-id',
+    '',
+    '[^fn1]: Footnote words.',
+    '',
+    '[s]: https://example.org "Title"',
+    '',
+    'Omega last words.',
+  ].join('\n');
+
+  const preservedLiterals = [
+    '---\ntitle: Harbour\n---',
+    '__init__',
+    '`code`',
+    '$x+y$',
+    '<span>',
+    '</span>',
+    '][s]',
+    '&mdash;',
+    '%%\nhidden thought, not for reading\n%%',
+    '<!--\nhtml hidden across lines\n-->',
+    '<!-- mid\nsplit comment -->',
+    '    total = a * b',
+    '```js\nconst n = 1;\n```',
+    '$$x = 1\ny = 2$$',
+    '## ',
+    ' ##',
+    '\n============\n',
+    '\n---\n',
+    '> [!tip]\n> ```py\n> n = 1\n> ```',
+    '> [!note]+ ',
+    '- [ ] ',
+    '    ```py\n    k = 2\n    ```',
+    '| --- | --- |',
+    '<details><summary>',
+    '</summary>',
+    '</details>',
+    ' ^keep-me\n',
+    '\n^alone-id\n',
+    '[^fn1]: ',
+    '[s]: https://example.org "Title"',
+  ];
+
+  const baseWords = drawnWords(fullNote);
+  const baseBlocks = blocksOf(fullNote);
+  const nonProseKinds = new Set(['front', 'code', 'indented', 'math', 'comment', 'rule']);
+  const baseNonProse = baseBlocks.filter(b => nonProseKinds.has(b.kind)).map(b => [b.kind, fullNote.slice(b.start, b.end)]);
+
+  // Collect boundary points covering every block start/mid/end, every line start, and key inline tokens.
+  const pts = new Set([0, fullNote.length]);
+  for (const b of baseBlocks) {
+    pts.add(b.start);
+    pts.add(b.end);
+    pts.add(Math.floor((b.start + b.end) / 2));
+  }
+  for (const tok of ['Alpha', '__init__', 'code', 'tag', 'guide', 'Before', 'after', 'total', 'const', 'y = 2', 'Section', 'Setext', 'n = 1', 'Watch', 'Quoted', 'Task', 'k = 2', 'Plain', 'Left', 'Red', 'Folded', 'Inside', 'See', '^keep-me', 'Footnote', 'example.org', 'Omega']) {
+    const idx = fullNote.indexOf(tok);
+    if (idx >= 0) { pts.add(idx); pts.add(idx + Math.floor(tok.length / 2)); }
+  }
+  const sorted = [...pts].filter(p => p >= 0 && p <= fullNote.length).sort((a, b) => a - b);
+
+  // Every pair (start, end) across all four formats.
+  let checkedPairs = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const a = sorted[i], b = sorted[j];
+      for (const kind of ['em', 'strong', 'underline', 'mark']) {
+        const res = toggleFormatInText(fullNote, a, b, kind);
+        checkedPairs++;
+        if (!res) continue;
+        // 1. Every non-prose literal and non-prose block stays byte-for-byte identical.
+        for (const lit of preservedLiterals) {
+          if (!res.text.includes(lit)) {
+            throw new Error(`non-prose altered (${kind} [${a},${b}]): missing ${JSON.stringify(lit)}`);
+          }
+        }
+        const afterNonProse = blocksOf(res.text).filter(x => nonProseKinds.has(x.kind)).map(x => [x.kind, res.text.slice(x.start, x.end)]);
+        equal(afterNonProse, baseNonProse, `non-prose blocks intact (${kind} [${a},${b}])`);
+        // 2. The page shows the exact same words as before.
+        equal(drawnWords(res.text), baseWords, `page words unchanged (${kind} [${a},${b}])`);
+        // 3. Pressing again gives the exact original file back.
+        const back = toggleFormatInText(res.text, res.from, res.to, kind);
+        equal(back?.text, fullNote, `second press restores file (${kind} [${a},${b}])`);
+      }
+    }
+  }
+  equal(checkedPairs > 10000, true, 'checked >10,000 (start, end, kind) combinations: ' + checkedPairs);
+
+  // Collapsed caret at every single character offset in fullNote across all four formats:
+  // never touches any non-prose literal or block, and pressing again restores the exact original file.
+  for (let pos = 0; pos <= fullNote.length; pos++) {
+    const isBlankLine = (pos === 0 || fullNote[pos - 1] === '\n') && (pos === fullNote.length || fullNote[pos] === '\n');
+    for (const kind of ['em', 'strong', 'underline', 'mark']) {
+      const res = toggleFormatInText(fullNote, pos, pos, kind);
+      if (!res) continue;
+      for (const lit of preservedLiterals) {
+        if (!res.text.includes(lit)) {
+          throw new Error(`caret altered non-prose (${kind} @${pos}): missing ${JSON.stringify(lit)} in ${JSON.stringify(res.text.slice(Math.max(0, pos - 20), pos + 30))}`);
+        }
+      }
+      if (!isBlankLine) {
+        const afterNonProse = blocksOf(res.text).filter(x => nonProseKinds.has(x.kind)).map(x => [x.kind, res.text.slice(x.start, x.end)]);
+        equal(afterNonProse, baseNonProse, `caret kept non-prose blocks (${kind} @${pos})`);
+      }
+      const back = toggleFormatInText(res.text, res.from, res.to, kind);
+      equal(back?.text, fullNote, `caret second press restores file (${kind} @${pos})`);
+    }
+  }
+
+  // Pure non-prose selections must do nothing and report hasFormattableText === false.
+  for (const pure of [
+    'title: Harbour',
+    'hidden thought, not for reading',
+    'html hidden across lines',
+    'total = a * b',
+    'const n = 1;',
+    '$$x = 1\ny = 2$$',
+    '============',
+    '> [!tip]\n> ```py\n> n = 1\n> ```',
+    '    ```py\n    k = 2\n    ```',
+    '| --- | --- |',
+    '^keep-me',
+    '^alone-id',
+    '[s]: https://example.org "Title"',
+  ]) {
+    const start = fullNote.indexOf(pure);
+    equal(hasFormattableText(fullNote, start, start + pure.length), false, 'pure non-prose not formattable: ' + pure);
+    for (const kind of ['em', 'strong', 'underline', 'mark']) {
+      equal(toggleFormatInText(fullNote, start, start + pure.length, kind), null, `no-op on ${kind} over ${pure}`);
+    }
+  }
+
+  // Review Later items:
+  // 1. Caret inside <u> or </u> writes nothing.
+  const tagged = 'One <u>word</u> two';
+  for (const tag of ['<u>', '</u>']) {
+    const at = tagged.indexOf(tag);
+    for (let pos = at + 1; pos < at + tag.length; pos++) {
+      for (const kind of ['em', 'strong', 'underline', 'mark']) {
+        equal(toggleFormatInText(tagged, pos, pos, kind), null, `caret inside ${tag} at ${pos} does nothing (${kind})`);
+      }
+    }
+  }
+  // 2. Bold over a sentence with __init__ keeps its underscores and round-trips.
+  const py = 'Call __init__ right now.';
+  for (const kind of ['em', 'strong', 'underline', 'mark']) {
+    const r1 = toggleFormatInText(py, 0, py.length, kind);
+    equal(r1.text.includes('__init__'), true, `${kind} preserves __init__`);
+    equal(toggleFormatInText(r1.text, r1.from, r1.to, kind)?.text, py, `${kind} round-trips __init__`);
+  }
+  // 3. Bold twice over multi-line <!-- --> comment (alone or mixed) gives back the exact text.
+  const htmlCom = 'Alpha\n<!--\nsecret\n-->\nOmega';
+  for (const kind of ['em', 'strong', 'underline', 'mark']) {
+    const r1 = toggleFormatInText(htmlCom, 0, htmlCom.length, kind);
+    equal(r1.text.includes('<!--\nsecret\n-->'), true, `${kind} preserves multi-line HTML comment`);
+    equal(toggleFormatInText(r1.text, r1.from, r1.to, kind)?.text, htmlCom, `${kind} twice restores multi-line HTML comment`);
   }
 });
 

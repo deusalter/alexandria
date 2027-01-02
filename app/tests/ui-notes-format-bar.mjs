@@ -32,9 +32,30 @@ const NOTE_BODY = [
   'Farther out beyond the pier a red light blinked across the water.',
 ].join('\n');
 const CRLF_NOTE = '---\r\ntitle: Untouched\r\n---\r\n\r\nLine with\ttab and trailing space.  \r\n\r\nSecond paragraph.\r\n';
+const MIXED_BLOCKS_NOTE = [
+  'Alpha plain words.',
+  '',
+  '%%',
+  'hidden thought, not for reading',
+  '%%',
+  '',
+  'Some code:',
+  '',
+  '    total = a * b',
+  '',
+  '> [!tip]',
+  '> ```py',
+  '> n = 1',
+  '> ```',
+  '',
+  'See this line. ^keep-me',
+  '',
+  'Omega last words.',
+].join('\n') + '\n';
 fs.writeFileSync(path.join(notesDir, 'Harbour.md'), NOTE_BODY + '\n\nSee [[Resting|**the other**]] now.');
 fs.writeFileSync(path.join(notesDir, 'Resting.md'), NOTE_BODY + '\n\nSee [[Harbour|the other]] now.');
 fs.writeFileSync(path.join(notesDir, 'Untouched.md'), CRLF_NOTE);
+fs.writeFileSync(path.join(notesDir, 'Mixed.md'), MIXED_BLOCKS_NOTE);
 fs.writeFileSync(path.join(notesDir, 'Beside.md'), 'The harbour bell rang twice before dawn.\n\nA steady swell rolled in.');
 fs.writeFileSync(path.join(privDir, 'Locked.md'), 'A quiet lantern burned behind the shutters.\n');
 fs.writeFileSync(
@@ -396,6 +417,39 @@ try {
       equal(await p.isVisible(BAR), false, 'bar stays hidden when setting is Off');
       await p.keyboard.press('Control+u');
       must((await box.inputValue()).startsWith('<u>Second</u>'), 'Ctrl+U still works with bar Off');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('resting selection across comments, indented code, callout fence, and block id formats only running words and round-trips', async () => {
+    const { p, ctx } = await open('#human-memory/n/Mixed.md', { theme: 'proof', light: 'night', width: 1280, height: 800 });
+    try {
+      await p.waitForSelector('.sheet .md-block:not([hidden])');
+      await p.evaluate(() => {
+        const blocks = [...document.querySelectorAll('.sheet .md-block:not([hidden])')];
+        const first = document.createTreeWalker(blocks[0], NodeFilter.SHOW_TEXT).nextNode();
+        const last = document.createTreeWalker(blocks.at(-1), NodeFilter.SHOW_TEXT).nextNode();
+        const r = document.createRange();
+        r.setStart(first, 0);
+        r.setEnd(last, last.data.length);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      });
+      await p.waitForSelector(BAR + ':not([hidden])');
+      await p.click(BAR + ' button[aria-label="Bold"]');
+      await waitForCondition(async () => fs.readFileSync(path.join(notesDir, 'Mixed.md'), 'utf8').includes('**Alpha plain words.**'), 'bold saved');
+      const bolded = fs.readFileSync(path.join(notesDir, 'Mixed.md'), 'utf8');
+      must(bolded.includes('%%\nhidden thought, not for reading\n%%'), 'hidden comment untouched');
+      must(bolded.includes('    total = a * b'), 'indented code untouched');
+      must(bolded.includes('> [!tip]\n> ```py\n> n = 1\n> ```'), 'callout code fence untouched');
+      must(bolded.includes('**See this line.** ^keep-me'), 'block id kept at end of line');
+      must(bolded.includes('**Omega last words.**'), 'trailing paragraph bolded');
+      equal(await p.locator('.sheet .md-obs-comment:not([hidden])').count(), 0, 'comment stays hidden on page');
+
+      await p.click(BAR + ' button[aria-label="Bold"]');
+      await waitForCondition(async () => fs.readFileSync(path.join(notesDir, 'Mixed.md'), 'utf8') === MIXED_BLOCKS_NOTE, 'second click restores exact file');
     } finally {
       await ctx.close();
     }

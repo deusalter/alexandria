@@ -1,7 +1,7 @@
 // Formatting words in the Studio: italic (*), bold (**), underline (<u>…</u>), mark (==…==).
 // Operates directly on the document's signs, keeping spaces outside, merging overlaps,
 // splitting longer spans cleanly, using or removing unclosed openers, and preserving undo as one step.
-import { ended } from '../js/mind/markdown.js';
+import { blocksOf, ended, proseRuns, starred } from '../js/mind/markdown.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
 import { across, LEAD, lines, pieces } from './setting.js';
 
@@ -13,8 +13,8 @@ export const FORMATS = [
 ];
 
 // ---- token scanner: single source of truth for protected inline syntax ----
-// Escapes, comments, inline code, real math (not money), images, links, footnotes, bare URLs, non-<u> HTML tags, table pipes.
-const TOKEN_RE = /\\.|<!--[\s\S]*?-->|(`+)(?!`)(?:(?!\1)[^\n])+?\1(?!`)|%%(?:(?!%%)[^\n])+?%%|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\|\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\^[^\]\s]+\]|https?:\/\/[^\s<>\]]+|<\/?(?!u>)[a-z][^>\n]*>|(?<!\\)\|/gi;
+// Escapes, comments, inline code, real math (not money), images, links, reference links, footnotes, inline footnotes, bare URLs, HTML entities, non-<u> HTML tags, table pipes.
+const TOKEN_RE = /\\.|<!--[\s\S]*?-->|(`+)(?!`)(?:(?!\1)[^\n])+?\1(?!`)|%%(?:(?!%%)[^\n])+?%%|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\|\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[[^[\]^\n][^[\]\n]*\]\[[^[\]\n]*\]|\[\^[^\]\s]+\]|\^\[(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|\[[^[\]\n]*\]|[^\]\n])+\]|https?:\/\/[^\s<>\]]+|&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[a-zA-Z][a-zA-Z\d]{1,31});|(?<![A-Za-z0-9_])__[A-Za-z0-9_]+__(?![A-Za-z0-9_])|<\/?(?!u\s*>)[a-z][^>\n]*>|(?<!\\)\|/gi;
 const divider = /^\s*(?:={3,}|-{3,}|\|\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?|:?-+:?\s*\|\s*(?::?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)?)\s*$/;
 
 function scanTokens(text, base = 0, out = []) {
@@ -22,7 +22,8 @@ function scanTokens(text, base = 0, out = []) {
     const t = m[0], lo = base + m.index, hi = lo + t.length;
     if (t[0] === '\\') { out.push({ kind: 'escape', lo, hi }); continue; }
     if (t === '|') { out.push({ kind: 'pipe', lo, hi }); continue; }
-    if (t.startsWith('<!--') || t.startsWith('%%') || t.startsWith('[^')) { out.push({ kind: 'bridge', lo, hi }); continue; }
+    if (t.startsWith('<!--') || t.startsWith('%%') || t.startsWith('[^') || t.startsWith('^[') || t[0] === '&') { out.push({ kind: 'bridge', lo, hi }); continue; }
+    if (t.startsWith('__') && t.endsWith('__')) { out.push({ kind: 'wiki', lo, hi }); continue; }
     if (t.startsWith('[[') && !t.startsWith('![[')) {
       const bar = t.indexOf('|');
       if (bar >= 0) {
@@ -36,6 +37,13 @@ function scanTokens(text, base = 0, out = []) {
     }
     if (t[0] === '[' && t.includes('](')) {
       const close = t.indexOf('](');
+      const labelLo = lo + 1, labelHi = lo + close;
+      out.push({ kind: 'mdlink', lo, hi, labelLo, labelHi });
+      if (labelHi > labelLo) scanTokens(text.slice(m.index + 1, m.index + close), labelLo, out);
+      continue;
+    }
+    if (t[0] === '[' && t.includes('][')) {
+      const close = t.lastIndexOf('][');
       const labelLo = lo + 1, labelHi = lo + close;
       out.push({ kind: 'mdlink', lo, hi, labelLo, labelHi });
       if (labelHi > labelLo) scanTokens(text.slice(m.index + 1, m.index + close), labelLo, out);
@@ -83,37 +91,15 @@ function masked(text) {
   for (const [lo, hi] of [...hardRanges, ...bridgeRanges, ...wikiRanges]) for (let i = lo; i < hi; i++) if (/[*_=~<>\\]/.test(chars[i])) chars[i] = 'x';
   return chars.join('');
 }
-const UNDER_PUNCT = /[\p{P}\p{S}]/u;
 function allSpansOf(text) {
-  const mText = masked(text);
   const spans = [], add = (kind, p, a, b, skip = 0) => spans.push({
     kind, openStart: p.from + skip, openEnd: p.from + skip + a, closeStart: p.to - (p.b ? skip + b : 0), closeEnd: p.to - (p.b ? skip : 0),
     ...(kind === 'em' && { delim: text[p.from] }), ...(p.open && { unclosed: true }),
   });
-  for (const p of pieces(mText, 0, [], { open: true })) {
+  for (const p of pieces(masked(text), 0, [], { open: true })) {
     if (p.kind === 'em' || p.kind === 'strong' || p.kind === 'mark') add(p.kind, p, p.a, p.b);
     else if (p.kind === 'u') add('underline', p, p.a, p.b);
     else if (p.kind === 'both') { add('em', p, 1, 1); add('strong', p, 2, 2, 1); }
-  }
-  // CommonMark __bold__ (inline.js parses single _em_, not double __strong__).
-  let openUnder = null;
-  for (let i = 0; i < mText.length; i++) {
-    if (mText[i] !== '_') continue;
-    let n = 1; while (mText[i + n] === '_') n++;
-    if (n === 2) {
-      const prev = i > 0 ? mText[i - 1] : '', next = i + 2 < mText.length ? mText[i + 2] : '';
-      const ps = !prev || /\s/.test(prev), ns = !next || /\s/.test(next);
-      const pp = !ps && UNDER_PUNCT.test(prev), np = !ns && UNDER_PUNCT.test(next);
-      const left = !ns && (!np || ps || pp), right = !ps && (!pp || ns || np);
-      const canOpen = left && (!right || pp), canClose = right && (!left || np);
-      if (openUnder != null && canClose && i > openUnder + 2) {
-        spans.push({ kind: 'strong', openStart: openUnder, openEnd: openUnder + 2, closeStart: i, closeEnd: i + 2, delim: '_' });
-        openUnder = null;
-      } else if (openUnder == null && canOpen) {
-        openUnder = i;
-      }
-    }
-    i += n - 1;
   }
   // A <u> or == that begins the paragraph and is never closed shows as signs; the keys still take it away.
   for (const kind of ['underline', 'mark']) for (const s of parsePaired(text, kind)) if (s.unclosed && !spans.some((x) => x.openStart === s.openStart)) spans.push(s);
@@ -725,8 +711,15 @@ function endedPaired(before, after, kind) {
 // inside their line so outer formatting spans (*, **, <u>, ==) wrapping them are never severed.
 function protectedCaret(text, pos) {
   if (divider.test(text)) return true;
+  for (const m of text.matchAll(/<\/?u\s*>/gi)) {
+    if (pos > m.index && pos < m.index + m[0].length) return true;
+  }
   for (const tok of scanTokens(text)) {
-    if (tok.kind === 'escape' || tok.kind === 'pipe' || tok.kind === 'wiki') continue;
+    if (tok.kind === 'escape' || tok.kind === 'pipe') continue;
+    if (tok.kind === 'wiki') {
+      if (pos === tok.lo + 1 || pos === tok.hi - 1) return true;
+      continue;
+    }
     if (tok.kind === 'wikialias' || tok.kind === 'mdlink') {
       if (pos > tok.lo && pos < tok.labelLo) return true;
       if (pos > tok.labelHi && pos < tok.hi) return true;
@@ -745,7 +738,12 @@ function hasEditableIn(text, a, b) {
   const masks = tokenMasks(text);
   [a, b] = widenWikis(masks.wikiRanges, a, b);
   const prot = charKinds(text.length, masks);
-  for (let i = a; i < b; i++) if (prot[i] === 0 && !/\s/.test(text[i])) return true;
+  const delims = new Uint8Array(text.length);
+  for (const s of allSpansOf(text)) {
+    for (let i = s.openStart; i < s.openEnd; i++) delims[i] = 1;
+    for (let i = s.closeStart; i < s.closeEnd; i++) delims[i] = 1;
+  }
+  for (let i = a; i < b; i++) if (!delims[i] && prot[i] === 0 && !/\s/.test(text[i])) return true;
   return false;
 }
 
@@ -817,7 +815,7 @@ function expandCrossLine(doc, segs) {
   if (!segs.length) return { segs: mapped, extraLines };
 
   const hasPipe = (s) => scanTokens(s).some((tok) => tok.kind === 'pipe');
-  const okLine = (l) => !divider.test(l.text) && !hasPipe(l.text) && /\S/.test(l.text) && !/^(?:#{1,6}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l.text);
+  const okLine = (l) => (!doc.okLine || doc.okLine(l)) && !divider.test(l.text) && !hasPipe(l.text) && /\S/.test(l.text) && !/^(?:#{1,6}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l.text);
   const visited = new Set();
 
   for (let idx = 0; idx < mapped.length; idx++) {
@@ -1011,9 +1009,9 @@ function computeFormatEdits(doc, rawSegs, kind, { wasEmpty, origCaret }) {
 }
 
 // ---- plain Markdown text adapter (shared by Notes / Daybook) ----
+// Asks markdown.js (the same parser that draws the page) which stretches of source are running words.
 const TEXT_LEAD = /^(?:(?:\s*>\s?)+(?:\[![^\]\n]+\][+-]?[ \t]*)?|\s*#{1,6}[ \t]+|\s*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX/\-><?!*"lbiSIpcfkwud]\][ \t]+)?)/;
-const FENCE_LINE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
-const RULE_LINE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+const NON_PROSE_BLOCKS = new Set(['front', 'code', 'indented', 'math', 'comment', 'rule']);
 
 function parseTextDoc(text) {
   const rows = [];
@@ -1026,67 +1024,57 @@ function parseTextDoc(text) {
     pos = nl + 1;
     number++;
   }
-  const skip = new Uint8Array(rows.length);
-  let i = 0;
-  // Skip YAML frontmatter when line 1 opens with `---`.
-  if (rows[0]?.text === '---') {
-    const end = rows.findIndex((r, k) => k > 0 && /^(?:---|\.\.\.)\s*$/.test(r.text));
-    if (end > 0) {
-      for (let k = 0; k <= end; k++) skip[k] = 1;
-      i = end + 1;
+  const lineAt = (p) => {
+    let lo = 0, hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid].to < p) lo = mid + 1; else hi = mid;
     }
+    return rows[lo];
+  };
+  const runs = proseRuns(text);
+  const runCount = new Map();
+  const fullLines = new Set();
+  for (const r of runs) {
+    const n = lineAt(r.from).number;
+    runCount.set(n, (runCount.get(n) || 0) + 1);
   }
-  let fence = null, inMath = false;
-  for (; i < rows.length; i++) {
-    const t = rows[i].text;
-    if (fence) {
-      skip[i] = 1;
-      if (t.trim().startsWith(fence) && !t.trim().slice(fence.length).replaceAll(fence[0], '').trim()) fence = null;
-      continue;
-    }
-    if (inMath) {
-      skip[i] = 1;
-      if (/^\s*\$\$\s*$/.test(t)) inMath = false;
-      continue;
-    }
-    const fm = FENCE_LINE.exec(t);
-    if (fm) { fence = fm[1]; skip[i] = 1; continue; }
-    if (/^\s*\$\$\s*$/.test(t)) { inMath = true; skip[i] = 1; continue; }
-    if (!t.trim() || RULE_LINE.test(t) || /^\[\^[^\]\s]+\]:/.test(t)) skip[i] = 1;
+  for (const r of runs) {
+    if (r.fragment || r.to <= r.from) continue;
+    const n = lineAt(r.from).number;
+    if (runCount.get(n) === 1) fullLines.add(n);
   }
   const doc = {
     lines: rows.length,
     line: (n) => rows[n - 1],
-    lineAt: (p) => {
-      let lo = 0, hi = rows.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (rows[mid].to < p) lo = mid + 1; else hi = mid;
-      }
-      return rows[lo];
-    },
+    lineAt,
+    okLine: (l) => fullLines.has(l.number),
   };
-  return { doc, rows, skip };
+  return { doc, rows, runs };
 }
 
 function segmentsInText(text, from, to) {
-  const { doc, rows, skip } = parseTextDoc(text);
+  const { doc, runs } = parseTextDoc(text);
   const out = [];
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    if (skip[i] || r.to < from || r.from > to) continue;
-    const lead = TEXT_LEAD.exec(r.text)?.[0].length || 0;
-    const contentFrom = r.from + lead;
-    const content = r.text.slice(lead);
-    let la = Math.max(0, Math.max(from, contentFrom) - contentFrom);
-    let lb = Math.min(content.length, Math.min(to, r.to) - contentFrom);
+  for (const run of runs) {
+    if (run.to <= from || run.from >= to) continue;
+    const content = text.slice(run.from, run.to);
+    let la = Math.max(0, from - run.from);
+    let lb = Math.min(content.length, to - run.from);
     while (la < lb && /\s/.test(content[la])) la++;
     while (lb > la && /\s/.test(content[lb - 1])) lb--;
     if (la >= lb) continue;
-    const kind = /^\s*>/.test(r.text) ? 'q' : /^\s*#{1,6}\s/.test(r.text) ? 'h' : 'p';
-    prose(out, { kind, line: r }, contentFrom, content, la, lb);
+    const line = doc.lineAt(run.from);
+    const beforeCount = out.length;
+    prose(out, { kind: run.kind, line }, run.from, content, la, lb);
+    if (run.fragment) for (let k = beforeCount; k < out.length; k++) out[k].fragment = true;
   }
   return { doc, segs: out };
+}
+
+/** Whether [from, to] in plain Markdown text holds any running words that can be formatted. */
+export function hasFormattableText(text, from, to) {
+  return from < to && segmentsInText(text, from, to).segs.length > 0;
 }
 
 /** Which format a keydown event asks for ('em' | 'strong' | 'underline' | 'mark'), or null. */
@@ -1126,18 +1114,32 @@ export function toggleFormatInText(text, from, to, kind) {
   let selectWord = false;
 
   if (wasEmpty) {
-    const { doc, skip } = parseTextDoc(text);
-    const l = doc.lineAt(from);
-    const lead = TEXT_LEAD.exec(l.text)?.[0].length || 0;
-    const isCodeOrSkipped = skip[l.number - 1] && !!l.text.trim();
-    if (protectedCaret(l.text, from - l.from) || isCodeOrSkipped || from < l.from + lead) return null;
-    const contentFrom = l.from + lead;
-    const content = l.text.slice(lead);
+    const { doc, runs } = parseTextDoc(text);
+    const curLine = doc.lineAt(from);
+    // Cancelling an empty pair typed on an otherwise blank line (e.g. `**|**` or `==|==`).
+    if (curLine.text === def.open + def.close && from === curLine.from + def.open.length) {
+      if (!blocksOf(text).some((b) => ['front', 'code', 'indented', 'math', 'comment'].includes(b.kind) && from >= b.start && from <= b.end)) {
+        return { text: text.slice(0, curLine.from) + text.slice(curLine.to), from: curLine.from, to: curLine.from, editFrom: curLine.from, editTo: curLine.to, insert: '', changed: true };
+      }
+    }
+    const run = runs.find((r) => from >= r.from && from <= r.to);
+    if (!run) {
+      const l = curLine;
+      if (l.text.trim()) return null;
+      if (blocksOf(text).some((b) => NON_PROSE_BLOCKS.has(b.kind) && from >= b.start && from <= b.end)) return null;
+      const ins = def.open + def.close;
+      const nextText = text.slice(0, from) + ins + text.slice(from);
+      const caret = from + def.open.length;
+      return { text: nextText, from: caret, to: caret, editFrom: from, editTo: from, insert: ins, changed: true };
+    }
+    const contentFrom = run.from;
+    const content = text.slice(run.from, run.to);
     const rel = from - contentFrom;
+    if (protectedCaret(content, rel)) return null;
     const before = content.slice(0, rel);
     const after = content.slice(rel);
     const e = isStar(kind)
-      ? ended(l.text.slice(0, from - l.from), after, kind === 'strong' ? 2 : 1)
+      ? ended(before, after, kind === 'strong' ? 2 : 1)
       : endedPaired(before, after, kind);
     if (e) {
       const changed = e.back > 0 || (e.ahead > 0 && e.insert !== after.slice(0, e.ahead));
@@ -1145,6 +1147,26 @@ export function toggleFormatInText(text, from, to, kind) {
       const nextText = changed ? text.slice(0, editFrom) + e.insert + text.slice(editTo) : text;
       const caret = from + e.caret;
       return { text: nextText, from: caret, to: caret, editFrom, editTo, insert: e.insert, changed };
+    }
+    // Multi-word __bold__ at caret (CommonMark / Notes): unwrap without touching single-word dunders like __init__.
+    if (kind === 'strong') {
+      const hit = starred(content, rel, rel, 2);
+      if (hit && content.startsWith('__', hit[0]) && content.startsWith('__', hit[1])) {
+        const interior = content.slice(hit[0] + 2, hit[1]);
+        if (/\s/.test(interior)) {
+          const editFrom = contentFrom + hit[0], editTo = contentFrom + hit[1] + 2;
+          const caret = from - 2;
+          return {
+            text: text.slice(0, editFrom) + interior + text.slice(editTo),
+            from: caret,
+            to: caret,
+            editFrom,
+            editTo,
+            insert: interior,
+            changed: true,
+          };
+        }
+      }
     }
     const enc = enclosingSpan(content, rel, kind);
     if (enc) {
