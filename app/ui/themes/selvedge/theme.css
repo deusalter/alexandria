@@ -51,17 +51,17 @@ html[data-theme=selvedge] {
   --f-codex: "IBM Plex Mono", "Commit Mono", monospace;
   --f-antigravity: "Archivo", system-ui, sans-serif;
 
-  --label-size: 12px;
+  --label-size: calc(12 * 0.0625rem);
   --label-case: uppercase;
   --label-track: .09em;
 
   /* Measure & rhythm (within contract limits) */
-  --text-size: 20px;
+  --text-size: calc(20 * 0.0625rem);
   --leading: 1.58;
   --measure: 62ch;
   --margin-w: 290px;
   --gutter: 48px;
-  --title-size: 50px;
+  --title-size: calc(50 * 0.0625rem);
   --title-weight: 400;
   --title-style: normal;
 
@@ -284,7 +284,7 @@ html[data-theme=selvedge] .page.studio {
 }
 @media (max-width: 72.5em) {
   html[data-theme=selvedge] .page.studio {
-    --text-size: 19px;
+    --text-size: calc(19 * 0.0625rem);
     --measure: 64ch;
   }
 }
