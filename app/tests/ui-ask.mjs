@@ -94,7 +94,8 @@ try {
   await page.route('**/api/agents', r =>
     r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id) })) }),
   );
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
+  // While words are on their way to the disk the page asks before it is left, and stays: then it is tried once more.
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload().catch(() => page.waitForTimeout(1500).then(() => page.reload())));
   const book = await (async () => {
     await at('library');
     await page.waitForFunction(() => window.ALEXANDRIA?.works.length);

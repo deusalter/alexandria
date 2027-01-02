@@ -233,13 +233,13 @@ export const store = {
   },
   /** Pulls server state changed in another window or synced from another computer, keeping local unsent writes intact. */
   async refresh() {
-    const asked = { ...keySeq };
+    const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
     const res = await api('GET', '/api/state').catch(() => null);
     const next = res?.state;
     if (!next || typeof next !== 'object' || Array.isArray(next)) return false;
     let changed = false;
-    // What was set here while the answer was on its way is newer than the answer.
-    const localBusy = k => keySeq[k] !== asked[k] || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
+    // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
+    const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
     for (const [k, v] of Object.entries(next)) {
       if (FORBIDDEN.has(k) || localBusy(k)) continue;
       if (JSON.stringify(memory[k]) !== JSON.stringify(v)) {
