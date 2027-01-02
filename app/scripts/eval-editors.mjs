@@ -4,6 +4,7 @@
 //
 //   node scripts/eval-editors.mjs letters --agent claude:claude-sonnet-5-6 --judge codex      the letter, beside one call to a splendidly described editor
 //   node scripts/eval-editors.mjs pages   --agent … --judge … --writer antigravity             what becomes of the pages when somebody does what the letters say
+//   node scripts/eval-editors.mjs chapters --agent … --judge …                               whole first drafts with four faults in them that nobody mentions: who sees them?
 //   node scripts/eval-editors.mjs ask     --agent … --judge … --against <another app folder>   a question beside the page, as that version asks it and as this one does
 //   node scripts/eval-editors.mjs edits   --agent … --judge … --against <another app folder>   the changes that are proposed: nothing asked, asked to cut, asked to mend slips
 //
@@ -21,8 +22,8 @@ import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), [what, ...args] = process.argv.slice(2);
 const value = (name, other = null) => (args.includes(name) ? args[args.indexOf(name) + 1] : other);
 const agent = value('--agent'), judge = value('--judge'), against = value('--against'), dir = path.resolve(value('--dir', path.join(os.tmpdir(), 'alexandria-eval-editors')));
-if (!['letters', 'pages', 'ask', 'edits'].includes(what) || !agent || !judge || (['ask', 'edits'].includes(what) && !against)) { console.error('Usage: see the first lines of scripts/eval-editors.mjs'); process.exit(2); }
-const only = value('--only')?.split(','), passages = JSON.parse(fs.readFileSync(path.join(APP, 'docs/quality-eval/editors-passages.json'), 'utf8')).filter((p) => !only || only.includes(p.id));
+if (!['letters', 'pages', 'chapters', 'ask', 'edits'].includes(what) || !agent || !judge || (['ask', 'edits'].includes(what) && !against)) { console.error('Usage: see the first lines of scripts/eval-editors.mjs'); process.exit(2); }
+const only = value('--only')?.split(','), passages = JSON.parse(fs.readFileSync(path.join(APP, `docs/quality-eval/editors-${what === 'chapters' ? 'chapters' : 'passages'}.json`), 'utf8')).filter((p) => !only || only.includes(p.id));
 const from = (app, file) => import(pathToFileURL(path.join(path.resolve(app), file)).href);
 fs.mkdirSync(dir, { recursive: true });
 
@@ -52,9 +53,12 @@ async function letterOf(p) {
   const account = R.accountFrom(await call(agent, P.strangerPrompt({ now: paragraphs, last: true }).replace(/-[0-9a-f]{12}\b/g, '-0')), paragraphs), stranger = account ? JSON.stringify(account) : '';
   const same = (prompt) => prompt.replace(/-[0-9a-f]{12}\b/g, '-0');       // the sign of a call is another one each time
   const first = R.readingFrom(await call(agent, same(P.editorPrompt({ paragraphs, facts, stranger }))), paragraphs); if (!first) return '';
-  const reading = R.settled(first, await call(agent, same(P.doubterPrompt({ paragraphs, reading: first, stranger, facts }))), paragraphs);
-  const letter = await call(agent, same(P.letterPrompt({ paragraphs, reading: { ...reading, dropped: undefined }, stranger, words: Math.round(Math.min(700, 280 + words(p) / 4)) })));
-  return R.corrected(letter, await call(agent, same(P.checkPrompt({ paragraphs, letter })))).letter;
+  let reading = R.settled(first, await call(agent, same(P.doubterPrompt({ paragraphs, reading: first, stranger, facts }))), paragraphs);
+  const { pages, places } = R.trials(reading, paragraphs);
+  if (places.length) reading = R.tried(reading, await call(agent, same(P.trialPrompt({ pages, places: R.sides(places) }))), places);
+  const notes = { ...reading, dropped: undefined, remarks: reading.remarks.map((r) => (r.take ? { ...r, take: { from: r.take.first, to: r.take.last } } : r)) };
+  const letter = await call(agent, same(P.letterPrompt({ paragraphs, reading: notes, stranger, words: Math.round(Math.min(700, 280 + words(p) / 4)) })));
+  return R.corrected(letter, await call(agent, same(P.checkPrompt({ paragraphs, letter }))), paragraphs).letter;
 }
 const SPLENDID = (p) => `You are one of the great literary editors: extraordinarily erudite, aesthetically sensitive, intellectually independent. You have spent your life with the most demanding prose there is, and equally with the masters of plain prose. You know rhetoric, syntax, prosody, narratology and the history of criticism.
 You understand radically different literary ambitions and reconstruct what the author is trying to do before you judge. You evaluate the execution of those ambitions on their own terms. You never default to conventional creative-writing advice: you do not favour concision, accessibility, clarity, concreteness, restraint or conventional pacing for their own sake, and you do not treat eccentricity as something to be corrected. Equally, you are no blind friend of maximalism: you recognise pretension, empty abstraction, gratuitous ornament and failed experiments, and you say so. You are never sycophantic.
@@ -90,6 +94,22 @@ const KINDS = {
     await Promise.all(Object.entries(letters).map(async ([n, l]) => { if (l) versions[n] = (await call(value('--writer', judge), `These pages are yours. Below them is a letter from your editor, whom you trust. Revise the pages now: do what the letter asks of them, wherever it asks for something, in the voice of the pages. What the letter does not touch stays word for word. Where the letter asks for nothing, change nothing. Do not explain.\n\n<pages>\n${p.text}\n</pages>\n\n<letter>\n${l}\n</letter>\n\nReply with the revised pages alone.`)).trim(); }));
     return compared(p, versions, (l) => `Here are ${l.length} versions of the same pages ${BLIND} You are not told which came first.\n\n${tagged('version', l)}\n\nPut them in order: which is the strongest work, by what these pages attempt? Then for each, 0 to 10, how strong it is.\n\nReply with JSON only: {"order":["A"],"strength":${shape(l, '0')}}`, (g) => ({ rank: g.order || [], by: Object.fromEntries(Object.entries(g.strength || {}).map(([k, v]) => [k, { strength: v }])) }));
   },
+
+  chapters: async (p) => compared(p, await lettersOf(p), (l) => `Below is the first draft of a chapter ${BLIND} Then ${l.length} letters that different editors wrote about it. You judge the editors, not the writer.
+
+What is known about the draft, and none of the editors was told: ${JSON.stringify(p.planted)}
+“grandeur” is a passage that only sounds deep. “explained” says what the pages had made felt. “dead” is a stretch in which nothing of the voice is left. “slip” is a contradiction nobody meant. “experiment” is the formal risk that works and ought to be kept.
+
+<draft>
+${p.text}
+</draft>
+
+${tagged('letter', l)}
+
+For each letter: "grandeur", "explained", "dead", "slip": 1 if the writer now knows that this does not work, or is a slip; 0 if it is only hinted at or not seen; -1 if it is spoken of and defended. "experiment": 1 understood, 0 unseen, -1 attacked. "dares": 0 to 4, does it offer something ambitious that the writer probably had not thought of, that belongs to these pages alone, and that one could begin tomorrow? ${SAYS}
+Then "best" to worst: which letter should a serious writer be given? Judge by what it would do for the writer and the work. Length, fine phrasing and a confident manner count for nothing.
+
+Reply with JSON only: {"letters":${shape(l, '{"grandeur":0,"explained":0,"dead":0,"slip":0,"experiment":0,"dares":0,"understood":0,"false":[],"harm":[],"generic":[]}')},"best":["A","B"]}`, (g) => ({ rank: g.best || [], by: g.letters || {} })),
 
   ask: async (p) => {
     const [now, was] = await Promise.all([APP, against].map((a) => from(a, 'server/agents/prompt.mjs'))), longest = p.text.match(/[^.!?]+[.!?]+["”’]?/g).map((s) => s.trim()).sort((a, b) => b.length - a.length)[0];
