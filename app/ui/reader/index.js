@@ -354,7 +354,8 @@ export function mount(host, route, ctx) {
   // 5) Pages/Full yield to Type and padding tightens, 6) the name goes,
   // 7) Listen steps aside: it has its key, 8) the page stands without "of N".
   // The page number (.read-n) is never cut: with no room for it at all, it is not there.
-  let fitFrame = 0, fitCycling = false, lastTailShift = 0, lastCoreKey = '';
+  let fitFrame = 0, fitCycling = false;
+  const held = new Map();   // where the line starts, for each window and type it has stood in: it is decided once
   let footPressing = false, footLayoutPending = false, footPlacePending = false, footReleaseTimer = 0;
   let lastFootFit = { ok: false, w: 0, fs: '', placed: null, leftHidden: null, marked: false, hasTime: false, whereLen: 0, leftLen: 0, approx: null };
   let countShape = '', countPageNode = null, countTotalNode = null;
@@ -372,7 +373,7 @@ export function mount(host, route, ctx) {
     fitCycling = false;
     layoutFoot({ cycling });
   }
-  const onFontsLoaded = () => { lastFootFit.ok = false; lastCoreKey = ''; fitFoot(); };
+  const onFontsLoaded = () => { lastFootFit.ok = false; fitFoot(); };
   let tailMeasureCtx = null;
   function measureFootText(s) {
     const cs = getComputedStyle(place);
@@ -461,7 +462,8 @@ export function mount(host, route, ctx) {
       const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
       const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.25)) : 0;
       const wantYear = Boolean(ps.hasYear || (ps.keep && !ps.answered));
-      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
+      // Beside a time not yet given, the candle may come or not: the line is placed once, so half of it is allowed for.
+      const yearW = wantYear ? (wantTime ? (ps.hasYear ? candleW : Math.ceil(candleW / 2)) : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
       const estAllW = wantTime ? ((timeObj?.merged ? timeBtnW : leftW + timeBtnW) + yearW) : (leftW + yearW);
       const estNoYearW = wantTime ? (timeObj?.merged ? timeBtnW : leftW + timeBtnW) : leftW;
       const liveW = () => (tailEl.isConnected ? tailEl.offsetWidth : 0);
@@ -492,37 +494,21 @@ export function mount(host, route, ctx) {
         }
       }
 
-      const coreKey = `${placed || ''}|${countShown}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
-      const keepShift = coreKey === lastCoreKey && (cycling || targetTailW > 0);
-      const footCenter = (f.left + f.right) / 2;
-      const totalW = pRect.width + targetTailW;
-      let shift = 0;
-      if (!rtl) {
-        const idealL = footCenter - totalW / 2;
-        const clampedL = Math.max(freeLeft, Math.min(freeRight - totalW, idealL));
-        shift = Math.round(clampedL - baseL);
-        if (keepShift) {
-          const keptL = baseL + lastTailShift;
-          if (keptL >= freeLeft - 0.5 && keptL + totalW <= freeRight + 0.5) shift = lastTailShift;
-        }
-      } else {
-        const idealR = footCenter + totalW / 2;
-        const clampedR = Math.max(freeLeft + totalW, Math.min(freeRight, idealR));
-        shift = Math.round(clampedR - baseR);
-        if (keepShift) {
-          const keptR = baseR + lastTailShift;
-          if (keptR <= freeRight + 0.5 && keptR - totalW >= freeLeft - 0.5) shift = lastTailShift;
-        }
-      }
-      lastTailShift = shift;
-      lastCoreKey = coreKey;
+      // The line is centred when it is first seen, and stays: a guessed width that turns out wrong by a little moves nothing,
+      // nor do a turned page or a face that came late. Only what would be cut or run into a button moves it, and only so far.
+      const cs = getComputedStyle(place), totalW = pRect.width + targetTailW;
+      const stand = [window.innerWidth, window.innerHeight, Math.round(f.width), cs.fontFamily, cs.fontSize, flow.type.turned].join('|');
+      // Kept is the edge the line is read from: the left one, or the right one of a page that runs from the right.
+      const low = rtl ? freeLeft + totalW : freeLeft, high = rtl ? freeRight : freeRight - totalW;
+      const was = held.get(stand), centred = (f.left + f.right) / 2 + (rtl ? totalW : -totalW) / 2;
+      const edge = Math.max(low, Math.min(high, was === undefined ? centred : f.left + was));
+      if (count.textContent) held.set(stand, edge - f.left);
+      const shift = Math.round((edge - (rtl ? baseR : baseL)) * 100) / 100;
       if (shift !== prevShift || (shift === 0 && prevShiftStr)) {
         if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
         else place.style.removeProperty('--tail-shift');
       }
     } else {
-      lastTailShift = 0;
-      lastCoreKey = '';
       if (prevShiftStr) place.style.removeProperty('--tail-shift');
       foot.classList.add('foot-wide', 'foot-flow');
       if (!ctx.quote) {
