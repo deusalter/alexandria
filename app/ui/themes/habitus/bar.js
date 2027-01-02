@@ -20,7 +20,7 @@ function buildActive(w, u, night, active, pal) {
 
   // Low cut-paper determination slip (~14-16px tall, height of the word) with one hatch edge & steel pin
   const slipX0 = Math.max(active.textRight + Math.round(16 * u), Math.round(116 * u));
-  const slipX1 = w - Math.round(9 * u);
+  const slipX1 = Math.min(w - Math.round(9 * u), active.resumeLeft != null ? active.resumeLeft - 8 : w);
   if (slipX1 > slipX0 + 28) {
     const sh = Math.round(7.5 * Math.min(1.15, u)); // total ~15px tall (word height)
     g.append(
