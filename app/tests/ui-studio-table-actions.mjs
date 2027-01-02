@@ -91,7 +91,7 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
   ok(await p.locator('.people-page:not([hidden])').isVisible(), 'Alt+O opens People panel from front page');
 
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]');
+  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]', { state: 'attached' });
   await p.locator('.sf-gait-stage').focus();
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('Enter');

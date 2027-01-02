@@ -214,7 +214,7 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
 
   // Back to front page (last opened chapter 1 -> ArrowLeft wraps to planned chapter 3) and press Enter -> opens ?panel=plan
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]');
+  await p.waitForSelector('.page.studio-front .sf-gait-options [role="option"]', { state: 'attached' });
   await p.locator('.sf-gait-stage').focus();
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The ledger'));
