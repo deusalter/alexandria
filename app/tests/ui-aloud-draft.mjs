@@ -94,7 +94,7 @@ const checks = [
     // Editing another part of the paragraph keeps the sentence marked
     await put(p, 'Nobody spoke');
     await p.keyboard.type(' a word');
-    await until(p, () => [...(CSS.highlights.get('aloud-word') || [])].map((r) => r.toString()).join('|') === 'The lorries came down before light.'); // the line is drawn anew a moment after the key
+    equal(await marked(p, 'aloud-word'), 'The lorries came down before light.', 'sentence stays marked after edit after it');
 
     // Editing inside the spoken sentence makes its words uncertain -> no mark rather than a wrong one
     await put(p, 'lorries');

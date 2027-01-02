@@ -11,8 +11,15 @@ vec4 clip(vec2 px) { return vec4(px.x / uSize.x * 2. - 1., 1. - px.y / uSize.y *
 const SPLAT_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in vec4 a; layout(location=2) in vec3 tint; layout(location=3) in vec3 top;
 out vec2 p; out vec3 col; out float w; uniform float uWide, uLeast, uTop;
-void main() { vec4 m = mark(gl_InstanceID); p = q; col = mix(tint, top, uTop); w = m.g * (1. + min(a.x, 14.) * .035);
-  float r = max(uWide * uCam.z, uLeast); gl_Position = clip(seenAt(at(gl_InstanceID)) + q * r); if (m.g < .01) gl_Position = vec4(2.); }`;
+void main() {
+  vec4 m = mark(gl_InstanceID);
+  if (m.g < .01) { gl_Position = vec4(2.); return; }
+  vec2 c = seenAt(at(gl_InstanceID));
+  float r = max(uWide * uCam.z, uLeast);
+  if (c.x + r < 0. || c.x - r > uSize.x || c.y + r < 0. || c.y - r > uSize.y) { gl_Position = vec4(2.); return; }
+  p = q; col = mix(tint, top, uTop); w = m.g * (1. + min(a.x, 14.) * .035);
+  gl_Position = clip(c + q * r);
+}`;
 const SPLAT_F = `#version 300 es
 precision highp float; in vec2 p; in vec3 col; in float w; out vec4 o;
 void main() { float d = 1. - dot(p, p); if (d <= 0.) discard; d = d * d * w; o = vec4(col * d, d); }`;
@@ -28,10 +35,11 @@ vec4 smooth4(sampler2D uField, vec2 uGrid, vec2 c) { // four soft looks for one,
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float line(float h, float at, float px) { float w = max(fwidth(h), 1e-4); return 1. - smoothstep(px - .7, px + .7, abs(h - at) / w); }
 /* How high the land is: 0 at the coast, below it the water. A whole land is one broad low country, and where notes lie close it rises. */
-float height(vec2 at) { float b = log2(max(smooth4(uBroad, uGrid2, at).a, 1e-4) / 2.6), n = log2(max(smooth4(uField, uGrid, at).a, 1e-4) / .52); return b < 0. ? b : min(b, 1.) * .55 + max(n, 0.) * .85; }
+float heightFrom(float fa, float ga) { float b = log2(max(ga, 1e-4) / 2.6), n = log2(max(fa, 1e-4) / .52); return b < 0. ? b : min(b, 1.) * .55 + max(n, 0.) * .85; }
+float height(vec2 at) { return heightFrom(smooth4(uField, uGrid, at).a, smooth4(uBroad, uGrid2, at).a); }
 void main() {
   vec4 f = smooth4(uField, uGrid, uv), g_ = smooth4(uBroad, uGrid2, uv); float d = f.a; vec3 broad = g_.a > 1e-3 ? g_.rgb / g_.a : uGround, col = mix(broad, d > 1e-3 ? f.rgb / d : broad, smoothstep(.1, 1.2, d));
-  float h = height(uv);
+  float h = heightFrom(f.a, g_.a);
   float land = smoothstep(-.06, .06, h), high = clamp(h / 3.6, 0., 1.);
   vec2 px = vec2(uv.x, 1. - uv.y) * uSize, home = px - ((-uCam.xy) * uCam.z + uSize * .5);
   float s = uLand * (1. - .55 * uDim);
@@ -76,14 +84,23 @@ const WAY_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in ivec4 ends; layout(location=2) in vec4 how; layout(location=3) in vec3 ca; layout(location=4) in vec3 cb;
 out vec3 col; out float side, wide, lit, t, far, seen, soft; flat out float kind, phase; uniform float uWay; uniform int uFocus;
 void main() {
+  vec4 ma = mark(ends.x), mb = mark(ends.y);
+  seen = ma.g * mb.g;
+  if (seen < .01) { gl_Position = vec4(2.); return; }
   vec2 A = seenAt(at(ends.x)), B = seenAt(at(ends.y)), d = B - A; float len = max(length(d), .001); vec2 n = vec2(-d.y, d.x) / len;
-  vec4 ma = mark(ends.x), mb = mark(ends.y); t = q.x; float bend = how.x * min(len, 900.); vec2 M = (A + B) * .5 + n * bend * 2.;
+  float bend = how.x * min(len, 900.); vec2 M = (A + B) * .5 + n * bend * 2.;
   if (ends.z >= 0) { vec2 a = seenAt(at(ends.z)), b = seenAt(at(ends.w)), g = b - a; float l = max(length(g), .001); M = mix(M, (a + b) * .5 + vec2(-g.y, g.x) / l * how.x * min(l, 900.) * 1.6, .8); }
+  float pad = 16.;
+  if (max(max(A.x, B.x), M.x) < -pad || min(min(A.x, B.x), M.x) > uSize.x + pad
+      || max(max(A.y, B.y), M.y) < -pad || min(min(A.y, B.y), M.y) > uSize.y + pad) {
+    gl_Position = vec4(2.); return;
+  }
+  t = q.x;
   vec2 p = mix(mix(A, M, t), mix(M, B, t), t), g = normalize(mix(M - A, B - M, t) + 1e-5); n = vec2(-g.y, g.x);
   lit = min(ma.r, mb.r); soft = how.w; bool own = uFocus < 0 || ends.x == uFocus || ends.y == uFocus; if (!own) lit *= .25;
-  seen = ma.g * mb.g; kind = how.z; wide = (how.y + lit * (kind > 1.5 ? .1 : .8)) * uWay; side = q.y * (wide * .5 + 1.); far = len;
+  kind = how.z; wide = (how.y + lit * (kind > 1.5 ? .1 : .8)) * uWay; side = q.y * (wide * .5 + 1.); far = len;
   if (uFocus == ends.y) t = 1. - t; phase = fract(float(gl_InstanceID) * .61803);
-  col = mix(ca, cb, q.x); gl_Position = clip(p + n * side); if (seen < .01) gl_Position = vec4(2.); }`;
+  col = mix(ca, cb, q.x); gl_Position = clip(p + n * side); }`;
 const WAY_F = `#version 300 es
 precision highp float; in vec3 col; in float side, wide, lit, t, far, seen, soft; flat in float kind, phase; out vec4 o;
 uniform float uDim, uTime, uThin, uAny, uMany; uniform vec3 uInk;
@@ -98,8 +115,16 @@ void main() { float a = 1. - smoothstep(wide * .5 - .4, wide * .5 + .8, abs(side
 const NOTE_V = V + `
 layout(location=0) in vec2 q; layout(location=1) in vec4 a; layout(location=2) in vec3 tint;
 out vec2 p; out vec3 col; out float r, lit, ring; flat out int kind; uniform float uNear;
-void main() { vec4 m = mark(gl_InstanceID); r = max(a.x * uNear, .95) * (1. + .22 * m.b) * mix(.2, 1., m.g); lit = m.r; ring = m.b; kind = int(a.y); col = tint;
-  float box = r * 1.5 + 6.; p = q * box; gl_Position = clip(seenAt(at(gl_InstanceID)) + q * box); if (m.g < .01) gl_Position = vec4(2.); }`;
+void main() {
+  vec4 m = mark(gl_InstanceID);
+  if (m.g < .01) { gl_Position = vec4(2.); return; }
+  r = max(a.x * uNear, .95) * (1. + .22 * m.b) * mix(.2, 1., m.g);
+  float box = r * 1.5 + 6.;
+  vec2 c = seenAt(at(gl_InstanceID));
+  if (c.x + box < 0. || c.x - box > uSize.x || c.y + box < 0. || c.y - box > uSize.y) { gl_Position = vec4(2.); return; }
+  lit = m.r; ring = m.b; kind = int(a.y); col = tint; p = q * box;
+  gl_Position = clip(c + q * box);
+}`;
 const NOTE_F = `#version 300 es
 precision highp float; in vec2 p; in vec3 col; in float r, lit, ring; flat in int kind; out vec4 o; uniform vec3 uGround, uInk, uAccent; uniform float uDim, uNight;
 float box(vec2 p, vec2 b, float c) { vec2 d = abs(p) - b + c; return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - c; }
@@ -141,8 +166,10 @@ export function createDraw(canvas) {
     }
     return { p, u };
   };
-  let P, quad, strip, notes, ways, waysVao, notesVao, fullVao, places, marks, field, fieldTex, broad, broadTex, grid = [1, 1], n = 0, m = 0, look = null, rows = 1, buffers = null;
+  let P, quad, strip, notes, ways, waysVao, notesVao, fullVao, places, marks, fieldTiers = [], broadTiers = [], grid = [0, 0], placesRows = 0, marksRows = 0, n = 0, m = 0, look = null, rows = 1, buffers = null;
   const STEPS = 16;
+  const FIELD_DIVS = [3, 6, 12];
+  const BROAD_DIVS = [9, 18];
   function build() {
     P = { splat: program(SPLAT_V, SPLAT_F), land: program(FULL_V, LAND_F), way: program(WAY_V, WAY_F), note: program(NOTE_V, NOTE_F) };
     quad = gl.createBuffer();
@@ -164,10 +191,8 @@ export function createDraw(canvas) {
     };
     places = small(gl.NEAREST);
     marks = small(gl.NEAREST);
-    fieldTex = small(gl.LINEAR);
-    broadTex = small(gl.LINEAR);
-    field = gl.createFramebuffer();
-    broad = gl.createFramebuffer();
+    fieldTiers = FIELD_DIVS.map(div => ({ div, tex: small(gl.LINEAR), fb: gl.createFramebuffer(), w: 1, h: 1 }));
+    broadTiers = BROAD_DIVS.map(div => ({ div, tex: small(gl.LINEAR), fb: gl.createFramebuffer(), w: 1, h: 1 }));
     fullVao = gl.createVertexArray();
     gl.bindVertexArray(fullVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -175,6 +200,8 @@ export function createDraw(canvas) {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
     grid = [0, 0];
+    placesRows = 0;
+    marksRows = 0;
   }
   build();
   const put = (data, usage = gl.STATIC_DRAW) => {
@@ -220,27 +247,48 @@ export function createDraw(canvas) {
     again() { build(); if (buffers) api.set(buffers); },
     software: /swiftshader|software|basic render/i.test(String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))),
     /** at: Float32Array [x, y, …] as long as rows of 128; seen: Uint8Array [lit, seen, ringed, 0, …] likewise */
-    frame({ at, seen, cam, w, h, dpr, dim, time, focus = -1, near, any, thin, many = 1 }) {
+    frame({ at, seen, cam, w, h, dpr, dim, time, focus = -1, near, any, thin, many = 1, atDirty = true, marksDirty = true }) {
       if (gl.isContextLost()) return;
       const W = canvas.width, H = canvas.height;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, places);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, WIDE, rows, 0, gl.RG, gl.FLOAT, at);
+      if (rows !== placesRows) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, WIDE, rows, 0, gl.RG, gl.FLOAT, at);
+        placesRows = rows;
+      } else if (atDirty) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WIDE, rows, gl.RG, gl.FLOAT, at);
+      }
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, marks);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WIDE, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, seen);
-      const gw = Math.max(2, Math.ceil(w / 3)), gh = Math.max(2, Math.ceil(h / 3));
-      const bw = Math.max(2, Math.ceil(w / 9)), bh = Math.max(2, Math.ceil(h / 9)), anew = gw !== grid[0] || gh !== grid[1];
-      grid = [gw, gh];
-      for (const [unit, t, b, x, y] of [[gl.TEXTURE2, fieldTex, field, gw, gh], [gl.TEXTURE3, broadTex, broad, bw, bh]]) {
-        gl.activeTexture(unit);
-        gl.bindTexture(gl.TEXTURE_2D, t);
-        if (!anew) continue;
-        if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, x, y, 0, gl.RGBA, gl.HALF_FLOAT, null);
-        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, x, y, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, b);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      if (rows !== marksRows) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WIDE, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, seen);
+        marksRows = rows;
+      } else if (marksDirty) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WIDE, rows, gl.RGBA, gl.UNSIGNED_BYTE, seen);
       }
+      const anew = w !== grid[0] || h !== grid[1];
+      if (anew) {
+        grid = [w, h];
+        for (const tier of [...fieldTiers, ...broadTiers]) {
+          tier.w = Math.max(2, Math.ceil(w / tier.div));
+          tier.h = Math.max(2, Math.ceil(h / tier.div));
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, tier.tex);
+          if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, tier.w, tier.h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tier.w, tier.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, tier.fb);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tier.tex, 0);
+        }
+      }
+      // At deeper zoom each density splat covers dozens of pixels; downscaling the smooth density FBO keeps
+      // bicubic contours identical while bounding RGBA16F overdraw to a small constant per note.
+      const fR = 42 * cam.k, bR = 150 * cam.k;
+      const ft = fR <= 28 ? fieldTiers[0] : fR <= 64 ? fieldTiers[1] : fieldTiers[2];
+      const bt = bR <= 72 ? broadTiers[0] : broadTiers[1];
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, null);
       const common = ({ p, u }) => {
         gl.useProgram(p);
         if (u.uPlaces) gl.uniform1i(u.uPlaces, 0);
@@ -264,7 +312,7 @@ export function createDraw(canvas) {
       gl.blendFunc(gl.ONE, gl.ONE);
       let u = common(P.splat);
       gl.bindVertexArray(notesVao);
-      for (const [b, x, y, wide, least, top] of [[field, gw, gh, 42, 4, 0], [broad, bw, bh, 150, 16, 1]]) {
+      for (const [b, x, y, wide, least, top] of [[ft.fb, ft.w, ft.h, 42, 4, 0], [bt.fb, bt.w, bt.h, 150, 16, 1]]) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, b);
         gl.viewport(0, 0, x, y);
         gl.clear(gl.COLOR_BUFFER_BIT);
@@ -274,11 +322,15 @@ export function createDraw(canvas) {
         if (n) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, ft.tex);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, bt.tex);
       gl.viewport(0, 0, W, H);
       gl.disable(gl.BLEND);
       u = common(P.land);
-      gl.uniform2f(u.uGrid, gw, gh);
-      gl.uniform2f(u.uGrid2, bw, bh);
+      gl.uniform2f(u.uGrid, ft.w, ft.h);
+      gl.uniform2f(u.uGrid2, bt.w, bt.h);
       gl.uniform1f(u.uLand, look.land);
       gl.uniform1i(u.uLay, look.lay);
       gl.bindVertexArray(fullVao);
