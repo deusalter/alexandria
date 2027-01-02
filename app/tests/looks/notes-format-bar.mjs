@@ -38,6 +38,7 @@ export default async ({ page, shot }) => {
 
   // 2. Open block with Italic already active.
   await page.keyboard.press('Escape');
+  await page.evaluate(() => getSelection().removeAllRanges());
   await page.locator('.sheet .md-block').nth(1).click();
   await page.waitForSelector('.sheet .md-edit');
   await page.evaluate(() => {

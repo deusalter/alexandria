@@ -74,7 +74,7 @@ try {
   await runner.check('Notes open block shows shared format bar, toggles all four signs, navigates by keyboard, keeps cursor on Escape, and hides on scroll', async () => {
     const { p, ctx } = await open('#human-memory/n/Harbour.md');
     try {
-      await p.waitForSelector('.sheet .md-block');
+      await p.waitForSelector('.sheet .md-block:not([hidden])');
       await p.waitForSelector('.sheet .wl strong');
       equal(await p.locator('.sheet .wl strong').first().textContent(), 'the other', 'styled alias');
       await p.evaluate(() => {
@@ -191,7 +191,7 @@ try {
   await runner.check('resting selection across rendered paragraphs and on an aliased link formats cleanly with one-step undo', async () => {
     const { p, ctx } = await open('#human-memory/n/Resting.md', { theme: 'mordant', light: 'day', width: 1280, height: 800 });
     try {
-      await p.waitForSelector('.sheet .md-block');
+      await p.waitForSelector('.sheet .md-block:not([hidden])');
       await p.evaluate(() => {
         const blocks = document.querySelectorAll('.sheet .md-block');
         const a = blocks[0], b = blocks[2];
@@ -302,9 +302,21 @@ try {
       equal(labels, ['I', 'B', 'U', 'M', 'Copy'], 'beside note omits Ask and keeps format + Copy');
       await p.click(besideBar + ' button[aria-label="Bold"]');
       must((await box.inputValue()).includes('**harbour bell**'), 'beside note bolded via shared bar');
+      await p.keyboard.press('Tab');
+      equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Italic', 'Tab reaches beside note format bar');
       await p.keyboard.press('Escape');
-      equal(await p.isVisible(besideBar), false, 'Escape hides bar in Studio beside note');
-      must(await p.evaluate(() => document.activeElement?.closest('.note-beside') !== null), 'focus stays in beside note editor');
+      equal(await p.isVisible(besideBar), false, 'Escape from toolbar hides bar in Studio beside note');
+      must(await p.evaluate(() => document.activeElement?.classList.contains('md-edit') && document.activeElement?.closest('.note-beside') !== null), 'Escape from toolbar returns focus to beside note editor');
+      await p.evaluate(() => {
+        const el = document.querySelector('.desk-beside .note-beside .sheet .md-edit');
+        const i = el.value.indexOf('harbour bell');
+        el.setSelectionRange(i, i + 'harbour bell'.length);
+        el.dispatchEvent(new Event('select', { bubbles: true }));
+      });
+      await p.waitForSelector(besideBar);
+      await p.keyboard.press('Escape');
+      equal(await p.isVisible(besideBar), false, 'Escape from textarea hides bar in Studio beside note');
+      must(await p.evaluate(() => document.activeElement?.classList.contains('md-edit') && document.activeElement?.closest('.note-beside') !== null), 'focus stays in beside note editor');
     } finally {
       await ctx.close();
     }
@@ -313,7 +325,7 @@ try {
   await runner.check('private note hides Ask on the bar, and an external edit hides the bar without losing words', async () => {
     const { p, ctx } = await open('#human-memory/n/Private/Locked.md', { theme: 'proof', light: 'night', width: 1280, height: 800 });
     try {
-      await p.waitForSelector('.sheet .md-block');
+      await p.waitForSelector('.sheet .md-block:not([hidden])');
       await p.locator('.sheet .md-block').first().click();
       const box = p.locator('.sheet .md-edit');
       await box.waitFor({ state: 'visible' });
@@ -360,7 +372,7 @@ try {
   await runner.check('Bar beside chosen words setting turns the bar off in Notes while keys still work, and untouched files stay byte-identical', async () => {
     const { p, ctx } = await open('#human-memory/n/Untouched.md', { theme: 'mordant', light: 'day', width: 1280, height: 800 });
     try {
-      await p.waitForSelector('.sheet .md-block');
+      await p.waitForSelector('.sheet .md-block:not([hidden])');
       // Click through blocks and leave without typing -> file stays byte-for-byte identical.
       await p.locator('.sheet .md-block').nth(1).click();
       await p.waitForSelector('.sheet .md-edit');

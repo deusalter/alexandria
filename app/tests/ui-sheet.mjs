@@ -245,7 +245,7 @@ try {
       ['One **two *th|ree x* four** five', 'b', 'One two *th|ree x* four five'],
       ['One **two *th|ree x* four** five', 'i', 'One **two th|ree x four** five'],
       ['One **two *three* fo|ur five** six', 'b', 'One two *three* fo|ur five six'],
-      ['One **two** th|ree **four** five', 'b', 'One **two** **|three|** **four** five'],
+      ['One **two** th|ree **four** five', 'b', 'One **two |three| four** five'],
       ['One **two th|ree** four', 'i', 'One **two *|three|*** four'],
       ['One **two `a ** b` th|ree** four', 'b', 'One two `a ** b` th|ree four'],
       ['One `a **b` th|ree `c** d` four', 'b', 'One `a **b` **|three|** `c** d` four'],
