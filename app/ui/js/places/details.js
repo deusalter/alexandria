@@ -676,13 +676,18 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Shared work writer (used by both the on-page note and Edit details) ----
-  let writing = Promise.resolve();
+  let writing = null;
   const everyCopy = () => new Set([w, A.get(w.id) || w]);
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch);
     const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
-    const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
+    const expected = opts?.expected || (opts?.keepalive ? Object.fromEntries(Object.keys(patch).map(k => [k, before[k] === undefined ? null : before[k]])) : null);
+    const body = expected ? { ...patch, expected } : patch;
+    const reqOpts = opts?.keepalive ? { keepalive: true } : undefined;
+    const send = () => api('PATCH', '/api/works/' + encodeURIComponent(w.id), body, reqOpts);
+    const req = (opts?.urgent || !writing) ? send() : writing.then(send);
+    const done = req.then(({ work }) => {
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] });
       if (!dead) { editSheet.refresh(); rebuildData(); renderAll(); }
@@ -691,7 +696,9 @@ export function mountDetails(page, app, w) {
       for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); }
       throw e;
     });
-    writing = done.catch(() => {});
+    const cur = done.catch(() => {});
+    writing = cur;
+    cur.finally(() => { if (writing === cur) writing = null; });
     return done;
   };
 
@@ -716,7 +723,7 @@ export function mountDetails(page, app, w) {
   // Your note on the book — writable right on the page in one press, with book templates on focus
   const noteBox = h('textarea', { id: 'bs-note', class: 'bs-note-box', placeholder: 'Your note', 'aria-label': 'Your note', autocomplete: 'off', spellcheck: 'true', rows: 1, dir: 'auto' });
   const noteSaid = h('span', { class: 'bs-note-said', role: 'status' });
-  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0;
+  let noteKept = String(w.note ?? ''), noteWas = noteKept, noteWait = 0, noteInFlightBefore = null;
   noteBox.value = noteKept;
   const noteSay = (words, name, run) => noteSaid.replaceChildren(words, ...(name ? [' ', h('button', { type: 'button', class: 'word', onclick: run }, name)] : []));
   async function keepNote({ undone = false, ...opts } = {}) {
@@ -724,8 +731,13 @@ export function mountDetails(page, app, w) {
     const value = noteBox.value;
     if (value === noteKept) return true;
     const before = noteKept; noteKept = value;
+    const expectedNote = opts.urgent && noteInFlightBefore !== null
+      ? { oneOf: [noteInFlightBefore, before] }
+      : before;
+    const wasInFlight = noteInFlightBefore;
+    if (noteInFlightBefore === null) noteInFlightBefore = before;
     try {
-      await write({ note: value }, opts);
+      await write({ note: value }, { ...opts, expected: { note: expectedNote } });
       if (undone) noteSay('Undone');
       else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
       return true;
@@ -734,6 +746,9 @@ export function mountDetails(page, app, w) {
       if (noteSaid.isConnected) noteSay('Not saved.', 'Try again', () => keepNote());
       else toast(e.message, 6000);
       return false;
+    } finally {
+      if (wasInFlight === null && !writing) noteInFlightBefore = null;
+      else if (wasInFlight === null) writing.finally(() => { if (!writing) noteInFlightBefore = null; });
     }
   }
   noteBox.addEventListener('focus', () => { noteWas = noteKept; });
@@ -788,9 +803,42 @@ export function mountDetails(page, app, w) {
         h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back')));
   }
 
+  const mendedRow = h('div', { class: 'bs-action-row bs-mended', hidden: true });
+  function sayPageMended() {
+    const m = (A.get(w.id) || w).scanMended;
+    mendedRow.hidden = !(m && m.count > 0);
+    if (!m || !(m.count > 0)) { mendedRow.replaceChildren(); return; }
+    mendedRow.replaceChildren(
+      h('span', { class: 'bs-action-label' }, 'Text'),
+      h('div', { class: 'bs-action-items' },
+        h('span', { class: 'bs-action-val' }, `Alexandria mended ${count(m.count, 'broken word')}`),
+        h('button', {
+          type: 'button',
+          class: 'word',
+          onclick: async ({ target }) => {
+            const hadFocus = mendedRow.contains(document.activeElement);
+            target.disabled = true;
+            try {
+              await api('POST', `/api/works/${encodeURIComponent(w.id)}/mend/back`);
+              chapterCache.clear();
+              await refresh();
+              w = A.get(w.id) || w;
+              toast('Text restored as it was.');
+              rebuildData();
+              renderAll();
+              if (hadFocus && !dead) editBtn.focus({ preventScroll: true });
+            } catch (e) {
+              toast(e.message, 6000);
+              target.disabled = false;
+              target.focus();
+            }
+          },
+        }, 'Step back')));
+  }
+
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, mendedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -835,7 +883,7 @@ export function mountDetails(page, app, w) {
       w.yearLabel || w.year,
       pageWord,
       pageModel.scanOnly ? 'Pictures only' : null,
-      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.round(progress * 100)}% read` : null,
+      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.min(99, Math.round(progress * 100))}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
       !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
       !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,
@@ -857,6 +905,7 @@ export function mountDetails(page, app, w) {
     followNote();
     sayPageAdded();
     sayPageMoved();
+    sayPageMended();
 
     const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
     const hrs = Math.floor(totalSec / 3600);
@@ -1651,8 +1700,11 @@ export function mountDetails(page, app, w) {
   const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); if (editSheet.isOpen()) editSheet.refresh(); });
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
-  const leaving = () => { keepNote({ keepalive: true }); editSheet.keepAll({ keepalive: true }); };
-  addEventListener('pagehide', leaving);
+  const leaving = (urgent) => { keepNote({ keepalive: true, urgent }); editSheet.keepAll({ keepalive: true, urgent }); };
+  const onPageHide = () => leaving(true);
+  const onVis = () => { if (document.visibilityState === 'hidden') leaving(false); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
 
   app.onKey(['Escape'], () => {
     if (editSheet.isOpen()) editSheet.close();
@@ -1670,7 +1722,8 @@ export function mountDetails(page, app, w) {
       ro.disconnect();
       offTheme();
       offChanged();
-      removeEventListener('pagehide', leaving);
+      removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVis);
       keepNote();
       editSheet.destroy();
     },

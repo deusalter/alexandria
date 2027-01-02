@@ -15,7 +15,7 @@ import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../pag
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn, readThrough } from '../read.js';
-import { behind, go, lastText } from '../router.js';
+import { behind, go, readableId, readerTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -25,6 +25,14 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
+let openBookSent = null;
+const tellBookOpen = (book) => {
+  const next = book || null;
+  if (next === openBookSent) return;
+  openBookSent = next;
+  api('POST', '/api/reading/open', { book: next }, { keepalive: true }).catch(() => {});
+};
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => tellBookOpen(null));
 
 // What agents said about this chapter: the answers you asked for here.
 /** A note you took: one that was proposed, or a claim from an errand or from two agents, signed by who made it. Where the other one disputes it, that
@@ -97,9 +105,9 @@ on('archive:changed', ({ changes } = {}) => {
   now?.reader?.flow?.ending();
 });
 
-for (const ev of ['alexandria:closing', 'pagehide']) {
-  window.addEventListener(ev, () => { if (now?.suspended) close(); });
-}
+// Tear down a suspended Reader only when the page itself unloads; store.settled() dispatches
+// 'alexandria:closing' during routine in-app flushes (e.g. Morning) and suspend() has already flushed state.
+window.addEventListener('pagehide', () => { if (now?.suspended) close(); });
 
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
@@ -170,7 +178,7 @@ const context = shell => ({
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
-  opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
+  opened(P) { if (now) { now.page = P; now.here?.(); tellBookOpen(now.reader?.work || null); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
@@ -183,10 +191,8 @@ const context = shell => ({
 
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
-const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
-const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
+const readable = readableId;
+const toOpen = arg => readerTarget(arg)?.id || (readable(arg) ? arg : null);
 /** A book that is here, but without a word in it. No other book is opened in its place. */
 const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */
@@ -195,6 +201,8 @@ const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.
 function open(it, route, shell) {
   if (it.wordless = wordless(route.arg)) { it.host.append(h('div', { class: 'page reading reader' }, nothing('“' + A.get(route.arg).title + '” has no chapters to read', choose()))); return; }
   const id = toOpen(route.arg);
+  const openingWork = id ? (A.get(id)?.workId || (A.typeOf(id) === 'work' ? id : null)) : null;
+  if (openingWork) tellBookOpen(openingWork);
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
@@ -297,5 +305,6 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
+  tellBookOpen(null);
   closeExplain({ silent: true }); evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }

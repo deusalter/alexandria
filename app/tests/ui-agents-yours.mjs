@@ -55,28 +55,31 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`);
   };
 
-  await runner.check('First evening takes found+signed-in agents by default, leaves signed-out untaken, and shows Not installed + Get it for missing', async () => {
+  await runner.check('First evening takes found+signed-in agents by default, leaves signed-out untaken, and lists missing ones in one quiet line to Settings', async () => {
     await open('pharos?station=5');
     await page.waitForSelector('.ph-setup .ph-ag-toggle');
-    const state = await page.evaluate(() => [...document.querySelectorAll('.ph-agent')].map((el) => {
-      const btn = el.querySelector('.ph-ag-toggle');
-      return {
-        agent: el.dataset.agent,
-        text: el.textContent.trim(),
-        taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
-        hasGetIt: !!el.querySelector('a[href^="https:"]'),
-      };
+    const state = await page.evaluate(() => ({
+      items: [...document.querySelectorAll('.ph-agent')].map((el) => {
+        const btn = el.querySelector('.ph-ag-toggle');
+        return {
+          agent: el.dataset.agent,
+          text: el.textContent.trim(),
+          taken: btn ? btn.getAttribute('aria-pressed') === 'true' : null,
+        };
+      }),
+      externalInstalls: document.querySelectorAll('.ph-agents a[href^="https:"]').length,
+      restText: document.querySelector('.ph-ag-rest')?.textContent?.trim() || '',
+      restSettings: Boolean(document.querySelector('.ph-ag-rest a[href="#settings/agents"]')),
     }));
-    assert.equal(state.length, 3);
-    assert.equal(state[0].agent, 'claude');
-    assert.equal(state[0].taken, true);
-    assert.equal(state[1].agent, 'codex');
-    assert.equal(state[1].taken, false);
-    assert.match(state[1].text, /Not signed in/);
-    assert.equal(state[2].agent, 'antigravity');
-    assert.equal(state[2].taken, null);
-    assert.equal(state[2].hasGetIt, true);
-    assert.match(state[2].text, /Not installed/);
+    assert.equal(state.items.length, 2);
+    assert.equal(state.items[0].agent, 'claude');
+    assert.equal(state.items[0].taken, true);
+    assert.equal(state.items[1].agent, 'codex');
+    assert.equal(state.items[1].taken, false);
+    assert.match(state.items[1].text, /Not signed in/);
+    assert.equal(state.externalInstalls, 0);
+    assert.equal(state.restSettings, true);
+    assert.match(state.restText, /Antigravity/i);
 
     // Commit defaults by pressing Open your library
     await page.locator('.ph-open-lib').click();
@@ -324,6 +327,43 @@ try {
       await realSrv.stop();
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  await runner.check('Starting from zero taken agents keeps the other installed agents visible after taking the first on the same visit', async () => {
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', (r) => r.fulfill({ json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
+    ] }));
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', []);
+      window.AX?.store?.set('agents.seen', ['claude', 'codex', 'antigravity']);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'all agents visible when none are taken',
+    );
+    await page.locator('.ag-use[data-agent="claude"]').click();
+    assert.equal(await page.locator('.ag-use[data-agent="claude"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'taking the first agent does not hide the other installed agents during this visit',
+    );
+    // On a later visit, only the taken agent is shown beside Add another.
+    await open('library');
+    await page.waitForSelector('.lib-title, .shelf, .nothing');
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude'],
+      'a later visit shows only the taken agent plus Add another',
+    );
   });
 
   await runner.check('No page errors occurred', () => {

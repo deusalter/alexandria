@@ -2,7 +2,7 @@
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
 import { afterYou, emit, pressing } from './bus.js';
-import { h } from './dom.js';
+import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
 import { announce, count, toast } from './pieces.js';
@@ -146,7 +146,7 @@ export async function bring(first) {
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
-  while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
+  while (menuOpen() || pressing(PAGE)) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;

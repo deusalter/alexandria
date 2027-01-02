@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, keepsNothing, ok, openReader, select } from './helpers/reader.mjs';
 import { createSampleEpub, importEpubApi, waitInPage } from './ui-harness.mjs';
+import { proposeNote, updateProposedNoteStatus } from '../server/memory/index.mjs';
 
 const t = await openReader([]);
 const epub = createSampleEpub({
@@ -163,6 +164,158 @@ await t.runner.check('spread notes start on their own page side without jumping,
   equal(await p2.locator('.margin.left .note').count(), 0, 'no notes in left margin when scrolled');
   equal(await p2.locator('.margin.right .gloss').count(), 0, 'no agent glosses in right margin when scrolled');
   await p2.close();
+});
+
+await t.runner.check('narrow full-book pages keep saved Ask, taken agent notes, and multi-agent marks as quiet edge signs that open in a leaf', async () => {
+  // Seed saved Ask answers on left & right pages, a two-agent discussion, and a taken proposed agent note.
+  const summonsDir = path.join(t.dir, 'summons');
+  fs.mkdirSync(summonsDir, { recursive: true });
+  const pProbe = await t.page('#reader/' + textId, { w: 1280, h: 800, query: '?theme=mordant&light=day&nohint', init: keepsNothing });
+  if (!await pProbe.evaluate(() => AX.state.page.flow.type.turned)) await pProbe.keyboard.press('Alt+p');
+  await pProbe.waitForSelector('.book.turned.full-book.narrow .blk');
+  await pProbe.keyboard.press('ArrowRight');
+  await waitInPage(pProbe, () => AX.state.page.flow.place().sheet > 1 && !document.querySelector('.leaf-stage.active'), null, 'narrow second spread');
+  await pProbe.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const narrowSpots = await pProbe.evaluate(() => {
+    const P = AX.state.page, c = P.col.getBoundingClientRect(), mid = c.left + P.flow.geo.measure + P.flow.geo.fold / 2;
+    const all = [...P.col.querySelectorAll('.blk')].map((b) => {
+      const raw = [...b.getClientRects()].filter((r) => r.width);
+      if (!raw.length || raw.some((r) => r.left < c.left - 4 || r.left >= c.right + 4)) return null;
+      const sides = new Set(raw.map((r) => (r.left < mid ? 'left' : 'right')));
+      return { id: b.dataset.block, left: sides.has('left'), right: sides.has('right') };
+    }).filter(Boolean);
+    const lefts = all.filter((x) => x.left && !x.right);
+    const rights = all.filter((x) => !x.left && x.right);
+    return { left1: lefts[0]?.id, left2: lefts[1]?.id || lefts[0]?.id, right1: rights[0]?.id, right2: rights[1]?.id || rights[0]?.id };
+  });
+  ok(narrowSpots.left1 && narrowSpots.right1, 'found narrow left and right blocks: ' + JSON.stringify(narrowSpots));
+  await pProbe.close();
+
+  fs.writeFileSync(path.join(summonsDir, 's-narrow-left.json'), JSON.stringify({
+    id: 's-narrow-left', agent: 'claude', date: '2026-12-28T10:00:00.000Z', prompt: 'Left narrow question?',
+    anchor: { textId, block: narrowSpots.left1, quote: 'harbour bell' },
+    response: ['Left-page saved Ask answer that should collapse to an edge sign.'],
+    turns: [
+      { id: 't1', by: 'you', text: 'Left narrow question?', date: '2026-12-28T10:00:00.000Z', status: 'done' },
+      { id: 't2', by: 'claude', text: 'Left-page saved Ask answer that should collapse to an edge sign.', date: '2026-12-28T10:00:00.000Z', status: 'done' },
+    ],
+  }));
+  fs.writeFileSync(path.join(summonsDir, 's-narrow-right.json'), JSON.stringify({
+    id: 's-narrow-right', agent: 'codex', date: '2026-12-28T10:01:00.000Z', prompt: 'Right narrow question?',
+    anchor: { textId, block: narrowSpots.right1, quote: 'timber pilings' },
+    response: ['Right-page saved Ask answer that should collapse to an edge sign.'],
+    turns: [
+      { id: 't1', by: 'you', text: 'Right narrow question?', date: '2026-12-28T10:01:00.000Z', status: 'done' },
+      { id: 't2', by: 'codex', text: 'Right-page saved Ask answer that should collapse to an edge sign.', date: '2026-12-28T10:01:00.000Z', status: 'done' },
+    ],
+  }));
+  fs.writeFileSync(path.join(summonsDir, 's-narrow-two.json'), JSON.stringify({
+    id: 's-narrow-two', agent: 'claude', two: ['claude', 'codex'], date: '2026-12-28T10:02:00.000Z',
+    prompt: 'Two-agent narrow question?',
+    anchor: { textId, block: narrowSpots.left2, quote: 'ferryman checks' },
+    parting: { by: 'claude', against: 'codex', text: 'They read the watch differently.' },
+    response: ['They read the watch differently.'],
+  }));
+  const taken = await proposeNote(t.dir, 'claude', {
+    target: narrowSpots.right2, textId, workId: work.id, quote: 'lantern is lit',
+    note: 'An agent note taken into the margin should also stay as a quiet sign on narrow pages.',
+  });
+  await updateProposedNoteStatus(t.dir, taken.id, 'accepted');
+  await t.restart();
+
+  const checkEdgeSigns = async (p, label) => {
+    const info = await p.evaluate(() => {
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mL = document.querySelector('.book .margin.left').getBoundingClientRect();
+      const mR = document.querySelector('.book .margin.right').getBoundingClientRect();
+      const signs = [...document.querySelectorAll('.book .margin > :is(.gloss, .cf):not([hidden])')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          side: el.parentElement.classList.contains('right') ? 'right' : 'left',
+          cls: el.className,
+          taken: el.dataset.taken || '',
+          two: el.dataset.two || '',
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          left: Math.round(r.left),
+          right: Math.round(r.right),
+          overlapsCol: r.left < col.right - 1 && r.right > col.left + 1,
+        };
+      });
+      return { mLW: Math.round(mL.width), mRW: Math.round(mR.width), colL: Math.round(col.left), colR: Math.round(col.right), signs };
+    });
+    equal([info.mLW, info.mRW], [0, 0], `${label}: closed narrow margins must have width 0 (${JSON.stringify(info)})`);
+    ok(info.signs.length >= 1, `${label}: expected visible edge signs (${JSON.stringify(info)})`);
+    for (const s of info.signs) {
+      ok(s.w <= 30 && s.h <= 30, `${label}: sign must be compact (${JSON.stringify(s)})`);
+      ok(!s.overlapsCol, `${label}: sign must never overlap text column (${JSON.stringify(s)}, col=${info.colL}..${info.colR})`);
+    }
+    return info;
+  };
+
+  // 1. Facing narrow spread at 1280x800 (Mordant day): left & right Ask, two-agent, and taken note all sit cleanly in the outer edges.
+  const pN = await t.page('#reader/' + textId, { w: 1280, h: 800, query: '?theme=mordant&light=day&nohint', init: keepsNothing });
+  await pN.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }, { id: 'codex', installed: true }] }));
+  if (!await pN.evaluate(() => AX.state.page.flow.type.turned)) await pN.keyboard.press('Alt+p');
+  await pN.waitForSelector('.book.turned.full-book.narrow .blk');
+  await pN.keyboard.press('ArrowRight');
+  await waitInPage(pN, () => document.querySelectorAll('.book .margin > .gloss:not([hidden])').length >= 4, null, 'all narrow signs visible');
+  const facing = await checkEdgeSigns(pN, '1280x800 facing');
+  ok(facing.signs.some((s) => s.side === 'left') && facing.signs.some((s) => s.side === 'right'), 'signs on both left and right edges');
+
+  // Open left-page Ask sign -> opens leaf beside its words, marks sign open, closes with ×.
+  const leftAskBtn = pN.locator('.margin.left > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle').first();
+  await leftAskBtn.click();
+  await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
+  equal(await pN.evaluate(() => ({
+    openSign: document.querySelectorAll('.margin.left > .gloss.is-sign-open').length,
+    expanded: document.querySelector('.margin.left > .gloss.is-sign-open > .gloss-toggle')?.getAttribute('aria-expanded'),
+    mLW: Math.round(document.querySelector('.margin.left').getBoundingClientRect().width),
+  })), { openSign: 1, expanded: 'true', mLW: 0 }, 'left Ask sign stays marked open and margin stays 0px wide');
+  await pN.locator('.at-leaf.dl-leaf .lf-close').click();
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed left Ask with ×');
+
+  // Open right-page Ask sign -> marks sign open, closes with Esc.
+  const rightAskBtn = pN.locator('.margin.right > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle').first();
+  await rightAskBtn.click();
+  await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
+  equal(await pN.locator('.margin.right > .gloss.is-sign-open').count(), 1, 'right Ask sign marked open');
+  await pN.keyboard.press('Escape');
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed right Ask with Esc');
+
+  // Reopen right-page Ask sign -> close by pressing beside it.
+  await rightAskBtn.click();
+  await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
+  await pN.mouse.click(200, 120);
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed right Ask with press beside');
+
+  // Open taken agent note sign -> opens margin-card-leaf, marks sign open, closes with Esc; two-agent sign closes with ×.
+  await pN.locator('.margin.right > .gloss[data-taken] > .edge-sign-btn').click();
+  await pN.waitForSelector('.at-leaf.margin-card-leaf');
+  equal(await pN.locator('.margin.right > .gloss[data-taken].is-sign-open').count(), 1, 'taken note sign marked open');
+  await pN.keyboard.press('Escape');
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.margin-card-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed taken note leaf with Esc');
+
+  await pN.locator('.margin.left > .gloss[data-two] > .edge-sign-btn').click();
+  await pN.waitForSelector('.at-leaf.margin-card-leaf');
+  equal(await pN.locator('.margin.left > .gloss[data-two].is-sign-open').count(), 1, 'two-agent sign marked open');
+  await pN.locator('.at-leaf.margin-card-leaf .lf-close').click();
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.margin-card-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed two-agent leaf with ×');
+
+  // 2. Narrow single-page at 760x720: edge sign stays clear of prose, opens beside its words, closes cleanly.
+  await pN.setViewportSize({ width: 760, height: 720 });
+  await waitInPage(pN, () => !document.querySelector('.book.spread') && document.querySelector('.book.turned.full-book.narrow'), null, 'single-page 760x720');
+  for (let i = 0; i < 6 && !(await pN.locator('.margin > .gloss:not(.ex-sign, [data-taken], [data-two]):not([hidden])').count()); i++) {
+    await pN.keyboard.press('ArrowRight');
+    await pN.waitForTimeout(200);
+  }
+  await checkEdgeSigns(pN, '760x720 single');
+  await pN.locator('.margin > .gloss:not(.ex-sign, [data-taken], [data-two]):not([hidden]) > .gloss-toggle').first().click();
+  await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
+  equal(await pN.locator('.margin > .gloss.is-sign-open').count(), 1, 'single-page Ask sign marked open');
+  await pN.keyboard.press('Escape');
+  await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed single-page Ask with Esc');
+  await pN.close();
 });
 
 await t.finish();
