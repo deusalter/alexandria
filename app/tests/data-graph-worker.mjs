@@ -25,7 +25,7 @@ try {
   Worker.prototype.emit = function (event, data, ...rest) {
     if (event === 'message' && data?.value?.parts instanceof Map) {
       replies++;
-      assert.ok(data.value.graph instanceof Uint8Array);
+      assert.ok(data.value.parts.size > 0 && [...data.value.parts.values()].every(part => part instanceof Uint8Array), 'the graph comes over as bytes');
       if (stale > 0) { stale--; idx._bumpRevision(); }
     }
     return emit.call(this, event, data, ...rest);
