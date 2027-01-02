@@ -1080,8 +1080,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      // A run begun before the pages faced each other ends here: its quicker box must not count for them.
-      if (dead || runKey !== currentKey || !scrollerReady() || (flow.type.turned && flow.geo?.spread)) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
