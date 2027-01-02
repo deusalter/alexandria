@@ -184,6 +184,12 @@ export function makeFacing(c) {
 
   // ---- counting out of sight ----
   async function measure(id) {
+    if (c.measureChapter) {
+      const n = await c.measureChapter(id);
+      if (gone || c.dead() || !paired() || !Number.isInteger(n) || n < 1) return false;
+      keep(id, n);
+      return true;
+    }
     const make = await c.measurePage(id); if (gone || c.dead() || !paired()) return false;
     const P = make(); P.page.inert = true; P.page.style.cssText += ';position:fixed;left:0;top:0;width:100%;height:100%;visibility:hidden';
     P.page.classList.add('measured'); delete P.page.dataset.text; scroller.append(P.page);   // not a chapter on the page, to anybody who looks for one
