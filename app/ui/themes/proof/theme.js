@@ -89,9 +89,24 @@ export function tonesOf(img, W, H, night) {
 export function sheet(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ 0x5bd1e995; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296); r(); r();
   const kind = Math.floor(r() * 5), x0 = W * (.2 + r() * .6), y0 = H * (.2 + r() * .55), R = W * (.13 + r() * .16), k = 5 + Math.floor(r() * 5), p = r() * 6, lean = (r() - .5) * .9, flip = r() < .5;
-  if (kind === 1) return (x, y) => { const row = Math.floor(k * .8), at = Array.from({ length: row }, (_, i) => H * (.34 + .66 * i / row) + Math.sin(x / W * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(x / W * 11 + i) * H * .015).filter(v => y > v).length; return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0]; };
+  if (kind === 1) {
+    const row = Math.floor(k * .8), ridges = new Float64Array(W * row);
+    for (let x = 0; x < W; x++) {
+      const xw = x / W;
+      for (let i = 0; i < row; i++) ridges[x * row + i] = H * (.34 + .66 * i / row) + Math.sin(xw * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(xw * 11 + i) * H * .015;
+    }
+    return (x, y) => {
+      let at = 0; const base = x * row;
+      for (let i = 0; i < row; i++) if (y > ridges[base + i]) at++;
+      return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0];
+    };
+  }
   if (kind === 2) return (x, y) => { const d = Math.hypot(x - x0, (y - y0) * 1.15); return [d < R * .9 ? 0 : .34 + .36 * Math.sin(d / W * k * 5 + p) + .12 * y / H, d < R * .9 ? 1 : 0]; };
-  if (kind === 3) return (x, y) => { const s = x + y * lean, band = Math.abs(y - y0 - Math.sin(x / W * 5 + p) * H * .05) < H * .09; return [(Math.floor(s / W * k * 2.2) % 2 ? .82 : .12) * (band ? .25 : 1), band ? .85 : 0]; };
+  if (kind === 3) {
+    const wave = new Float64Array(W);
+    for (let x = 0; x < W; x++) wave[x] = y0 + Math.sin(x / W * 5 + p) * H * .05;
+    return (x, y) => { const s = x + y * lean, band = Math.abs(y - wave[x]) < H * .09; return [(Math.floor(s / W * k * 2.2) % 2 ? .82 : .12) * (band ? .25 : 1), band ? .85 : 0]; };
+  }
   if (kind === 4) return (x, y) => { const hy = H * (flip ? .74 : .62), a = Math.atan2(hy - y, x - x0), d = Math.hypot(x - x0, y - hy); return y > hy ? [.72 + .2 * Math.sin(y * .7), Math.abs(x - x0) < R * .8 && y % 5 < 2 ? .8 : 0] : [d < R ? 0 : Math.floor((a / Math.PI + 1) * k * 2) % 2 ? .5 : .08, d < R ? 1 : 0]; };
   return coast(id, W, H);
 }
@@ -99,9 +114,14 @@ export function sheet(id, W, H) {
 function coast(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261); const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296);
   const sea = H * (.38 + r() * .3), sx = W * (.2 + r() * .6), sy = sea * (.35 + r() * .5), sr = W * (.1 + r() * .2), f = .05 + r() * .09, p = r() * 6, side = r() < .5, reach = .35 + r() * .5, big = H * (.08 + r() * .22);
+  const landTop = new Float64Array(W);
+  for (let x = 0; x < W; x++) {
+    const q = (side ? x : W - x) / W;
+    landTop[x] = q < reach ? sea - big * Math.max(0, 1 - q / reach) * (.8 + .2 * Math.sin(q * 23 + p)) : Infinity;
+  }
   return (x, y) => {
-    const sun = Math.hypot(x - sx, y - sy) < sr, q = (side ? x : W - x) / W, land = y > sea - big * Math.max(0, 1 - q / reach) * (.8 + .2 * Math.sin(q * 23 + p)) && q < reach && y < sea + 1;
-    if (land) return [.86, 0];
+    const sun = Math.hypot(x - sx, y - sy) < sr;
+    if (y > landTop[x] && y < sea + 1) return [.86, 0];
     if (y < sea) return [.06 + .3 * (1 - y / sea), sun ? .95 : .1 * y / sea];
     const t = (y - sea) / (H - sea); return [.26 + .5 * t + .26 * Math.sin(x * f + p + Math.sin(y * .31) * 2) * Math.sin(y * (.9 - .5 * t)), Math.abs(x - sx) < sr * (.35 + t) && Math.sin(y * 1.7) > .1 ? .6 : 0];
   };
@@ -188,7 +208,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');

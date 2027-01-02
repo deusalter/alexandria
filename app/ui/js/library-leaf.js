@@ -8,7 +8,12 @@ import { hrefFor } from './router.js';
 
 
 const name = w => w.short || w.title || w.id;
-const normal = s => fold(s).normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const normal = s => {
+  if (!s) return '';
+  const str = String(s);
+  if (/^[\x20-\x7e]*$/.test(str)) return str.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return fold(str).normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+};
 
 /** Find in the order the shelf actually stands in. No catalogue request or re-sort. */
 export function findBook(app, ctx, shelf) {

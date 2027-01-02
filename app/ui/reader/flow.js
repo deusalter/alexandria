@@ -49,7 +49,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer); neighborFrame = neighborTimer = 0; stopAllSteps(); };
   const afterPaint = (fn) => {
@@ -130,7 +131,9 @@ export function makeFlow(scroller, o) {
         mg = ovM;
         gtr = Math.round(14 * scale);
         const laptop = clamp((1040 - boxH) / 110, 0, 1);
-        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), Math.round((54 - 12 * laptop) * scale), 92 * scale));
+        const macLights = document.documentElement.classList.contains('desktop-mac') && !document.documentElement.classList.contains('desktop-fullscreen');
+        const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
+        const baseTop = Math.round(clamp(boxH * (0.082 - 0.033 * laptop), minTop, 92 * scale));
         const baseBot = Math.round(clamp(boxH * (0.118 - 0.029 * laptop), Math.round(90 * scale), 132 * scale));
         pH = Math.max(l * 8, Math.floor((boxH - baseTop - baseBot) / l) * l);
         const extra = Math.max(0, boxH - baseTop - baseBot - pH);
@@ -1307,7 +1310,13 @@ export function makeFlow(scroller, o) {
       }
     }
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
-      if (leafBed.busy || hasSelection(active)) { pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
+      if (leafBed.busy || hasSelection(active)) {
+        if (active?.page?.isConnected && !leafBed.busy) {
+          active.furniture.replaceChildren(); o.furniture?.(active);
+          for (const e of active.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        }
+        pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return;
+      }
       reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
     }
   }; document.fonts.addEventListener('loadingdone', faces);
@@ -1330,6 +1339,11 @@ export function makeFlow(scroller, o) {
     for (const P of pages.values()) if (P.page) above.observe(P.page);
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
     return !geo || k !== size || geo.scale !== (o.scale?.() || 1);
+  }
+  // How far down the page the line of a place stands, as a part of its height: a line cut at the top comes back cut just so.
+  function stands(p) {
+    if (type.turned || !active || p?.textId !== active.id || !scroller.isConnected || scroller.clientHeight < 1) return null;
+    const y = standing(p); return y === null || y < -geo.H || y > geo.H ? null : Math.round(y / geo.H * 1e4) / 1e4;
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },

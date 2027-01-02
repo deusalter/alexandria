@@ -23,14 +23,25 @@ import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
 const rulerOffCache = new Map();
+const rulerWordCache = new Map();
+const groupPartsCache = new Map();
+const groupWideCache = new Map();
+const loadedFonts = new Set();
 if (typeof document !== 'undefined' && document.fonts) {
-  document.fonts.addEventListener('loadingdone', () => rulerOffCache.clear());
+  document.fonts.addEventListener('loadingdone', () => {
+    rulerOffCache.clear();
+    rulerWordCache.clear();
+    groupPartsCache.clear();
+    groupWideCache.clear();
+  });
 }
 /** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
     where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
-  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut);
+  const cut = font.search(/"/), at = font.slice(0, cut) + '100px ' + font.slice(cut);
   const offKey = font + '|' + (caps ? 1 : 0);
+  let known = rulerWordCache.get(offKey);
+  if (!known) rulerWordCache.set(offKey, known = new Map());
   let off = null;
   const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
   return (text, px) => {
@@ -47,7 +58,10 @@ export function ruler({ font, caps = false, track = 0 }, el) {
       }
     }
     let w = known.get(text);
-    if (w == null) known.set(text, w = wide(text));
+    if (w == null) {
+      if (known.size > 20000) known.clear();
+      known.set(text, w = wide(text));
+    }
     const k = px < 17 ? off[1] + (off[0] - off[1]) * Math.min(1, (17 - px) / 5) : off[1] + (off[2] - off[1]) * Math.min(1, (px - 17) / 40);
     return (w * k + text.length * track) * px;
   };
@@ -104,9 +118,15 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
   const sizing = (p, look, all) => {
     const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), list = at.sizes || sizesFor(b.w / u), least = list.at(-1) * u;
     const fit = (w, brk) => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, list, at.leading, at.lines, brk);
-    const own = w => fit(w, at.breakLong);
-    const pool = at.each ? all.filter(w => titleOf(w).split(/\s+/).every(wd => look.measure(wd, least) <= at.wide * u * .97)) : all;
-    const sizes = (pool.length ? pool : all).map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
+    const ownCache = new WeakMap();
+    const own = w => { let v = ownCache.get(w); if (v === undefined) ownCache.set(w, v = fit(w, at.breakLong)); return v; };
+    let sample = all;
+    if (all.length > 240) {
+      const step = all.length / 240;
+      sample = Array.from({ length: 240 }, (_, i) => all[Math.floor(i * step)]);
+    }
+    const pool = at.each ? sample.filter(w => titleOf(w).split(/\s+/).every(wd => look.measure(wd, least) <= at.wide * u * .97)) : sample;
+    const sizes = (pool.length ? pool : sample).map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
     look.size = w => Math.min(usual, own(w));
     look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
@@ -118,22 +138,48 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
-  const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it will be drawn, asked once for each layout
+  const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
+  let groupFont = '';
+  const groupKey = t => groupFont + '|' + units() + '|' + t;
   /** What the browser keeps together of a group's name: set in no room at all, each part has a line of its own. */
   function partsOf(t) {
-    if (known.has(t)) return known.get(t);
+    const k = groupKey(t);
+    if (groupPartsCache.has(k)) return groupPartsCache.get(k);
     const r = runs(t);
     if (r.lang) name.lang = r.lang; else name.removeAttribute('lang');
     if (r.dir) name.dir = r.dir; else name.removeAttribute('dir');
     el.append(name); name.textContent = t;
-    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units(); let x = 0;
-    const letters = [...new Intl.Segmenter().segment(t)].map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run
-    name.classList.add('apart'); let top = -Infinity;
-    for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
-    name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
+    const segments = [...new Intl.Segmenter().segment(t)];
+    let parts;
+    if (segments.length <= 1) {
+      const w = name.getBoundingClientRect().width;
+      parts = segments.length && segments[0].segment.trim() ? [[[0, w]]] : [];
+    } else {
+      const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, half = 10 * units(); let x = 0;
+      parts = [];
+      const letters = segments.map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run
+      name.classList.add('apart'); let top = -Infinity;
+      for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
+      name.classList.remove('apart');
+    }
+    name.remove();
+    if (groupPartsCache.size > 2000) groupPartsCache.clear();
+    groupPartsCache.set(k, parts); return parts;
   }
-  const nameWide = t => Math.ceil(partsOf(t).at(-1)?.at(-1)[1] || 0);
-  let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
+  function nameWide(t) {
+    const k = groupKey(t);
+    if (groupWideCache.has(k)) return groupWideCache.get(k);
+    if (groupPartsCache.has(k)) { const w = Math.ceil(groupPartsCache.get(k).at(-1)?.at(-1)[1] || 0); groupWideCache.set(k, w); return w; }
+    const r = runs(t);
+    if (r.lang) name.lang = r.lang; else name.removeAttribute('lang');
+    if (r.dir) name.dir = r.dir; else name.removeAttribute('dir');
+    el.append(name); name.textContent = t;
+    const w = Math.ceil(name.getBoundingClientRect().width);
+    name.remove();
+    if (groupWideCache.size > 2000) groupWideCache.clear();
+    groupWideCache.set(k, w); return w;
+  }
+  let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
@@ -157,10 +203,21 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
 
   function layout() {
-    known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     lastU = u;
-    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
+    const books = now.all.map(w => {
+      let leastVal = inside || hasPicture(w) ? 0 : -1;
+      return {
+        id: w.id, title: spineTitle(titleOf(w)),
+        mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0),
+        thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0),
+        reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired,
+        get least() {
+          if (leastVal < 0) leastVal = 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u))));
+          return leastVal;
+        },
+      };
+    });
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
     let across = paired ? W * .49 : W; p = at(across);
@@ -228,49 +285,73 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor) + (b.lean && !bend ? ' skewX(2.5deg)' : ''); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
     row.done = true;
   }
-  function drawCase(was, s) {
+  function drawCase(was, s, bring) {
     if (watch) watch.disconnect();
     stage.style.height = ''; shown.clear();
-    rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
+    rowByEl = new WeakMap(); rowByBook = new Map();
+    rows = p.rows.map((r, i) => {
+      const row = { i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) };
+      rowByEl.set(row.el, row);
+      for (const b of r.books) rowByBook.set(b.id, row);
+      return row;
+    });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    el.scrollTop = standAgain(p, was, s); holdStill();
-    watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
-    rows.forEach(r => watch.observe(r.el)); fillNear();
+    let top = standAgain(p, was, s);
+    if (bring && p.scrolls) {
+      const r = rowByBook.get(now.selected);
+      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+    }
+    const viewH = roomNow().case || el.clientHeight;
+    const totalH = (p.over || 0) + p.rows.length * p.rowH + (look.sag || 0);
+    top = Math.max(0, Math.min(top, Math.max(0, totalH - viewH)));
+    el.scrollTop = top; holdStill();
+    watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '240px 0px' });
+    rows.forEach(r => watch.observe(r.el)); fillNear(top, viewH);
+    return top;
   }
-  const fillNear = () => { rows.filter(r => !r.done && r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark(); };
+  const fillNear = (from = el.scrollTop, H = el.clientHeight) => {
+    const over = p.over || 0;
+    const lo = Math.max(0, Math.floor((from - 100 - over) / p.rowH));
+    const hi = Math.min(rows.length - 1, Math.ceil((from + H + 100) / p.rowH));
+    for (let i = lo; i <= hi; i++) if (!rows[i].done) fill(rows[i]);
+    mark();
+  };
   const holdStill = restOnRows(el, () => p);
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
     if (!p.scrolls) return;
-    const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
+    const r = rowByBook.get(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
     const glide = smooth && !calm && Math.abs(to - s) < H * 1.5;
-    stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(); // no empty shelf for a moment after a jump
+    stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(stood, H); // no empty shelf for a moment after a jump
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, now.selected, s) : now.selected !== now.unseen;
     layout();
-    if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); }
-    else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
-    stood = el.scrollTop;
+    if (p.mode === 'case') stood = drawCase(was, s, bring);
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; }
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) {
-    w.coverLost = true; const r = p.mode === 'case' && rows.find(x => x.plan.books.some(b => b.id === w.id));
+    w.coverLost = true; const r = p.mode === 'case' && rowByBook.get(w.id);
     if (r) { fill(r); mark(); } else if (el.isConnected) draw();
   }
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(c.selected); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
-  el.append(name); { const css = getComputedStyle(name); faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
-  Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
+  el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
+  const missing = faces.filter(f => !loadedFonts.has(f));
+  const readyFonts = missing.length && document.fonts
+    ? Promise.all(missing.map(f => document.fonts.load(f))).then(() => { for (const f of missing) loadedFonts.add(f); }).catch(() => {})
+    : Promise.resolve();
+  readyFonts.then(() => {
     if (!el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));

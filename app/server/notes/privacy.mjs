@@ -10,7 +10,8 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
-import { writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
+import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
+import { isArchiveSeenShared, listNoteFolders, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
@@ -289,7 +290,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     allowAgents: Boolean(e.allowAgents),
   }));
 
-  return withRules(archiveDir, async () => {
+  const result = await withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [sameName(x.ref), x]));
     const allowMap = new Map(doc.allow.map((x) => [openedName(x.ref), x]));
@@ -333,6 +334,145 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
+  const opened = normalized.filter((e) => e.allowAgents && e.folder).map((e) => e.folder);
+  if (opened.length) {
+    await releaseArrivedFolders(archiveDir, opened).catch(() => {});
+  }
+  if (normalized.some((e) => !e.allowAgents)) {
+    await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+  }
+  return result;
+}
+
+function hasClosedNoteOrFolder(doc) {
+  return (doc?.items || []).some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'));
+}
+
+/**
+ * The moment a library with at least one closed folder or note is seen to be shared
+ * (another computer's mark lies in it), do once what `closeNotesToCome` does: what is
+ * open today stays open by name, and any folder appearing later from outside is closed
+ * until a rule opens it. Written once (`sharedNotesClosedOnce: true`), never again after
+ * the person changes it.
+ */
+export async function ensureSharedNotesClosedOnce(archiveDir) {
+  if (!archiveDir) return false;
+  const quick = await readPrivacyDoc(archiveDir).catch(() => null);
+  if (!quick || quick.sharedNotesClosedOnce || !hasClosedNoteOrFolder(quick)) return false;
+  if (await settingsPending(archiveDir).catch(() => true)) return false;
+  if (!(await isArchiveSeenShared(archiveDir))) return false;
+
+  return withRules(archiveDir, async () => {
+    const doc = withoutHidden(await readPrivacyDoc(archiveDir));
+    if (doc.sharedNotesClosedOnce || !hasClosedNoteOrFolder(doc)) return false;
+
+    const everything = folderRef('');
+    const closed = doc.items.some((x) => x.ref === everything || SCOPES.includes(x.ref));
+    const byRef = (a, b) => a.ref.localeCompare(b.ref);
+
+    if (closed && !doc.allow.some((x) => x.ref === everything)) {
+      const next = {
+        ...doc,
+        version: 1,
+        updated: doc.updated || new Date().toISOString(),
+        sharedNotesClosedOnce: true,
+      };
+      if (!next.allow?.length) delete next.allow;
+      await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+      rulesChanged.emit('change', archiveDir);
+      return true;
+    }
+
+    const access = agentAccess(doc);
+    const added = todayIso();
+    const open = new Map();
+
+    // Open every currently open top-level folder (including empty folders).
+    const allFolders = await listNoteFolders(archiveDir);
+    for (const folder of allFolders) {
+      if (folder.includes('/')) continue;
+      const { allowed, matchedRule } = access(folder, { isFolder: true });
+      if (!allowed || (matchedRule && matchedRule !== everything)) continue;
+      const ref = folderRef(folder);
+      open.set(openedName(ref), { ref, kind: 'note-folder', label: folder, added });
+    }
+
+    // Open every currently open root-level note file.
+    const rootDir = safeResolve(archiveDir, 'memory', 'notes');
+    const rootEntries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
+    for (const e of rootEntries) {
+      if (!e.isFile() || e.name.startsWith('.')) continue;
+      const { allowed, matchedRule } = access(e.name, { isFolder: false });
+      if (!allowed || (matchedRule && matchedRule !== everything)) continue;
+      const ref = noteRef(e.name);
+      open.set(openedName(ref), { ref, kind: 'linked-note', label: e.name, added });
+    }
+
+    const keptAllow = doc.allow.filter((x) => x.ref !== everything && !open.has(openedName(x.ref)));
+    const allow = [...keptAllow, ...open.values()].sort(byRef);
+    const items = closed
+      ? doc.items
+      : [...doc.items, { ref: SCOPES[0], kind: 'scope', label: '', added }].sort(byRef);
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      sharedNotesClosedOnce: true,
+      items,
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    rulesChanged.emit('change', archiveDir);
+    return true;
+  });
+}
+
+/**
+ * Inside `withRules`: when a folder or note is created, renamed, or moved in the app on
+ * a shared archive whose default scope is closed by `sharedNotesClosedOnce`, write the
+ * opening by name in the same request whenever it would be open without that default.
+ */
+export async function openIfNeededForAppLocked(archiveDir, relPath, isFolder) {
+  const doc = await readPrivacyDoc(archiveDir);
+  if (!doc.sharedNotesClosedOnce || !doc.items.some((x) => x.ref === SCOPES[0])) return false;
+
+  const norm = isFolder ? normalizeFolderPath(relPath) : normalizeNotePath(relPath);
+  if (!norm) return false;
+
+  const current = evaluateAgentAccess(doc, norm, { isFolder });
+  if (current.allowed || current.matchedRule !== SCOPES[0]) return false;
+
+  const withoutDefault = { ...doc, items: doc.items.filter((x) => x.ref !== SCOPES[0]) };
+  if (!evaluateAgentAccess(withoutDefault, norm, { isFolder }).allowed) return false;
+
+  const top = isFolder ? norm.split('/')[0] : (norm.includes('/') ? norm.split('/')[0] : null);
+  const ref = top === null ? noteRef(norm) : folderRef(top);
+  const key = openedName(ref);
+  if (doc.allow.some((x) => openedName(x.ref) === key)) return false;
+
+  const byRef = (a, b) => a.ref.localeCompare(b.ref);
+  const allow = [
+    ...doc.allow,
+    { ref, kind: top === null ? 'linked-note' : 'note-folder', label: top ?? norm, added: todayIso() },
+  ].sort(byRef);
+  const next = {
+    ...doc,
+    version: 1,
+    updated: new Date().toISOString(),
+    allow,
+  };
+  await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+  await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+  rulesChanged.emit('change', archiveDir);
+  return true;
+}
+
+export async function openIfNeededForApp(archiveDir, relPath, isFolder) {
+  const quick = await readPrivacyDoc(archiveDir).catch(() => null);
+  if (!quick?.sharedNotesClosedOnce || !quick.items.some((x) => x.ref === SCOPES[0])) return false;
+  return withRules(archiveDir, () => openIfNeededForAppLocked(archiveDir, relPath, isFolder));
 }
 
 /**
@@ -394,7 +534,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
   if (list.length === 0) return readPrivacyDoc(archiveDir);
 
-  return withRules(archiveDir, async () => {
+  const done = await withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [sameName(x.ref), x]));
     const allowMap = new Map(doc.allow.map((x) => [openedName(x.ref), x]));
@@ -454,6 +594,10 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return next;
   });
+  if (list.some((e) => !e.allowAgents && (e.ref.startsWith('note:') || e.ref.startsWith('note-folder:')))) {
+    await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+  }
+  return done;
 }
 
 async function writeRules(archiveDir, doc, items, allow) {
