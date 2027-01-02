@@ -798,7 +798,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const high = (c, w, room) => Math.min(tall(w / u) * grow * u, (room - under(c) + gy) / slotsOf(c).count - gy - top(c, w));
   const tallLeast = tall(least) * u;
   function best(room, minScale = 1) {
-    let at = { w: 0, c: 1, worth: 0, orphans: Infinity };
+    let at = { w: 0, c: 1, worth: 0, orphans: Infinity, count: Infinity };
     const minW = least * minScale * u, tallMin = tall(least * minScale) * u;
     for (let c = 1; c <= Math.max(1, n); c++) {
       let w = Math.min(most * u, (W - gx * (c - 1)) / c);
@@ -808,8 +808,10 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
       while (w >= minW && !fits(c, w, room)) w -= 2 * u;
       if (w < minW) continue;
       const worth = good ? good(w / u, high(c, w, room) / u) * u : w;
-      const better = worth > at.worth * 1.05 || (named && sl.orphans < at.orphans && worth >= at.worth * .94);
-      if (better) at = { w, c, worth, orphans: sl.orphans }; // a column more when it makes them larger or removes an orphan row
+      const better = worth > at.worth * 1.05
+        || (worth >= at.worth * .99 && sl.count < at.count)
+        || (named && sl.orphans < at.orphans && worth >= at.worth * .94);
+      if (better) at = { w, c, worth, orphans: sl.orphans, count: sl.count }; // a column more when it makes them larger, takes fewer rows, or removes an orphan row
     }
     return at;
   }
@@ -824,10 +826,10 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const minWorth = targetWorth * 0.85;
     const targetRoom = caseH - over;
 
-    // Keep the same column count only when covers still stay >= 85% of their pre-flap size.
+    // Keep the same column count only when covers still stay >= 85% of their pre-flap size (never growing past preferCellW/H).
     if (preferCols > 0 && preferCols <= n) {
       const minLocked = least * .92 * u;
-      let pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+      let pw = Math.min(most * u, preferCellW, (W - gx * (preferCols - 1)) / preferCols);
       if (pw >= minLocked) {
         const savedFoot = foot;
         foot = slotsOf(preferCols).count > 1 ? 14 * u : 0;
@@ -838,17 +840,18 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
         }
         if (!fitsLocked && foot) {
           foot = 0;
-          pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+          pw = Math.min(most * u, preferCellW, (W - gx * (preferCols - 1)) / preferCols);
           while (pw >= minLocked) {
             if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
             pw -= 2 * u;
           }
         }
         if (fitsLocked) {
-          const ph = grow === 1 ? tall(pw / u) * u : high(preferCols, pw, targetRoom);
+          const ph = Math.min(preferCellH, grow === 1 ? tall(pw / u) * u : high(preferCols, pw, targetRoom));
           if (worthOf(pw, ph) >= minWorth) {
             at = { w: pw, c: preferCols, worth: worthOf(pw, ph) };
             room = targetRoom;
+            keptH = ph;
             lockedCols = true;
           } else {
             foot = savedFoot;
@@ -859,19 +862,20 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
       }
     }
 
-    // Otherwise prefer fewer columns over shrinking covers below 85%, keeping whole rows without wide empty gaps;
+    // Otherwise prefer fewer columns over changing cover size (never shrinking below 85% or growing past pre-flap size);
     // never fall to a single column where there were two or more as long as two columns keep covers >= 60%.
     const curH = at.w ? (grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)) : 0;
     const curWorth = at.w ? worthOf(at.w, curH) : 0;
-    if (!lockedCols && (curWorth < minWorth || (preferCols >= 2 && at.c < 2))) {
+    const drifted = !at.w || curWorth < minWorth || at.w > preferCellW * 1.02 || curH > preferCellH * 1.02;
+    if (!lockedCols && (drifted || (preferCols >= 2 && at.c < 2))) {
       const maxCols = Math.min(n, preferCols > 0 ? preferCols : n);
       const tryPick = (minCols, ratio, minCellFactor = 1) => {
         const floorWorth = targetWorth * ratio;
         for (let c = maxCols; c >= minCols; c--) {
-          const w = Math.min(most * u, (W - gx * (c - 1)) / c);
+          const w = Math.min(most * u, preferCellW, (W - gx * (c - 1)) / c);
           if (w < least * minCellFactor * u && c > 1) continue;
           const airC = top(c, w);
-          const hMax = Math.min(tall(w / u) * grow * u, preferCellH * 1.04);
+          const hMax = Math.min(tall(w / u) * grow * u, preferCellH);
           if (worthOf(w, hMax) < floorWorth && c > 1) continue;
           const countC = slotsOf(c).count;
           const needRow = airC + hMax + gy;

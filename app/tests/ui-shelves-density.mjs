@@ -203,7 +203,7 @@ try {
     });
   }
 
-  await runner.check('Proof night at 1280x800 and 1920x1080: dense rows across 5, 12, 40 and 200 books over 3, 8 and 15 shelves with zero violations or touching names', async () => {
+  await runner.check('Proof night at 1280x800 and 1920x1080: cover-only dense rows across 5, 12, 40 and 200 books over 3, 8 and 15 shelves with zero violations or touching names', async () => {
     for (const [width, height] of [[1280, 800], [1920, 1080]]) {
       for (const [total, shelves] of [[5, 3], [12, 3], [12, 8], [40, 3], [40, 8], [40, 15], [200, 3], [200, 8], [200, 15]]) {
         const sort = shelves >= 8 ? 'year' : 'room';
@@ -211,80 +211,124 @@ try {
         console.log(`proof/night ${width}x${height} ${total}b/${shelves}sh (${sort}): vis=${res.planVis} (dom=${res.visibleDom}) rows=${res.totalRows} scrolls=${res.scrolls} shared=${res.sharedRows}`);
         assert.deepEqual(res.violations, [], `Proof ${width}x${height} ${total}b/${shelves}sh: #2752 violation`);
         assert.deepEqual(res.nameOverlaps, [], `Proof ${width}x${height} ${total}b/${shelves}sh: shelf name overlap`);
+        if (total === 12 && shelves === 3) {
+          assert.equal(res.scrolls, false, `Proof ${width}x${height} 12b/3sh should fit on one screen without scrolling`);
+        }
         if (total === 40 && width === 1280) {
           assert.ok(res.planVis >= 12, `Proof 1280 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
         }
         if (total === 40 && width === 1920) {
-          assert.ok(res.planVis >= 26, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
+          assert.ok(res.planVis >= 18, `Proof 1920 40b/${shelves}sh: too sparse (vis=${res.planVis})`);
         }
       }
     }
   });
 
-  await runner.check('Proof covers grow to fill their row height and long words wrap across available lines instead of cutting after one line', async () => {
-    curTotal = 40;
-    curShelves = 8;
-    curSort = 'room';
-    navSeq++;
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    const longCorpus = corpusFor(baseCorpus, 40, 8) + `;(() => {
-      const A = ALEXANDRIA;
-      if (A.works[1]) A.works[1].title = 'The Measure of Trigonometric Portolans';
-      if (A.works[2]) A.works[2].title = 'Notes Toward Rubricated Collation Notes';
-      if (A.works[3]) A.works[3].title = 'Principles of Solar Observatories';
-    })();`;
-    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: longCorpus }));
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
-    await page.waitForSelector('.page.library .shelf .p-plate');
-    await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const check = await page.evaluate(() => {
-      const plates = [...document.querySelectorAll('.page.library .shelf .p-plate')].map((c) => c.getBoundingClientRect());
-      const avgH = plates.reduce((s, r) => s + r.height, 0) / Math.max(1, plates.length);
-      const t1 = document.querySelector('#book-w-d-2 .p-title');
-      const t2 = document.querySelector('#book-w-d-3 .p-title');
-      const t3 = document.querySelector('#book-w-d-4 .p-title');
-      const measureTitle = (el, watchWord) => {
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.1;
-        let wordRects = 0;
-        if (watchWord && el.firstChild?.nodeType === 3) {
-          const idx = el.firstChild.data.indexOf(watchWord);
-          if (idx >= 0) {
-            const rg = document.createRange();
-            rg.setStart(el.firstChild, idx);
-            rg.setEnd(el.firstChild, idx + watchWord.length);
-            wordRects = rg.getClientRects().length;
+  await runner.check('Proof covers carry whole titles without side labels, hit target cover heights (12/40/200 at 1280 and 1920), keep shelf names close above covers, and hold cover size when details open', async () => {
+    const measureProof = async (width, height, total, shelves) => {
+      curTotal = total;
+      curShelves = shelves;
+      curSort = 'room';
+      navSeq++;
+      await page.setViewportSize({ width, height });
+      const longCorpus = corpusFor(baseCorpus, total, shelves) + `;(() => {
+        const A = ALEXANDRIA;
+        if (A.works[1]) { A.works[1].title = 'The Measure of Trigonometric Portolans'; A.works[1].author = 'Alvaro Q. Bouchard'; A.works[1].authorSort = 'Bouchard, Alvaro Q.'; }
+        if (A.works[2]) { A.works[2].title = 'Notes Toward Rubricated Collation Notes'; A.works[2].author = 'Joachim Hargreaves'; A.works[2].authorSort = 'Hargreaves, Joachim'; }
+        if (A.works[3]) { A.works[3].title = 'Principles of Solar Observatories'; A.works[3].author = 'Theodora of Cyrene'; A.works[3].authorSort = 'Theodora of Cyrene'; }
+      })();`;
+      await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: longCorpus }));
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
+      await page.waitForSelector('.page.library .shelf .p-plate');
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      return page.evaluate(() => {
+        const shelf = document.querySelector('.page.library .shelf');
+        const sideWords = shelf.querySelectorAll('.p-words').length;
+        const plates = [...shelf.querySelectorAll('.p-plate')].map((c) => c.getBoundingClientRect());
+        const avgH = Math.round(plates.reduce((s, r) => s + r.height, 0) / Math.max(1, plates.length));
+        const titles = [...shelf.querySelectorAll('.p-cov-title')];
+        const authors = [...shelf.querySelectorAll('.p-cov-author')];
+        const ellipsisTitles = titles.filter((t) => t.textContent.includes('…')).map((t) => t.textContent);
+        const clippedTitles = titles.filter((t) => t.scrollHeight > t.clientHeight + 2 || t.scrollWidth > t.clientWidth + 2).map((t) => t.textContent);
+        const ellipsisAuthors = authors.filter((a) => a.textContent.includes('…')).map((a) => a.textContent);
+        const nameGaps = [];
+        for (const row of shelf.querySelectorAll('.st-row')) {
+          const firstFace = row.querySelector('.p-face')?.getBoundingClientRect();
+          if (!firstFace) continue;
+          for (const g of row.querySelectorAll(':scope > .st-group')) {
+            const gr = g.getBoundingClientRect();
+            if (gr.width > 0 && gr.height > 0) nameGaps.push(Math.round(firstFace.top - gr.bottom));
           }
         }
         return {
-          text: el.textContent,
-          lines: Math.round(r.height / lh),
-          hyphens: cs.hyphens,
-          wrap: cs.overflowWrap,
-          h: Math.round(r.height),
-          wordRects,
+          sideWords,
+          avgH,
+          scrolls: shelf.dataset.scrolls === 'true',
+          ellipsisTitles,
+          clippedTitles,
+          ellipsisAuthors,
+          minGap: nameGaps.length ? Math.min(...nameGaps) : null,
+          maxGap: nameGaps.length ? Math.max(...nameGaps) : null,
+          t1: document.querySelector('#book-w-d-2 .p-cov-title')?.textContent || '',
+          t2: document.querySelector('#book-w-d-3 .p-cov-title')?.textContent || '',
         };
-      };
-      return {
-        avgH: Math.round(avgH),
-        t1: measureTitle(t1, 'Trigonometric'),
-        t2: measureTitle(t2, 'Rubricated'),
-        t3: measureTitle(t3, 'Observatories'),
-      };
-    });
-    await page.unroute('**/api/corpus.js*');
-    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
-    console.log('Proof 40b 1920 cover & title metrics:', JSON.stringify(check));
-    assert.ok(check.avgH >= 88, `Proof 1920 40b cover height should fill row (>=88px), got ${check.avgH}px`);
-    assert.ok(check.t1 && check.t1.text === 'The Measure of Trigonometric Portolans', `title must not be JS-truncated early: ${JSON.stringify(check.t1)}`);
-    assert.ok(check.t1.lines >= 2 && check.t1.lines <= 4, `long-word title should wrap across 2–4 lines: ${JSON.stringify(check.t1)}`);
-    assert.equal(check.t1.hyphens, 'auto', 'Proof titles must enable hyphens: auto');
-    assert.ok(check.t2 && check.t2.text === 'Notes Toward Rubricated Collation Notes', `second long title must not be JS-truncated early: ${JSON.stringify(check.t2)}`);
-    assert.ok(check.t2.lines >= 2 && check.t2.lines <= 4, `second long title should wrap across 2–4 lines: ${JSON.stringify(check.t2)}`);
-    assert.equal(check.t3.wordRects, 1, `normal word Observatories must stay unbroken on one line: ${JSON.stringify(check.t3)}`);
+      });
+    };
+
+    try {
+      const m1920_12 = await measureProof(1920, 1080, 12, 3);
+      const m1920_40 = await measureProof(1920, 1080, 40, 8);
+      const m1920_200 = await measureProof(1920, 1080, 200, 15);
+      const m1280_40 = await measureProof(1280, 800, 40, 8);
+      const m1280_200 = await measureProof(1280, 800, 200, 15);
+      console.log('Proof cover-only metrics:', JSON.stringify({ m1920_12, m1920_40, m1920_200, m1280_40, m1280_200 }));
+
+      for (const [label, m, lo, hi] of [
+        ['1920 12b', m1920_12, 220, 310],
+        ['1920 40b', m1920_40, 195, 260],
+        ['1920 200b', m1920_200, 195, 260],
+        ['1280 40b', m1280_40, 160, 210],
+        ['1280 200b', m1280_200, 160, 210],
+      ]) {
+        assert.equal(m.sideWords, 0, `${label}: must not render side labels`);
+        assert.ok(m.avgH >= lo && m.avgH <= hi, `${label}: cover height ${m.avgH}px outside ${lo}–${hi}px`);
+        assert.deepEqual(m.ellipsisTitles, [], `${label}: cover titles must not contain ellipsis`);
+        assert.deepEqual(m.clippedTitles, [], `${label}: cover titles must not clip`);
+        assert.deepEqual(m.ellipsisAuthors, [], `${label}: cover authors must not contain ellipsis`);
+        if (m.minGap != null) {
+          assert.ok(m.minGap >= 4 && m.maxGap <= 34, `${label}: shelf name gap out of range (${m.minGap}..${m.maxGap}px)`);
+        }
+      }
+      assert.equal(m1920_12.scrolls, false, '1920 12b should fit on one screen without scrolling');
+      assert.equal(m1920_40.t1, 'The Measure of Trigonometric Portolans');
+      assert.equal(m1920_40.t2, 'Notes Toward Rubricated Collation Notes');
+
+      // Clicking a book to open details keeps Proof cover size unchanged (#2731) and fits the flap cleanly.
+      for (const [w, h] of [[1920, 1080], [1280, 800]]) {
+        await measureProof(w, h, 40, 8);
+        const beforeH = await page.evaluate(() => Math.round(document.querySelector('.page.library .shelf .p-plate').getBoundingClientRect().height));
+        await page.locator('.page.library .shelf [role=option]').first().click();
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const after = await page.evaluate(() => {
+          const pl = document.querySelector('.page.library .shelf .p-plate').getBoundingClientRect();
+          const shelf = document.querySelector('.page.library .shelf').getBoundingClientRect();
+          const flap = document.querySelector('.lib-flap:not([hidden])').getBoundingClientRect();
+          return {
+            h: Math.round(pl.height),
+            flapFits: flap.right <= window.innerWidth + 1 && flap.bottom <= window.innerHeight + 1,
+            overlap: shelf.right > flap.left + 2 && shelf.bottom > flap.top + 2,
+          };
+        });
+        assert.ok(Math.abs(after.h - beforeH) <= 3, `Proof ${w}x${h}: cover height changed on details open (${beforeH}px -> ${after.h}px)`);
+        assert.equal(after.flapFits, true, `Proof ${w}x${h}: details flap overflowed viewport`);
+        assert.equal(after.overlap, false, `Proof ${w}x${h}: shelf overlapped details flap`);
+      }
+    } finally {
+      await page.unroute('**/api/corpus.js*');
+      await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
+    }
   });
 
   await runner.check('Mordant, Habitus, Legenda at 1280x800 and 1920x1080: short shelves share rows cleanly, no touching names, no single-thin-book orphan rows', async () => {
