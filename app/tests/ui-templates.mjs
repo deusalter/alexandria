@@ -3,6 +3,10 @@
 import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { closeArchiveIndex } from '../server/archive.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { clearSettingsPendingCache, localSettingsStatePath } from '../server/sync/archive-meta.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -226,28 +230,12 @@ try {
     await until(() => list(notes).some(f => f.startsWith('Terns') && read(notes, f).includes('six of them')), 'the words are not in the file');
     const file = list(notes).find(f => f.startsWith('Terns')).slice(0, -3);
     must(note(file).startsWith('# Terns $& all\n\nSeen on the walk\n\nsix of them'), 'the file does not have the name: ' + JSON.stringify(note(file)));
-    // A first heading that is letter by letter the old name follows the new name, and one Step back takes both back.
+    // Your words are on it now: a new name is the file's, and the page stays as it is.
     await sees(() => location.hash.startsWith('#human-memory/n/'), 'the address is not the note’s');
     await title.fill('Waders');
     await title.press('Enter');
     await until(() => note('Waders')?.includes('six of them'), 'not renamed');
-    must(note('Waders').startsWith('# Waders\n\nSeen on the walk\n\nsix of them'), 'matching heading did not follow rename: ' + JSON.stringify(note('Waders')));
-    await page.locator('#toast button', { hasText: 'Step back' }).click();
-    await until(() => note(file)?.startsWith('# Terns $& all\n') && note('Waders') === null, 'Step back did not restore name and heading: ' + JSON.stringify(list(notes)));
-    // Once you have changed the heading yourself, renaming leaves the page untouched.
-    await page.locator('.ns-body .md-block', { hasText: 'Seen on the walk' }).click();
-    const headEdit = page.locator('.ns-body textarea.md-edit');
-    await headEdit.waitFor();
-    await page.keyboard.press('Home');
-    await page.keyboard.press('ArrowUp');
-    await sees(() => document.querySelector('.ns-body textarea.md-edit')?.value === '# Terns $& all', 'ArrowUp did not enter the leading heading');
-    await headEdit.fill('# Terns on the marsh');
-    await page.keyboard.press('Escape');
-    await until(() => note(file)?.startsWith('# Terns on the marsh\n'), 'edited heading was not saved: ' + JSON.stringify(note(file)));
-    await title.fill('Waders');
-    await title.press('Enter');
-    await until(() => note('Waders')?.includes('six of them'), 'not renamed after editing heading');
-    must(note('Waders').startsWith('# Terns on the marsh\n'), 'a heading you changed yourself was altered: ' + JSON.stringify(note('Waders')));
+    must(note('Waders').startsWith('# Terns $& all\n'), 'a page you had written on was changed: ' + JSON.stringify(note('Waders')));
     // A name that is taken goes from the page as it goes from its field.
     await begin();
     await page.keyboard.type('Waders');
@@ -606,9 +594,331 @@ try {
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
 
+  await runner.check('what a template is written into stays closed to agents through undo, redo, clearing, rewriting, and chapter reorder', async () => {
+    const mcp = createMcpDispatcher({ archiveDir: srv.archiveDir, agent: 'claude' });
+    const askAgent = async (tool, args) => {
+      const r = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } });
+      return (r?.result?.content || []).map(c => c.text || '').join('\n');
+    };
+    const assertHidden = async (needle, ref, label) => {
+      const found = await askAgent('search_archive', { query: needle });
+      must(!found.includes(needle), `${label}: search_archive returned closed text (${needle})`);
+      if (ref) {
+        const readOut = await askAgent('read_passage', { ref });
+        must(!readOut.includes(needle), `${label}: read_passage returned closed text (${ref})`);
+      }
+    };
+
+    // 1. Closed source note: "Use as a template" disables Books with a short line; Notes/Days/Chapters work.
+    fs.writeFileSync(path.join(notes, 'ClosedSource.md'), 'Amber harbour lantern.\n');
+    fs.writeFileSync(path.join(notes, 'NoteUndoRedo.md'), '');
+    fs.writeFileSync(path.join(notes, 'NoteClearUndo.md'), '');
+    fs.writeFileSync(path.join(notes, 'NoteRewrite.md'), '');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await fetch(`${srv.baseUrl}/api/privacy/exclusions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
+      body: JSON.stringify({ ref: 'note:ClosedSource.md', kind: 'linked-note', label: 'ClosedSource.md', excluded: true }),
+    });
+
+    await at('/n/ClosedSource.md');
+    await page.locator('.ns-head .nc-more').click();
+    await item('Use as a template').click();
+    const booksMenuRow = page.locator('[role=menu] button', { hasText: 'Books' });
+    await booksMenuRow.waitFor({ state: 'visible' });
+    must(await booksMenuRow.isDisabled(), 'Books kind must be disabled for a closed note');
+    must(/Cannot start closed/i.test(await booksMenuRow.innerText()), 'Books row should explain why: ' + (await booksMenuRow.innerText()));
+    await page.keyboard.press('Escape');
+
+    for (const [kind, tName, body] of [
+      ['note', 'ClosedNoteTpl', 'Quartz seawall marker. {{cursor}}'],
+      ['day', 'ClosedDayTpl', 'Basalt beacon diary. {{cursor}}'],
+      ['chapter', 'ClosedChapterTpl', 'Alder jetty passage. {{cursor}}'],
+    ]) {
+      const res = await fetch(`${srv.baseUrl}/api/templates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...srv.headers },
+        body: JSON.stringify({ kind, name: tName, content: body, fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
+      });
+      must(res.ok, `creating ${kind} template failed: ${res.status}`);
+    }
+
+    // 2a. Note: press -> undo -> redo (stays closed)
+    await at('/n/NoteUndoRedo.md');
+    await name('ClosedNoteTpl').click();
+    await until(() => read(notes, 'NoteUndoRedo.md').includes('Quartz seawall marker.'), 'note template not saved');
+    await assertHidden('Quartz seawall marker', 'note:NoteUndoRedo.md', 'note after template');
+    await page.keyboard.press('Control+z');
+    await until(() => read(notes, 'NoteUndoRedo.md').trim() === '', 'note undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => read(notes, 'NoteUndoRedo.md').includes('Quartz seawall marker.'), 'note redo did not restore template');
+    await assertHidden('Quartz seawall marker', 'note:NoteUndoRedo.md', 'note after undo+redo');
+
+    // 2b. Note: press -> type -> select all & delete -> undo (stays closed)
+    await at('/n/NoteClearUndo.md');
+    await name('ClosedNoteTpl').click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await page.keyboard.type('Copper foghorn bell.');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteClearUndo.md').includes('Copper foghorn bell.'), 'note typed text not saved');
+    await page.locator('.ns-body .md-block').first().click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteClearUndo.md').trim() === '', 'note delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => read(notes, 'NoteClearUndo.md').includes('Copper foghorn bell.'), 'note undo after delete all did not restore');
+    await assertHidden('Copper foghorn bell', 'note:NoteClearUndo.md', 'note after delete+undo');
+
+    // 2c. Note: press -> delete all -> write anew (stays closed)
+    await at('/n/NoteRewrite.md');
+    await name('ClosedNoteTpl').click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await until(() => read(notes, 'NoteRewrite.md').includes('Quartz seawall marker.'), 'note rewrite template not saved');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteRewrite.md').trim() === '', 'note clear not saved');
+    await page.locator('.sheet-end').click();
+    await page.keyboard.type('Saffron mooring buoy.');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteRewrite.md').includes('Saffron mooring buoy.'), 'note rewritten text not saved');
+    await assertHidden('Saffron mooring buoy', 'note:NoteRewrite.md', 'note after clear+rewrite');
+
+    // 3a. Day: press -> undo -> redo (stays closed)
+    const clearDays = () => { for (const f of list(days)) fs.rmSync(path.join(days, f)); };
+    const dayBody = f => read(days, f).replace(/^---[\s\S]*?---\s*/, '').trim();
+    const dayRef = () => {
+      const f = list(days).find(x => x.endsWith('.md'));
+      return f ? 'h-' + f.replace(/\.md$/, '') : null;
+    };
+    const clearTodayRule = async () => {
+      const ref = dayRef();
+      if (ref) await fetch(`${srv.baseUrl}/api/privacy/exclusions?ref=${encodeURIComponent(ref)}`, { method: 'DELETE', headers: srv.headers });
+    };
+    const freshDaybook = async () => {
+      clearDays();
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/daybook`).then(() => page.reload());
+      await page.locator('.db-write').waitFor();
+    };
+
+    await freshDaybook();
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.type('First entry.');
+    await until(() => list(days).some(f => dayBody(f).includes('First entry.')), 'day template not saved');
+    await assertHidden('Basalt beacon diary', dayRef(), 'day after template');
+    await assertHidden('First entry', dayRef(), 'day typed text after template');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).every(f => !dayBody(f).includes('First entry.')), 'day first undo did not step back');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day second undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => list(days).some(f => dayBody(f).includes('Basalt beacon diary.')), 'day redo did not restore template');
+    await assertHidden('Basalt beacon diary', dayRef(), 'day after undo+redo');
+
+    // 3b. Day: press -> type -> delete all -> undo (stays closed)
+    await clearTodayRule();
+    await freshDaybook();
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.type('Granite harbour wall.');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).some(f => dayBody(f).includes('Granite harbour wall.')), 'day typed text not saved');
+    await page.locator('.today .md-block').first().click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).some(f => dayBody(f).includes('Granite harbour wall.')), 'day undo after delete all did not restore');
+    await assertHidden('Granite harbour wall', dayRef(), 'day after delete+undo');
+
+    // 3c. Day: press -> delete all -> write anew (stays closed)
+    await clearTodayRule();
+    await freshDaybook();
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.type('Temporary line.');
+    await until(() => list(days).some(f => dayBody(f).includes('Temporary line.')), 'day rewrite template not saved');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day clear not saved');
+    await page.locator('.today .sheet-end').click();
+    await page.keyboard.type('Juniper drydock ledger.');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).some(f => dayBody(f).includes('Juniper drydock ledger.')), 'day rewritten text not saved');
+    await assertHidden('Juniper drydock ledger', dayRef(), 'day after clear+rewrite');
+
+    // 4. Book page ("Your note"): a closed book template is refused and never closes the book.
+    fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'book', 'HandClosedBook.md'), '---\nagents: off\n---\n\nQuiet book body.\n');
+    const { work } = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({
+        title: 'Harbour Guide',
+        author: 'A. Writer',
+        chapters: [{ title: 'Tides', body: ['Silver breakwater soundings along the north pier.'] }],
+      }),
+    );
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
+    const bookBox = page.locator('#bs-note');
+    await bookBox.waitFor();
+    await page.waitForSelector('.bs-names .tp-names button', { state: 'attached' });
+    await bookBox.click();
+    const bookTplBtn = page.locator('.bs-names .tp-names button', { hasText: 'HandClosedBook' }).first();
+    await bookTplBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await bookTplBtn.click();
+    await page.locator('#toast', { hasText: 'Book notes cannot start closed to agents.' }).waitFor({ state: 'visible', timeout: 5000 });
+    must((await bookBox.inputValue()).trim() === '', 'closed book template should not write into book note');
+    must((await askAgent('search_archive', { query: 'Silver breakwater soundings' })).includes('Silver breakwater'), 'book must stay open to agents');
+
+    // 5. Studio chapters: press -> undo -> redo; press -> type -> delete all -> undo;
+    //    press -> delete all -> write anew; and chapter moved to another place in the order afterwards.
+    const msId = 'ms-quiet-draft';
+    const msDir = path.join(srv.archiveDir, 'manuscripts', msId);
+    fs.mkdirSync(msDir, { recursive: true });
+    fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening daylight chapter words.');
+    fs.writeFileSync(path.join(msDir, '02-second.md'), '');
+    fs.writeFileSync(path.join(msDir, '03-third.md'), '');
+    fs.writeFileSync(path.join(msDir, '04-fourth.md'), '');
+    fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
+      id: msId,
+      title: 'Quiet Draft',
+      kind: 'novel',
+      parts: [],
+      chapters: [
+        { id: `${msId}/01`, n: 1, title: 'First', file: '01-first.md' },
+        { id: `${msId}/02`, n: 2, title: 'Second', file: '02-second.md' },
+        { id: `${msId}/03`, n: 3, title: 'Third', file: '03-third.md' },
+        { id: `${msId}/04`, n: 4, title: 'Fourth', file: '04-fourth.md' },
+      ],
+    }));
+    const readCh = (n) => {
+      const meta = JSON.parse(read(msDir, 'manuscript.json'));
+      const ch = meta.chapters?.find(c => c.n === n);
+      return ch?.file && fs.existsSync(path.join(msDir, ch.file)) ? read(msDir, ch.file) : '';
+    };
+
+    const selectChapterBody = async (chN) => {
+      await page.evaluate((n) => {
+        const view = window.AX?.state?.page?.view;
+        const doc = view.state.doc.toString();
+        const mark = '\uE000\uE003' + [...String(n)].map((d) => String.fromCharCode(0xE010 + +d)).join('') + '\uE001';
+        const at = doc.indexOf(mark);
+        if (at < 0) throw new Error('chapter mark not found for ' + n);
+        const nl = doc.indexOf('\n', at);
+        const from = nl + 1;
+        const nextMark = doc.indexOf('\uE000', from);
+        const to = nextMark >= 0 ? nextMark - 1 : doc.length;
+        view.dispatch({ selection: { anchor: from, head: to } });
+        view.focus();
+      }, chN);
+    };
+
+    // 5a. Chapter 2: press -> undo -> redo (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/${msId}/02`).then(() => page.reload());
+    const chTplBtn = () => page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await until(() => readCh(2).includes('Alder jetty passage.'), 'ch2 template not saved');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after template');
+    await page.keyboard.press('Control+z');
+    await until(() => readCh(2).trim() === '', 'ch2 undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => readCh(2).includes('Alder jetty passage.'), 'ch2 redo did not restore');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after undo+redo');
+
+    // 5b. Chapter 3: press -> type -> delete all -> undo (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/03`);
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await until(() => readCh(3).includes('Alder jetty passage.'), 'ch3 template not saved');
+    await page.keyboard.type('Cypress capstan secret.');
+    await until(() => readCh(3).includes('Cypress capstan secret.'), 'ch3 typed text not saved');
+    await selectChapterBody(3);
+    await page.keyboard.press('Backspace');
+    await until(() => readCh(3).trim() === '', 'ch3 delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => readCh(3).includes('Cypress capstan secret.'), 'ch3 undo after delete did not restore');
+    await assertHidden('Cypress capstan secret', `${msId}/03`, 'ch3 after delete+undo');
+
+    // 5c. Chapter 4: press -> delete all -> write anew (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/04`);
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await until(() => readCh(4).includes('Alder jetty passage.'), 'ch4 template not saved');
+    await selectChapterBody(4);
+    await page.keyboard.press('Backspace');
+    await until(() => readCh(4).trim() === '', 'ch4 clear not saved');
+    await page.keyboard.type('Rowan tideway ledger.');
+    await until(() => readCh(4).includes('Rowan tideway ledger.'), 'ch4 rewritten text not saved');
+    await assertHidden('Rowan tideway ledger', `${msId}/04`, 'ch4 after clear+rewrite');
+
+    // 5d. Reorder chapter 2 to first place in the manuscript: chapter 2 stays closed and chapter 1 stays open
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/02`);
+    await page.evaluate(() => window.AX?.state?.page?.view?.focus());
+    await page.keyboard.press('Alt+c');
+    await page.locator('#desk-list').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#desk-list .pp-row.here', { hasText: 'Second' }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.keyboard.press('Alt+ArrowUp');
+    await until(() => {
+      const meta = JSON.parse(read(msDir, 'manuscript.json'));
+      return meta.chapters?.[0]?.n === 2;
+    }, 'chapter 2 was not reordered to first place');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after reorder');
+    must((await askAgent('search_archive', { query: 'Opening daylight chapter words' })).includes('Opening daylight'), 'open chapter 1 should remain readable after reorder');
+
+    // 6. When settings are still arriving, the note menu says "Waiting for settings" and making a template starts it closed without writing a lasting rule on the source.
+    fs.writeFileSync(path.join(notes, 'HeldOpen.md'), 'Waiting source words.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    const archiveJsonPath = path.join(srv.archiveDir, 'archive.json');
+    const exclPath = path.join(srv.archiveDir, 'privacy', 'exclusions.json');
+    const markerPath = localSettingsStatePath(srv.archiveDir);
+    const prevArchiveJson = fs.existsSync(archiveJsonPath) ? fs.readFileSync(archiveJsonPath, 'utf8') : null;
+    const prevExcl = fs.existsSync(exclPath) ? fs.readFileSync(exclPath, 'utf8') : null;
+    const prevMarker = fs.existsSync(markerPath) ? fs.readFileSync(markerPath, 'utf8') : null;
+    fs.rmSync(exclPath, { force: true });
+    fs.rmSync(markerPath, { force: true });
+    fs.writeFileSync(archiveJsonPath, JSON.stringify({
+      version: 1,
+      settings: { count: 2, updated: new Date().toISOString() },
+    }));
+    clearSettingsPendingCache(srv.archiveDir);
+    try {
+      await at('/n/HeldOpen.md');
+      await page.locator('.ns-head .nc-more').click();
+      const useTplItem = item('Use as a template');
+      must(/Waiting for settings/i.test(await useTplItem.innerText()), 'menu line should say waiting for settings: ' + (await useTplItem.innerText()));
+      await useTplItem.click();
+      const heldBooks = page.locator('[role=menu] button', { hasText: 'Books' });
+      await heldBooks.waitFor({ state: 'visible' });
+      must(await heldBooks.isDisabled(), 'Books kind must be disabled while settings are waiting');
+      must(/Waiting for settings/i.test(await heldBooks.innerText()), 'Books row should say waiting: ' + (await heldBooks.innerText()));
+      await page.locator('[role=menu] button', { hasText: 'Notes' }).click();
+      await until(() => fs.existsSync(path.join(tpl, 'note', 'HeldOpen.md')), 'held template was not created');
+      must(/agents:\s*off/i.test(read(tpl, 'note', 'HeldOpen.md')), 'template made while waiting should start closed');
+      must(!fs.existsSync(exclPath), 'held template must not write a lasting rule on disk');
+    } finally {
+      if (prevArchiveJson != null) fs.writeFileSync(archiveJsonPath, prevArchiveJson);
+      else fs.rmSync(archiveJsonPath, { force: true });
+      if (prevExcl != null) fs.writeFileSync(exclPath, prevExcl);
+      if (prevMarker != null) fs.writeFileSync(markerPath, prevMarker);
+      clearSettingsPendingCache(srv.archiveDir);
+    }
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
-  if (srv) await srv.stop();
+  if (srv) {
+    try { closeArchiveIndex(srv.archiveDir); } catch {}
+    try { closeNoteIndex(srv.archiveDir); } catch {}
+    await srv.stop();
+  }
 }
 process.exit(runner.finish() ? 1 : 0);
