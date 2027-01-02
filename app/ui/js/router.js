@@ -13,7 +13,7 @@ import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
-import { routeTitle } from './where.js';
+import { WHERE, routeTitle } from './where.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -23,8 +23,13 @@ export const PLACES = [
   { id: 'graph', key: '5', name: 'Graph' },
 ];
 
-/** An address, or the Library for one of a page that is no more. */
-const still = hash => (/^#?(?:agent-memory|discovery)(?![\w-])/.test(hash || '') ? '#library' : hash);
+/** An address, or the Library for one the app does not know. */
+const still = hash => {
+  const raw = (hash || '').replace(/^#/, '');
+  if (!raw) return hash;
+  const surface = raw.split(/[/?]/)[0];
+  return Object.hasOwn(WHERE, surface) ? hash : '#library';
+};
 /** '#reader/t-emma-3?at=x' in parts: { surface, arg, query, hash, state }. */
 export function parse(hash) {
   const h = (still(hash) || '').replace(/^#/, '') || 'library';
