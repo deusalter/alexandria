@@ -1342,7 +1342,7 @@ async function workOn(o, q, a) {
     if (o.toWork) return o.toWork(draft);
     if (localWork) {
       if (!await state.place?.work?.(draft)) {
-        unsaidFor(o.about, typed);
+        unsaid(typed);
         toast('The project could not be opened.');
       }
       return;

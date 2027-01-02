@@ -246,7 +246,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
@@ -296,13 +296,21 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
-    // With 1-4 books, give the shelf a broadsheet setting where titles stand at display size beside balanced plates.
+    // A press sheet of bound books: every cover pulled in two inks on a real volume with spine, hinge,
+    // ruled page-block thickness proportional to pages, and a coarse-screen shadow on the galley ledge.
+    // With 1-4 books, give the shelf a broadsheet setting where titles stand at display size beside balanced volumes.
     shelf(el, ctx) {
-      const { h } = kit, bare = ctx.alone && !ctx.bare, few = !bare && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
+      const { h } = kit, bare = ctx.alone && !ctx.bare, coverOnly = !!ctx.coverOnly, few = !bare && !coverOnly && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
       el.classList.toggle('p-few', few);
-      const beside = bare ? 0 : 104;
+      const beside = bare || coverOnly ? 0 : 104;
       const plate = few ? (w, high) => Math.min(w * .44, high / 1.5) : (w, high) => Math.min(w - beside, high / 1.5);
+      const pagesOf = w => {
+        if (w.pages > 0) return w.pages;
+        if (w.spineMm > 0) return Math.round(w.spineMm * 16);
+        if (w.words > 0) return Math.max(36, Math.round(w.words / 260));
+        if (w.id.startsWith('ms-')) return Math.max(48, (w.chapters?.length || 1) * 20);
+        return 220;
+      };
       let pal = null, palTag = '';
       const palette = night => {
         const tag = `${night ? 1 : 0}|${document.documentElement.dataset.light || ''}|${document.documentElement.dataset.theme || ''}`;
@@ -318,15 +326,38 @@ kit.registerTheme({
         title: (w, high) => few
           ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
+        row(at, { floor, wide, runs: segs, u }) {
+          if (bare || coverOnly || !wide) return;
+          const foot = Math.round(9 * u);
+          const y = Math.round(floor - foot);
+          const rail = h('div', { class: 'p-rail', 'aria-hidden': 'true', style: { top: y + 'px', width: Math.ceil(wide) + 'px' } });
+          for (const seg of segs || []) {
+            rail.append(h('i', { class: 'p-rail-tick', style: { left: Math.round(seg.x) + 'px' } }));
+          }
+          at.append(rail);
+        },
         draw(w, b, { u, night, size, name: nameOf }) {
           const dpr = window.devicePixelRatio || 1;
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), wide = plate(b.w / u, b.h / u) * u;
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), slotW = plate(b.w / u, b.h / u) * u;
+          const bulk = Math.max(0, Math.min(1, (Math.sqrt(pagesOf(w)) - Math.sqrt(55)) / (Math.sqrt(850) - Math.sqrt(55))));
+          const footPad = coverOnly ? 0 : Math.round(9 * u);
+          const maxEdge = coverOnly ? 0 : Math.round(Math.max(8 * u, Math.min(24 * u, slotW * .145)));
+          const thick = coverOnly ? 0 : Math.max(Math.round(3.5 * u), Math.min(maxEdge, Math.round((3.5 + bulk * 16.5) * (slotW / (145 * u)) * u)));
+          const rise = coverOnly ? 0 : Math.max(3, Math.round(thick * .44));
+          const headPad = coverOnly ? 0 : Math.round(Math.max(5 * u, Math.min(13 * u, maxEdge * .48 + 2)));
+          const mm = w.heightMm || (mine ? 232 : 212);
+          const hScale = coverOnly ? 1 : Math.max(.9, Math.min(1, .9 + ((mm - 180) / 65) * .1));
+          const maxCoverH = coverOnly ? slotW * 1.5 : Math.max(36, b.h - footPad - headPad);
+          const maxCoverW = coverOnly ? slotW : Math.max(28, slotW - maxEdge - Math.round(3 * u));
+          const rawH = coverOnly ? slotW * 1.5 : Math.min(maxCoverH, maxCoverW * 1.5) * hScale;
+          const rawW = coverOnly ? slotW : Math.min(maxCoverW, rawH / 1.5);
           // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
-          const dotPx = wide >= 64 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
+          const dotPx = rawW >= 56 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
           const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
           const fit = (px) => Math.max(step, Math.round(px / step) * step);
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
-          Object.assign(c.style, { width: +(c.width * dotPx / dpr).toFixed(4) + 'px', height: +(c.height * dotPx / dpr).toFixed(4) + 'px' });
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(rawW * dpr / dotPx), height: fit(rawH * dpr / dotPx) });
+          const cssW = +(c.width * dotPx / dpr).toFixed(4), cssH = +(c.height * dotPx / dpr).toFixed(4);
+          Object.assign(c.style, { width: cssW + 'px', height: cssH + 'px' });
           const p = palette(night);
           const seedId = w.offered ? w.id + ' pull' : w.id;
           const hasPic = kit.hasPicture(w);
@@ -359,8 +390,35 @@ kit.registerTheme({
             const img = kit.picture(coverUrl, { onload: () => paintImg(img) });
             if (img.complete && img.naturalWidth > 0) paintImg(img);
           }
+          if (coverOnly) return c;
+          const reading = !w.offered && ((w.progress || 0) > 0 || /reading/i.test(w.status || ''));
+          const vol = h('div', {
+            class: 'p-vol' + (mine ? ' is-ms' : '') + (reading ? ' is-reading' : ''),
+            style: {
+              '--pf-w': cssW + 'px',
+              '--pf-h': cssH + 'px',
+              '--pf-t': thick + 'px',
+              '--pf-rise': rise + 'px',
+              '--pf-foot': footPad + 'px',
+            },
+          },
+            h('i', { class: 'p-cast', 'aria-hidden': 'true' }),
+            h('i', { class: 'p-head', 'aria-hidden': 'true' }),
+            h('i', { class: 'p-pages', 'aria-hidden': 'true' }),
+            h('div', { class: 'p-face' },
+              c,
+              h('i', { class: 'p-hinge', 'aria-hidden': 'true' }),
+            ),
+            h('i', { class: 'p-crops', 'aria-hidden': 'true' }),
+            reading ? h('i', { class: 'p-ribbon', 'aria-hidden': 'true' }) : null,
+          );
+          const bookSlot = h('div', {
+            class: 'p-book',
+            style: { width: Math.ceil(slotW) + 'px', height: Math.floor(b.h) + 'px', paddingBottom: footPad + 'px' },
+          }, vol);
           const authorText = (w.authorSort || w.author || '').split(',')[0];
-          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
+          const wordsTop = b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u));
+          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

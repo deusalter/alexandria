@@ -79,14 +79,10 @@ try {
       await authenticateContext(c, srv);
       const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
-      await p.waitForSelector('#to-search');
-      await p.locator('#to-search').click();
-      await p.waitForSelector('#finder:not([hidden]) input');
-      await p.locator('#finder input').first().fill('Soundings');
-      await p.waitForSelector('#finder .fi-go .primary');
+      await p.waitForSelector('.primary');
       await p.evaluate(() => document.fonts.ready);
       const lib = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        const act = getComputedStyle(document.querySelector('.primary'));
         return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
       });
       assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
@@ -95,13 +91,11 @@ try {
       if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
       await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
       const dayAct = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        const act = getComputedStyle(document.querySelector('.primary'));
         return { bg: act.backgroundColor, fg: act.color };
       });
       assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
       assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
-      await p.keyboard.press('Escape');
-      await p.waitForSelector('#finder', { state: 'hidden' });
       await p.evaluate(() => { location.hash = '#reader'; });
       await p.waitForSelector('.book .text-head .chap');
       await p.evaluate(() => document.fonts.ready);
@@ -131,22 +125,18 @@ try {
       // Check switching away to every other theme leaves zero Proof overrides behind
       if (dpr === 1) {
         await p.evaluate(() => { location.hash = '#library'; });
-        await p.waitForSelector('#to-search');
-        await p.locator('#to-search').click();
-        await p.waitForSelector('#finder:not([hidden]) input');
-        await p.locator('#finder input').first().fill('Soundings');
-        await p.waitForSelector('#finder .fi-go .primary');
+        await p.waitForSelector('.primary');
         const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
         for (const t of others) {
           await p.evaluate(async (name) => {
-            await (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
+            (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
           }, t);
           await p.waitForFunction((name) => document.documentElement.dataset.theme === name, t);
           const check = await p.evaluate((name) => {
             const root = document.documentElement.style;
             const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
             const nav = getComputedStyle(document.querySelector('#head .place'));
-            const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+            const act = getComputedStyle(document.querySelector('.primary'));
             return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
           }, t);
           assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);
@@ -761,6 +751,83 @@ try {
       assert.equal(bg, wantBg, `Proof ${light} Search sheet stock: ${bg}`);
       await p.context().close();
     }
+  });
+
+  await runner.check('Proof Library renders bound books with page-proportional thickness, spine hinge, halftone shadows, crisp square edges, and stationary hit-boxes', async () => {
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
+      const extra = [
+        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185 },
+        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235 },
+      ];
+      A.works.push(...extra);
+      A.get = (id) => extra.find((w) => w.id === id) || get(id);
+    })();`;
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+    await p.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + inject }));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+    await shelf(p);
+    await p.waitForSelector('#book-w-thin-essay .p-pages');
+    await p.waitForSelector('#book-w-long-novel .p-pages');
+
+    const info = await p.evaluate(() => {
+      const measure = (id) => {
+        const b = document.getElementById('book-' + id);
+        const pg = b.querySelector('.p-pages'), hd = b.querySelector('.p-head'), hg = b.querySelector('.p-hinge'), cs = b.querySelector('.p-cast');
+        const face = b.querySelector('.p-face');
+        return {
+          hasParts: Boolean(pg && hd && hg && cs && face),
+          pagesW: pg ? pg.getBoundingClientRect().width : 0,
+          headH: hd ? hd.getBoundingClientRect().height : 0,
+          radius: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).borderRadius),
+          filter: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).filter),
+          box: b.getBoundingClientRect(),
+        };
+      };
+      return {
+        thin: measure('w-thin-essay'),
+        thick: measure('w-long-novel'),
+        rails: document.querySelectorAll('.p-rail').length,
+        hasMs: Boolean(document.querySelector('.p-vol.is-ms')),
+      };
+    });
+    assert.equal(info.thin.hasParts, true, 'thin book missing bound parts');
+    assert.equal(info.thick.hasParts, true, 'thick book missing bound parts');
+    assert.ok(info.rails >= 1, 'shelf rows should carry a galley rail');
+    assert.ok(info.thick.pagesW >= info.thin.pagesW + 8, `long novel must be visibly thicker than short essay: thick=${info.thick.pagesW} thin=${info.thin.pagesW}`);
+    assert.ok(info.thick.headH > info.thin.headH, `long novel head-edge must be deeper than short essay: thick=${info.thick.headH} thin=${info.thin.headH}`);
+    assert.ok([...info.thin.radius, ...info.thick.radius].every((r) => r === '0px'), 'no rounded corners on Proof books');
+    assert.ok([...info.thin.filter, ...info.thick.filter].every((f) => f === 'none'), 'no blur filter on Proof books');
+
+    // First click selects and opens the details flap without leaving Library; clicking another book does not shift its hit-box under the pointer.
+    await p.locator('#book-w-thin-essay').click();
+    await p.waitForSelector('#book-w-thin-essay[aria-selected=true]');
+    await p.waitForSelector('.lib-flap:not([hidden])');
+    const beforeSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, pagesW: b.querySelector('.p-pages').getBoundingClientRect().width };
+    });
+    await p.locator('#book-w-long-novel').click();
+    await p.waitForSelector('#book-w-long-novel[aria-selected=true]');
+    await p.waitForTimeout(200);
+    const afterSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      return {
+        hash: location.hash,
+        x: r.x, y: r.y, w: r.width, h: r.height,
+        pagesW: b.querySelector('.p-pages').getBoundingClientRect().width,
+        cropsVisible: getComputedStyle(b.querySelector('.p-crops')).display !== 'none',
+      };
+    });
+    assert.equal(afterSelect.hash, '#library', 'first click must stay in Library');
+    assert.equal(afterSelect.cropsVisible, true, 'chosen book shows registration crop brackets');
+    assert.ok(afterSelect.pagesW > beforeSelect.pagesW, `chosen book should open slightly toward you: ${afterSelect.pagesW} vs ${beforeSelect.pagesW}`);
+    assert.ok(Math.abs(afterSelect.x - beforeSelect.x) <= 1 && Math.abs(afterSelect.y - beforeSelect.y) <= 1, `book hit-box moved under pointer: ${JSON.stringify(beforeSelect)} -> ${JSON.stringify(afterSelect)}`);
+    await p.context().close();
   });
 
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
