@@ -2750,14 +2750,38 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.beginPath(); ctx.moveTo(book.waxX + 2, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
       }
     } else if (isHabitus) {
+      // HABITUS: Lithographic stone stipple-shaded unburnt taper with stage-micrometer scale ticks & pinned carmine collector's slip.
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
       const r = dice(881);
-      ctx.fillStyle = rgbStr(pal.ink, 0.6);
-      for (let k = 0; k < 140; k++) {
+      const dots = Math.min(480, Math.max(180, Math.round((book.waxW * book.waxH) / 14)));
+      ctx.fillStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.64);
+      for (let k = 0; k < dots; k++) {
         const uq = r();
-        if (r() > uq * 0.9) continue;
-        ctx.fillRect(ux0 + uq * book.waxW, uy0 + r() * book.waxH, 1.0 * u, 1.0 * u);
+        if (r() > uq * 0.92) continue;
+        ctx.fillRect(ux0 + uq * book.waxW, uy0 + coneH + r() * (book.waxH - coneH), 1.05 * u, 1.05 * u);
+      }
+      // Fine stage-micrometer graduation ticks along the left edge
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.56 : 0.52);
+      ctx.lineWidth = 0.8 * u;
+      let ti = 0;
+      for (let y = book.waxBaseY - 6 * u; y > uy0 + coneH + 4 * u; y -= 6 * u, ti++) {
+        const len = (ti % 5 === 0 ? 0.28 : 0.14) * book.waxW;
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + len, y); ctx.stroke();
+      }
+      // Small pinned specimen label band with a round carmine pinhead near the foot
+      if (book.waxH > 42 * u) {
+        const ly = book.waxBaseY - Math.min(24 * u, book.waxH * 0.2);
+        const lh = Math.max(10, 12 * u);
+        ctx.fillStyle = rgbStr(pal.isDark ? [34, 38, 42] : [250, 249, 242], 0.96);
+        ctx.fillRect(ux0 + 2 * u, ly, book.waxW - 4 * u, lh);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.55);
+        ctx.lineWidth = 0.75 * u;
+        ctx.strokeRect(ux0 + 2 * u, ly, book.waxW - 4 * u, lh);
+        ctx.fillStyle = rgbStr(pal.accent, 0.95);
+        ctx.beginPath();
+        ctx.arc(book.waxX, ly + lh * 0.5, Math.max(2, 2.3 * u), 0, TAU);
+        ctx.fill();
       }
     } else if (isLegenda) {
       // LEGENDA: Carta-nera / salt-pan body hatched in diagonal warm-ochre & Admiralty-blue coloured pencil with gold-leaf foot band.
