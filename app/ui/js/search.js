@@ -1730,5 +1730,5 @@ on('elsewhere', ({ changes }) => {
 });
 on('sources:changed', () => { invalidateSourcesIndex(); things = null; if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); }); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
-on('route', () => { if (searching()) searchFor(false, true); });
+on('route', (detail) => { if (searching() && !detail?.redraw) searchFor(false, true); });
 on('place:focus', () => { if (searching()) searchFor(false, true); });

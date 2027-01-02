@@ -144,24 +144,44 @@ function showReading() {
   if (!copy.isConnected) field.querySelector('input').after(copy);
 }
 
-let activeStream = null, reconnectTimer = 0, listening = false;
+let activeStream = null, reconnectTimer = 0, listening = false, listenGen = 0;
 
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
     and the server is told what was heard last, to tell what was missed. */
 export async function listen() {
+  const gen = ++listenGen;
   listening = true;
   clearTimeout(reconnectTimer);
   reconnectTimer = 0;
   if (activeStream) { try { activeStream.close(); } catch {} activeStream = null; }
-  const again = () => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(listen, pause); pause = Math.min(pause * 2, 15000); };
+  const again = () => {
+    if (gen !== listenGen) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(listen, pause);
+    pause = Math.min(pause * 2, 15000);
+  };
+  let ticket;
+  try {
+    ({ ticket } = await api('POST', '/api/session/ticket?target=events'));
+  } catch (e) { again(); return; }
+  if (gen !== listenGen) return;
+  if (activeStream) { try { activeStream.close(); } catch {} activeStream = null; }
   let stream;
   try {
-    const { ticket } = await api('POST', '/api/session/ticket?target=events');
     stream = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket) + (heard === null ? '' : '&lastEventId=' + encodeURIComponent(heard)));
   } catch (e) { again(); return; }
   activeStream = stream;
-  stream.onerror = () => { if (activeStream !== stream) return; reached = false; stream.close(); activeStream = null; again(); };
-  const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
+  stream.onerror = () => {
+    if (activeStream !== stream) { try { stream.close(); } catch {} return; }
+    reached = false;
+    stream.close();
+    activeStream = null;
+    again();
+  };
+  const told = (name, fn) => stream.addEventListener(name, e => {
+    if (activeStream !== stream) return;
+    fn(JSON.parse(e.data), e.lastEventId);
+  });
   const refreshState = () => { store.refresh().then(changed => { if (changed) emit('state:changed'); }).catch(() => {}); };
   told('ready', (r, id) => {
     reading(r.reading);
