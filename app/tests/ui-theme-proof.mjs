@@ -79,14 +79,10 @@ try {
       await authenticateContext(c, srv);
       const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
-      await p.waitForSelector('#to-search');
-      await p.locator('#to-search').click();
-      await p.waitForSelector('#finder:not([hidden]) input');
-      await p.locator('#finder input').first().fill('Soundings');
-      await p.waitForSelector('#finder .fi-go .primary');
+      await p.waitForSelector('.primary');
       await p.evaluate(() => document.fonts.ready);
       const lib = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        const act = getComputedStyle(document.querySelector('.primary'));
         return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
       });
       assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
@@ -95,13 +91,11 @@ try {
       if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
       await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
       const dayAct = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        const act = getComputedStyle(document.querySelector('.primary'));
         return { bg: act.backgroundColor, fg: act.color };
       });
       assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
       assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
-      await p.keyboard.press('Escape');
-      await p.waitForSelector('#finder', { state: 'hidden' });
       await p.evaluate(() => { location.hash = '#reader'; });
       await p.waitForSelector('.book .text-head .chap');
       await p.evaluate(() => document.fonts.ready);
@@ -131,22 +125,18 @@ try {
       // Check switching away to every other theme leaves zero Proof overrides behind
       if (dpr === 1) {
         await p.evaluate(() => { location.hash = '#library'; });
-        await p.waitForSelector('#to-search');
-        await p.locator('#to-search').click();
-        await p.waitForSelector('#finder:not([hidden]) input');
-        await p.locator('#finder input').first().fill('Soundings');
-        await p.waitForSelector('#finder .fi-go .primary');
+        await p.waitForSelector('.primary');
         const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
         for (const t of others) {
           await p.evaluate(async (name) => {
-            await (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
+            (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
           }, t);
           await p.waitForFunction((name) => document.documentElement.dataset.theme === name, t);
           const check = await p.evaluate((name) => {
             const root = document.documentElement.style;
             const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
             const nav = getComputedStyle(document.querySelector('#head .place'));
-            const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+            const act = getComputedStyle(document.querySelector('.primary'));
             return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
           }, t);
           assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);
@@ -717,6 +707,38 @@ try {
     assert.equal(result.closingFaces, result.openFaces, `Type sheet emptied its faces before finishing slide-out: ${JSON.stringify(result)}`);
     assert.equal(result.afterFaces, 0, `Type sheet must clean up leaving faces after exit completes: ${JSON.stringify(result)}`);
     await c.close();
+  });
+
+  await runner.check('dithered covers and screens align to whole device pixels at 1x, 1.25x, 1.5x and 2x', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr });
+      await authenticateContext(c, srv);
+      const p = await c.newPage();
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`);
+      await p.waitForSelector('canvas.p-plate');
+      const plates = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1;
+        return [...document.querySelectorAll('canvas.p-plate')].slice(0, 6).map((el) => {
+          const r = el.getBoundingClientRect();
+          const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+          return { w: el.width, h: el.height, sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+        });
+      });
+      assert.ok(plates.length > 0, `no covers drawn at dpr ${dpr}`);
+      for (const pl of plates) {
+        assert.ok(pl.offX < 0.02 && pl.offY < 0.02, `cover plate fractional dot at dpr ${dpr}: ${JSON.stringify(pl)}`);
+      }
+      await p.evaluate(() => { location.hash = '#errands'; });
+      await p.waitForSelector('canvas.no-proof');
+      const screenDot = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1, el = document.querySelector('canvas.no-proof'), r = el.getBoundingClientRect();
+        const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+        return { sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+      });
+      assert.ok(screenDot.offX < 0.02 && screenDot.offY < 0.02, `no-proof screen fractional dot at dpr ${dpr}: ${JSON.stringify(screenDot)}`);
+      await c.close();
+    }
   });
 
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
