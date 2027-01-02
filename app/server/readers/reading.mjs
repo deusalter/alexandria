@@ -66,12 +66,19 @@ export function byWords(text, paragraphs) {
   }).replace(OTHERWISE, (found, word, n) => (own(found) || !first(n) ? found : `${word} ${first(n)}`)).replace(/\[(\d+)\]/g, (found, n) => (own(found) ? found : first(n) ?? found));
 }
 
+/** The words a reader would have taken out, from the first of them to the last, over one paragraph or several: { p, from, q, to, first, last }, or null. */
+function takeOf(t, paragraphs, near) {
+  const a = typeof t?.from === 'string' && placeOf(paragraphs, t.from, near), b = a && typeof t.to === 'string' && placeOf(paragraphs.filter((x) => x.n >= a.p), t.to, a.p);
+  return b && (b.p > a.p || b.to > a.from) ? { p: a.p, from: a.from, q: b.p, to: b.to, first: line(t.from, 200), last: line(t.to, 200) } : null;
+}
+
 function remark(r, paragraphs) {
   const line = spoken(paragraphs), says = line(r.says, 1400), place = placeOf(paragraphs, r.quote, Number(r.p) || null);
   if (!says || !place || !KINDS.includes(r.kind)) return null;
   const text = paragraphs.find((x) => x.n === place.p).text;
-  return { ...place, quote: text.slice(place.from, place.to), kind: r.kind, says, ...(line(r.against, 700) && { against: line(r.against, 700) }), rests: RESTS.includes(r.rests_on) ? r.rests_on : 'guess' };
+  return { ...place, quote: text.slice(place.from, place.to), kind: r.kind, says, ...(line(r.against, 700) && { against: line(r.against, 700) }), rests: RESTS.includes(r.rests_on) ? r.rests_on : 'guess', ...(taking(r.kind) && takeOf(r.take, paragraphs, place.p) && { take: takeOf(r.take, paragraphs, place.p) }) };
 }
+const taking = (kind) => kind === 'fails' || kind === 'less';
 
 const spoken = (paragraphs) => (s, most) => byWords(line(s, most), paragraphs);
 
@@ -113,7 +120,10 @@ export function settled(reading, raw, paragraphs) {
   reading.remarks.forEach((r, i) => {
     const v = by.get(i + 1);
     if (v?.verdict === 'dropped') dropped.push({ p: r.p, quote: r.quote, kind: r.kind, says: r.says, why: line(v.why, 500) });
-    else remarks.push(v?.verdict === 'sharper' && line(v.says, 10) ? { ...r, says: says(v.says, 1400) } : r);
+    else {
+      const take = v && taking(r.kind) && takeOf(v.take, paragraphs, r.p);
+      remarks.push({ ...r, ...(v?.verdict === 'sharper' && line(v.says, 10) && { says: says(v.says, 1400) }), ...(take && { take }) });
+    }
   });
   const missed = d.missed && typeof d.missed === 'object' ? remark({ rests_on: 'page', ...d.missed }, paragraphs) : null;
   if (missed) remarks.push(missed);
@@ -123,6 +133,53 @@ export function settled(reading, raw, paragraphs) {
   else if (p?.verdict === 'dropped') possibility = null;
   if (d.kin === 'dropped') kin = null;
   return { ...reading, ...(line(d.bet, 10) && { bet: says(d.bet, 1200) }), ...(line(d.standing, 10) && { standing: says(d.standing, 1200) }), possibility, kin, remarks, dropped };
+}
+
+const ENDS = /[.!?…]["'”’»)*_]*$/, AWAY = /^[\s,;:.–—-]+/;
+/**
+ * What is tried before it is asked for: each place that words would go from, whole sentences of it, with them and without them.
+ * { pages: the paragraphs with a sign where the places were, places: [{ ids, longer, shorter }] }. ids: which remarks it is about.
+ */
+export function trials(reading, paragraphs) {
+  const at = new Map(), groups = []; let all = '';
+  for (const p of paragraphs) { if (all) all += '\n\n'; at.set(p.n, all.length); all += p.text; }
+  const cuts = reading.remarks.map((r, id) => r.take && { id, from: at.get(r.take.p) + r.take.from, to: at.get(r.take.q) + r.take.to }).filter(Boolean).sort((a, b) => a.from - b.from);
+  for (const c of cuts) {
+    let from = c.from, to = c.to;
+    while (from > 0 && all[from - 1] !== '\n' && !(/\s/.test(all[from - 1]) && ENDS.test(all.slice(Math.max(0, from - 8), from).trimEnd()))) from--;
+    while (to < all.length && all[to] !== '\n' && !(/\s/.test(all[to]) && ENDS.test(all.slice(Math.max(from, to - 8), to)))) to++;
+    const last = groups.at(-1);
+    if (last && from < last.to) { last.to = Math.max(last.to, to); last.cuts.push(c); } else groups.push({ from, to, cuts: [c] });
+  }
+  let text = '', done = 0;
+  const places = groups.map((g, i) => {
+    let shorter = '', next = g.from;
+    for (const c of g.cuts) { if (c.from > next) shorter += all.slice(next, c.from); next = Math.max(next, c.to); }
+    const rest = all.slice(next, g.to);
+    shorter = `${shorter.trimEnd()}${/^[\s]/.test(rest) && shorter.trim() ? ' ' : ''}${shorter.trim() ? rest.trimStart() : rest.replace(AWAY, '')}`.replace(/\s*,\s*,/g, '').replace(/[,;:]\s*(?=[.!?;:])/g, '').trim();
+    text += `${all.slice(done, g.from)}[place ${i + 1}]`; done = g.to;
+    return { ids: g.cuts.map((c) => c.id), longer: all.slice(g.from, g.to), shorter };
+  });
+  return { pages: (text + all.slice(done)).split(/\n\n/).map((t, i) => ({ n: i + 1, text: t })), places };
+}
+/** Which of the two versions is shown first, so that neither the longer nor the shorter always is. */
+export const sides = (places) => places.map((p, i) => (i % 2 ? { A: p.shorter, B: p.longer } : { A: p.longer, B: p.shorter }));
+/**
+ * The reading after the trial. Where the words are missed, the remark that wanted them gone is dropped, with what they have;
+ * where nobody could choose, or nobody answered, it stays without its cut.
+ */
+export function tried(reading, raw, places) {
+  const o = typeof raw === 'string' ? jsonIn(raw) : raw, ends = new Map();
+  places.forEach((p, i) => { const v = list(o?.places).find((x) => Number(x.n) === i + 1), longer = i % 2 ? 'B' : 'A'; for (const id of p.ids) ends.set(id, v && ['A', 'B'].includes(v.better) ? { goes: v.better !== longer, has: line(v.longer_has, 500) } : null); });
+  const remarks = [], dropped = [...(reading.dropped || [])];
+  reading.remarks.forEach((r, id) => {
+    const { take, ...rest } = r, end = ends.get(id);
+    if (!take) remarks.push(r);
+    else if (!end) remarks.push(rest);
+    else if (end.goes) remarks.push(r);
+    else dropped.push({ p: r.p, quote: r.quote, kind: r.kind, says: r.says, why: `Read with the words and without them, by somebody who did not know which came first, the place was better with them: ${end.has}` });
+  });
+  return { ...reading, remarks, dropped };
 }
 
 /** What a letter puts in quotation marks and the pages do not say. Short ones are words talked about, not quoted. */
