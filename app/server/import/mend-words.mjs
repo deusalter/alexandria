@@ -436,6 +436,18 @@ export function hasColumnSpaces(line) {
 }
 
 /**
+ * Whether a line is letterspaced uppercase (e.g. `"M A R Y  A N N"`), where double spaces
+ * separate words and must NOT be collapsed into single spaces (`"M A R Y A N N"` -> `"MARYANN"`).
+ */
+export function isLetterspacedCapsLine(line) {
+  if (!line || typeof line !== 'string') return false;
+  const s = line.replace(/[\u00a0\u2009\u200a\u202f]/g, ' ').trim();
+  if (!s || !s.includes(' ')) return false;
+  const parts = s.split(/ +/);
+  return parts.length >= 3 && parts.every((p) => /^\p{Lu}$/u.test(p));
+}
+
+/**
  * Mend broken words and stray scan spaces inside a single prose string, returning
  * `{ text, edits, count, brokenWords, mapOffset }`.
  */
@@ -521,27 +533,19 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, keepColumnSpace
     }, { isBrokenWord: true });
   }
 
-  // 3. Double/multiple horizontal spaces in prose (keep runs of spaces used as columns in txt books).
+  // 3. Double/multiple horizontal spaces in prose (keep column runs in txt books and word gaps in letterspaced capitals like "M A R Y  A N N").
   if (text.includes('  ') || text.includes('\t')) {
     runPass((pushEdit) => {
-      if (keepColumnSpaces) {
-        let offset = 0;
-        for (const line of text.split('\n')) {
-          if (!hasColumnSpaces(line)) {
-            const re = /[ \t]{2,}/g;
-            let m;
-            while ((m = re.exec(line)) !== null) {
-              pushEdit(offset + m.index, offset + m.index + m[0].length, ' ');
-            }
+      let offset = 0;
+      for (const line of text.split('\n')) {
+        if (!isLetterspacedCapsLine(line) && (!keepColumnSpaces || !hasColumnSpaces(line))) {
+          const re = /[ \t]{2,}/g;
+          let m;
+          while ((m = re.exec(line)) !== null) {
+            pushEdit(offset + m.index, offset + m.index + m[0].length, ' ');
           }
-          offset += line.length + 1;
         }
-        return;
-      }
-      const re = /[ \t]{2,}/g;
-      let m;
-      while ((m = re.exec(text)) !== null) {
-        pushEdit(m.index, m.index + m[0].length, ' ');
+        offset += line.length + 1;
       }
     });
   }
