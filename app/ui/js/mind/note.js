@@ -843,7 +843,7 @@ export async function note(P, at) {
     untitled = !(name && named); // a name you give meanwhile is asked for next
     if (holdingName) fit();
     else {
-      sayName(asked);
+      sayName(asked, { whileFocused: true });
       if (called() && called() !== asked) {
         nameIn();
         if (body.text() !== saved) {
@@ -872,9 +872,20 @@ export async function note(P, at) {
   }
   /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours,
    *  and so is a name you gave after the one that was asked for: it is next. */
-  function sayName(asked = title.value) {
-    if (!P.path || document.activeElement === title || title.value !== asked) return;
-    title.value = called();
+  function sayName(asked = title.value, { whileFocused = false } = {}) {
+    if (!P.path || title.value !== asked) return;
+    const focused = document.activeElement === title;
+    if (focused && (!whileFocused || titleEdited)) return;
+    const real = called();
+    if (title.value === real) return;
+    const start = title.selectionStart, end = title.selectionEnd;
+    const atEnd = focused && start === title.value.length && end === title.value.length;
+    title.value = real;
+    if (focused) {
+      const pos = atEnd ? real.length : Math.min(start ?? real.length, real.length);
+      const posEnd = atEnd ? real.length : Math.min(end ?? pos, real.length);
+      title.setSelectionRange(pos, posEnd);
+    }
     fit();
   }
   /** The name it has; nothing while that is only what the file had to be called. */
@@ -888,12 +899,12 @@ export async function note(P, at) {
     const before = P.path;
     const wasUntitled = untitled;
     await write(writing ? {} : { commitName: true });
-    if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
+    if (typingName()) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
       asked = title.value;
     if (!to) {
-      sayName();
+      sayName(asked, { whileFocused: true });
       return fit();
     }
     const fromPath = P.path;
@@ -989,7 +1000,7 @@ export async function note(P, at) {
       P.path = dest;
       P.work?.find();
       untitled = false;
-      sayName(asked);
+      sayName(asked, { whileFocused: true });
       const now = done.note || (await ask('/api/notes/file', { path: dest })).note;
       if (now?.title) syncNoteTitle(dest, now.title);
       // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
@@ -1000,6 +1011,13 @@ export async function note(P, at) {
         afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
       }
       sameName(body.el, P);
+      if (called() && called() !== asked) {
+        nameIn();
+        if (body.text() !== saved) {
+          clearTimeout(timer);
+          timer = setTimeout(save, 0);
+        }
+      }
       if (!steppedBack) {
         placed(false);
         emit('notes:changed');
@@ -1054,6 +1072,7 @@ export async function note(P, at) {
   title.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
+      e.stopPropagation();
       titleEdited = false;
       inTurn(() => rename(false));
       return;
