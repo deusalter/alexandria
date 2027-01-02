@@ -100,6 +100,26 @@ try {
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(e.message));
 
+  const bringBook = async (id) => {
+    const loc = page.locator(`#book-${id}`);
+    if (await loc.isVisible().catch(() => false)) return loc;
+    const found = await page.evaluate((bookId) => {
+      const shelf = document.querySelector('.shelf');
+      if (!shelf) return false;
+      const rowsInfo = shelf._rows?.();
+      const rows = rowsInfo?.p?.rows || [];
+      const rowIdx = rows.findIndex(r => r.books.some(b => b.id === bookId));
+      if (rowIdx >= 0 && rowsInfo.p.rowH) {
+        shelf.scrollTop = Math.max(0, (rowsInfo.p.over || 0) + rowIdx * rowsInfo.p.rowH);
+        shelf.dispatchEvent(new Event('scroll'));
+        return true;
+      }
+      return false;
+    }, id);
+    if (found) await loc.waitFor({ state: 'visible', timeout: 8000 });
+    return loc;
+  };
+
   await runner.check('first press shows the details flap without leaving Library; second press opens at your place; returning keeps it chosen', async () => {
     // Read partway into Walden so there is a stopped place to resume.
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
@@ -129,21 +149,37 @@ try {
     assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'first press stays in Library');
     assert.ok((await page.locator('.lib-flap-title').innerText()).includes('Moby'), 'flap shows Moby-Dick');
 
-    // Switching to Walden updates the flap softly without moving the shelf by a pixel.
+    // Switching to another visible book updates the flap softly without moving the shelf by a pixel.
     const beforeBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
       const r = el.getBoundingClientRect();
       return [el.id, Math.round(r.left), Math.round(r.top)];
     }));
-    await page.locator(`#book-w-${WALDEN}`).click();
-    await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    const otherVisible = await page.evaluate((mobyId) => {
+      const shelf = document.querySelector('.shelf'), sr = shelf.getBoundingClientRect();
+      const hit = [...shelf.querySelectorAll('[role=option]')].find(el => {
+        if (el.id === 'book-w-' + mobyId) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10 && r.top >= sr.top + 2 && r.bottom <= sr.bottom - 2;
+      });
+      return hit ? hit.id : null;
+    }, MOBY);
+    assert.ok(otherVisible, 'expected another visible book beside Moby-Dick');
+    await page.mouse.move(10, 10);
+    await page.locator(`#${otherVisible}`).click();
+    await page.waitForFunction((id) => document.querySelector('.shelf [aria-selected=true]')?.id === id, otherVisible);
     const afterBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
       const r = el.getBoundingClientRect();
       return [el.id, Math.round(r.left), Math.round(r.top)];
     }));
     assert.deepEqual(afterBoxes, beforeBoxes, 'switching books in the flap must not move the shelf');
 
-    // Second press on the same book opens it where you stopped.
-    await page.locator(`#book-w-${WALDEN}`).click();
+    // Bring Walden into view, select it if not already chosen, and verify second press on the same book opens it where you stopped.
+    const waldenLoc = await bringBook(`w-${WALDEN}`);
+    if (otherVisible !== `book-w-${WALDEN}`) {
+      await waldenLoc.click();
+      await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    }
+    await waldenLoc.click();
     await page.waitForFunction((s) => AX.state.page?.id === s.textId && AX.state.page?.flow?.place()?.block === s.block, stopped);
 
     // Rail Continue stays one press from another place.
@@ -350,7 +386,7 @@ try {
     await page.waitForTimeout(150);
 
     // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
-    await page.locator(`#book-${noDescWork.id}`).click();
+    await (await bringBook(noDescWork.id)).click();
     await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
     await page.waitForSelector('.lib-flap .p-plate');
     await page.waitForTimeout(200);

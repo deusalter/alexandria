@@ -408,7 +408,7 @@ html[data-theme=proof] body:not([style*="--f-label"]) .p-few .p-author { font-si
     linear-gradient(var(--s-claude), var(--s-claude)) right top / 9px 2px no-repeat,
     linear-gradient(var(--s-claude), var(--s-claude)) right top / 2px 9px no-repeat,
     linear-gradient(var(--s-claude), var(--s-claude)) right calc(100% - var(--pf-rise)) / 9px 2px no-repeat,
-    linear-gradient(var(--s-claude), var(--s-claude)) right calc(100% - var(--pf-rise) - 7px) / 2px 9px no-repeat;
+    linear-gradient(var(--s-claude), var(--s-claude)) right calc(100% - var(--pf-rise)) / 2px 9px no-repeat;
 }
 
 .p-words { min-width: 0; flex: 1; }

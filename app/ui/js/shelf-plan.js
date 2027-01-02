@@ -322,7 +322,7 @@ export function verticalWalker(getPlan) {
     better; across and down, the gaps; head, the room above a row; middle, whether a single row that is not full stands in the middle. The same shape as plan() returns, and roomy when the cells are so large
     that the chosen book may have its full strip below. partsOf(name) says what of a name stays together (see linesIn): one that
     would run over the next name, or over the edge, stands in two lines or three, and what is longer still is cut. */
-export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, partsOf = () => [], preferCols = 0, preferRowH = 0 }) {
+export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, partsOf = () => [], preferCols = 0, preferRowH = 0, preferCellW = 0, preferCellH = 0 }) {
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const begins = []; let n = 0; for (const g of sets) { begins.push(n); n += g.ids.length; }
   const gy = down * u, over = 10 * u, gx = across * u, named = sets.length > 1, line = 20 * u;
@@ -367,38 +367,99 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
   if (at.w && at.c < n) { foot = 14 * u; const clear = best(room); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
-  let lockedCols = false;
-  if (preferCols > 0 && preferCols <= n) {
-    const minLocked = least * .92 * u;
-    let pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
-    if (pw >= minLocked) {
-      const targetRoom = caseH - over;
-      const savedFoot = foot;
-      foot = preferCols < n ? 14 * u : 0;
-      let fitsLocked = false;
-      while (pw >= minLocked) {
-        if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
-        pw -= 2 * u;
-      }
-      if (!fitsLocked && foot) {
-        foot = 0;
-        pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+  const worthOf = (w, h) => (good ? good(w / u, h / u) * u : w);
+  let lockedCols = false, keptH = 0, keptWhole = 0, keptScrolls = false;
+  if (preferCellW > 0 && preferCellH > 0 && n > 0) {
+    const targetWorth = worthOf(preferCellW, preferCellH);
+    const minWorth = targetWorth * 0.85;
+    const targetRoom = caseH - over;
+
+    // Keep the same column count only when covers still stay >= 85% of their pre-flap size.
+    if (preferCols > 0 && preferCols <= n) {
+      const minLocked = least * .92 * u;
+      let pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+      if (pw >= minLocked) {
+        const savedFoot = foot;
+        foot = preferCols < n ? 14 * u : 0;
+        let fitsLocked = false;
         while (pw >= minLocked) {
           if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
           pw -= 2 * u;
         }
+        if (!fitsLocked && foot) {
+          foot = 0;
+          pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+          while (pw >= minLocked) {
+            if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
+            pw -= 2 * u;
+          }
+        }
+        if (fitsLocked) {
+          const ph = grow === 1 ? tall(pw / u) * u : high(preferCols, pw, targetRoom);
+          if (worthOf(pw, ph) >= minWorth) {
+            at = { w: pw, c: preferCols, worth: worthOf(pw, ph) };
+            room = targetRoom;
+            lockedCols = true;
+          } else {
+            foot = savedFoot;
+          }
+        } else {
+          foot = savedFoot;
+        }
       }
-      if (fitsLocked) {
-        at = { w: pw, c: preferCols, worth: good ? good(pw / u, high(preferCols, pw, targetRoom) / u) * u : pw };
+    }
+
+    // Otherwise prefer fewer columns over shrinking covers below 85%, keeping whole rows without wide empty gaps;
+    // never fall to a single column where there were two or more as long as two columns keep covers >= 60%.
+    const curH = at.w ? (grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)) : 0;
+    const curWorth = at.w ? worthOf(at.w, curH) : 0;
+    if (!lockedCols && (curWorth < minWorth || (preferCols >= 2 && at.c < 2))) {
+      const maxCols = Math.min(n, preferCols > 0 ? preferCols : n);
+      const tryPick = (minCols, ratio, minCellFactor = 1) => {
+        const floorWorth = targetWorth * ratio;
+        for (let c = maxCols; c >= minCols; c--) {
+          const w = Math.min(most * u, (W - gx * (c - 1)) / c);
+          if (w < least * minCellFactor * u && c > 1) continue;
+          const airC = top(c, w);
+          const hMax = Math.min(tall(w / u) * grow * u, preferCellH * 1.04);
+          if (worthOf(w, hMax) < floorWorth && c > 1) continue;
+          const countC = Math.ceil(n / c);
+          const needRow = airC + hMax + gy;
+          const availNoScroll = targetRoom - (countC > 1 ? 14 * u : 0);
+          if (countC * needRow - gy <= availNoScroll) {
+            return { c, w, h: hMax, whole: 0, scrolls: false, worth: worthOf(w, hMax) };
+          }
+          const kFloor = Math.max(1, Math.floor(caseH / needRow));
+          let bestK = 0, bestH = 0, bestSlack = Infinity;
+          for (const k of [kFloor + 1, kFloor]) {
+            if (k < 1 || k > countC) continue;
+            const slotH = caseH / k;
+            const hForK = Math.min(hMax, slotH - airC - gy);
+            if (hForK <= 0) continue;
+            if (worthOf(w, hForK) < floorWorth && (bestK > 0 || c > 1)) continue;
+            const slack = slotH - (airC + hForK + gy);
+            if (slack < bestSlack) { bestSlack = slack; bestK = k; bestH = hForK; }
+          }
+          if (bestK > 0 && (worthOf(w, bestH) >= floorWorth || c === 1)) {
+            return { c, w, h: bestH, whole: bestK, scrolls: countC > bestK, worth: worthOf(w, bestH) };
+          }
+        }
+        return null;
+      };
+      const picked = tryPick(preferCols >= 2 ? 2 : 1, 0.85, 1)
+        || (preferCols >= 2 ? tryPick(2, 0.60, 0.84) : null)
+        || tryPick(1, 0, 1);
+      if (picked) {
+        at = { c: picked.c, w: picked.w, worth: picked.worth };
         room = targetRoom;
-        lockedCols = true;
-      } else {
-        foot = savedFoot;
+        keptH = picked.h;
+        keptWhole = picked.whole;
+        keptScrolls = picked.scrolls;
       }
     }
   }
   const tight = !at.w;
-  let whole = 0; // how many rows go into the window when not all do
+  let whole = keptWhole; // how many rows go into the window when not all do
   if (tight) {
     // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the
     // least between them. Cells a little smaller than the least are better than a window half empty.
@@ -410,12 +471,12 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
       const cost = Math.abs(caseH / k - row - gy) / u + Math.max(0, c0 - c) * 5 + Math.max(0, 1 - cell(c) / (least * u)) * 500; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
     }
   }
-  const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
+  const h = keptH || (tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)), count = Math.ceil(n / at.c), rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
   const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
   const rowH = drawn(
-    whole ? caseH / whole
+    whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)
     : tight ? air + h + gy
-    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.max(air + h + gy, preferRowH))
+    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.2 + gy, Math.max(air + h + gy, preferRowH)))
     : Math.min(air + h * 1.3 + gy, maxRowH)
   );
   let i = 0;
@@ -430,5 +491,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   }));
   if (middle && rows.length === 1 && sets.length < 2) { const by = (W - rows[0].end) / 2; for (const list of [rows[0].books, rows[0].runs]) for (const o of list) { o.x += by; if (o.end) o.end += by; } rows[0].end += by; }
   const base = rowH - air - h;
-  return { mode: 'case', rows, rowH, growth: air, base, nameY: 0, width: W, over, roomy, scrolls: tight && rows.length > whole, shown: whole || 1 };
+  const shown = whole ? Math.max(1, Math.floor((caseH + 2) / rowH)) : 1;
+  const scrolls = (tight || keptScrolls) && (rows.length > shown || rows.length * rowH + over > caseH + 1);
+  return { mode: 'case', rows, rowH, growth: air, base, nameY: 0, width: W, over, roomy, scrolls, shown };
 }

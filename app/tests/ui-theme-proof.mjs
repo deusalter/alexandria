@@ -757,8 +757,9 @@ try {
     const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
     const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
       const extra = [
-        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185 },
-        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235 },
+        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185, progress: 0.4, status: 'reading' },
+        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235, progress: 1, status: 'read' },
+        { ...one, id: 'w-read-status', title: 'Finished Charts', short: 'Finished Charts', author: 'C. Gale', authorSort: 'Gale', pages: 210, spineMm: 18, heightMm: 210, progress: 0.5, status: 'read' },
       ];
       A.works.push(...extra);
       A.get = (id) => extra.find((w) => w.id === id) || get(id);
@@ -779,6 +780,7 @@ try {
         const face = b.querySelector('.p-face');
         return {
           hasParts: Boolean(pg && hd && hg && cs && face),
+          hasRibbon: Boolean(b.querySelector('.p-ribbon')),
           pagesW: pg ? pg.getBoundingClientRect().width : 0,
           headH: hd ? hd.getBoundingClientRect().height : 0,
           radius: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).borderRadius),
@@ -789,12 +791,16 @@ try {
       return {
         thin: measure('w-thin-essay'),
         thick: measure('w-long-novel'),
+        readOnly: measure('w-read-status'),
         rails: document.querySelectorAll('.p-rail').length,
         hasMs: Boolean(document.querySelector('.p-vol.is-ms')),
       };
     });
     assert.equal(info.thin.hasParts, true, 'thin book missing bound parts');
     assert.equal(info.thick.hasParts, true, 'thick book missing bound parts');
+    assert.equal(info.thin.hasRibbon, true, 'book in progress should show reading ribbon');
+    assert.equal(info.thick.hasRibbon, false, 'finished book (progress 1) must not show reading ribbon');
+    assert.equal(info.readOnly.hasRibbon, false, 'book marked read must not show reading ribbon');
     assert.ok(info.rails >= 1, 'shelf rows should carry a galley rail');
     assert.ok(info.thick.pagesW >= info.thin.pagesW + 8, `long novel must be visibly thicker than short essay: thick=${info.thick.pagesW} thin=${info.thin.pagesW}`);
     assert.ok(info.thick.headH > info.thin.headH, `long novel head-edge must be deeper than short essay: thick=${info.thick.headH} thin=${info.thin.headH}`);
@@ -816,15 +822,19 @@ try {
     const afterSelect = await p.evaluate(() => {
       const b = document.getElementById('book-w-long-novel');
       const r = b.getBoundingClientRect();
+      const cropsAfterPos = getComputedStyle(b.querySelector('.p-crops'), '::after').backgroundPosition.split(',').map((s) => s.trim());
       return {
         hash: location.hash,
         x: r.x, y: r.y, w: r.width, h: r.height,
         pagesW: b.querySelector('.p-pages').getBoundingClientRect().width,
         cropsVisible: getComputedStyle(b.querySelector('.p-crops')).display !== 'none',
+        cropsAfterPos,
       };
     });
     assert.equal(afterSelect.hash, '#library', 'first click must stay in Library');
     assert.equal(afterSelect.cropsVisible, true, 'chosen book shows registration crop brackets');
+    assert.equal(afterSelect.cropsAfterPos[2], afterSelect.cropsAfterPos[3],
+      `bottom-right crop bracket strokes must meet cleanly: ${JSON.stringify(afterSelect.cropsAfterPos)}`);
     assert.ok(afterSelect.pagesW > beforeSelect.pagesW, `chosen book should open slightly toward you: ${afterSelect.pagesW} vs ${beforeSelect.pagesW}`);
     assert.ok(Math.abs(afterSelect.x - beforeSelect.x) <= 1 && Math.abs(afterSelect.y - beforeSelect.y) <= 1, `book hit-box moved under pointer: ${JSON.stringify(beforeSelect)} -> ${JSON.stringify(afterSelect)}`);
     await p.context().close();
