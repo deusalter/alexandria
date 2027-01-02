@@ -695,17 +695,17 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
