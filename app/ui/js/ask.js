@@ -799,6 +799,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -1305,6 +1312,11 @@ export async function showLastAnswer() {
   const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
   if (!saved) return;
   await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
+}
+/** Opens a kept question again on the already-open Reader page (no navigation). */
+export function openQuestionHere(saved) {
+  if (!saved) return null;
+  return openThread(saved, null);
 }
 /** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
 export async function showQuestion(id) {

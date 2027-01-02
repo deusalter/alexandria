@@ -223,7 +223,7 @@ html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w)
 .book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.left { position: absolute; left: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
-.book.turned.full-book.narrow .margin.right { position: absolute; right: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
+.book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.left:has(> :not([hidden], .ex-sign, .gloss, .cf)) { width: min(270px, 40vw); visibility: visible; }
 .book.turned.full-book.narrow .margin.right:has(> :not([hidden], .ex-sign, .gloss, .cf)) { width: min(290px, 44vw); visibility: visible; }
 .book.turned.full-book.narrow .margin:has(> :is(.ex-sign, .gloss, .cf):not([hidden])) { visibility: visible; }
@@ -524,6 +524,11 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .pp-p { user-select: none; }
 .pp-row.words { font-size: var(--t-2); line-height: 1.45; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-3); align-items: baseline; } .pp-body { min-width: 0; } :is(.pp-line, .pp-note) b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); } .pp-row :is(.pp-t, .pp-note, .pp-q, .pp-line) { text-align: left; }   /* a list begins at one edge, whichever way its words run */
 .pp-note { display: block; font-family: var(--f-you); font-style: italic; font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-you); } .pp-note + .pp-q { color: var(--ink-soft); display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pp-q-ask { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-family: var(--f-you, var(--f-text)); font-size: var(--t-3); line-height: 1.38; color: var(--ink); text-align: left; }
+.pp-q-ans { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; margin-top: 2px; padding-inline-start: var(--s-2); border-inline-start: 2px solid var(--q-ink, var(--accent)); font-family: var(--f-text); font-size: var(--t-2); line-height: 1.4; color: var(--ink-soft); text-align: left; }
+.pp-q-ans[data-agent=claude] { --q-ink: var(--v-claude, var(--p-claude)); }
+.pp-q-ans[data-agent=codex] { --q-ink: var(--v-codex, var(--p-codex)); }
+.pp-q-ans[data-agent=antigravity] { --q-ink: var(--v-antigravity, var(--p-antigravity)); }
 .pp-mark .pp-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .pp-head { padding: var(--s-4) var(--s-4) var(--s-1) var(--edge, 52px); font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: 1.3; color: var(--ink-soft); }
 
