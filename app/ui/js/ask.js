@@ -799,6 +799,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -1307,15 +1314,39 @@ export async function showLastAnswer() {
 }
 /** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
 export async function showQuestion(id) {
-  const saved = A.get(id), { ref, textId } = (saved || {}).anchor || {}, about = A.typeOf(textId) === 'chapter' ? textId : ref;
-  if (saved) await openAt((A.typeOf(about) === 'work' ? '#library/' + about : about && hrefFor(about)) || state.route.hash, saved);
+  const saved = A.get(id), { ref, textId, block } = (saved || {}).anchor || {};
+  if (!saved) return;
+  let target;
+  if (A.typeOf(textId) === 'chapter') {
+    target = hrefFor(textId);
+  } else {
+    const bookCh = (textId && (A.typeOf(textId) === 'text' || /^t-/.test(textId)) ? textId : null)
+      || (block && /^t-.+:/.test(block) ? block.split(':')[0] : null)
+      || (ref && /^t-.+:/.test(ref) ? ref.split(':')[0] : null);
+    const atBlock = bookCh
+      ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
+      : null;
+    target = bookCh
+      ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
+      : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));
+  }
+  await openAt(target || state.route.hash, saved);
 }
 async function openAt(hash, saved) {
-  if (state.route.hash !== hash) go(hash);
+  const moved = state.route.hash !== hash;
+  if (moved) go(hash);
   if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
     const { route } = state;
     await state.place.arriving;
     if (state.route !== route) return; // you have gone elsewhere
+  } else if (moved) {
+    const { route } = state;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (state.route !== route) return;
+  }
+  if (saved.kind === 'explain' && state.place.explainSaved) {
+    state.place.explainSaved(saved);
+    return;
   }
   openThread(saved, null);
 }

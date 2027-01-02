@@ -73,7 +73,27 @@ function gather() {
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
-  for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
+  for (const s of A.summons) {
+    const ref = s.anchor?.ref || s.anchor?.block || '';
+    const textId = s.anchor?.textId || (/^t-/.test(ref) ? ref.split(':')[0] : null);
+    const t = textId ? A.get(textId) : null;
+    const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
+    const book = w && (w.short || w.title);
+    const chapter = t && (t.title || t.label);
+    const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
+    const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
+    add({
+      group: 'agents',
+      is: s.id,
+      name: s.prompt,
+      under: joined([book, chapter && chapter !== (w && w.title) && chapter, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
+      hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
+      run: s.two ? null : () => showQuestion(s.id),
+      asked: true,
+      agent: s.two ? null : s.agent,
+      text: [...paras(s.response), ...followTexts.flatMap(paras)],
+    });
+  }
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
   draft = out.filter(x => x.group === 'yours').flatMap(x => x.inside).join('\n');
   mentioned.clear();
@@ -1122,7 +1142,7 @@ function open(x) {
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
-  if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
