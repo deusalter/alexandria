@@ -126,15 +126,16 @@ try {
     const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
     let n = null;
     while (w.nextNode()) if (w.currentNode.length > 20 && !w.currentNode.parentElement.closest('.pn')) { n = w.currentNode; break; }
-    if (!n) return false;
+    if (!n) return null;
     const r = document.createRange();
     r.setStart(n, 0); r.setEnd(n, Math.min(34, n.length));
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-    return true;
+    const br = r.getClientRects()[0] || r.getBoundingClientRect();
+    return br ? { left: br.left, right: br.right, top: br.top, bottom: br.bottom } : null;
   }, idx);
 
   await runner.check('4a & 4b: Proof night facing pages — Explain stands on facing page at 1920 (<340px margin) and in outer margin at 2560 (>=340px), where resting notes step aside and return on close', async () => {
-    const measureExplain = () => page.evaluate(() => {
+    const measureExplain = (selRect) => page.evaluate((sel) => {
       const leaf = document.querySelector('.ex-leaf');
       const lr = leaf.getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
@@ -144,11 +145,11 @@ try {
       const words = [...document.querySelectorAll('.book .column [data-block]')]
         .flatMap((b) => [...b.getClientRects()])
         .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
-      const blk1 = document.querySelectorAll('.book [data-block]')[1]?.getBoundingClientRect();
-      const ownOnRight = Boolean(blk1 && (blk1.left + blk1.right) / 2 >= mid);
+      const ownOnRight = Boolean(sel && (sel.left + sel.right) / 2 >= mid);
       const ownWords = words.filter((r) => ((r.left + r.right) / 2 >= mid) === ownOnRight);
       const coversWords = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
       const coversOwnPage = ownWords.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      const coversSentence = Boolean(sel && lr.left < sel.right - 1 && lr.right > sel.left + 1 && lr.top < sel.bottom - 1 && lr.bottom > sel.top + 1);
       const marginItems = [...document.querySelectorAll('.book .margin > :is(.note, .gloss, .fnote, .ex-sign)')].filter((el) => !el.hidden);
       const visibleOverlaps = marginItems.filter((el) => {
         const cs = getComputedStyle(el);
@@ -161,14 +162,19 @@ try {
       return {
         side: leaf.dataset.side,
         width: Math.round(lr.width),
+        leafX: [Math.round(lr.left), Math.round(lr.right)],
+        selX: sel ? [Math.round(sel.left), Math.round(sel.right)] : null,
+        mid: Math.round(mid),
+        ownOnRight,
         coversWords,
         coversOwnPage,
+        coversSentence,
         aboveFoot: !foot || foot.height <= 0 || lr.bottom <= foot.top + 1,
         visibleOverlaps,
         stepped,
         scrolls: body.scrollHeight > body.clientHeight + 10,
       };
-    });
+    }, selRect);
 
     // 1920x1080 facing pages (outer margin < 340px): Explain stands at readable width (340-420px) on the facing page, never over the page being read.
     await page.setViewportSize({ width: 1920, height: 1080 });
@@ -179,16 +185,18 @@ try {
       await page.waitForSelector('.book.turned .blk');
     }
     await page.waitForSelector('.book .margin.left > .note, .book .margin.left > .gloss');
-    assert.equal(await selectInBlock(1), true);
+    const sel1920 = await selectInBlock(1);
+    assert.ok(sel1920, 'selected words in block 1 at 1920');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
     await page.click('.selbar button:text-is("Explain")');
     await page.waitForSelector('.ex-leaf .ex-turn p');
     await page.click('.ex-leaf .ex-more');
     await page.waitForSelector('.ex-leaf .ex-turn[data-depth="more"] p');
 
-    const info1920 = await measureExplain();
+    const info1920 = await measureExplain(sel1920);
     assert.ok(['facing', 'clear'].includes(info1920.side), `1920 facing Explain (<340px margin) must stand on facing page: ${JSON.stringify(info1920)}`);
     assert.ok(info1920.width >= 336 && info1920.width <= 424, `1920 facing Explain must stay 340-420px wide: ${JSON.stringify(info1920)}`);
+    assert.equal(info1920.coversSentence, false, `1920 facing Explain must never cover its sentence: ${JSON.stringify(info1920)}`);
     assert.equal(info1920.coversOwnPage, false, `1920 facing Explain must cover zero words on the page being read: ${JSON.stringify(info1920)}`);
     assert.equal(info1920.aboveFoot, true, `Explain must stay above .read-foot: ${JSON.stringify(info1920)}`);
     assert.equal(info1920.visibleOverlaps, 0, `No resting margin item may visibly lie under the leaf: ${JSON.stringify(info1920)}`);
@@ -200,7 +208,8 @@ try {
     // 2560x1080 facing pages (outer margin >= 340px): Explain stands in the outer margin off both pages, and resting notes/glosses there step aside and return on close.
     await page.setViewportSize({ width: 2560, height: 1080 });
     await page.waitForSelector('.book.turned .margin.left > .note, .book.turned .margin.left > .gloss');
-    assert.equal(await selectInBlock(1), true);
+    const sel2560 = await selectInBlock(1);
+    assert.ok(sel2560, 'selected words in block 1 at 2560');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
     await page.click('.selbar button:text-is("Explain")');
     await page.waitForSelector('.ex-leaf .ex-turn p');
@@ -209,7 +218,7 @@ try {
       await page.waitForSelector('.ex-leaf .ex-turn[data-depth="more"] p');
     }
 
-    const info2560 = await measureExplain();
+    const info2560 = await measureExplain(sel2560);
     assert.equal(info2560.side, 'margin', `2560x1080 facing Explain (>=340px margin) must stand in outer margin: ${JSON.stringify(info2560)}`);
     assert.ok(info2560.width >= 336 && info2560.width <= 424, `Outer margin Explain must stay 340-420px wide: ${JSON.stringify(info2560)}`);
     assert.equal(info2560.coversWords, false, `Outer margin Explain must cover zero words: ${JSON.stringify(info2560)}`);
