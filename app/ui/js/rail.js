@@ -273,11 +273,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -914,6 +910,7 @@ export function syncRailState() {
     deferredRailDraw = false;
     drawRailContext();
   } else if (nowOpen && !wasOpen) {
+    revealActiveInRail();
     requestAnimationFrame(() => revealActiveInRail());
   }
   if (nowOpen) {
@@ -1481,10 +1478,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1795,6 +1789,7 @@ function drawStudioRail(host, seq) {
       after: () => {
         studioDrawer.placeIn(drawerSlot);
         adoptedStudioDrawer = studioDrawer;
+        revealActiveInRail(host);
         requestAnimationFrame(() => revealActiveInRail(host));
       },
     });
@@ -2038,7 +2033,7 @@ export function syncRailHighlight() {
   }
 }
 
-const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list';
+const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned, .nc-list';
 function updateFade(el) {
   const over = el.scrollHeight - el.clientHeight > 2;
   el.classList.toggle('rh-fade-up', over && el.scrollTop > 2);
@@ -2046,6 +2041,9 @@ function updateFade(el) {
 }
 function syncRailFades(host = document.getElementById('rail-here')) {
   if (!host || !isLeft() || !isRailOpen()) return;
+  for (const el of host.querySelectorAll('.pp-toc.embedded:not(.scroll-end)')) {
+    el.classList.remove('rh-fade-up', 'rh-fade-down');
+  }
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 function revealActiveInPane(pane, selector = '.on, .here') {
@@ -2070,8 +2068,12 @@ function revealActiveInRail(host = document.getElementById('rail-here')) {
   if (shelfPane) revealActiveInPane(shelfPane, '[data-lib-show].on, .rh-ch.on, .rh-item.on');
   const chPane = host.querySelector('.rh-chapters');
   if (chPane) revealActiveInPane(chPane, '.rh-ch.on');
-  const ppList = host.querySelector('.pp-list');
-  if (ppList) revealActiveInPane(ppList, '.pp-row.here, .pp-row[aria-selected="true"]');
+  const ppTocScroll = host.querySelector('.desk-panel.pp-toc.embedded.scroll-end');
+  if (ppTocScroll) revealActiveInPane(ppTocScroll, '.pp-row.here, .pp-row[aria-selected="true"]');
+  else {
+    const ppList = host.querySelector('.pp-list');
+    if (ppList) revealActiveInPane(ppList, '.pp-row.here, .pp-row[aria-selected="true"]');
+  }
   syncRailFades(host);
 }
 
@@ -2133,6 +2135,7 @@ export function drawRailContext({ background = false } = {}) {
     else if (surface === 'morning') drawMorningRail(host);
     else redrawRail(host, [], { force: true });
     if (isRailOpen()) {
+      revealActiveInRail(host);
       requestAnimationFrame(() => revealActiveInRail(host));
       queueRailFace();
     }
@@ -2924,8 +2927,8 @@ export function initRail() {
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
   on('search:open', () => { if (peeking) setPeek(false, { immediate: true }); });
-  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
-  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) { queueRailFace(); if (isRailFloating()) syncFootOcclusion(); } });
+  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) { revealActiveInRail(); queueRailFace(); } if (isRailFloating()) syncFootOcclusion(); });
+  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) { revealActiveInRail(); queueRailFace(); if (isRailFloating()) syncFootOcclusion(); } });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {
@@ -2945,7 +2948,12 @@ export function initRail() {
         }
       });
     });
-    new MutationObserver(queueFades).observe(railHere, { childList: true, subtree: true });
+    new MutationObserver((records) => {
+      if (records.some((r) => r.type === 'childList'
+        || (r.target.classList?.contains('pp-toc') && (r.oldValue || '').split(/\s+/).includes('scroll-end') !== r.target.classList.contains('scroll-end')))) {
+        queueFades();
+      }
+    }).observe(railHere, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     new ResizeObserver(queueFades).observe(railHere);
   }
 

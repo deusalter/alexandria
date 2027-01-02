@@ -125,10 +125,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -314,8 +310,9 @@ export function makeContents(o) {
   const head = (r) => { if (r.inner) return r.pos; const s = section(st(), r.i) || r.s; return s.kind === 'chapter' ? s.body : s.name; };
   // Into a chapter a template has just written you go to the place it left for you.
   const into = (r) => (!r.inner ? beginIn(st(), section(st(), r.i)) : null) ?? head(r);
-  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = (now = false) => { clearTimeout(wait); if (now && open && !drag) { draw(rows[on]?.key, true); return; } wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
-  const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
+  let stepOn = -1;
+  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = (now = false) => { clearTimeout(wait); wait = 0; stepOn = -1; if (now && open && !drag) { draw(rows[on]?.key, true); return; } wait = setTimeout(() => { wait = 0; if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
+  const step = (i) => { const to = Math.max(0, Math.min(rows.length - 1, i)); if (to === on && stepOn === to) return; choose(to); clearTimeout(wait); stepOn = to; wait = setTimeout(() => { wait = 0; stepOn = -1; if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
 
   // ---- changing it ----
   // A scene at the edge of its chapter goes on into the next one, however long you hold the key; leap: a chapter at a time.
@@ -500,7 +497,7 @@ export function makeContents(o) {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos != null) clickedPos = pos;
     }
-    open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.();
+    open = false; clearTimeout(wait); wait = 0; stepOn = -1; el.hidden = true; o.onLayout?.();
     const target = quiet || reason === 'outside-page' ? null : from;
     o.onClose(target, { reason, restoreFocus: clickedPos != null ? false : restoreFocus });
     if (clickedPos != null) {
