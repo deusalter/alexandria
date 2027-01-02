@@ -91,7 +91,7 @@ export function readingFrom(raw, paragraphs) {
 function said(o, paragraphs, line) {
   return {
     seen: list(o.seen).map((s) => { const place = placeOf(paragraphs, s.quote); return place && line(s.what, 10) ? { ...place, quote: paragraphs.find((x) => x.n === place.p).text.slice(place.from, place.to), what: line(s.what, 500) } : null; }).filter(Boolean).slice(0, 14),
-    bet: line(o.bet, 1200), standing: line(o.standing, 1200), chief: line(o.chief, 1000), question: line(o.question, 500),
+    bet: line(o.bet, 1200), standing: line(o.standing, 1200), chief: line(o.chief, 1400), question: line(o.question, 500),
     laws: list(o.laws).map((l) => ({ law: line(l.law, 500), place: placeOf(paragraphs, l.quote) })).filter((l) => l.law).slice(0, 6),
     remarks: list(o.remarks).map((r) => remark(r, paragraphs)).filter(Boolean).slice(0, MOST_REMARKS),
     possibility: line(o.possibility?.says, 10) ? { says: line(o.possibility.says, 1600), cost: line(o.possibility.cost, 600) } : null,
