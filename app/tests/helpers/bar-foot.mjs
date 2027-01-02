@@ -363,13 +363,15 @@ try {
       const checkNoLoop = async (p, baseUrl, hash, label) => {
         await p.setViewportSize({ width: 1280, height: 800 });
         await p.goto(`${baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1${hash}`, { waitUntil: 'load' });
+        await p.waitForSelector('#main .page', { timeout: 15000 });
         await p.waitForSelector('#rail-here .rh-item', { timeout: 15000 });
         if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
           await p.locator('#rail-fold').click();
           await p.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
         }
         // Let initial mount and any one-shot adoption settle
-        await p.waitForTimeout(350);
+        await p.evaluate(() => document.fonts.ready);
+        await p.waitForTimeout(450);
         const focused = await p.evaluate(() => {
           const host = document.getElementById('rail-here');
           const btn = [...host.querySelectorAll('button.rh-item')].find((b) => /Legend/i.test(b.textContent || ''))

@@ -2254,24 +2254,31 @@ function drawGraphRail(host) {
   const arg = state.route?.arg;
   const pageEl = document.querySelector('#main .page.graph');
   const bare = pageEl ? pageEl.classList.contains('bare') : !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
-  const existingFootSlot = !bare && !isFolded()
+  const wantsFootSlot = !bare && !isFolded() && arg !== 'pictures';
+  const existingFootSlot = wantsFootSlot
     && adoptedGraphFoot?.footParent?.isConnected
     && host.querySelector(':scope > .rh-graph-foot')?.contains(adoptedGraphFoot.foot)
     ? host.querySelector(':scope > .rh-graph-foot')
     : null;
 
-  const viewsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Views'),
-    ...(!bare ? [
-      h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
-      h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
-      h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
-    ] : []),
-    h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
-  );
+  const viewsKey = `${bare ? 1 : 0}|${arg || ''}|${orphansActive() ? 1 : 0}`;
+  const prevScroll = host.querySelector(':scope > .rh-scroll');
+  const scrollEl = prevScroll?.dataset?.graphViews === viewsKey
+    ? prevScroll
+    : h('div', { class: 'rh-scroll', 'data-graph-views': viewsKey },
+      h('div', { class: 'rh-group' },
+        h('h2', { class: 'rh-label' }, 'Views'),
+        ...(!bare ? [
+          h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
+          h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
+          h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
+        ] : []),
+        h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
+      ),
+    );
 
-  const footSlot = existingFootSlot || (!bare && !isFolded() ? h('div', { class: 'rh-graph-foot' }) : null);
-  redrawRail(host, [...(footSlot ? [footSlot] : []), h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  const footSlot = existingFootSlot || (wantsFootSlot ? h('div', { class: 'rh-graph-foot' }) : null);
+  redrawRail(host, [...(footSlot ? [footSlot] : []), scrollEl]);
   if (footSlot && !existingFootSlot) {
     if (!adoptGraphFoot(footSlot)) {
       requestAnimationFrame(() => {
