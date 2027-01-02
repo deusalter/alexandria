@@ -839,9 +839,13 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
   }
 
   // 4. In-memory external rename watcher (`renamed-outside.mjs`).
+  //    When a new live file stands here now, only follow a rename observed at or after `turnAt`.
   if (!isFolder) {
     const outside = renamedOutside(ctx.archiveDir, rel);
-    if (outside?.to && liveAt(outside.to)) resolved.add(`${NOTE_PREFIX}${outside.to}`);
+    const renameAfterTurn = !turnAt || !outside?.at || outside.at >= turnAt;
+    if (outside?.to && liveAt(outside.to) && (!hereNow || renameAfterTurn)) {
+      resolved.add(`${NOTE_PREFIX}${outside.to}`);
+    }
   }
 
   // 5. Former paths recorded by `moved-outside.mjs` (only when the old place is empty; when
