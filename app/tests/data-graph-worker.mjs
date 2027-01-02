@@ -72,47 +72,53 @@ try {
   assert.equal(replies - before, 7, 'a fresh graph was returned on the second read');
   assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   // On the live path the worker hands back bytes. Pending requests must
-  // get a turn before the graph is decoded and before writing the corpus
-  // JSON, and the precomputed graph bytes are reused without re-stringifying.
+  // get a turn after the worker result is cached, after node texts and
+  // linked notes finish hydrating, and after the graph source is built
+  // before stringifying the corpus JSON — and the precomputed graph
+  // bytes are reused without re-stringifying.
   clear();
   const { parse, stringify } = JSON;
-  const revision = idx.getRevision;
+  const bufFrom = Buffer.from;
   const phases = [];
-  let decoded = false, turn = 0;
+  let turn = 0, workerBuf = null;
   const later = () => setImmediate(() => turn++);
   const graph = value => Array.isArray(value?.nodes) && Array.isArray(value?.clusters);
   const previous = Worker.prototype.emit;
   Worker.prototype.emit = function (event, data, ...rest) {
-    if (event === 'message' && data?.value?.parts instanceof Map) {
-      const whole = [...data.value.parts.values()].filter(part => ['"nodes":[', '"clusters":['].every(name => new TextDecoder().decode(part).includes(name)));
-      assert.equal(whole.length, 1, 'the whole graph comes over once');
-      workerBuf = whole[0].buffer;
-    }
+    if (event === 'message' && data?.value?.parts instanceof Map) workerBuf = data.value.graph.buffer;
     return previous.call(this, event, data, ...rest);
   };
   try {
+    Buffer.from = function (arg, ...rest) {
+      if (workerBuf && arg === workerBuf) { workerBuf = null; phases.push(['built', turn]); later(); }
+      return bufFrom.call(this, arg, ...rest);
+    };
     JSON.parse = function (...args) {
       const value = parse(...args);
-      if (graph(value)) { phases.push(['decode', turn]); decoded = true; later(); }
+      if (graph(value)) phases.push(['decode', turn]);
       return value;
     };
-    idx.getRevision = function () {
-      if (decoded) { decoded = false; phases.push(['openings', turn]); }
-      return revision.call(this);
-    };
     JSON.stringify = function (value, ...args) {
-      if (graph(value)) { phases.push(['graph', turn]); later(); }
+      if (graph(value)) phases.push(['graph', turn]);
+      if (Array.isArray(value) && value[0] && typeof value[0] === 'object' && '_blocksLoaded' in value[0]) {
+        phases.push(['hydrated', turn]);
+        later();
+      }
+      if (typeof value === 'string' && value.startsWith('{"') && value.includes('"nodes":[') && value.includes('"clusters":[')) {
+        phases.push(['embed', turn]);
+        later();
+      }
       if (value?.meta?.graphOnDemand === false && value.linkedNotes) phases.push(['corpus', turn]);
       return stringify(value, ...args);
     };
     await buildCorpusScript(dir, { mode: 'graph' });
   } finally {
+    Buffer.from = bufFrom;
     JSON.parse = parse;
     JSON.stringify = stringify;
-    idx.getRevision = revision;
     Worker.prototype.emit = previous;
   }
-  assert.deepEqual(phases, [['decode', 1], ['openings', 1], ['corpus', 2]]);
+  assert.deepEqual(phases, [['built', 0], ['decode', 1], ['hydrated', 1], ['embed', 2], ['corpus', 3]]);
   console.log('failed: 0');
 } finally {
   Worker.prototype.emit = emit;
