@@ -14,9 +14,9 @@ You choose chapters, an agent, and press *Read*. Five readings follow each other
 
 1. **The stranger** has the pages and nothing else: no title, no name, not what you are after, not even your question. They say what happened to them while reading, and where. They never advise.
 2. **The editor** finds out what the pages give up and what they are after, then the laws they live by, and only then whether they keep them. They have what you said the work is after, what was said before and what you answered, how a passage read when it was last judged, passages you marked in your own books, the stranger's account, and some things counted in the prose on this computer. Obscurity is to be told apart into the point, an accident, or a bluff.
-3. **The doubter** gets the remarks without knowing whose they are, and tries to break each. They also have passages by others that go another way: a remark that would condemn those too is no remark about your pages, and goes.
+3. **The doubter** gets the remarks without knowing whose they are, and tries to break each. They also have passages by others that go another way: a remark that would condemn those too is no remark about your pages, and goes. Excuses are tried as hard as objections: “it is empty in order to show emptiness” holds only where the words show it. What the editor invites you to try is the one thing the doubter may not strike. It can be taken further, or changed for something better.
 4. **The letter** is written from what is left. No marks, no headings, no scores.
-5. **It is held against the pages** once more, sentence by sentence. Words it quotes that are not there are put right or named.
+5. **It is held against the pages** once more, sentence by sentence. Words it quotes that are not there are put right or named. A plain slip in the pages, two windows that are three later on, follows in a P.S., once.
 
 *Cold* ends after the first. It is the reader who knows nothing, and you can send only for that one.
 
@@ -65,7 +65,8 @@ An editor that understands a page in a letter and flattens it in passing would b
 ## What we learned on the way
 
 - Telling an editor at length how brilliant it is did less than fixing the order in which it thinks and what each reader is given.
-- Most of the gain came from taking bad remarks away.
+- Most of the gain came from taking bad remarks away. Then that went too far. When somebody did what the letters asked, pages that were weak got better with the plain, bold letter than with ours. We looked at each step: the editor had named the dead paragraph and proposed something daring, and the doubter had found a clever reason for the paragraph and struck the proposal in twelve of fourteen readings, “because it would cost what is best”. An editor that only ever doubts its own courage turns into the careful one it was built against. So the burden of proof now lies on both sides.
+- Pages are held against their own best paragraph. It is the one measure that asks for no taste, and it finds the stretch where the writer was asleep.
 - An instruction is echoed. Told to praise what “had to be said this way”, agents wrote that very sentence under every passage. It now says so, and asks for what is so of this passage and no other.
 - Kindness and length of a letter can be had for nothing and say nothing about its worth. Letters were made shorter and plainer after two judges could follow them only at a second reading.
 - “Tighten this” stood in an empty field as the thing that was asked when nothing was. Taste hides in defaults.

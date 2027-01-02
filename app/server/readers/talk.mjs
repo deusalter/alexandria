@@ -60,7 +60,7 @@ async function answer(archiveDir, ms, id, { agent, model, remark, said, turn, be
   const prompt = answerPrompt({ name: NAMES[agent], paragraphs, letter: it.letter, remarks: open, about: remark && { quote: remark.place.words, kind: remark.kind, says: remark.says }, talk, said, title: material.title, poetics: told.poetics, stranger });
   const derived = [told.poetics, stranger, it.letter, ...[...open, ...(remark ? [{ quote: remark.place.words, says: remark.says }] : [])].map((r) => `${r.quote}\n${r.says}`), ...talk.map((t) => t.text)].filter(Boolean).join('\n\n');
   for (let i = 0; i < 2; i++) {
-    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })).filter((c) => c.sent), rests, derived, gave: told.gave.filter((t) => !t.n), versions, yours: yoursIn(it, talk), own: [...(it.own || []), ...own, ...talk.flatMap((t) => t.own || [])], shutIn: material.shutIn, prompt, purpose: 'letter', rules: true }));
+    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })).filter((c) => c.sent), rests, derived, gave: told.gave.filter((t) => !t.n), versions, yours: yoursIn(it, talk), own: [...(it.own || []), ...own, ...talk.flatMap((t) => t.own || [])], shutIn: material.shutIn, prompt, purpose: 'letter', rules: true }), paragraphs);
     if (!got) continue;
     await put({ state: 'done', text: got.says, brought: got.brought, stand: got.stand, ...(got.meant && { meant: got.meant }) }, (x) => {
       x.rests = together(restsOf(ms, x), rests);

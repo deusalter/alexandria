@@ -6,7 +6,7 @@ import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setExclusion } from '../server/memory/index.mjs';
 import { bothPoetics, oneLetter } from '../server/readers/both.mjs';
 import { inWords, measure } from '../server/readers/measure.mjs';
-import { answerFrom, corrected, notInPages, placeOf, readingFrom, settled } from '../server/readers/reading.mjs';
+import { answerFrom, byWords, corrected, notInPages, placeOf, readingFrom, settled } from '../server/readers/reading.mjs';
 import { nearAndFar, OLD_ONES } from '../server/readers/touchstones.mjs';
 import { ONE, LOVED, READING, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
 
@@ -27,6 +27,22 @@ await check('the letter is put right only where its words stand once, and what i
   const c = corrected('The sea is red. The sea is wide.\n\nIt is over now.', { places: [{ words: 'The sea is red.', instead: 'The sea is grey.', why: 'w' }, { words: 'The sea is', instead: 'x', why: 'twice' }, { words: 'It is over now.', instead: '', why: 'gone' }] });
   equal([c.letter, c.changed.length], ['The sea is grey. The sea is wide.', 2]);
   equal(notInPages('He says “the sea is always red tonight” and “the sea was there”.', [{ n: 1, text: 'And the sea was there.' }]), ['the sea is always red tonight']);
+});
+await check('what an editor calls by a number is called by its first words, unless the pages count themselves', () => {
+  const P = [{ n: 1, text: '*The* sea was there, and it was red.' }, { n: 2, text: 'Seven.' }, { n: 3, text: 'In paragraph 2 of the act it says [4].' }];
+  equal([byWords('Paragraph 1 opens late; [2] is short. In paragraphs 1 and 2 nothing moves.', P), byWords('See paragraph 2, and [4], and paragraph 9.', P)],
+    ['The paragraph “The sea was there, and …” opens late; “Seven” is short. In the paragraphs “The sea was there, and …” and “Seven” nothing moves.', 'See paragraph 2, and [4], and paragraph 9.']);
+  equal(answerFrom({ says: 'Paragraph 2 holds.' }, P).says, 'The paragraph “Seven” holds.');
+});
+await check('a plain slip follows the letter in a P.S., only when both places say it and no letter has named it', () => {
+  const P = [{ n: 1, text: 'There are two long windows in the hall.' }, { n: 2, text: 'I pulled down the blinds of the three long windows. Nothing else was done.' }], ps = 'You have “two long windows” early on, and later “the three long windows”.';
+  const slip = (more) => ({ places: [], slips: [{ one: 'two long windows', other: 'the three long windows', ps, ...more }] }), of = (raw, before) => corrected('It holds.', raw, P, before).letter;
+  equal(corrected('You say “two long windows”, and “three long windows” in the evening.', slip(), P).letter, 'You say “two long windows”, and “three long windows” in the evening.', 'The letter has said it itself');
+  equal([of(slip()), of(slip({ other: 'the four long windows' })), of(slip({ ps: 'The windows do not agree.' })), of(slip({ other: 'two long windows' })), of(slip(), `P.S. ${ps}`), corrected('It holds.', slip()).letter], [`It holds.\n\nP.S. ${ps}`, 'It holds.', 'It holds.', 'It holds.', 'It holds.', 'It holds.']);
+});
+await check('a possibility can be made better or changed for another, with what it puts at risk', () => {
+  const P = [{ n: 1, text: 'One two.' }], r = { remarks: [], possibility: { says: 'p', cost: 'c' }, kin: null, bet: 'b', standing: 's' }, of = (possibility) => settled(r, { remarks: [], possibility }, P).possibility;
+  equal([of({ verdict: 'sharper', says: 'q' }), of({ verdict: 'other', says: 'q', cost: 'd' }), of({ verdict: 'other', says: 'q' }), of({ verdict: 'stands' }), of(null)], [{ says: 'q', cost: 'c' }, { says: 'q', cost: 'd' }, { says: 'q', cost: '' }, r.possibility, r.possibility]);
 });
 await check('an editor is not moved by insistence', () => equal([answerFrom({ brought: 'insistence', stand: 'held', says: 'No.', meant: 'x', remark: 'withdrawn' }), answerFrom('nothing')], [{ brought: 'insistence', stand: 'held', says: 'No.', meant: null, remark: 'stays' }, null]));
 await check('prose is measured, and remarks are tried against passages that go differently', () => {

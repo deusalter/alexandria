@@ -258,7 +258,7 @@ async function run(archiveDir, ms, id, signal) {
     letter = await readable(() => call(pages, letterPrompt({ name, paragraphs: pages, reading: notes, title: material.title, words: lettersWords(paragraphs), poetics: told.poetics, earlier: told.earlier, since: told.since, stranger, ask: it.ask }), { ask: it.ask, derived: [told.earlier, told.since, derived].filter(Boolean).join('\n\n'), rules: true }), (t) => (count(t) > 40 ? t.trim() : null), name);
     await keep('checking', (x) => { x.took.letter = letter; });
   }
-  const last = corrected(letter, await call(pages, checkPrompt({ paragraphs: pages, letter, poetics: told.poetics }), { derived: [told.poetics, letter].filter(Boolean).join('\n\n') }));
+  const last = corrected(letter, await call(pages, checkPrompt({ paragraphs: pages, letter, poetics: told.poetics }), { derived: [told.poetics, letter].filter(Boolean).join('\n\n') }), pages, (await listLetters(archiveDir, ms)).map((l) => l.letter || '').join('\n'));
   const remarks = reading.remarks.map((r, i) => ({ id: `r${i + 1}`, kind: r.kind, says: r.says, ...(r.against && { against: r.against }), rests: r.rests, state: 'open', ...placed(r) }));
   return finish({
     letter: last.letter, moments, account: summary(account), loose: notInPages(last.letter, paragraphs, [told.poetics, told.earlier, told.since, ...stones.loved.map((s) => s.text)].filter(Boolean).join('\n')),
