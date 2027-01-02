@@ -10,7 +10,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { behind, go, studioTarget } from '../router.js';
+import { behind, go, guardAutoScroll, isAutoPicked, studioTarget } from '../router.js';
 import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -157,11 +157,11 @@ const context = shell => ({
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  opened(P) { if (!now) return; now.page = P; if (isAutoPicked()) guardAutoScroll(500); P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
   reveal: () => revealRail(),
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
-  replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  replace: (address, more) => { if (state.route.surface !== 'studio') return; if (isAutoPicked()) guardAutoScroll(500); shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
   backFromPanel: (homeHash) => { const p = behind(); if (p && p.hash === homeHash) shell.back(); else shell.go(homeHash); },
@@ -359,6 +359,7 @@ export function mount(main, route, shell) {
             : {
                 ready: loadEditor().then((mod) => {
                   if (now !== it) return;
+                  if (isAutoPicked()) guardAutoScroll(600);
                   const live = mod.openStudio(it.host, route, baseCtx);
                   it.studio = live;
                   return live.ready;
@@ -370,6 +371,7 @@ export function mount(main, route, shell) {
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => wentElsewhere(e, from, it.host);
     settling = it.studio.ready.then(() => {
+      if (now === it && isAutoPicked()) guardAutoScroll(400);
       if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus();
       if (now === it && wantDash && !parked) scheduleWarm(it, it.studio.id, shell);
     });

@@ -797,7 +797,7 @@ export function startRouter({ fresh = false, first = null } = {}) {
     document.addEventListener('cut', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('compositionstart', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('scroll', (e) => {
-      if (trail.entries[trail.at]?.picked && performance.now() >= scrollGuardUntil && inPageContent(e.target)) touchPicked();
+      if (trail.entries[trail.at]?.picked && !state.place?.arriving && performance.now() >= scrollGuardUntil && inPageContent(e.target)) touchPicked();
     }, { capture: true, passive: true });
     document.addEventListener('keydown', (e) => {
       if (trail.entries[trail.at]?.picked && inPageContent(e.target) && isContentKey(e)) touchPicked();
