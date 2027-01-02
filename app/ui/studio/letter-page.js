@@ -209,7 +209,7 @@ export function mountLetters(host, route, ctx) {
     const line = grows(h('textarea', { class: 'lt-question', rows: 1, 'aria-label': 'Anything you want to ask', placeholder: 'Anything you want to ask?', oninput: (e) => { asking.ask = e.target.value; } }), () => start()); line.value = asking.ask;
     return [h('p', { class: 'lt-sentence' }, pick(name, (here || []).map((a) => ({ label: shortName(agents, a), on: a === asking.agent, act: () => { ctx.store.set('letters.agent', a); set({ agent: a }); } })), 'Who reads'), ' reads ', pick(mine.length > 1 && !same(all) ? `everything up to ${named([last])}` : same(all) && all.length > 1 ? 'the whole draft' : named(mine), which, 'What is read'), ', as ', pick(asking.cold ? 'a stranger' : 'an editor', [{ label: 'an editor', on: !asking.cold, act: () => set({ cold: false }) }, { label: 'a stranger, who is told nothing', on: asking.cold, act: () => set({ cold: true }) }], 'In what part'), '.'),
       asking.cold ? null : line, no ? h('p', { class: 'lt-problem' }, no) : null,
-      h('p', { class: 'lt-ways' }, h('button', { type: 'button', class: 'lt-begin sf-write', disabled: no || !asking.agent ? true : null, onclick: start }, 'Have it read'), it ? act('Not now', () => { asking = null; drawAll(); }) : null)].filter(Boolean);
+      h('p', { class: 'lt-ways' }, h('button', { type: 'button', class: 'lt-begin sf-write primary', disabled: no || !asking.agent ? true : null, onclick: start }, 'Have it read'), it ? act('Not now', () => { asking = null; drawAll(); }) : null)].filter(Boolean);
   }
   let starting = false;
   async function start() {
@@ -237,7 +237,7 @@ export function mountLetters(host, route, ctx) {
 
   function drawHead() {
     const write = () => { const n = asking?.chapters[0] || it?.about.chapters[0] || nowN(), m = open && marks.get(open), c = n && byN(n); if (m && byN(m.what.n)) { ctx.store.set('place.' + id, placeIn(byN(m.what.n), m.what.place.at)); ctx.go(`#studio/${id}/${nn(m.what.n)}`); } else if (c) ctx.go(`#studio/${id}/${nn(n)}`); else ctx.go(`#studio/${id}`); };
-    head.replaceChildren(h('h1', { class: 'sf-title' }, h('a', { href: `#studio/${id}/home` }, draft?.manuscript?.title || UNTITLED)), h('button', { type: 'button', class: 'sf-write', onclick: write }, 'Write'));
+    head.replaceChildren(h('h1', { class: 'sf-title' }, h('a', { href: `#studio/${id}/home` }, draft?.manuscript?.title || UNTITLED)), h('button', { type: 'button', class: 'sf-write primary', onclick: write }, 'Write'));
   }
   function drawAll() { if (dead || !draft) return; drawHead(); drawSheet(); drawSide(); }
   const moving = () => it && (it.state === 'running' || (it.talk || []).some((t) => t.state === 'running'));

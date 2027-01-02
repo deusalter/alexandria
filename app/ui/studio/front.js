@@ -283,12 +283,15 @@ function clickedOffsetInSheet(e, proseEl, rawProse, fallbackOffset) {
   return Math.min(rawTo, rawFrom + clamped);
 }
 
+/** Room at the left of the strip for what stands beside the first chapter. */
+const BESIDE = 12;
+
 /** Resolve a CSS custom property or colour string on an element. */
 function resolveColor(css, raw) {
   if (!raw) return css.getPropertyValue('--accent').trim() || '#8C9AFF';
-  const m = /^var\((--[^,)]+)(?:,\s*([^)]+))?\)$/.exec(String(raw).trim());
+  const m = /^var\((--[^,)]+)(?:,\s*(.+))?\)$/.exec(String(raw).trim()); // what stands after the comma may be a var() again
   if (!m) return raw;
-  return css.getPropertyValue(m[1]).trim() || (m[2] ? m[2].trim() : '') || css.getPropertyValue('--accent').trim();
+  return css.getPropertyValue(m[1]).trim() || (m[2] ? resolveColor(css, m[2]) : '') || css.getPropertyValue('--accent').trim();
 }
 
 /** Wrap a chapter title into at most 2 lines that fit `maxW` on canvas 2D context, never splitting a word. */
@@ -443,8 +446,8 @@ export function mountFront(host, route, ctx) {
     },
       (() => {
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('width', '9');
-        svg.setAttribute('height', '6');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '9');
         svg.setAttribute('viewBox', '0 0 9 6');
         svg.setAttribute('aria-hidden', 'true');
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -775,14 +778,15 @@ export function mountFront(host, route, ctx) {
     if (W <= 0 || H_avail <= 0) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    gaitCanvas.width = Math.round(W * dpr);
+    gaitCanvas.width = Math.round((W + BESIDE) * dpr);
     gaitCanvas.height = Math.round(H_avail * dpr);
-    gaitCanvas.style.width = `${W}px`;
+    gaitCanvas.style.width = `${W + BESIDE}px`;
+    gaitCanvas.style.marginLeft = `${-BESIDE}px`;
     gaitCanvas.style.height = `${H_avail}px`;
 
     const g = gaitCanvas.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, W, H_avail);
+    g.setTransform(dpr, 0, 0, dpr, BESIDE * dpr, 0);
+    g.clearRect(-BESIDE, 0, W + BESIDE, H_avail);
 
     const css = getComputedStyle(root);
     const theme = document.documentElement.dataset.theme || 'mordant';
@@ -1030,7 +1034,7 @@ export function mountFront(host, route, ctx) {
 
   function hitTestGait(clientX, clientY) {
     const r = gaitCanvas.getBoundingClientRect();
-    const px = clientX - r.left;
+    const px = clientX - r.left - BESIDE;
     const py = clientY - r.top;
     const box = layoutBoxes.find((b) => px >= b.x - 6 && px <= b.x + b.w + 6 && py >= b.y && py <= b.y + b.h);
     if (!box) return null;
