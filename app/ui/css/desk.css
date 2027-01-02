@@ -405,7 +405,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 
 /* Chapter Plan slip tucked under the sheet above each chapter title */
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
-.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
+.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; }
 /* The folded slip occupies part of the three lines already above the first title. */
 .cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
 .writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {

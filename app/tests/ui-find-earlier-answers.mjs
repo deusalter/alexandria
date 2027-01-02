@@ -51,7 +51,7 @@ const standIn = async ({ prompt, onDelta }) => {
     reply = 'FOLLOWUP_DRIFT_3ARCMIN: Exactly three arc-minutes of thermal contraction in the brass vernier.';
   } else if (ownPrompt.includes('why does Veren worry about parallax')) {
     reply = 'CH2_OSTERWALD_ASK: Osterwald’s Lemma explains pre-dawn sounding parallax at the northern pier.';
-  } else if (prompt.includes('Chosen words: "Salt Meridian"')) {
+  } else if (/Chosen words[^:]*:\s*"Salt Meridian"/.test(prompt)) {
     reply = 'CH2_MERIDIAN_EXPLAIN: The Salt Meridian correction accounts for freezing mist on Kestler’s vernier scale.';
   } else {
     reply = 'Incidental note mentioning Osterwald in passing while summarizing the harbour tide table.';
