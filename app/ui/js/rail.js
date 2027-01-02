@@ -373,28 +373,32 @@ function updateFoldButton() {
   const foldBtn = document.getElementById('rail-fold');
   const edgeBtn = document.getElementById('rail-edge');
   const left = isLeft();
+  const setAttr = (el, name, val) => { if (el.getAttribute(name) !== val) el.setAttribute(name, val); };
   if (foldBtn) {
-    foldBtn.hidden = !left;
+    if (foldBtn.hidden !== !left) foldBtn.hidden = !left;
     const kept = left && (!isFolded() || (peeking && peekHold));
     const floating = left && isFolded() && peeking && !peekHold;
     const label = kept ? 'Hide navigation' : (floating ? 'Keep navigation open' : 'Show navigation');
     const info = keyed('Ctrl \\', label);
-    foldBtn.title = info.title;
-    foldBtn.setAttribute('aria-label', label);
-    foldBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
-    foldBtn.setAttribute('aria-expanded', String(!isFolded() || peeking));
-    foldBtn.setAttribute('aria-pressed', String(kept));
-    foldBtn.dataset.railAction = kept ? 'hide' : (floating ? 'keep' : 'open');
+    if (foldBtn.title !== info.title) foldBtn.title = info.title;
+    setAttr(foldBtn, 'aria-label', label);
+    setAttr(foldBtn, 'aria-keyshortcuts', info['aria-keyshortcuts']);
+    setAttr(foldBtn, 'aria-expanded', String(!isFolded() || peeking));
+    setAttr(foldBtn, 'aria-pressed', String(kept));
+    const action = kept ? 'hide' : (floating ? 'keep' : 'open');
+    if (foldBtn.dataset.railAction !== action) foldBtn.dataset.railAction = action;
     const pathEl = foldBtn.querySelector('svg path');
-    if (pathEl) pathEl.setAttribute('d', kept ? ICON_HIDE : (floating ? ICON_KEEP : ICON_OPEN));
+    const iconD = kept ? ICON_HIDE : (floating ? ICON_KEEP : ICON_OPEN);
+    if (pathEl && pathEl.getAttribute('d') !== iconD) pathEl.setAttribute('d', iconD);
   }
   if (edgeBtn) {
-    edgeBtn.hidden = !left || !isFolded();
-    edgeBtn.tabIndex = -1; // a strip for the pointer: the keyboard has the button at the top, once
+    const edgeHidden = !left || !isFolded();
+    if (edgeBtn.hidden !== edgeHidden) edgeBtn.hidden = edgeHidden;
+    if (edgeBtn.tabIndex !== -1) edgeBtn.tabIndex = -1; // a strip for the pointer: the keyboard has the button at the top, once
     const info = keyed('Ctrl \\', 'Show navigation');
-    edgeBtn.title = info.title;
-    edgeBtn.setAttribute('aria-label', 'Show navigation');
-    edgeBtn.setAttribute('aria-keyshortcuts', info['aria-keyshortcuts']);
+    if (edgeBtn.title !== info.title) edgeBtn.title = info.title;
+    setAttr(edgeBtn, 'aria-label', 'Show navigation');
+    setAttr(edgeBtn, 'aria-keyshortcuts', info['aria-keyshortcuts']);
   }
 }
 
@@ -689,9 +693,12 @@ function minHeadWidth() {
 function syncPeekWidth() {
   const html = document.documentElement;
   if (!isLeft() || !peeking || !html.classList.contains('book-pages')) {
-    html.style.removeProperty('--rail-peek-w');
-    if (savedRailW >= RAIL_MIN_W && savedRailW < 252) html.dataset.railNarrow = 'true';
-    else delete html.dataset.railNarrow;
+    if (html.style.getPropertyValue('--rail-peek-w')) html.style.removeProperty('--rail-peek-w');
+    if (savedRailW >= RAIL_MIN_W && savedRailW < 252) {
+      if (html.dataset.railNarrow !== 'true') html.dataset.railNarrow = 'true';
+    } else if ('railNarrow' in html.dataset) {
+      delete html.dataset.railNarrow;
+    }
     return;
   }
   const col = document.querySelector('.book.turned .column');
@@ -798,6 +805,27 @@ function syncLibraryLeadButtons(hideButtons) {
   }
 }
 
+const CORNER_HOLD = '.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden])';
+
+function syncCornerQuiet() {
+  const corner = document.getElementById('rail-corner');
+  if (!corner) return;
+  const html = document.documentElement, body = document.body;
+  if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek === 'true') {
+    corner.classList.remove('is-quiet');
+    return;
+  }
+  const wantQuiet = body.classList.contains('writing')
+    || body.classList.contains('chrome-quiet')
+    || body.classList.contains('book-away')
+    || (body.classList.contains('quiet') && !document.querySelector('.reading-host:not(.away)'));
+  const held = wantQuiet && Boolean(
+    document.querySelector(CORNER_HOLD)
+    || document.activeElement?.closest?.('.note'),
+  );
+  corner.classList.toggle('is-quiet', wantQuiet && !held);
+}
+
 /** Syncs root attributes for left-bar mode, overlay, folded, and peek states. */
 export function syncRailState() {
   const html = document.documentElement;
@@ -822,7 +850,7 @@ export function syncRailState() {
     waitLeaveEdge = false;
     wasRailFloating = false;
     clearFootFade();
-    if (head) head.inert = finderOpen;
+    if (head && head.inert !== finderOpen) head.inert = finderOpen;
     clearRailFace(head);
     syncCornerPlacement(false);
     syncStampPlacement(false);
@@ -830,8 +858,9 @@ export function syncRailState() {
     releaseLibraryAdd();
     releaseGraphFoot();
     const here = document.getElementById('rail-here');
-    if (here) here.hidden = true;
+    if (here && !here.hidden) here.hidden = true;
     updateFoldButton();
+    syncCornerQuiet();
     lastRouteHash = curHash;
     lastRouteSurface = curSurface;
     if (lastLayoutSig !== 'top') {
@@ -840,7 +869,7 @@ export function syncRailState() {
     }
     return;
   }
-  html.dataset.nav = 'left';
+  if (html.dataset.nav !== 'left') html.dataset.nav = 'left';
   refreshZoom();
   const writing = isStudioWriting();
   const reading = isReaderSurface();
@@ -879,9 +908,18 @@ export function syncRailState() {
   }
   const instantJump = Boolean(((!lastRouteHash && folded) || (nearRoute && wasFolded && !folded)) && head);
   if (instantJump) html.classList.add('rail-instant');
-  html.dataset.rail = over ? 'over' : 'dock';
-  if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
-  if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
+  const nextRail = over ? 'over' : 'dock';
+  if (html.dataset.rail !== nextRail) html.dataset.rail = nextRail;
+  if (folded) {
+    if (html.dataset.railFolded !== 'true') html.dataset.railFolded = 'true';
+  } else if ('railFolded' in html.dataset) {
+    delete html.dataset.railFolded;
+  }
+  if (peeking) {
+    if (html.dataset.railPeek !== 'true') html.dataset.railPeek = 'true';
+  } else if ('railPeek' in html.dataset) {
+    delete html.dataset.railPeek;
+  }
   syncPeekWidth();
   syncFootOcclusion();
   if (instantJump) {
@@ -891,12 +929,14 @@ export function syncRailState() {
   const hiddenBar = Boolean(folded && !peeking && !headFocused);
   syncCornerPlacement(true);
   const corner = document.getElementById('rail-corner');
-  if (corner) corner.inert = finderOpen;
+  if (corner && corner.inert !== finderOpen) corner.inert = finderOpen;
   syncStampPlacement(hiddenBar);
-  if (head) head.inert = finderOpen || hiddenBar;
+  const nextHeadInert = Boolean(finderOpen || hiddenBar);
+  if (head && head.inert !== nextHeadInert) head.inert = nextHeadInert;
   const here = document.getElementById('rail-here');
-  if (here) here.hidden = false;
+  if (here && here.hidden) here.hidden = false;
   updateFoldButton();
+  syncCornerQuiet();
   const docked = !over && !folded;
   const handOver = !folded;
   if (state.route?.surface === 'human-memory') {
@@ -3312,7 +3352,7 @@ export function initRail() {
   }, true);
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection?.();
-    if (sel && !sel.isCollapsed && sel.anchorNode) {
+    if (sel && sel.rangeCount > 0 && !sel.getRangeAt(0).collapsed && sel.anchorNode) {
       const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
       if (el?.closest?.('.column, .cm-content')) {
         lastSelAt = Date.now();
@@ -3469,6 +3509,9 @@ export function initRail() {
     }
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  window.addEventListener('alexandria:rail-corner', syncCornerQuiet);
+  document.addEventListener('focusin', () => { if (document.documentElement.dataset.railFolded === 'true') syncCornerQuiet(); });
+  document.addEventListener('focusout', () => { if (document.documentElement.dataset.railFolded === 'true') requestAnimationFrame(syncCornerQuiet); });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
   on('search:open', () => { if (peeking) setPeek(false, { immediate: true }); });

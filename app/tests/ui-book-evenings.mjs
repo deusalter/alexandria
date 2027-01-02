@@ -29,6 +29,20 @@ await t.runner.check('a twenty-second return after six evenings changes neither 
   equal(await p.locator('.read-time:visible').count(), 0, 'no countdown beside the last line');
   ok(await line.evaluate(el => el.getBoundingClientRect().bottom <= el.parentNode.querySelector('.be-book').getBoundingClientRect().top), 'above the next books');
 });
+await t.runner.check('time left returns when leaving the end of the book', async () => {
+  const p = await t.page('#reader/t-heart-of-darkness-1');
+  await p.route('**/api/reading/clock', r => r.fulfill({ json: { pace: 180, any: true } }));
+  await p.evaluate(() => { const s = document.querySelector('.page-run'); if (s) s.scrollTop = 40; });
+  await p.locator('.read-foot .read-time:visible').waitFor({ timeout: 5000 });
+  await p.evaluate(id => { location.hash = '#reader/' + id; }, last);
+  await p.waitForFunction(id => AX.state.page?.flow?.active?.id === id, last);
+  await finish(p);
+  await p.locator('.be-time:not(:empty)').waitFor({ timeout: 5000 });
+  equal(await p.locator('.read-time:visible').count(), 0, 'hidden at the end of the book');
+  await p.evaluate(() => { location.hash = '#reader/t-heart-of-darkness-1'; });
+  await p.waitForFunction(() => AX.state.page?.flow?.active?.id === 't-heart-of-darkness-1');
+  await p.locator('.read-foot .read-time:visible').waitFor({ timeout: 5000 });
+});
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
   const p = await open();
   await p.evaluate(() => AX.state.page.flow.setType({ turned: true, size: 20 }));

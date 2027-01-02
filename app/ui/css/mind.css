@@ -1371,7 +1371,7 @@ html[data-theme] .gloss .mk-asked { font-family: var(--f-you); font-size: var(--
 .reading-host .dl-dock { max-height: calc(100% - var(--s-5) - 56 * var(--u)); }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
-#main:has(> .dl-out) { --covered: yes; } @container style(--covered: yes) { #main > :not(.dl-out, .path) { visibility: hidden; } }   /* asked of #main alone: "#main:has(…) > :not(…)" makes the browser look at every word on the page whenever anything on it changes */
+#main.has-dl-out > :not(.dl-out, .path) { visibility: hidden; }
 .dl-out > .dl-close { opacity: 1; right: var(--s-3); top: var(--s-3); height: var(--control-h); color: var(--ground-soft); z-index: 3; }
 .dl-out .dlg > .dl-close { display: none; }
 html[data-hangs] .dl-out > .dl-close { top: calc(44 * var(--u)); }
@@ -1472,8 +1472,8 @@ html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(
 #main { --desk-w: 0px; --desk-h: 0px; }
 body.on-desk #main { --desk-w: clamp(330 * var(--u), 30vw, 520 * var(--u)); }
 body.on-desk #main > .reader-place { width: calc(100% - var(--desk-w)); height: calc(100% - var(--path-h, 0px) - var(--desk-h)); }
-body.on-desk #main:has(.desk-beside:not([hidden])) { --desk-w: 0px; --desk-h: 0px; }
-body.on-desk #main:has(.desk-beside:not([hidden])) > .dk { display: none; }
+body.on-desk #main[data-surface="studio"]:has(.desk-beside:not([hidden])) { --desk-w: 0px; --desk-h: 0px; }
+body.on-desk #main[data-surface="studio"]:has(.desk-beside:not([hidden])) > .dk { display: none; }
 html .dk.mk-agent[data-agent] { position: absolute; inset: 0 0 var(--path-h, 0px) auto; width: var(--desk-w); margin: 0; box-sizing: border-box; display: flex; flex-direction: column; padding: var(--s-4) var(--s-5) var(--s-5) !important; font-size: var(--t-3); text-decoration: none; }
 html[data-theme] .dk > .dk-by.mk-name { margin: 0 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); }
 .dk-pile { position: relative; z-index: 0; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: calc(16 * var(--u)); padding-right: calc(10 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-block: calc(5 * var(--u)); }

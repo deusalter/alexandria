@@ -1715,7 +1715,10 @@ export function mount(host, route, ctx) {
     const busy = barsBusy();
     const hide = Boolean(yes && !ctx.quote && flow.type.turned && !busy);
     const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(px, py));
-    root.classList.toggle('away', Boolean(yes && !busy));
+    const wasAway = root.classList.contains('away');
+    const nextAway = Boolean(yes && !busy);
+    root.classList.toggle('away', nextAway);
+    if (wasAway !== nextAway) window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
     if (!ctx.quote && flow.type.turned) {
       document.body.classList.toggle('book-away', hide);
       ctx.quiet?.(hide);

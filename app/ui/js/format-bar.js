@@ -132,8 +132,10 @@ export function formatBar({
   function hide() {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
+    const wasOpen = !bar.hidden;
     bar.hidden = true;
     delete bar.dataset.place;
+    if (wasOpen) window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
   }
 
   function place() {
@@ -150,7 +152,9 @@ export function formatBar({
     sync();
     bar.style.left = '0px';
     bar.style.top = '0px';
+    const wasHidden = bar.hidden;
     bar.hidden = false;
+    if (wasHidden) window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
     const width = bar.offsetWidth, height = bar.offsetHeight;
     if (!width || !height) return hide();
 

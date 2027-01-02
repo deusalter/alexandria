@@ -76,7 +76,7 @@ export function fetchScreen(name) {
 let lastAct = -Infinity;
 if (typeof window !== 'undefined') {
   const bump = () => { lastAct = performance.now(); };
-  for (const ev of ['keydown', 'pointerdown', 'wheel', 'scroll', 'hashchange']) {
+  for (const ev of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'scroll', 'hashchange']) {
     window.addEventListener(ev, bump, { capture: true, passive: true });
   }
 }

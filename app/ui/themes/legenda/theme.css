@@ -925,7 +925,7 @@ html[data-theme=legenda][data-light=night] .selbar {
   border-color: var(--lg-edge);
   box-shadow: 0 10px 30px var(--lg-shadow), 0 2px 8px var(--lg-shadow);
 }
-html[data-theme=legenda] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=legenda] :is(.reading-host.has-panel:not(.panel-searching), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
 html[data-theme=legenda] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;
@@ -947,7 +947,7 @@ html[data-theme=legenda][data-light=night] .leaf-stack {
 }
 html[data-theme=legenda][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
 /* An open panel has an edge of its own there. */
-html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
+html[data-theme=legenda] :is(.reading-host.has-panel, .desk-host:has(> .page-panel:not([hidden]))) .lg-rule-v.left { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */
 html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 260px), transparent 0), repeating-linear-gradient(-56deg, #000 0 7px, transparent 8px 13px), linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 170px), transparent calc(var(--laid) * (100% + 260px))); --comes-by: add, intersect; }
 

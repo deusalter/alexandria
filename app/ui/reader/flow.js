@@ -104,7 +104,8 @@ export function makeFlow(scroller, o) {
   const onPtrUp = () => { pointerDown = false; };
   scroller.addEventListener('pointerdown', onPtrDown);
   for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, onPtrUp);
-  const hasSelection = (P) => { if (pointerDown) return true; const s = getSelection?.(); return Boolean(s && !s.isCollapsed && P?.col?.contains(s.anchorNode)); };
+  // Range.collapsed checks DOM endpoints without forcing Blink's VisibleSelection layout/style recalc.
+  const hasSelection = (P) => { if (pointerDown) return true; const s = getSelection?.(); return Boolean(s && s.rangeCount > 0 && !s.getRangeAt(0).collapsed && P?.col?.contains(s.anchorNode)); };
   const flushPendingFaces = () => {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
@@ -980,7 +981,9 @@ export function makeFlow(scroller, o) {
   }
 
   // Composes a mounted off-screen neighbour chapter in idle slices so scrolled beside() never stalls opening or scrolling.
-  const userBusy = () => wheeling || carrying || leafBed.busy || hasSelection(active) || (performance.now() - lastUserAt < 280);
+  const userBusy = () => wheeling || carrying || leafBed.busy || hasSelection(active)
+    || Boolean(document.querySelector('.page-panel:not([hidden]), .type-line:not([hidden]), .selbar:not([hidden])'))
+    || (performance.now() - lastUserAt < 1200);
   async function composeBeside(P, activeId, aboveActive = false) {
     if (dead || suspended || type.turned || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
     const g = geo, setting = g.letters + g.measure;
@@ -3683,7 +3686,7 @@ export function makeFlow(scroller, o) {
   const onUser = () => { lastUserAt = performance.now(); };
   const onPointerQuiet = () => { lastUserAt = performance.now(); active?.quietFocus?.(); };
   scroller.addEventListener('scroll', onScroll, { passive: true });
-  scroller.addEventListener('pointermove', onUser, { passive: true });
+  window.addEventListener('pointermove', onUser, { passive: true });
   scroller.addEventListener('pointerdown', onPointerQuiet, { passive: true });
   window.addEventListener('keydown', onUser, { passive: true });
   // Turned: what the keyboard reaches on another page, a footnote's mark for one, the browser brings into view by itself,
@@ -3911,7 +3914,7 @@ export function makeFlow(scroller, o) {
     clearLanding();
     arrive(); endCarry(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false;
     active?.page?.classList.remove('selecting-all');
-    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); document.fonts.removeEventListener('loadingdone', faces);
+    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); window.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); document.fonts.removeEventListener('loadingdone', faces);
     for (const P of pages.values()) releaseOrnaments(P);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
@@ -3921,7 +3924,7 @@ export function makeFlow(scroller, o) {
     syncRootClasses(geo);
     lie();
     document.fonts.addEventListener('loadingdone', faces);
-    ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); scroller.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onPointerQuiet, { passive: true });
+    ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); window.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onPointerQuiet, { passive: true });
     for (const P of pages.values()) if (P.page) above.observe(P.page);
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
     return !geo || k !== size || geo.scale !== (o.scale?.() || 1);
@@ -3961,5 +3964,5 @@ export function makeFlow(scroller, o) {
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, syncRibbon: lie, readyForMeasure, startMeasureChapter, measureChapter, startMeasureLong, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, leadOf: (P) => facing.leadOn(P), get mate() { return facing.mate; }, get geo() { return geo; }, get fontGen() { return fontGen; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('pointerdown', onTouch, true); facing.destroy(); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
+    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); window.removeEventListener('pointermove', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointerdown', onPointerQuiet); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('pointerdown', onTouch, true); facing.destroy(); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }

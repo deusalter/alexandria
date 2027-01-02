@@ -296,34 +296,43 @@ await check('scrolled reading: pressing empty margin while finishing a note, dic
     return null;
   });
   ok(emptyMarginPt, 'found visible empty spot in scrolled right margin');
-  const countBefore = await p.locator('.book .note').count();
+  const chNotes = p.locator('.book[data-text="t-moby-dick-2"] .note');
+  const noEmptyNotes = async (label) => {
+    const empties = await p.evaluate(() => [...document.querySelectorAll('.book .note .nt')].filter((el) => !el.textContent.trim()).length);
+    equal(empties, 0, `${label}: no empty notes left behind`);
+  };
+  const countBefore = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   await p.waitForFunction(() => !document.activeElement?.matches?.('.nt'));
-  equal(await p.locator('.book .note').count(), countBefore, 'pressing empty right margin finishes the note without starting a second note');
+  equal(await chNotes.count(), countBefore, 'pressing empty right margin finishes the note without starting a second note');
+  await noEmptyNotes('after finishing note');
 
   // Next press in empty right margin starts a new note
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await p.waitForSelector('.note .nt:focus');
   await p.keyboard.press('Escape');
   await still(p);
+  await noEmptyNotes('after Escape on empty margin note');
 
   // Dictionary open in scrolled reading -> clicking empty right margin only closes it
   await p.keyboard.press('w');
   await p.waitForSelector('.word-leaf:not([hidden])');
-  const countBeforeDict = await p.locator('.book .note').count();
+  const countBeforeDict = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   equal(await p.locator('.word-leaf:not([hidden])').count(), 0, 'dictionary closed in scrolled reading');
-  equal(await p.locator('.book .note').count(), countBeforeDict, 'closing dictionary by pressing empty margin does not create a note');
+  equal(await chNotes.count(), countBeforeDict, 'closing dictionary by pressing empty margin does not create a note');
+  await noEmptyNotes('after closing dictionary');
 
   // Selection open in scrolled reading -> clicking empty right margin only clears it
   await selectIn(p, 'any');
-  const countBeforeSel = await p.locator('.book .note').count();
+  const countBeforeSel = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   ok(await p.evaluate(() => getSelection().isCollapsed), 'selection cleared in scrolled reading');
-  equal(await p.locator('.book .note').count(), countBeforeSel, 'clearing selection by pressing empty margin does not create a note');
+  equal(await chNotes.count(), countBeforeSel, 'clearing selection by pressing empty margin does not create a note');
+  await noEmptyNotes('after clearing selection');
 
   await p.close();
 });
@@ -374,9 +383,9 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       await p.keyboard.press('Escape');
       await still(p);
     }
-    await selectIn(p, spread ? 'left' : 'any');
+    await selectIn(p, spread ? 'right' : 'any');
     await p.click('.selbar button:text-is("Mark")');
-    await p.waitForSelector('mark.hl');
+    await p.waitForSelector('mark.hl:not(.noted)');
     await p.evaluate(() => getSelection().removeAllRanges());
     await still(p);
     const sheet = await sheetOf(p);

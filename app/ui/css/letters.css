@@ -157,7 +157,7 @@ html[data-theme="habitus"] .writing-page .margin.left > .lt-near { padding-inlin
 html[data-theme=zwischenraum][data-light=day] .writing-page[data-lit="claude"] { --lt-lit: #423659; }   /* the words stand on the light leaf */
 html[data-theme=zwischenraum][data-light=day] .writing-page[data-lit="codex"] { --lt-lit: #1d4656; }
 html[data-theme=zwischenraum][data-light=day] .writing-page[data-lit="antigravity"] { --lt-lit: #5c430e; }
-::highlight(remark) { background-color: color-mix(in srgb, var(--lt-lit) 18%, transparent); }
+.writing-page::highlight(remark) { background-color: color-mix(in srgb, var(--lt-lit) 18%, transparent); }
 html body .desk-sides .said-spot[data-sign] { color: var(--v-claude, var(--p-claude)); } html body .desk-sides .said-spot[data-sign][data-agent="codex"] { color: var(--v-codex, var(--p-codex)); } html body .desk-sides .said-spot[data-sign][data-agent="antigravity"] { color: var(--v-antigravity, var(--p-antigravity)); }
 .said-spot[data-sign]::before { content: none; } .said-spot[data-sign] .lt-sign { display: block; width: 16px; height: 16px; margin: auto; stroke: currentColor; } .said-spot[data-sign]:is(:hover, [aria-expanded="true"]) .lt-sign { stroke-width: 2.2; }
-@media (forced-colors: active) { ::highlight(remark) { background-color: Highlight; color: HighlightText; } }
+@media (forced-colors: active) { .writing-page::highlight(remark) { background-color: Highlight; color: HighlightText; } }

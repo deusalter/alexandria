@@ -1018,7 +1018,7 @@ html[data-theme=tacet] #toast {
 
 /* ---------- Furniture ---------- */
 /* an open list reaches as far as the numbers: they step aside for it */
-html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { opacity: 0; }   /* not visibility: each of its thousands of strokes would inherit that, and be styled again */
+html[data-theme=tacet] :is(.reading-host.has-panel, .desk-host:has(> .page-panel:not([hidden]))) .furniture > svg { opacity: 0; }   /* not visibility: each of its thousands of strokes would inherit that, and be styled again */
 
 /* The contents of a book: at the end of each line, how long the chapter is, as a note (values.js). */
 html[data-theme=tacet] .page-panel .pp-row.chapter { padding-right: calc(46 * var(--u)); }
