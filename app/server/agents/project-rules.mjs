@@ -7,6 +7,7 @@ import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs
 import { httpError } from '../http.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { setExclusion, exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { getNote, validateRelPath } from '../notes/store.mjs';
@@ -163,8 +164,12 @@ export async function followRules(dir, from, to, was, now, linkRevisions) {
   });
 }
 
+const refOf = anchor => anchor?.ref || anchor?.textId || anchor?.workId || anchor?.refs?.[0] || '';
+const novelAt = async (dir, ref) => ref.startsWith('note:') ? (await novelOfNote(dir, validateRelPath(ref.slice(5)))).novel : novelOf(dir, ref.split(/[/:]/)[0]).catch(() => null);
+
+// Each with the work it is read for: what you left out of that work is not read for it, whoever asks.
 async function applicable(dir, anchor, discover = false) {
-  const ref = anchor?.ref || anchor?.textId || anchor?.workId || anchor?.refs?.[0] || '';
+  const ref = refOf(anchor);
   if (!/^(ms-|note:)/.test(ref)) return [];
   const list = await choices(dir);
   if (!list.length && !discover) return [];
@@ -172,8 +177,8 @@ async function applicable(dir, anchor, discover = false) {
   if (ref.startsWith('note:')) {
     try { path = validateRelPath(ref.slice(5)); } catch { return []; }
   }
-  const novel = path ? (await novelOfNote(dir, path)).novel : await novelOf(dir, ref.split(/[/:]/)[0]).catch(() => null);
-  const chosen = list.filter(r => (path && !r.work && within(path, r.folder) && inScope(r)) || (novel && forWork(r, novel)));
+  const novel = await novelAt(dir, ref), book = novel && { book: novel.id };
+  const chosen = list.filter(r => (path && !r.work && within(path, r.folder) && inScope(r)) || (novel && forWork(r, novel))).map(r => ({ ...r, ...book }));
   if (!discover || (!path && !novel)) return chosen;
   // A picker on a loose note belongs to its folder tree. A work has its own bound folders.
   const top = path && path.includes('/') ? path.split('/')[0] : '';
@@ -182,14 +187,19 @@ async function applicable(dir, anchor, discover = false) {
   for (const n of files) {
     if (!skillFile(n.path) || chosen.some(r => r.path === n.path)) continue;
     if (novel ? !inFolders(n.path, novel.folders) : top ? !within(n.path, top) : !beside(n.path)) continue;
-    chosen.push({ path: n.path, skill: true, once: true });
+    chosen.push({ path: n.path, skill: true, once: true, ...book });
   }
   return chosen;
 }
 
 export async function ruleReader(dir) {
   const exclusions = await exclusionsForAgents(dir), map = exclusions.items.length ? await loadArchiveExclusionMap(dir) : null;
-  const lookupCtx = { lookup: null };
+  const lookupCtx = { lookup: null }, allows = new Map();
+  const mayGo = async (rule, path) => {
+    if (!rule.book) return true;
+    if (!allows.has(rule.book)) allows.set(rule.book, bookAllowance(dir, rule.book));
+    return (await allows.get(rule.book)).mayGo('note:' + path, 'note');
+  };
   const folderAllowed = (rel) => {
     const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     return evaluateAgentAccess(exclusions, folder, { isFolder: true }).allowed
@@ -197,14 +207,14 @@ export async function ruleReader(dir) {
   };
   return async (rule, file) => {
     if (rule.work && matchExclusion(exclusions, rule.work, { manuscriptId: rule.work }, map)) return null;
-    if (rule.skill && !folderAllowed(rule.path)) return null;
+    if (!await mayGo(rule, rule.path) || (rule.skill && !folderAllowed(rule.path))) return null;
     const { note } = await readAllowedLinkedNote(dir, rule.path, exclusions, map, { lookupCtx });
     if (note?.path !== rule.path || (note.rev !== rule.rev && !(rule.once && !rule.rev))) return null;
     if (file === undefined) return note;
     const path = rule.skill && companion(rule.path, file);
-    if (!path || !folderAllowed(path)) return null;
+    if (!path || !folderAllowed(path) || !await mayGo(rule, path)) return null;
     const other = await readAllowedLinkedNote(dir, path, exclusions, map, { lookupCtx });
-    if (other.notFound && /\.txt$/i.test(path)) {
+    if (other.notFound && /\.txt$/i.test(path) && await mayGo(rule, path + '.md')) {
       const copy = await readAllowedLinkedNote(dir, path + '.md', exclusions, map, { lookupCtx });
       return copy.note?.path === path + '.md' ? copy.note : null;
     }
@@ -250,12 +260,12 @@ const intro = 'Project rules selected by the writer. Apply them to the request, 
 export async function projectRules(dir, agent, anchor, prompt = '', typed = '', pinned) {
   const none = { items: [], text: '' };
   const all = await applicable(dir, anchor);
-  const picked = (await namedSkills(dir, anchor, typed)).skills || [];
+  const picked = (await namedSkills(dir, anchor, typed)).skills || [], book = picked.length ? (await novelAt(dir, refOf(anchor)))?.id : null;
   for (const { path, rev, name } of picked) {
     if (pinned && !pinned.some(p => p.path === path && p.rev === rev && p.name === name)) continue;
     const match = all.find(r => r.path === path && r.rev === rev);
     if (match) match.requested = name;
-    else all.push({ path, rev, once: true, skill: true, requested: name });
+    else all.push({ path, rev, once: true, skill: true, requested: name, ...(book && { book }) });
   }
   const rules = await available(dir, all.sort((a, b) => Number(!!b.always) - Number(!!a.always)));
   if (!rules.length) return none;

@@ -20,6 +20,7 @@ const ALLOWED = [
   /= list\([`'](i i'm|a an the) /,
   /^\s*'he her him his she ' \+$/,
   /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
+  /^const COMMON = new Set\(\('the a an and or but nor for so yet /, // words so common that their return says nothing, in readers/measure.mjs
   /^const LEADS = new Set\('a about above after /, // words that lead on to the next
   /^const SMALL = new Set\(\[\.\.\.COMMON, \.\.\..i me my we us our you your he him his she her /,
   /^\s*en: 'the and of to a in that is it was i he for /,

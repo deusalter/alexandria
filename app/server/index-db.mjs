@@ -989,6 +989,7 @@ const TOLD_OF = [
   ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
   ['asked', /^manuscripts\/([^/]+)\/asked\/a-\d+\.json$/],
+  ['letters', /^manuscripts\/([^/]+)\/(?:letters\/l-[^/]+|poetics)\.json$/],
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
 /** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
