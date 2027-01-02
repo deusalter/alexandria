@@ -891,7 +891,7 @@ await check('turning forward over two chapter ends, back over one, and switching
       const pl = AX.state.page.flow.place();
       return { id: AX.state.page.id, block: pl?.block || null, at: pl?.at || 0 };
     });
-    ok(beforeScroll.id === 't-eighty-6' && beforeScroll.block, `${label}: captured reading place before Scroll (${JSON.stringify(beforeScroll)})`);
+    equal(beforeScroll.id, 't-eighty-6', `${label}: captured reading place before Scroll (${JSON.stringify(beforeScroll)})`);
 
     // Press P to switch to Scroll and wait for neighbours to mount in book order.
     await p.keyboard.press('p');
@@ -910,7 +910,9 @@ await check('turning forward over two chapter ends, back over one, and switching
       const tops = books.map((el) => Math.round(el.getBoundingClientRect().top));
       const pl = AX.state.page.flow.place();
       const sc = document.querySelector('.page-run').getBoundingClientRect();
-      const targetEl = wantBlock ? document.querySelector(`.book[data-text="t-eighty-6"] [data-block="${wantBlock}"]`) : null;
+      const targetEl = wantBlock
+        ? document.querySelector(`.book[data-text="t-eighty-6"] [data-block="${wantBlock}"]`)
+        : document.querySelector('.book[data-text="t-eighty-6"] .text-title, .book[data-text="t-eighty-6"] .blk');
       const tr = targetEl ? targetEl.getBoundingClientRect() : null;
       const targetVisible = Boolean(tr && tr.bottom > sc.top - 4 && tr.top < sc.bottom + 4);
       return { ids, indices, tops, activeId: AX.state.page.id, block: pl?.block || null, targetVisible };
@@ -924,7 +926,7 @@ await check('turning forward over two chapter ends, back over one, and switching
     equal(slice, ['t-eighty-5', 't-eighty-6', 't-eighty-7'],
       `${label}: chapters 5, 6, 7 must stand in order 5, 6, 7 in Scroll (${JSON.stringify(inScroll.ids)})`);
     equal(inScroll.activeId, 't-eighty-6', `${label}: active chapter stays ch 6 in Scroll`);
-    ok(inScroll.targetVisible || inScroll.block === beforeScroll.block,
+    ok(inScroll.targetVisible && (beforeScroll.block == null ? inScroll.block === null : true),
       `${label}: reading place stays visible in Scroll (${JSON.stringify({ beforeScroll, inScroll })})`);
 
     // Press P to switch back to Pages and verify active chapter and place stay intact.
@@ -934,14 +936,14 @@ await check('turning forward over two chapter ends, back over one, and switching
     const backInPages = await p.evaluate((wantBlock) => {
       const pl = AX.state.page.flow.place();
       const P = AX.state.page.flow.active;
-      const el = wantBlock ? P?.blocks?.get(wantBlock)?.el : null;
+      const el = wantBlock ? P?.blocks?.get(wantBlock)?.el : P?.col?.querySelector('.text-title, .blk');
       const col = P?.col?.getBoundingClientRect();
       const rects = el ? [...el.getClientRects()] : [];
       const inView = Boolean(col && rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1));
       return { id: AX.state.page.id, block: pl?.block || null, inView };
     }, beforeScroll.block);
     equal(backInPages.id, 't-eighty-6', `${label}: switching back to Pages stays on ch 6`);
-    ok(backInPages.inView || backInPages.block === beforeScroll.block,
+    ok(backInPages.inView && backInPages.block === beforeScroll.block,
       `${label}: switching back to Pages keeps the same reading place (${JSON.stringify({ beforeScroll, backInPages })})`);
 
     await p.close();
