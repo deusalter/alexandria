@@ -48,6 +48,7 @@ export function makeAsking(o) {
     }
     if (plan) showMode();
   }
+  const submit = () => (both && !answer.hidden && answer.classList.contains('thr-primary') ? reply() : send());
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it', hidden: true }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const check = h('button', { type: 'button', class: 'thr-check-notes', hidden: true, onclick: () => send(true) }, 'Check this chapter against my notes');
   const showCheck = () => { check.hidden = !!(line.value.trim() || !agents?.length || team || o.after || !o.about.n || mends || !plan?.notes.some(n => n.open)); };
@@ -219,7 +220,7 @@ export function makeAsking(o) {
       const addr = addressedAgent(line.value, listNow || []);
       if (addr.signedOut && addr.agent !== allowOnce) {
         signedOutAgent = addr.agent;
-        say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send()) }));
+        say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => submit()) }));
       } else if (addr.unresolved) {
         signedOutAgent = null;
         say(unresolvedHandleNotice(addr));
@@ -271,7 +272,7 @@ export function makeAsking(o) {
     const addr = listNow ? addressedAgent(line.value, listNow) : { agent: null, signedOut: false, unresolved: false, text: line.value.trim() };
     if (addr.signedOut && addr.agent !== allowOnce) {
       signedOutAgent = addr.agent;
-      say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send()) }));
+      say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => submit()) }));
       return;
     }
     if (addr.unresolved) {
@@ -379,7 +380,7 @@ export function makeAsking(o) {
     if (!dead && agents) agent = pickAgent(agents, agentListNow());
   }
   el.addEventListener('keydown', (e) => {
-    if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelector('button'))?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); if (both && !answer.hidden && answer.classList.contains('thr-primary')) reply(); else send(); }
+    if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelector('button'))?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); submit(); }
   });
   /** What you asked before and does not stand here. */
   function earlier(l, quiet = false) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; grownBefore = before.hidden; if (!quiet) o.grown(); }

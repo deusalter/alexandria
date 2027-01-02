@@ -840,7 +840,7 @@ try {
       await p.waitForSelector('.ex-follow');
       await p.keyboard.press('Escape');
 
-      // 4. Studio (Draft): expired cache -> holds @claude, keeps words.
+      // 4. Studio (Draft): expired cache -> holds @claude for both Work and Answer, keeps words; Ask anyway on a question sends Answer (not Work) to Claude.
       studioCalls.length = 0;
       await p.goto('about:blank');
       await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
@@ -848,14 +848,27 @@ try {
       await p.keyboard.press('Alt+k');
       await p.waitForSelector('.thr-asking .thr-ask');
       await expireCache(false);
-      await p.locator('.thr-asking .thr-ask').fill('@claude expired studio work');
+      await p.locator('.thr-asking .thr-ask').fill('@claude tighten this expired opening');
       await p.locator('.thr-asking .thr-ask').press('Enter');
       await p.waitForSelector('.thr-asking .thr-notice .no-agent-link');
       await p.waitForTimeout(150);
       assert.equal(studioCalls.length, 0, 'Studio Work after TTL expiry must not route signed-out @claude to Codex');
-      assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), '@claude expired studio work');
-      await p.locator('.thr-asking .thr-ask').fill('');
+      assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), '@claude tighten this expired opening');
+
+      // Asking a question with signed-out @claude and pressing "Ask anyway" must route as Answer (never Work) to Claude.
+      hold = held();
+      calls = [];
+      await p.locator('.thr-asking .thr-ask').fill('@claude what does this opening mean?');
+      await p.waitForSelector('.thr-asking .thr-notice .dl-ask-anyway');
+      await p.locator('.thr-asking .thr-notice .dl-ask-anyway').click();
+      await waitForCondition(() => calls.length === 1, 'Studio Answer Ask anyway did not send to Claude');
+      assert.equal(calls[0].agent, 'claude', 'Studio question Ask anyway must route to Claude');
+      assert.equal(readerPromptOf(calls[0].prompt), 'what does this opening mean?', 'Studio question Ask anyway must strip @claude');
+      assert.equal(studioCalls.length, 0, 'Studio question Ask anyway must stay read-only Answer, never Work');
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
       await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
 
       // 5. Notes: expired cache -> holds @claude, keeps words.
       calls = [];
@@ -936,7 +949,8 @@ try {
       await p.waitForSelector('.ex-follow');
       await p.keyboard.press('Escape');
 
-      // 4. Studio (Draft): @codex with NO cached list at all awaits /api/agents and routes to codex with handle stripped.
+      // 4. Studio (Draft): @codex with NO cached list at all awaits /api/agents and routes to codex with handle stripped;
+      //    words decide Work vs Answer, never the @name.
       await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
       studioCalls.length = 0;
       await p.goto('about:blank');
@@ -945,11 +959,29 @@ try {
       await p.keyboard.press('Alt+k');
       await p.waitForSelector('.thr-asking .thr-ask');
       await expireCache(true);
-      await p.locator('.thr-asking .thr-ask').fill('@codex signed-in studio work');
+      await p.locator('.thr-asking .thr-ask').fill('@codex tighten this opening');
       await p.locator('.thr-asking .thr-ask').press('Enter');
       await waitForCondition(() => studioCalls.length === 1, 'Studio Work @codex did not send');
       assert.equal(studioCalls[0].agent, 'codex', 'Studio Work @codex after TTL expiry must route to codex');
-      assert.equal(studioCalls[0].ask, 'signed-in studio work', 'Studio Work must strip @codex: ' + JSON.stringify(studioCalls[0]));
+      assert.equal(studioCalls[0].ask, 'tighten this opening', 'Studio Work must strip @codex: ' + JSON.stringify(studioCalls[0]));
+
+      // 4b. Studio (Draft) question with @codex and NO cached list at all routes to codex as Answer (never Work).
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+      hold = held();
+      calls = [];
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await expireCache(true);
+      await p.locator('.thr-asking .thr-ask').fill('@codex what does this opening mean?');
+      await p.locator('.thr-asking .thr-ask').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Studio Answer @codex did not send');
+      assert.equal(calls[0].agent, 'codex', 'Studio Answer @codex after TTL expiry must route to codex');
+      assert.equal(readerPromptOf(calls[0].prompt), 'what does this opening mean?', 'Studio Answer must strip @codex');
+      assert.equal(studioCalls.length, 1, 'Studio question with @codex must go out as Answer, never Work');
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
 
       // 5. Notes: @codex after TTL expiry routes to codex with handle stripped.
       await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
