@@ -141,9 +141,10 @@ function shouldReplacePicked(destHash) {
     touchPicked();
     return false;
   }
-  const fromSurface = parse(cur.hash).surface;
-  const toSurface = parse(destHash).surface;
-  return Boolean(fromSurface && fromSurface === toSurface);
+  const from = parse(cur.hash).surface, to = parse(destHash);
+  // What you open, do and close stands on the page it was opened from: Escape leads back there.
+  if (/^(movein|templates|trash)(\/|$)/.test(to.arg || '')) return false;
+  return Boolean(from && from === to.surface);
 }
 const currentSlot = () => (typeof history.state?.slot === 'number' ? history.state.slot : curBrowserSlot);
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
