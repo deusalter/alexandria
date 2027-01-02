@@ -392,7 +392,7 @@ function look(host) {
         if (!text) continue;
         const useMark = !marked && data.mark && text.includes(data.mark);
         if (useMark) marked = true;
-        children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(text, data.mark) : [text])));
+        children.push(h('span', { class: 'look-p', dir: 'auto' }, ...(useMark ? renderWithMark(text, data.mark) : [text])));
       }
     }
     lecternBody.replaceChildren(h('span', { class: 'look-words' + (data.verse ? ' verse' : '') }, children));
@@ -654,7 +654,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {

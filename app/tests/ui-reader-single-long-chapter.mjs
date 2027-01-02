@@ -580,7 +580,9 @@ try {
       const inView = (r) => Boolean(r && r.right > cr.left + 2 && r.left < cr.right - 2);
       const readN = document.querySelector('.read-n')?.textContent?.trim() || '';
       const name = document.querySelector('.read-name')?.textContent?.trim() || '';
-      const wayBack = document.querySelector('.way-back')?.textContent?.trim() || '';
+      const wayBackEl = document.querySelector('.way-back');
+      const wayBack = wayBackEl?.textContent?.trim() || '';
+      const wayBackFull = wayBackEl?.dataset?.full || '';
       const left = document.querySelector('.read-left')?.textContent?.trim() || '';
       const sheet = flow.sheetIndex;
       const spreadPages = flow.geo.spread ? [sheet * 2 + 1, sheet * 2 + 2] : [sheet + 1];
@@ -589,6 +591,7 @@ try {
         nextParaInView: inView(nr),
         name,
         wayBack,
+        wayBackFull,
         left,
         readN,
         spreadPages,
@@ -597,7 +600,7 @@ try {
     const listedNum = Number(listedPage.replace(/,/g, ''));
     must(atCh16.headingInView && atCh16.nextParaInView, `16 March 1884 must stand above its text, not alone on an empty opening: ${JSON.stringify(atCh16)}`);
     must(atCh16.spreadPages.includes(listedNum), `Contents listed page ${listedPage} for 16 March 1884, but jump landed on spread ${JSON.stringify(atCh16.spreadPages)} (${atCh16.readN})`);
-    must(/1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
+    must(/Back to p\. 1|1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
     const ch16Left = parseInt(atCh16.left, 10);
     must(Number.isFinite(ch16Left) && ch16Left > 0 && ch16Left < 60, `expected pages left in Chapter 16 (<60), got ${JSON.stringify(atCh16)}`);
 
@@ -729,6 +732,109 @@ try {
     });
     await rCtx.close();
     must(pageErrors.length === 0, `page errors with returning sign: ${pageErrors.join('; ')}`);
+  });
+
+  await runner.check('continuous pointer movement over a mid-chapter open does not stall chunk completion or shift the page on resting', async () => {
+    await putState('type', { size: 21, leading: 1.56, chars: 66, turned: true, edge: 'even' });
+    await putState(`place.${bookId}`, { textId, block: `${textId}:b1000`, at: 0, book: 0.5 });
+
+    const mCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(mCtx, srv);
+    const mPage = await mCtx.newPage();
+    mPage.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await mPage.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+    await mPage.waitForSelector('.page.library .shelf', { timeout: 25000 });
+    await mPage.waitForTimeout(200);
+    await mPage.evaluate((id) => { location.hash = `#reader/${id}`; }, textId);
+    await mPage.waitForFunction(() => {
+      const col = document.querySelector('.book.turned.spread .column');
+      const blk = col?.querySelector('.blk');
+      if (!blk) return false;
+      const r = blk.getBoundingClientRect();
+      return r.width > 50 && r.height > 10 && getComputedStyle(col.closest('.book')).visibility !== 'hidden';
+    }, null, { timeout: 15000 });
+
+    const readLeftTop = () => mPage.evaluate(() => {
+      const flow = window.AX.state.page.flow;
+      const P = flow.active;
+      const colRect = P.col.getBoundingClientRect();
+      let firstBlock = null, firstTop = Infinity, firstWords = '';
+      for (const el of P.col.querySelectorAll('.blk[data-b]')) {
+        for (const r of el.getClientRects()) {
+          if (r.width < 2 || r.height < 2) continue;
+          if (r.right < colRect.left + 2 || r.left > colRect.left + colRect.width * 0.45) continue;
+          if (r.bottom < colRect.top + 2 || r.top > colRect.bottom - 2) continue;
+          if (r.top < firstTop) {
+            firstTop = r.top;
+            firstBlock = el.dataset.b;
+            firstWords = (el.textContent || '').trim().slice(0, 60);
+          }
+        }
+      }
+      const range = document.caretRangeFromPoint?.(colRect.left + 12, colRect.top + 12);
+      const topLine = range?.startContainer?.nodeType === 3
+        ? (range.startContainer.textContent || '').slice(Math.max(0, range.startOffset - 4), range.startOffset + 40)
+        : '';
+      const readNEl = document.querySelector('.read-n');
+      return {
+        readN: readNEl?.textContent?.trim() || '',
+        approx: Boolean(readNEl?.querySelector('.read-approx')),
+        complete: Boolean(P._chunksComplete),
+        headOnly: Boolean(P._chunkHeadOnly),
+        sheet: flow.sheetIndex,
+        firstBlock,
+        firstWords,
+        topLine,
+      };
+    });
+
+    // Keep moving the pointer continuously over the page while turning six pages 600 ms apart.
+    let moving = true;
+    const moveStart = Date.now();
+    const moveLoop = (async () => {
+      let step = 0;
+      while (moving) {
+        const x = 520 + (step % 10) * 40;
+        const y = 320 + ((step * 3) % 8) * 35;
+        step++;
+        await mPage.mouse.move(x, y).catch(() => {});
+        await new Promise((r) => setTimeout(r, 80));
+      }
+    })();
+
+    try {
+      for (let i = 0; i < 6; i++) {
+        await mPage.keyboard.press('ArrowRight');
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      const deadline = moveStart + (process.env.CI ? 10000 : 5000);
+      let whileMoving = await readLeftTop();
+      while ((!whileMoving.complete || whileMoving.approx || whileMoving.headOnly) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 120));
+        whileMoving = await readLeftTop();
+      }
+      must(whileMoving.complete && !whileMoving.approx && !whileMoving.headOnly,
+        `chapter did not reach exact count while pointer moved (${Date.now() - moveStart} ms): ${JSON.stringify(whileMoving)}`);
+
+      moving = false;
+      await moveLoop;
+
+      // Capture exact state at the moment the pointer comes to rest, then rest for 3 seconds.
+      const beforeRest = await readLeftTop();
+      await mPage.waitForTimeout(3000);
+      const afterRest = await readLeftTop();
+
+      must(afterRest.readN === beforeRest.readN,
+        `foot changed on resting pointer: before=${JSON.stringify(beforeRest)} after=${JSON.stringify(afterRest)}`);
+      must(afterRest.sheet === beforeRest.sheet && afterRest.firstBlock === beforeRest.firstBlock && afterRest.firstWords === beforeRest.firstWords && afterRest.topLine === beforeRest.topLine,
+        `text moved on resting pointer: before=${JSON.stringify(beforeRest)} after=${JSON.stringify(afterRest)}`);
+    } finally {
+      moving = false;
+      await moveLoop;
+      await mCtx.close();
+    }
+    must(pageErrors.length === 0, `page errors during moving-pointer check: ${pageErrors.join('; ')}`);
   });
 
   await ctx.close();

@@ -324,17 +324,29 @@ export function mountTable(host, route, ctx) {
     });
   }
 
-  function reorderBefore(movingN, targetN) {
+  function reorderChapter(movingN, targetN, after = false) {
     return inOrder(() => {
       if (dead || !draft) return;
       const chs = [...chapters()];
       const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
-      const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
-      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+      if (fromIdx < 0) return;
       const prevOrder = buildOrderPayload(parts(), chs);
+      if (targetN == null) {
+        if (fromIdx === chs.length - 1) return;
+        const lastPart = chs[chs.length - 1]?.part;
+        const [moved] = chs.splice(fromIdx, 1);
+        if (lastPart !== undefined) moved.part = lastPart;
+        chs.push(moved);
+        return saveOrderNow(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(movingN));
+      }
+      const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+      if (toIdx < 0 || fromIdx === toIdx) return;
       const targetPart = chs[toIdx]?.part;
       const [moved] = chs.splice(fromIdx, 1);
-      const destIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+      const baseIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+      const destIdx = after ? baseIdx + 1 : baseIdx;
+      const nextPart = targetPart !== undefined ? targetPart : moved.part;
+      if (destIdx === fromIdx && nextPart === moved.part) return;
       if (targetPart !== undefined) moved.part = targetPart;
       chs.splice(destIdx, 0, moved);
       return saveOrderNow(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(movingN));
@@ -489,10 +501,10 @@ export function mountTable(host, route, ctx) {
         h(
           'nav',
           { class: 'tb-ways', 'aria-label': 'Book tools' },
-          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=people` }, 'People'),
+          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=people&from=home` }, 'People'),
           h('span', { class: 'tb-notes-anchor' }, notesEl, notesLeafEl),
-          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=sources` }, 'Sources'),
-          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=versions` }, 'Versions'),
+          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=sources&from=home` }, 'Sources'),
+          h('a', { class: 'tb-way', href: `#studio/${msId}/${chCode}?panel=versions&from=home` }, 'Versions'),
           h('a', { class: 'tb-way', href: `#questions/${msId}` }, 'Questions'),
           h('a', { class: 'tb-way', href: `#export/${msId}` }, 'Export')
         )
@@ -715,12 +727,42 @@ export function mountTable(host, route, ctx) {
     return h('section', { class: 'tb-focal' + (planCard ? '' : ' no-card'), 'aria-label': 'Open chapter' }, h('div', { class: 'tb-open-wrap' }, openSheet), planCard);
   }
 
+  function dropSideFor(slotEl, movingN, targetN, clientX) {
+    const chs = chapters();
+    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
+    const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+    if (fromIdx >= 0 && toIdx === fromIdx + 1) return true; // right after next chapter (before it is a no-op)
+    if (fromIdx >= 0 && toIdx === fromIdx - 1) return false; // right before previous chapter (after it is a no-op)
+    const r = slotEl.getBoundingClientRect();
+    return Number.isFinite(clientX) && r.width > 0 ? clientX > r.left + r.width / 2 : false;
+  }
+
+  function clearDropMarks() {
+    manuscriptCol.querySelectorAll('.is-drop-before, .is-drop-after').forEach((x) => {
+      x.classList.remove('is-drop-before', 'is-drop-after');
+    });
+  }
+
   function bindDrag(slotEl, n) {
     slotEl.addEventListener('dragstart', (e) => { draggingN = n; slotEl.classList.add('is-dragging'); e.dataTransfer?.setData('text/plain', String(n)); });
-    slotEl.addEventListener('dragend', () => { draggingN = null; slotEl.classList.remove('is-dragging'); manuscriptCol.querySelectorAll('.is-drop-before').forEach((x) => x.classList.remove('is-drop-before')); });
-    slotEl.addEventListener('dragover', (e) => { if (draggingN == null || draggingN === n) return; e.preventDefault(); slotEl.classList.add('is-drop-before'); });
-    slotEl.addEventListener('dragleave', () => slotEl.classList.remove('is-drop-before'));
-    slotEl.addEventListener('drop', (e) => { e.preventDefault(); slotEl.classList.remove('is-drop-before'); const from = draggingN ?? Number(e.dataTransfer?.getData('text/plain')); draggingN = null; if (from && from !== n) reorderBefore(from, n); });
+    slotEl.addEventListener('dragend', () => { draggingN = null; slotEl.classList.remove('is-dragging'); clearDropMarks(); });
+    slotEl.addEventListener('dragover', (e) => {
+      const from = draggingN;
+      if (from == null || from === n) return;
+      e.preventDefault();
+      const after = dropSideFor(slotEl, from, n, e.clientX);
+      slotEl.classList.toggle('is-drop-after', after);
+      slotEl.classList.toggle('is-drop-before', !after);
+    });
+    slotEl.addEventListener('dragleave', () => slotEl.classList.remove('is-drop-before', 'is-drop-after'));
+    slotEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const from = draggingN ?? Number(e.dataTransfer?.getData('text/plain'));
+      const after = slotEl.classList.contains('is-drop-after') || (from ? dropSideFor(slotEl, from, n, e.clientX) : false);
+      clearDropMarks();
+      draggingN = null;
+      if (from && from !== n) reorderChapter(from, n, after);
+    });
   }
 
   function captureManuscriptFocus() {
@@ -917,6 +959,21 @@ export function mountTable(host, route, ctx) {
         { class: 'tb-slot form-add' },
         h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: (e) => addNewChapter(e) }, essay ? '+ New section' : '+ New chapter')
       );
+      addSlot.addEventListener('dragover', (e) => {
+        if (draggingN == null) return;
+        const chs = chapters();
+        if (chs.length && Number(chs[chs.length - 1]?.n) === Number(draggingN)) return;
+        e.preventDefault();
+        addSlot.classList.add('is-drop-before');
+      });
+      addSlot.addEventListener('dragleave', () => addSlot.classList.remove('is-drop-before'));
+      addSlot.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const from = draggingN ?? Number(e.dataTransfer?.getData('text/plain'));
+        clearDropMarks();
+        draggingN = null;
+        if (from) reorderChapter(from, null, false);
+      });
 
       manuscriptCol.replaceChildren(
         focal,

@@ -422,10 +422,17 @@ function atFirst(gid) {
   const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
   const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
-  const byName = () => waits() && gid !== 'atlas' && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  const byName = () => waits() && (gid === 'atlas' ? counted() : (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name));
   const pre = gid === 'atlas' ? atlasPreload : null;
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => there || byName(), byName);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => (there && gid !== 'atlas') || byName(), byName);
 }
+/** Your notes are still being read, and nothing can be drawn before: how far that is. */
+function counted() {
+  const slot = document.getElementById('reading-files');
+  if (!slot || slot.hidden || !veil || G.gid !== 'atlas' || G.frames.atlas?.ready || shown || veil.querySelector('.gv-sketch')) return;
+  veil.querySelector('.gv-name').textContent = slot.textContent;
+}
+heed('search:reading', () => queueMicrotask(counted)); // the bar has its count by then
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
   if (isTrying()) return;
@@ -540,6 +547,7 @@ async function markReady(gid) {
   }
   if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
+  if (old && gid === 'atlas' && G.shown) scheduleChange(null); // what came while it was on its way
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -697,6 +705,7 @@ export function recentGraphs() {
 const GRAPH_KINDS = new Set(['note-doc', 'note-file', 'work', 'text', 'annotation', 'manuscript', 'memory', 'discovery']);
 const QUIET_MS = 350;
 const BURST_INTERVAL = 2400;
+const LONG_WAIT = 120000; // an Atlas that has not come by then is asked for again
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let old = false;
 let written = null; // whether there is a note of yours: asked when there is nothing else to draw
@@ -861,6 +870,11 @@ function flushChange() {
     days?.again();
     // Safety release if iframe never answers (e.g. hidden mid-update).
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
+    return;
+  }
+  // The Atlas is still on its way: what it is given then has this news, or takes it in as soon as it stands. Begun anew it would only come later.
+  if (open === 'atlas' && rec && !rec.dead && Date.now() - rec.at < LONG_WAIT) {
+    old = true;
     return;
   }
   // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.

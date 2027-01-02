@@ -148,7 +148,7 @@
   font: 400 calc(var(--sample-size) * var(--u))/var(--sample-leading) var(--sample-face,) var(--f-text);
 }
 .look-words > span { display: block; text-align: start; text-wrap: pretty; }
-.look-words:not(.verse) > span + span { margin-top: .5em; }
+.look-words:not(.verse) > .look-p + .look-p { margin-top: .5em; }
 .look-words > span:empty { height: .45lh; } /* between two stanzas */
 .look-words.verse > span { padding-inline-start: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
 .look-words mark.hl { color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
