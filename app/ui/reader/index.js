@@ -990,10 +990,10 @@ export function mount(host, route, ctx) {
         anchorFn,
         boundsFn: () => lookBounds(anchorFn),
         from: document.activeElement,
-        onClose: ({ outside, from } = {}) => {
+        onClose: ({ reason, outside, from } = {}) => {
           if (outside) lookDismissedAt = performance.now();
           closeRestoreBars();
-          if (!from) return;
+          if (!from || reason === 'outside-control') return;
           if (part?.block && flow.active?.blocks.has(part.block)) flow.active.land(part.block);
           else if (foot.contains(from)) refocus(from);
           else home();
