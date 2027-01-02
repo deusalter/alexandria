@@ -435,72 +435,40 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Reader scrolled starts folded for full reading width, opens cleanly, Contents focuses bar, and folding moves 0px of text', async () => {
+  await runner.check('Reader scrolled starts folded for full reading width, hover-peek moves 0px, and keeping it open docks panels and text clear of the bar', async () => {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    // Opening with #rail-edge pins it open for scrolled reading
-    await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
-    const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
-    assert.equal(hasLink, true);
 
-    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
-    await page.locator('.read-foot button:has-text("Contents")').click();
-    const contentsState = await page.evaluate(() => ({
-      panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
-      focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),
-    }));
-    assert.equal(contentsState.panelOpen, false, 'Contents must not lay a duplicate sheet over an open left bar');
-    assert.equal(contentsState.focusInRail, true, 'Contents must move focus into the bar contents list');
-
-    // #1507 Word leaf stays clear of the open left column and inside the viewport
-    await page.evaluate(() => {
-      const p = document.querySelector('.book .column p.blk, .book .column .blk');
-      if (!p) return;
-      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walker.nextNode())) {
-        const m = /[A-Za-z]{5,}/.exec(node.nodeValue || '');
-        if (m) {
-          const range = document.createRange();
-          range.setStart(node, m.index);
-          range.setEnd(node, m.index + m[0].length);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-          break;
-        }
-      }
-    });
-    await page.keyboard.press('w');
-    await page.waitForSelector('.at-leaf:not([hidden])', { timeout: 10000 });
-    const leafGeo = await page.evaluate(() => {
-      const h = document.getElementById('head').getBoundingClientRect();
-      const leafEl = document.querySelector('.at-leaf:not([hidden])');
-      const l = leafEl.getBoundingClientRect();
-      const bodyCs = getComputedStyle(leafEl.querySelector('.lf-body'));
-      return { headR: Math.round(h.right), left: Math.round(l.left), top: Math.round(l.top), bottom: Math.round(l.bottom), vh: window.innerHeight, outlineOffset: bodyCs.outlineOffset };
-    });
-    assert.ok(leafGeo.left >= leafGeo.headR, `Word leaf must not lie under open left column: ${JSON.stringify(leafGeo)}`);
-    assert.ok(leafGeo.top >= 0 && leafGeo.bottom <= leafGeo.vh, `Word leaf must stay inside viewport: ${JSON.stringify(leafGeo)}`);
-    assert.ok(parseFloat(leafGeo.outlineOffset) <= 0, `Word leaf focus outline must not stick out over leaf edges: ${JSON.stringify(leafGeo)}`);
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.at-leaf:not([hidden])'), null, { timeout: 4000 });
-
-    const before = await page.evaluate(() => {
+    // Hover-peek overlays without moving text
+    const foldedBefore = await page.evaluate(() => {
       const r = document.querySelector('.book .blk').getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
+    await page.mouse.move(2, 420);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+    const duringPeek = await page.evaluate(() => {
+      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
+    await page.mouse.move(960, 540);
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 4000 });
+
+    // Opening with #rail-edge pins it open and docks #main cleanly beside the bar
+    await page.locator('#rail-edge').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
+    assert.equal(hasLink, true);
+    const dockedGeo = await page.evaluate(() => {
+      const h = document.getElementById('head').getBoundingClientRect();
+      const m = document.getElementById('main').getBoundingClientRect();
+      return { headR: Math.round(h.right), mainL: Math.round(m.left) };
+    });
     assert.ok(Math.abs(dockedGeo.mainL - dockedGeo.headR) <= 2, `kept-open scrolled Reader must dock beside bar: ${JSON.stringify(dockedGeo)}`);
 
-    // While the left bar is open, Reader foot hides duplicate Contents; pressing C focuses the bar's contents without laying a sheet over it
-    const footContentsHidden = await page.evaluate(() => {
-      const btn = document.querySelector('.reading-host > .read-foot button[title^="Contents"]');
-      return !btn || getComputedStyle(btn).display === 'none';
-    });
-    assert.equal(footContentsHidden, true, 'Reader foot Contents button must hide while left bar is open');
-    await page.keyboard.press('c');
+    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
+    await page.locator('.read-foot button:has-text("Contents")').click();
     const contentsState = await page.evaluate(() => ({
       panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
       focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),

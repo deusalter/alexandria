@@ -442,12 +442,9 @@ export function makeNotes(o) {
     barReg.open();
     function place() {
       const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight;
-      const head = document.getElementById('head');
-      const isLeftNav = document.documentElement.dataset.nav === 'left';
-      const headRect = head?.getBoundingClientRect();
-      const headOpen = !!headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(getComputedStyle(head).opacity) > 0.1 && getComputedStyle(head).pointerEvents !== 'none';
-      const top = Math.max(r.top, !isLeftNav && headOpen ? headRect.bottom : 0);
-      const minLeft = Math.max(8, isLeftNav && headOpen ? headRect.right - r.left + 8 : 8);
+      const hs = headSpace();
+      const top = Math.max(r.top, hs.top);
+      const minLeft = Math.max(8, hs.left ? hs.left - r.left + 8 : 8);
       const floor = o.scroller.getBoundingClientRect().bottom - tall - 6;
       const c = page.col.getBoundingClientRect(), below = rect.bottom + 8, above = rect.top - tall - flow().geo.line - 8;
       let x = Math.max(w / 2 + minLeft, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;

@@ -12,9 +12,14 @@ html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
 }
+@media (min-width: 1600px) {
+  html[data-nav="left"] {
+    --rail-w: min(42vw, max(320px, 20rem));
+  }
+}
 @media (max-width: 1366px) {
   html[data-nav="left"] {
-    --rail-w: calc(244 * var(--u));
+    --rail-w: min(42vw, max(calc(244 * var(--u)), 15.25rem));
   }
 }
 
@@ -62,12 +67,17 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down
   width: calc(100vw - var(--rail-w));
   max-width: calc(100vw - var(--rail-w));
 }
+/* Align Your reading title with the first line of the other places. */
+html[data-nav="left"] .cd-page > .cd-head {
+  padding-top: calc(max(14px, 1.8vh) + 14 * var(--u));
+}
 
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader and Studio writing, keep foot actions clear and pressable whenever the overlaid/peeking left bar is open. */
+/* On Reader and Studio writing, keep foot actions and overlaid panels clear whenever the overlaid/peeking left bar is open. */
 html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
+html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
   padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
 }
@@ -80,6 +90,10 @@ html[data-nav="left"][data-rail-peek="true"] .reading-host:not(.desk-host) .book
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--m-1, 120ms) var(--ease);
+}
+html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
+  left: var(--rail-w);
+  max-width: calc(100% - var(--rail-w));
 }
 
 /* The column itself (#head repurposed vertically) */
@@ -114,7 +128,7 @@ html[data-nav="left"].rail-resizing #main {
 html[data-nav="left"] #rail-resize {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: 0;
   bottom: 0;
   width: 6px;
   z-index: 6;
@@ -127,7 +141,7 @@ html[data-nav="left"] #rail-resize::after {
   position: absolute;
   top: 0;
   bottom: 0;
-  right: 2px;
+  right: 0;
   width: 2px;
   background: var(--accent);
   opacity: 0;
@@ -232,8 +246,9 @@ html[data-nav="left"].book-pages body:not(.book-away) #rail-edge::after {
   width: calc(4 * var(--u));
   opacity: .72;
 }
-html[data-nav="left"] body.only-page #rail-edge:not(:hover):not(:focus-visible)::after {
-  opacity: 0;
+html[data-nav="left"] body.only-page #rail-edge {
+  visibility: hidden;
+  pointer-events: none;
 }
 html[data-nav="left"] #rail-edge::after {
   content: "";
@@ -954,6 +969,15 @@ html[data-nav="left"] #rail-here.is-notes .nc-foot {
 html[data-nav="left"] #rail-here.is-notes .nc-foot .mbt {
   padding-inline: 0;
 }
+/* Adopted Notes fields keep mind.css's focus underline (clear of the global :focus-visible ring) */
+html[data-nav="left"] #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-name:focus-visible {
+  border-color: var(--focus, var(--accent));
+  box-shadow: 0 1px 0 var(--focus, var(--accent)) !important;
+}
 
 /* Notes page without its duplicate left column */
 html[data-nav="left"] .nts:not(:has(> .nt-col)) {
@@ -998,9 +1022,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
 /* ---------- Nothing twice: hide page controls that already stand in the open left column ----------
    Scoped to open/peeking states so folding the column out of sight brings every page control back. */
 
-/* Library: only "Find a book" (and active import status) stays above the shelf; keep h1 in the a11y tree.
-   Scoped to the main Library (:has(> .lib-lead > .lib-find)) so #library/calibre keeps its own menus. */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > h1 {
+/* Library: only "Find a book" (and active import status) stays above the shelf; keep h1 in the a11y tree */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > h1 {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1011,15 +1034,15 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
   border: 0;
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-reading,
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead .lib-from {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-reading,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead .lib-from {
   display: none;
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-find {
   margin-left: 0;
   width: min(calc(280 * var(--u)), 42%);
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find + .lib-do {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .shelf) .lib-lead > .lib-find + .lib-do {
   margin-left: auto;
 }
 
@@ -1364,9 +1387,6 @@ html[data-nav="left"][data-theme="fairsheet"] #head::before {
 html[data-nav="left"][data-theme="selvedge"] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--rule);
-}
-html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
-  font-family: var(--f-text);
 }
 html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
   font-size: max(26px, var(--t-4));

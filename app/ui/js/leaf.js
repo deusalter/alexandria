@@ -148,11 +148,7 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function viewportEdges() {
-    const headElTop = document.getElementById('head');
-    const headRect = headElTop?.getBoundingClientRect();
-    const headStyle = headElTop && getComputedStyle(headElTop);
-    const headOpen = headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(headStyle.opacity) > 0.1 && headStyle.pointerEvents !== 'none';
-    const isLeftBar = document.documentElement.dataset.nav === 'left';
+    const hs = headSpace();
     return {
       left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,

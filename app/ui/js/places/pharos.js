@@ -22,8 +22,8 @@ export function mount(main, route, ctx) {
   const canvas = h('canvas', { class: 'ph-canvas', 'aria-hidden': 'true' });
   const title = h('h1', { class: 'ph-title', style: { opacity: '0' } }, 'Alexandria');
   const backBtn = h('button', { type: 'button', class: 'ph-back', 'aria-label': 'Back', hidden: true, onclick: () => stepBack() }, '←');
-  const skip = h('button', { type: 'button', class: 'ph-skip', onclick: () => skipStation() }, 'Skip');
-  const leaveBtn = h('button', { type: 'button', class: 'ph-leave', onclick: () => leave({ skipped: true }) }, 'Leave');
+  const skip = h('button', { type: 'button', class: 'ph-skip', title: 'Skip this step', onclick: () => skipStation() }, 'Next');
+  const leaveBtn = h('button', { type: 'button', class: 'ph-leave', title: 'Enter Alexandria now (reopen Welcome anytime in Settings)', onclick: () => leave({ skipped: true }) }, 'Skip welcome');
   const nav = h('div', { class: 'ph-nav' }, skip, leaveBtn);
   const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos' }, canvas, title, backBtn, nav);
   main.append(root);
