@@ -184,7 +184,65 @@ html[data-theme=habitus] .place-title .ep {
 /* what is drawn once and used again knows nothing of the drawing it stands in: its parts are told by themselves */
 .hb-k { fill: currentColor; } .hb-p { fill: var(--leaf); } .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); } .hb-s { fill: none; stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); stroke-linecap: round; }
 .hb-ground .hb-sp { width: auto; height: auto; } .hb-ground use.is-at { color: var(--accent); }
-html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
+/* Cabinet shelf: lithographic buckram monograph bindings */
+html[data-theme=habitus] .st-book {
+  background-color: var(--hb-bg, var(--leaf));
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, .09) 0, transparent 14%, rgba(0, 0, 0, .16) 100%);
+  color: var(--hb-ink, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
+  box-shadow: 2px 3px 6px rgba(16, 16, 14, .16);
+  transition: translate var(--m-2);
+}
+html[data-theme=habitus][data-light=night] .st-book {
+  border-color: rgba(210, 206, 192, .22);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, .44);
+}
+html[data-theme=habitus] .stand.live .st-stage > .st-book {
+  transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
+}
+html[data-theme=habitus] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=habitus] .hb-spine-top,
+html[data-theme=habitus] .hb-spine-bot {
+  position: absolute; left: calc(3 * var(--u)); right: calc(3 * var(--u)); height: calc(2 * var(--u));
+  pointer-events: none; border-top: 1px solid color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-theme=habitus] .hb-spine-top { top: calc(4 * var(--u)); }
+html[data-theme=habitus] .hb-spine-bot { bottom: calc(4 * var(--u)); }
+html[data-theme=habitus] .hb-cover-rule {
+  position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+html[data-theme=habitus] .hb-plate {
+  position: relative; flex: 1 1 0; min-height: 0; margin: calc(10 * var(--u)) 0;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  pointer-events: none; opacity: .72;
+}
+html[data-theme=habitus] .hb-plate svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
+html[data-theme=habitus] .st-book.face:has(.hb-plate) .st-author { margin-top: 0; flex: none; }
+html[data-theme=habitus] .hb-plate .hb-p,
+html[data-theme=habitus] .hb-plate .hb-o { fill: var(--hb-bg, var(--leaf)); }
+html[data-theme=habitus] .st-spine { font-family: var(--f-text); font-weight: 400; }
+html[data-theme=habitus] .st-title { font-family: var(--f-text); font-style: italic; line-height: 1.12; }
+html[data-theme=habitus] .st-author { font-family: var(--f-label); opacity: .88; }
+html[data-theme=habitus] .st-book.yours .st-spine,
+html[data-theme=habitus] .st-book.yours .st-title { font-family: var(--f-draft); }
+html[data-theme=habitus] .hb-far {
+  position: absolute; left: 0; bottom: 0; height: calc(3.5 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2;
+}
+html[data-theme=habitus] .hb-mark {
+  position: absolute; right: calc(4 * var(--u)); top: 0;
+  width: calc(5 * var(--u)); height: calc(7.5 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+html[data-theme=habitus] .st-row .hb-mark { height: calc(6 * var(--u)); width: calc(4.5 * var(--u)); right: calc(3 * var(--u)); }
+html[data-theme=habitus] .lib-stack :is(.hb-spine-top, .hb-spine-bot, .hb-mark) { display: none; }
+html[data-theme=habitus] .hb-shelf-rule {
+  position: absolute; left: 0; right: 0; height: 1.5px;
+  background: var(--ink); opacity: .68;
+}
+html[data-theme=habitus] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-label); }
 /* The colony beside a folder: a polyp for each note. The one you point at in the list is red. */
 .hb-colony { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; }
 .hb-colony .hb-sp { width: auto; height: auto; } .hb-colony g.is-at { color: var(--accent); }
@@ -194,12 +252,32 @@ html[data-theme=habitus] .fe { padding-left: calc(24 * var(--u)); box-sizing: bo
 html[data-theme=habitus] .fe.hb-barbs i { background: none; opacity: 1; color: color-mix(in srgb, var(--ground-ink) 78%, var(--ground)); } html[data-theme=habitus] .fe.hb-barbs i.on { color: var(--accent); }
 .hb-barb, .hb-arm { position: absolute; overflow: visible; pointer-events: none; } .fe i:has(> .hb-barb) { position: relative; } .hb-barb { left: 0; top: 0; width: 1px; height: 1px; fill: currentColor; }
 .hb-arm { left: 0; top: calc(28 * var(--u)); color: var(--ground-ink); }
-html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
-html[data-theme=habitus] .st-book:hover { background: color-mix(in srgb, var(--leaf) 55%, transparent); }
-html[data-theme=habitus] .st-book[aria-selected=true] { background: var(--leaf); box-shadow: inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
-html[data-theme=habitus] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .hb-body svg { opacity: .42; }
+html[data-theme=habitus] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
+html[data-theme=habitus] .st-book[aria-selected=true] {
+  translate: 0 calc(-12 * var(--u)); z-index: 2;
+  outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u));
+}
+html[data-theme=habitus] .st-book.offered:not(.unknown, [aria-selected=true], :hover) {
+  background-color: color-mix(in srgb, var(--hb-bg, var(--leaf)) 26%, var(--ground));
+  background-image: none;
+  color: var(--ground-ink);
+  border-color: color-mix(in srgb, var(--ground-soft) 50%, transparent);
+  box-shadow: none;
+}
+html[data-theme=habitus] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .hb-plate { opacity: .35; }
+html[data-theme=habitus] .st-book.offered:is([aria-selected=true], :hover):not(.unknown) {
+  background-color: var(--hb-bg, var(--leaf));
+  color: var(--hb-ink, var(--ink));
+}
+html[data-theme=habitus] .st-book.unknown {
+  background: transparent;
+  color: var(--ground-ink);
+  border: 1.5px dashed var(--ground-soft);
+  box-shadow: none;
+}
+html[data-theme=habitus] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
 /* A book that stands alone, as in its details, was not chosen from among others. */
-html[data-theme=habitus] .st-stage:not(:has(.st-book ~ .st-book)) .st-book[aria-selected=true] { box-shadow: none; }
+html[data-theme=habitus] .st-stage:not(:has(.st-book ~ .st-book)) .st-book[aria-selected=true] { outline: none; translate: none; }
 
 /* ==========================================================================
    READER (LEAF) & STUDIO (BENCH) — INSET LEAF + CHAETOCEROS POLYP CHAIN
@@ -1050,4 +1128,344 @@ html[data-nav="left"][data-theme=habitus] #rail-face .hb-bar-glide { transition:
 }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=habitus] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ==========================================================================
+   HERBARIUM PLATE FINISH — pressed sheets, gummed mounting straps, pins,
+   stage-micrometer ticks, and botanist's typewriter labels
+   ========================================================================== */
+html[data-theme=habitus] {
+  --act: #FAF9F3;
+  --on-act: #1D1C19;
+  --hb-tape: rgba(214, 206, 184, 0.72);
+  --hb-tape-edge: rgba(116, 108, 92, 0.5);
+  --hb-pin: radial-gradient(circle at 35% 32%, #ffffff 0 1.4px, #8c8a82 2.4px, #2b2a26 4.8px);
+  --hb-pin-red: radial-gradient(circle at 35% 32%, #ffdbe2 0 1.4px, #d91c42 2.6px, #7b071e 5px);
+  --hb-scale-h:
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 56%, transparent) 0 1px, transparent 1px 40px) 0 100% / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 32%, transparent) 0 1px, transparent 1px 8px) 0 100% / 100% 4px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--ink) 45%, transparent), color-mix(in srgb, var(--ink) 45%, transparent)) 0 100% / 100% 1px no-repeat;
+  --hb-scale-v:
+    repeating-linear-gradient(180deg, color-mix(in srgb, var(--ink) 52%, transparent) 0 1px, transparent 1px 40px) 0 0 / 8px 100% no-repeat,
+    repeating-linear-gradient(180deg, color-mix(in srgb, var(--ink) 28%, transparent) 0 1px, transparent 1px 8px) 0 0 / 4px 100% no-repeat,
+    linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 0 / 1px 100% no-repeat;
+}
+html[data-theme=habitus][data-light=night] {
+  --act: #1A2027;
+  --on-act: #ECE8DA;
+  --hb-tape: rgba(92, 96, 92, 0.44);
+  --hb-tape-edge: rgba(186, 182, 168, 0.36);
+  --hb-pin: radial-gradient(circle at 35% 32%, #ffffff 0 1.4px, #a8a496 2.5px, #4e4c46 5px);
+  --hb-pin-red: radial-gradient(circle at 35% 32%, #ffe4ea 0 1.4px, #ff5877 2.8px, #9e1532 5px);
+}
+
+/* Primary action: clipped-corner herbarium specimen tag pinned with a carmine collector's pin, in botanist's typewriter hand. */
+html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find) {
+  position: relative;
+  background: var(--act);
+  color: var(--on-act);
+  font-family: var(--f-you);
+  font-style: normal;
+  font-size: max(13.5px, calc(var(--t-3) * .92));
+  letter-spacing: .01em;
+  border: 1px solid color-mix(in srgb, var(--ink) 62%, transparent);
+  padding-inline: calc(24 * var(--u)) calc(18 * var(--u));
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--ink) 18%, transparent);
+  transition: background-color var(--m-1), border-color var(--m-1), color var(--m-1);
+}
+html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find)::before {
+  content: "";
+  position: absolute;
+  left: calc(10 * var(--u));
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--hb-pin-red);
+  box-shadow: 1.5px 2px 2px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
+html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):hover,
+html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
+  background: var(--ink);
+  color: var(--leaf);
+  border-color: var(--ink);
+  filter: none;
+}
+
+/* Studio dashboard: herbarium mounting board with stage-micrometer scale rule, gummed straps & pinned determination slips. */
+html[data-theme=habitus] .page.studio-table {
+  --tb-paper: var(--leaf);
+  --tb-paper-edge: color-mix(in srgb, var(--ink) 32%, transparent);
+  --tb-pile-leaf: transparent;
+  --tb-pile-rule: transparent;
+  --tb-slip-bg: var(--g-claude);
+  --tb-slip-edge: color-mix(in srgb, var(--ink) 34%, transparent);
+  --tb-here-ink: var(--accent);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--accent);
+}
+html[data-theme=habitus] .page.studio-table .tb-head {
+  border-bottom: 0;
+  padding-bottom: calc(16 * var(--u, 1px));
+  background: var(--hb-scale-h);
+}
+/* Open chapter: mounted herbarium sheet taped at upper-left & lower-right with diagonal gummed linen straps. */
+html[data-theme=habitus] .page.studio-table .tb-open-sheet {
+  background: var(--leaf);
+  border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent);
+  box-shadow: none !important;
+  overflow: visible;
+}
+html[data-theme=habitus] .page.studio-table .tb-open-sheet::before,
+html[data-theme=habitus] .page.studio-table .tb-open-sheet::after {
+  content: "";
+  position: absolute;
+  width: 34px;
+  height: 10px;
+  background: var(--hb-tape);
+  border: 1px solid var(--hb-tape-edge);
+  pointer-events: none;
+  z-index: 3;
+}
+html[data-theme=habitus] .page.studio-table .tb-open-sheet::before {
+  top: 4px;
+  left: -10px;
+  transform: rotate(-36deg);
+}
+html[data-theme=habitus] .page.studio-table .tb-open-sheet::after {
+  bottom: 4px;
+  right: -10px;
+  transform: rotate(-36deg);
+}
+html[data-theme=habitus] .page.studio-table :is(.tb-folio-no, .tb-sheet-no, .tb-ledger-h) {
+  font-family: var(--f-you);
+  font-style: normal;
+}
+/* Chapter determination slips: pinned top-center with a round collector's pinhead; zero stacked shadows. */
+html[data-theme=habitus] .page.studio-table .tb-parts-bar {
+  border-bottom: 1px dotted color-mix(in srgb, var(--ink) 40%, transparent);
+}
+html[data-theme=habitus] .page.studio-table .tb-part-tab.is-on {
+  border-bottom: 2px dotted var(--accent);
+}
+html[data-theme=habitus] .page.studio-table .tb-sheet:is(.form-draft, .form-plan) {
+  background: var(--g-claude);
+  border: 1px solid var(--tb-paper-edge);
+  box-shadow: 0 2px 6px rgba(18, 17, 14, .08) !important;
+  overflow: visible;
+  padding-top: 6px;
+}
+html[data-theme=habitus][data-light=night] .page.studio-table .tb-sheet:is(.form-draft, .form-plan) {
+  background: var(--leaf);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .38) !important;
+}
+html[data-theme=habitus] .page.studio-table .tb-sheet:is(.form-draft, .form-plan)::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  margin-left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hb-pin);
+  box-shadow: 2px 3px 2px rgba(0, 0, 0, .32);
+  pointer-events: none;
+  z-index: 3;
+}
+/* Chosen determination slip: carmine pinhead & diagonal gummed mounting tape strap at top-right corner. */
+html[data-theme=habitus] .page.studio-table .tb-sheet.is-here {
+  border-color: color-mix(in srgb, var(--ink) 60%, transparent);
+}
+html[data-theme=habitus] .page.studio-table .tb-sheet.is-here::before {
+  background: var(--hb-pin-red);
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+}
+html[data-theme=habitus] .page.studio-table .tb-sheet.is-here::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: -8px;
+  width: 24px;
+  height: 8px;
+  background: var(--hb-tape);
+  border: 1px solid var(--hb-tape-edge);
+  transform: rotate(36deg);
+  pointer-events: none;
+  z-index: 3;
+}
+html[data-theme=habitus] .page.studio-table .tb-plan-card {
+  position: relative;
+  background: var(--g-claude);
+  border: 1px solid var(--tb-slip-edge);
+  font-family: var(--f-you);
+}
+html[data-theme=habitus][data-light=night] .page.studio-table .tb-plan-card {
+  background: var(--leaf);
+}
+html[data-theme=habitus] .page.studio-table .tb-plan-card::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  margin-left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hb-pin);
+  box-shadow: 2px 3px 2px rgba(0, 0, 0, .3);
+  pointer-events: none;
+}
+/* Right ledger: vertical stage-micrometer scale along the left seam; graduated baseline under writing days. */
+html[data-theme=habitus] .page.studio-table .tb-ledger {
+  border-left: 0;
+  background: var(--hb-scale-v);
+  padding-left: clamp(22px, 2.2vw, 36px);
+}
+html[data-theme=habitus] .page.studio-table .tb-days-svg {
+  background: var(--hb-scale-h);
+}
+html[data-theme=habitus] .page.studio-table .tb-notebook:not([hidden]),
+html[data-theme=habitus] .page.studio-table .tb-projects-foot {
+  border-top: 1px dotted color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=habitus] .page.studio-table .tb-proj-pile {
+  position: relative;
+  background: var(--g-claude);
+  border: 1px solid var(--tb-paper-edge);
+  box-shadow: none !important;
+  overflow: visible;
+  padding-left: 22px;
+}
+html[data-theme=habitus][data-light=night] .page.studio-table .tb-proj-pile {
+  background: var(--leaf);
+}
+html[data-theme=habitus] .page.studio-table .tb-proj-pile::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hb-pin);
+  box-shadow: 1.5px 2px 2px rgba(0, 0, 0, .3);
+  pointer-events: none;
+}
+
+/* Book page: stage-micrometer head scale, taped herbarium sheet margin & pinned determination excerpt. */
+html[data-theme=habitus] .page.book-sheet .bs-head {
+  border-bottom: 0;
+  padding-bottom: calc(20 * var(--u));
+  background: var(--hb-scale-h);
+  background-size: calc(100% - 2 * var(--edge)) 8px, calc(100% - 2 * var(--edge)) 4px, calc(100% - 2 * var(--edge)) 1px;
+  background-position: var(--edge) 100%;
+}
+html[data-theme=habitus] .page.book-sheet .bs-margin {
+  position: relative;
+  background: var(--leaf);
+  border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
+  margin-block: calc(18 * var(--u));
+  padding: calc(20 * var(--u)) calc(24 * var(--u)) calc(20 * var(--u)) calc(32 * var(--u));
+  overflow: visible;
+}
+html[data-theme=habitus] .page.book-sheet .bs-margin::before,
+html[data-theme=habitus] .page.book-sheet .bs-margin::after {
+  content: "";
+  position: absolute;
+  width: 34px;
+  height: 10px;
+  background: var(--hb-tape);
+  border: 1px solid var(--hb-tape-edge);
+  pointer-events: none;
+  z-index: 3;
+}
+html[data-theme=habitus] .page.book-sheet .bs-margin::before {
+  top: 4px;
+  left: -10px;
+  transform: rotate(-38deg);
+}
+html[data-theme=habitus] .page.book-sheet .bs-margin::after {
+  bottom: 4px;
+  right: -10px;
+  transform: rotate(-38deg);
+}
+html[data-theme=habitus] .page.book-sheet .bs-tab.on::after {
+  height: 0;
+  border-bottom: 2px dotted var(--accent);
+  background: transparent;
+}
+html[data-theme=habitus] .page.book-sheet .bs-focus {
+  position: relative;
+  background: var(--g-claude);
+  border: 1px solid var(--hb-slip-edge);
+  padding: calc(14 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u)) calc(22 * var(--u));
+  margin-bottom: calc(16 * var(--u));
+}
+html[data-theme=habitus][data-light=night] .page.book-sheet .bs-focus {
+  background: var(--ground-2);
+  border-color: var(--rule);
+}
+html[data-theme=habitus] .page.book-sheet .bs-focus::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hb-pin-red);
+  box-shadow: 1.5px 2px 2px rgba(0, 0, 0, .34);
+  pointer-events: none;
+}
+
+/* Search: herbarium cabinet specimen index with micrometer scale rule & lithographic stipple-dotted highlights. */
+html[data-theme=habitus] #finder .fi-sheet {
+  background: var(--ground);
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
+}
+html[data-theme=habitus][data-light=night] #finder .fi-sheet {
+  background: var(--ground-2);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+html[data-theme=habitus] #finder .fi-field {
+  border-bottom: 0;
+  padding-bottom: calc(8 * var(--u));
+  background: var(--hb-scale-h);
+}
+html[data-theme=habitus] #finder .fi-see {
+  position: relative;
+  background: var(--leaf);
+  border-top: 1px solid color-mix(in srgb, var(--ink) 24%, transparent);
+  border-left: 0;
+  background-image: var(--hb-scale-v);
+}
+html[data-theme=habitus] #finder mark:not(.hl) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-bottom: 2px dotted var(--accent);
+  padding: 0 .06em;
+}
+html[data-theme=habitus] #finder .fi-group {
+  font-family: var(--f-you);
+  font-style: normal;
+}
+
+/* Side sheets (Contents, Type) & Graph HUD: herbarium plate paper with micrometer scale edge. */
+html[data-theme=habitus] :is(.page-panel, .type-sheet, .desk-panel) {
+  background: var(--leaf);
+  border-color: color-mix(in srgb, var(--ink) 32%, transparent);
+}
+html[data-theme=habitus] :is(.type-sheet, .desk-panel) {
+  background-image: var(--hb-scale-v);
+}
+html[data-theme=habitus] .gfoot,
+html[data-theme=habitus] .gc {
+  background: var(--leaf);
+  color: var(--ink);
+  border-top: 1px solid color-mix(in srgb, var(--ink) 38%, transparent);
 }
