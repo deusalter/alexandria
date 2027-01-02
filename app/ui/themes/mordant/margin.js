@@ -19,7 +19,7 @@ function folder(list, night) {
   const dye = list.dataset.held.includes('/') ? IN[Math.floor((sway(0) + 1) * IN.length / 2)] : 'green';
   let days = null;
   rows.forEach((row, i) => {
-    const when = row.querySelector('.fp-when'), at = when?.getAttribute('datetime') || when?.textContent; if (at) days = daysAgo(at);
+    const when = row.querySelector('.fp-when'), said = when?.getAttribute('datetime') || when?.textContent; if (said) days = daysAgo(said);
     const me = numberOf(decodeURIComponent(row.getAttribute('href'))), a = i ? at(i) : X + 5, m = at(i + .5), b = at(i + 1), w = thick(i), words = row.querySelector('.fp-opening'), knee = words ? 53 : 42; // how far down the row its leaf leaves the stem
     const top = i ? `M${n(a)} 0C${n(a)} 18 ${n(m)} 30 ${n(m)} ${knee}` : `M${n(X + 9)} 15C${n(X + 13)} 13 ${n(X + 14)} 7 ${n(X + 9)} 6C${n(X + 2)} 5 ${n(m - 1)} 22 ${n(m)} ${knee}`; // the tip is still rolled up
     const grown = kit.shape('g', {}); grown.dataset.days = days ?? '';
@@ -41,7 +41,7 @@ export const dried = (days) => (days == null ? ['russet', .5] : days < 4 ? ['gre
 function trash(list, night) {
   const rows = [...list.querySelectorAll(':scope > .tr-row')]; list.querySelectorAll('.m-grown').forEach((e) => e.remove()); let days = null;
   for (const row of rows) {
-    const when = row.querySelector('.fp-when'), at = when?.getAttribute('datetime') || when?.textContent; if (at) days = daysAgo(at);
+    const when = row.querySelector('.fp-when'), said = when?.getAttribute('datetime') || when?.textContent; if (said) days = daysAgo(said);
     const me = numberOf(row.querySelector('b').textContent), r = G.rng(me + 1), [dye, much] = dried(days), l = leaf(me, { dye, much, night }), turn = (r() < .5 ? 180 : 0) + (r() - .5) * 44, fallen = kit.shape('g', { transform: `translate(55 27) rotate(${n(turn)}) scale(.92) translate(-41 0)` });
     if (!dye) l.append(net(me)); l.append(pen(`M0 0q-4 ${n((r() - .5) * 5)} -8 ${n((r() - .5) * 9)}`, 1.1)); l.dataset.days = days ?? ''; fallen.append(l);
     const s = sheet('m-fallen', '0 0 104 54', fallen); s.setAttribute('preserveAspectRatio', 'xMidYMin meet'); row.lastElementChild.before(s); // “Put back” stays the last in its row
