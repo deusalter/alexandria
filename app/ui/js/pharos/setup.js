@@ -83,17 +83,20 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
   );
   host.append(page);
 
-  // ---- Band 1: On this computer (real discovered sources only) ----
+  // ---- Band 1: On this computer (real discovered sources + always-offered ten starter books) ----
   let discovered = [];
   let showAllSources = false;
   let broughtTen = null;
   let bringingTen = false;
+  let allStartersHere = false;
+  let tenBtnEl = null;
+  let tenProgress = '';
 
   const bringTenBooks = async (btn) => {
     if (bringingTen || !btn || btn.disabled) return;
     bringingTen = true;
-    btn.disabled = true;
-    btn.textContent = 'Bringing them in…';
+    tenProgress = 'Bringing them in\u2026';
+    if (tenBtnEl) { tenBtnEl.disabled = true; tenBtnEl.textContent = tenProgress; }
     try {
       const res = await api('GET', '/api/starters');
       const books = Array.isArray(res?.books) ? res.books : [];
@@ -105,11 +108,13 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
         const addedRes = await api('POST', '/api/starters/' + encodeURIComponent(b.name));
         if (b.name === 'moby-dick' && addedRes?.work?.id) mobyWorkId = addedRes.work.id;
         done++;
-        if (page.isConnected) btn.textContent = `${done} of ${books.length}…`;
+        tenProgress = `${done} of ${books.length}\u2026`;
+        if (page.isConnected && tenBtnEl) tenBtnEl.textContent = tenProgress;
       }
       await refresh();
       if (mobyWorkId) await applyPendingPharosMark(mobyWorkId).catch(() => {});
       if (!page.isConnected) return;
+      allStartersHere = true;
       broughtTen = books.map((b) => b.short || b.title).filter(Boolean);
       emit('import:kept');
       if (onBringIn) onBringIn();
@@ -117,8 +122,8 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       syncWindows();
     } catch (e) {
       if (page.isConnected) {
-        btn.disabled = false;
-        btn.textContent = 'Bring them in';
+        tenProgress = '';
+        if (tenBtnEl) { tenBtnEl.disabled = false; tenBtnEl.textContent = 'Bring them in'; }
         toast(e?.message || 'Could not bring in the ten books.', 6000);
       }
     } finally {
@@ -172,6 +177,7 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
     discovered = Array.isArray(list) ? list.filter((s) => s && s.name && s.path) : [];
     const labels = distinctLabels(discovered);
     sourcesBox.replaceChildren();
+    tenBtnEl = null;
     const visible = showAllSources ? discovered : discovered.slice(0, 3);
     if (visible.length) {
       const listEl = h('div', { class: showAllSources ? 'ph-sources-list is-open' : 'ph-sources-list' });
@@ -187,17 +193,19 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
         ));
       });
       sourcesBox.append(listEl);
-    } else if (broughtTen?.length) {
+    }
+    if (broughtTen?.length) {
       sourcesBox.append(h('div', { class: 'ph-source-row ph-ten-done' },
         h('div', { class: 'ph-source-meta' },
           h('span', { class: 'ph-source-name' }, `${broughtTen.length} books in your library`),
-          h('span', { class: 'ph-ten-shown' }, broughtTen.join(' · ')),
+          h('span', { class: 'ph-ten-shown' }, broughtTen.join(' \u00b7 ')),
         ),
       ));
-    } else {
-      const tenBtn = h('button', { type: 'button', class: 'ph-bring' }, 'Bring them in');
+    } else if (!allStartersHere) {
+      const tenBtn = h('button', { type: 'button', class: 'ph-bring', disabled: bringingTen }, bringingTen ? (tenProgress || 'Bringing them in\u2026') : 'Bring them in');
       tenBtn.onclick = () => bringTenBooks(tenBtn);
-      sourcesBox.append(h('div', { class: 'ph-source-row' },
+      tenBtnEl = tenBtn;
+      sourcesBox.append(h('div', { class: 'ph-source-row ph-ten-row' },
         h('div', { class: 'ph-source-meta' }, h('span', { class: 'ph-source-name' }, 'Begin with ten books')),
         tenBtn,
       ));
@@ -213,6 +221,14 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
   };
 
   renderSources([]);
+  api('GET', '/api/starters').then((res) => {
+    if (!page.isConnected) return;
+    const books = Array.isArray(res?.books) ? res.books : [];
+    if (books.length && books.every((b) => b.workId)) {
+      allStartersHere = true;
+      renderSources(discovered);
+    }
+  }).catch(() => {});
   const flattenFound = (res) => {
     if (!res) return [];
     if (Array.isArray(res)) return res;
