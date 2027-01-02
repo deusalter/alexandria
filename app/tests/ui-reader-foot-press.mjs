@@ -234,19 +234,20 @@ await check('a face that comes late fits the foot anew after you come back to a 
     fonts.removeEventListener = (type, fn, o) => { if (type === 'loadingdone') heard.delete(fn); drop(type, fn, o); };
     window.heardFaces = () => [...heard.keys()];
   } });
-  const faces = () => p.evaluate(() => { const now = window.heardFaces(), seen = window.seenFaces; window.seenFaces = now; return { n: now.length, same: !seen || (now.length === seen.length && now.every((f) => seen.includes(f))) }; });
+  // What only the open book listens with: there while you read, gone when you have left.
+  const note = (name) => p.evaluate((n) => { (window.seenFaces ??= {})[n] = window.heardFaces(); }, name);
   const away = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.waitForFunction(() => !document.querySelector('#main .book .blk')); };
   const back = async () => { await p.evaluate((ch) => AX.go('#reader/' + ch), CH); await p.waitForSelector('.book .blk'); await p.waitForFunction(() => AX.state.page?.flow?.place?.()); };
 
-  const first = await faces();
-  ok(first.n >= 1, 'an open book listens for faces that come late');
-  await away();
-  const gone = await p.evaluate(() => window.heardFaces().length);
-  await back();
-  const again = await faces();
-  ok(again.same, `back in the book the same listener stands as at first: ${JSON.stringify({ first, again })}`);
-  await away();
-  equal(await p.evaluate(() => window.heardFaces().length), gone, 'the second visit leaves nothing behind');
+  await note('first'); await away(); await note('left');
+  await back(); await note('again'); await away(); await note('leftAgain');
+  const seen = await p.evaluate(() => {
+    const s = window.seenFaces, only = (here, after) => s[here].filter((f) => !s[after].includes(f)), one = only('first', 'left'), two = only('again', 'leftAgain');
+    return { one: one.length, two: two.length, same: one.length === two.length && one.every((f) => two.includes(f)), left: s.left.length, leftAgain: s.leftAgain.length };
+  });
+  ok(seen.one >= 1, 'an open book listens for faces that come late');
+  ok(seen.same, `back in the book the same listeners stand as at first: ${JSON.stringify(seen)}`);
+  equal(seen.leftAgain, seen.left, 'the second visit leaves nothing behind');
   await p.close();
 });
 
