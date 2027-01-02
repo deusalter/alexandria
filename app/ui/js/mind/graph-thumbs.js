@@ -1,4 +1,4 @@
-/* Small still pictures of the five graph styles for Settings → Look.
+/* Small still pictures of the six graph styles for Settings → Look.
    Drawn in the theme and light you have using live CSS tokens — zero WebGL, zero work for the page. */
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -263,10 +263,73 @@ function planet() {
   return g;
 }
 
-const DRAW = { celestial, cloisonne, murmuration, pixelfield, planet };
+function atlas() {
+  const g = svgEl('g', { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  // Three organic lands with topographic shores and water echo lines
+  const land = (outer, inner, echo, accent) => {
+    const col = accent ? 'var(--accent)' : 'currentColor';
+    g.append(
+      path(echo, { stroke: col, 'stroke-width': 0.65, 'stroke-opacity': 0.22 }),
+      path(outer, { fill: col, 'fill-opacity': accent ? 0.16 : 0.10, stroke: col, 'stroke-width': 1.15, 'stroke-opacity': accent ? 0.78 : 0.58 }),
+      path(inner, { fill: col, 'fill-opacity': accent ? 0.12 : 0.08, stroke: col, 'stroke-width': 0.65, 'stroke-opacity': accent ? 0.38 : 0.28 }),
+    );
+  };
+  land(
+    'M22,52 C20,28 42,16 68,22 C88,26 94,48 84,68 C74,84 44,86 30,74 C22,67 23,60 22,52 Z',
+    'M34,52 C33,38 48,30 64,34 C76,37 79,50 72,62 C65,71 46,72 38,64 C34,60 34,56 34,52 Z',
+    'M16,52 C14,22 40,10 70,16 C95,21 101,49 89,73 C77,91 42,93 25,79 C16,71 17,61 16,52 Z',
+    true,
+  );
+  land(
+    'M118,36 C120,18 144,12 166,18 C184,23 188,42 178,56 C168,68 140,68 126,58 C118,52 117,44 118,36 Z',
+    'M132,37 C134,27 148,23 161,27 C171,30 173,41 167,49 C160,55 144,55 136,49 C132,46 131,41 132,37 Z',
+    'M112,35 C115,13 143,6 169,13 C190,19 195,43 183,61 C171,74 138,74 121,62 C112,55 111,45 112,35 Z',
+    false,
+  );
+  land(
+    'M98,94 C98,80 116,72 138,76 C156,79 162,92 154,104 C146,115 120,116 106,108 C99,104 98,99 98,94 Z',
+    'M111,94 C112,86 123,82 135,84 C145,86 148,93 143,100 C138,106 123,106 115,101 C111,99 111,96 111,94 Z',
+    'M92,94 C92,75 114,66 140,70 C162,74 169,92 159,109 C149,121 118,122 101,113 C93,108 92,101 92,94 Z',
+    false,
+  );
+  // Bundled curved inter-land streams (solid links + dotted mentions)
+  for (const [d, dashed] of [
+    ['M72,44 Q102,32 138,38', false],
+    ['M70,52 Q103,40 144,46', false],
+    ['M62,64 Q94,70 118,88', false],
+    ['M52,66 Q88,82 114,96', false],
+    ['M152,54 Q152,70 138,84', false],
+    ['M66,38 Q106,22 150,32', true],
+    ['M144,54 Q142,72 128,90', true],
+  ]) {
+    g.append(path(d, {
+      stroke: dashed ? 'currentColor' : 'var(--accent)',
+      'stroke-width': dashed ? 0.85 : 1.05,
+      'stroke-opacity': dashed ? 0.45 : 0.72,
+      ...(dashed ? { 'stroke-dasharray': '2.4 2.8' } : {}),
+    }));
+  }
+  // Notes & book spines inside each land
+  const dots = [
+    [44, 42, 1.8, true], [58, 38, 2.2, true], [68, 48, 1.7, true], [54, 56, 2.0, true], [40, 60, 1.5, true], [64, 64, 1.6, true], [48, 48, 1.4, true],
+    [138, 36, 1.9, false], [152, 32, 2.1, false], [164, 40, 1.6, false], [146, 48, 1.8, false], [158, 50, 1.5, false],
+    [118, 88, 1.7, false], [132, 86, 2.0, false], [142, 96, 1.6, false], [124, 100, 1.5, false], [112, 96, 1.4, false],
+  ];
+  for (const [x, y, r, acc] of dots) {
+    g.append(circle(x, y, r, { fill: acc ? 'var(--accent)' : 'currentColor', stroke: 'none', 'fill-opacity': 0.9 }));
+  }
+  // Tiny book spine marks
+  g.append(
+    rect(50, 44, 4.2, 5.8, { rx: 0.5, fill: 'var(--accent)', stroke: 'var(--ground)', 'stroke-width': 0.6 }),
+    rect(147, 36, 4.0, 5.4, { rx: 0.5, fill: 'currentColor', stroke: 'var(--ground)', 'stroke-width': 0.6 }),
+  );
+  return g;
+}
+
+const DRAW = { atlas, celestial, cloisonne, murmuration, pixelfield, planet };
 
 export function graphThumb(id) {
   const svg = svgEl('svg', { viewBox: '0 0 200 124', 'aria-hidden': 'true', focusable: 'false' });
-  svg.append((DRAW[id] || planet)());
+  svg.append((DRAW[id] || atlas)());
   return svg;
 }
