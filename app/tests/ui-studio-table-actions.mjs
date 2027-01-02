@@ -381,10 +381,24 @@ await check('existing draft chapters offer Plan with a roomy non-overlapping edi
   await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor', { state: 'detached' });
   await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
   ok((await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).includes('weir gate is jammed'), 'Done button saved spread plan and attached slip');
+
+  // Spread plan slips and plan-only cards show plan prose without the editor's "Stage: ..." prefix
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, {
+    status: 'drafted',
+    plan: 'The council convenes while the weir gate is jammed.',
+  });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-sheet-slip');
+  const slipText = (await p.locator('.tb-slot[data-n="3"] .tb-sheet-slip').textContent()).trim();
+  ok(slipText.includes('The council convenes') && !/^Stage:/i.test(slipText), `spread slip shows plan prose without Stage prefix: "${slipText}"`);
+  // Opening the slip still shows Stage: drafted in the editable textarea
+  await p.click('.tb-slot[data-n="3"] .tb-sheet-slip');
+  await p.waitForSelector('.tb-slot[data-n="3"] .tb-slip-editor');
+  ok((await p.inputValue('.tb-slot[data-n="3"] .tb-slip-editor')).includes('Stage: drafted'), 'editor textarea preserves Stage line');
   await p.close();
 });
 
-await check('dashboard: status without Step back omits "null", Enter on a part tab keeps focus, double-pressing + New chapter adds one, and typing a letter goes on in the chapter', async () => {
+await check('dashboard: status without Step back omits "null", Enter on a part tab keeps focus, double-pressing + New chapter adds one, plain letters never open or alter chapters, and Enter/Write open at end', async () => {
   const a = await t.archive({
     title: 'The Salt Assize',
     parts: [{ n: 1, title: 'Part I · Ebb' }, { n: 2, title: 'Part II · Flood' }],
@@ -434,14 +448,145 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
   ok(!statusText.includes('null'), `status without Step back must not contain "null" (got "${statusText}")`);
 
-  // 4. Typing a letter on the dashboard goes on in the open chapter (including fast follow-up letters like "t")
+  // 4. Plain letters typed on the dashboard never open or alter any chapter file, at 90 ms or 30 ms per key
+  const filesBefore = a.files();
+  const phrases = ['the tide turned', 'he waited', 'dawn came', 'salt and tide'];
+  for (const delay of [90, 30]) {
+    for (const phrase of phrases) {
+      if (await p.evaluate(() => !document.getElementById('hand')?.hidden)) {
+        await p.keyboard.press('Escape');
+        await p.waitForFunction(() => document.getElementById('hand')?.hidden);
+      }
+      await p.locator('.tb-title-text').click();
+      await p.keyboard.type(phrase, { delay });
+      await p.waitForTimeout(120);
+      ok(await p.locator('.page.studio-table').isVisible(), `"${phrase}" at ${delay} ms stays on the dashboard`);
+      equal(await p.locator('.writing-page .cm-content').count(), 0, `"${phrase}" at ${delay} ms never opens the editor`);
+      equal(a.files(), filesBefore, `"${phrase}" at ${delay} ms leaves every chapter file byte for byte as it was`);
+    }
+  }
+  if (await p.evaluate(() => !document.getElementById('hand')?.hidden)) {
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.getElementById('hand')?.hidden);
+  }
+
+  // 5. Enter on the dashboard opens the chapter you stopped in with the caret at the end
   await p.locator('.tb-title-text').click();
-  await p.keyboard.press('S');
-  await p.keyboard.press('t');
+  await p.keyboard.press('Enter');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.waitForFunction(() => (window.AX?.state?.page?.view?.state?.doc?.toString() || '').includes('noon.St'));
-  const doc = await p.evaluate(() => window.AX.state.page.view.state.doc.toString());
-  ok(doc.includes('before noon.St'), 'typing letters on the dashboard opens the chapter and appends them');
+  const caretFromEnter = await p.evaluate(() => {
+    const v = window.AX.state.page.view;
+    const head = v.state.selection.main.head;
+    const doc = v.state.doc.toString();
+    return {
+      hash: location.hash,
+      before: doc.slice(Math.max(0, head - 12), head),
+      afterChar: doc[head] || '',
+    };
+  });
+  ok(caretFromEnter.hash.includes('#studio/' + t.MS + '/02'), `Enter opens stopped chapter 2 (got ${caretFromEnter.hash})`);
+  equal(caretFromEnter.before, 'before noon.', 'Enter puts caret at the end of the stopped chapter');
+  ok(caretFromEnter.afterChar === '' || caretFromEnter.afterChar === '\uE000' || caretFromEnter.afterChar === '\n', `caret is at chapter end (afterChar=${JSON.stringify(caretFromEnter.afterChar)})`);
+  equal(a.files(), filesBefore, 'Enter leaves chapter files unchanged');
+
+  // 6. Plain Write button also opens the stopped chapter with the caret at the end
+  await p.keyboard.press('Alt+m');
+  await p.waitForSelector('.page.studio-table .tb-write-btn');
+  await p.click('.tb-write-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  const caretFromWrite = await p.evaluate(() => {
+    const v = window.AX.state.page.view;
+    const head = v.state.selection.main.head;
+    const doc = v.state.doc.toString();
+    return {
+      hash: location.hash,
+      before: doc.slice(Math.max(0, head - 12), head),
+      afterChar: doc[head] || '',
+    };
+  });
+  ok(caretFromWrite.hash.includes('#studio/' + t.MS + '/02'), `Write opens stopped chapter 2 (got ${caretFromWrite.hash})`);
+  equal(caretFromWrite.before, 'before noon.', 'Write puts caret at the end of the stopped chapter');
+  ok(caretFromWrite.afterChar === '' || caretFromWrite.afterChar === '\uE000' || caretFromWrite.afterChar === '\n', `caret is at chapter end (afterChar=${JSON.stringify(caretFromWrite.afterChar)})`);
+  equal(a.files(), filesBefore, 'Write leaves chapter files unchanged');
+  await p.close();
+});
+
+await check('long-named 25-chapter novel: wrapped dashboard Part tabs stay clear, cards carry full-title tooltips, and embedded left bar stays roomy with compact Part headings and Mordant vine clearance', async () => {
+  const parts = [
+    { n: 1, title: 'Part I · The Low-Water Reckoning' },
+    { n: 2, title: 'Part II · The Flooded Causeway and the Stolen Wheel' },
+    { n: 3, title: 'Part III · The Council Chamber and the Admiralty Chart' },
+    { n: 4, title: 'Part IV · The Equinox Tide' },
+  ];
+  const chapters = Array.from({ length: 25 }, (_, i) => ({
+    n: i + 1,
+    part: i < 6 ? 1 : i < 13 ? 2 : i < 19 ? 3 : 4,
+    title: `Chapter ${i + 1}: The Harbourmaster's Reckoning Beside the Flooded Causeway at Dusk`,
+    text: `Opening lines of chapter ${i + 1} with enough words to count cleanly.`,
+  }));
+  const a = await t.archive({ title: "The Clockmaker's Tidal Ledger of Varnhaven", parts, chapters });
+  const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio-table .tb-part-tab');
+  await p.evaluate(() => document.fonts.ready);
+
+  // 1. Wrapped Part tabs on Dashboard: active tab on row 1 never overlaps row 2, and cards have full title tooltips
+  await p.locator('.tb-part-tab').nth(1).click();
+  await p.waitForSelector('.tb-sheet[data-n="13"] .tb-sheet-open');
+  const dashRes = await p.evaluate(() => {
+    const tabs = [...document.querySelectorAll('.tb-part-tab')].map((el) => ({
+      on: el.classList.contains('is-on'),
+      mb: getComputedStyle(el).marginBottom,
+      r: el.getBoundingClientRect(),
+    }));
+    const onTab = tabs.find((x) => x.on);
+    const belowTab = tabs.find((x) => x.r.top > onTab.r.top + 8);
+    const cardBtn = document.querySelector('.tb-sheet[data-n="13"] .tb-sheet-open');
+    return {
+      mb: onTab?.mb,
+      clearOfRow2: !belowTab || onTab.r.bottom <= belowTab.r.top + 1,
+      cardTitle: cardBtn?.getAttribute('title') || '',
+    };
+  });
+  equal(dashRes.mb, '0px', 'Part tab has no negative margin pushing its underline into row 2');
+  equal(dashRes.clearOfRow2, true, 'Active wrapped Part tab stays clear of row 2');
+  ok(dashRes.cardTitle.includes("Chapter 13: The Harbourmaster's Reckoning Beside the Flooded Causeway at Dusk"), 'Chapter card exposes full title tooltip');
+
+  // 2. Embedded left bar at 1280x800 in Mordant: compact Part heading, 4+ visible chapters, Mordant vine clearance, and single-line words-of row in Edit
+  await p.click('.tb-sheet[data-n="13"] .tb-sheet-open');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.click('#rail-edge');
+  await p.waitForSelector('#rail-here.is-studio .pp-row.here');
+  const railGeo = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const list = document.querySelector('#rail-here.is-studio .pp-list').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#rail-here.is-studio .pp-row')];
+    const visChapters = rows.filter((el) => el.classList.contains('chapter')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > list.top + 8 && r.top < list.bottom - 8;
+    }).length;
+    const part3 = rows.find((el) => el.classList.contains('part') && el.textContent.includes('Part III'));
+    const hereW = document.querySelector('#rail-here.is-studio .pp-row.here .pp-w').getBoundingClientRect();
+    return {
+      part3H: part3 ? Math.round(part3.getBoundingClientRect().height) : 999,
+      visChapters,
+      vineClearance: Math.round(head.right - hereW.right),
+    };
+  });
+  ok(railGeo.part3H <= 68, `Embedded Part heading should be compact (got ${railGeo.part3H}px)`);
+  ok(railGeo.visChapters >= 4, `At least 4 chapters should fit in view at 1280x800 (got ${railGeo.visChapters})`);
+  ok(railGeo.vineClearance >= 30, `Mordant chapter word count must clear the right-edge vine (got ${railGeo.vineClearance}px)`);
+
+  await p.locator('#rail-here.is-studio .pp-row.here').hover();
+  await p.locator('#rail-here.is-studio .pp-row.here .pp-more').click();
+  await p.waitForSelector('#rail-here.is-studio .pp-edit:not([hidden]) .pp-long');
+  const editRow = await p.evaluate(() => {
+    const el = document.querySelector('#rail-here.is-studio .pp-edit .pp-long');
+    const r = el.getBoundingClientRect();
+    return { h: Math.round(r.height), text: el.textContent.replace(/\s+/g, ' ').trim() };
+  });
+  ok(editRow.h <= 32, `Embedded Edit word-count line must stay on one line (got ${editRow.h}px)`);
+  ok(editRow.text.includes('words of'), `Embedded Edit preserves spacing in "${editRow.text}"`);
   await p.close();
 });
 

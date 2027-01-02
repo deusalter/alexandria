@@ -31,13 +31,16 @@ const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, how
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 /** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
 export function asSpoken(s) {
-  if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(String(s || ''))) return '';
-  let out = String(s || '')
+  const str = String(s || '');
+  if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(str)) return '';
+  let out = str
     .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '');
-  for (let prev; prev !== out;) {
-    prev = out;
-    out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+  if (/[*_]/.test(out)) {
+    for (let prev; prev !== out;) {
+      prev = out;
+      out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+    }
   }
   return out.trim();
 }
@@ -618,46 +621,96 @@ function foundBy(x, what) {
 /** A passage on its one line, from a little before what was found, or from at most `ahead` letters before it. */
 const inLine = (s, ahead) => { s = unbroken(s); const some = marked(s, terms, 150, ahead); return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)]; };
 let high = 0, wide = 0; // the list, when all its lines were last cut
-/** Ends an overflowing snippet line on a whole word with an ellipsis so the edge never slices a word in half. */
-function trimTail(el) {
-  if (el.scrollWidth <= el.clientWidth + 1) return;
-  const firstMark = el.querySelector('mark');
-  let trimmed = false;
-  while (el.scrollWidth > el.clientWidth + 1 && el.lastChild) {
-    const node = el.lastChild;
-    if (node === firstMark) break;
-    if (node.nodeType === 3) {
-      const raw = node.data.replace(/…$/, '');
-      const cuts = [];
-      for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
-      let lo = 0, hi = cuts.length - 1, best = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        const part = raw.slice(0, cuts[mid]).replace(/[,;:\s]+$/, '');
-        node.data = part ? part + '…' : '…';
-        if (el.scrollWidth <= el.clientWidth + 1) { best = mid; lo = mid + 1; }
-        else hi = mid - 1;
-      }
-      if (best >= 0) {
-        const part = raw.slice(0, cuts[best]).replace(/[,;:\s]+$/, '');
-        node.data = part ? part + '…' : '…';
-        return;
-      }
-      if (firstMark && node.previousSibling) { node.remove(); trimmed = true; continue; }
-      node.data = raw;
-      return;
-    }
-    if (firstMark && (firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-      node.remove();
-      trimmed = true;
-      continue;
-    }
-    break;
+/** Ends overflowing snippet lines on a whole word with an ellipsis without interleaving per-row layout reflows. */
+function trimTails(elements) {
+  if (!elements.length) return;
+  const cutAt = (raw, idx) => { const part = raw.slice(0, idx).replace(/[,;:\s]+$/, ''); return part ? part + '…' : '…'; };
+  // Pass 0: single read pass across all candidate lines to find the overflowing ones.
+  let active = [];
+  for (const el of elements) {
+    const cw = el.clientWidth;
+    if (el.scrollWidth > cw + 1) active.push({ el, cw, firstMark: el.querySelector('mark'), trimmed: false, phase: 'outer', node: null, raw: '', cuts: null, lo: 0, hi: -1, mid: 0, best: -1, needEll: false });
   }
-  if (trimmed && el.lastChild && !String(el.lastChild.textContent || '').endsWith('…')) {
-    const ell = document.createTextNode('…');
-    el.append(ell);
-    while (el.scrollWidth > el.clientWidth + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
+  const finishEll = [];
+  // Parallel batched rounds: every round writes all candidates first, then reads scrollWidth once across all.
+  while (active.length) {
+    const needsRead = [];
+    for (const s of active) {
+      if (s.phase === 'check-outer') {
+        needsRead.push(s);
+      } else if (s.phase === 'outer') {
+        const node = s.el.lastChild;
+        if (!node || node === s.firstMark) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); continue; }
+        if (node.nodeType === 3) {
+          const raw = node.data.replace(/…$/, '');
+          const cuts = [];
+          for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
+          if (cuts.length) {
+            s.node = node; s.raw = raw; s.cuts = cuts; s.lo = 0; s.hi = cuts.length - 1; s.best = -1;
+            s.mid = (s.lo + s.hi) >> 1;
+            node.data = cutAt(raw, cuts[s.mid]);
+            s.phase = 'bsearch';
+            needsRead.push(s);
+          } else if (s.firstMark && node.previousSibling) {
+            node.remove(); s.trimmed = true;
+            needsRead.push(s);
+          } else {
+            node.data = raw;
+            s.phase = 'done';
+          }
+        } else if (s.firstMark && (s.firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+          node.remove(); s.trimmed = true;
+          needsRead.push(s);
+        } else {
+          s.phase = 'done';
+          if (s.trimmed) finishEll.push(s);
+        }
+      } else if (s.phase === 'bsearch') {
+        s.mid = (s.lo + s.hi) >> 1;
+        s.node.data = cutAt(s.raw, s.cuts[s.mid]);
+        needsRead.push(s);
+      }
+    }
+    if (!needsRead.length) break;
+    // Single batched read pass for this round.
+    const fits = needsRead.map(s => s.el.scrollWidth <= s.cw + 1);
+    const next = [];
+    for (let i = 0; i < needsRead.length; i++) {
+      const s = needsRead[i], ok = fits[i];
+      if (s.phase === 'outer' || s.phase === 'check-outer') {
+        if (ok) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); }
+        else { s.phase = 'outer'; next.push(s); }
+      } else if (s.phase === 'bsearch') {
+        if (ok) { s.best = s.mid; s.lo = s.mid + 1; }
+        else s.hi = s.mid - 1;
+        if (s.lo <= s.hi) {
+          next.push(s);
+        } else if (s.best >= 0) {
+          s.node.data = cutAt(s.raw, s.cuts[s.best]);
+          s.phase = 'done';
+        } else if (s.firstMark && s.node.previousSibling) {
+          s.node.remove(); s.trimmed = true; s.node = null; s.phase = 'check-outer';
+          next.push(s);
+        } else {
+          s.node.data = s.raw;
+          s.phase = 'done';
+        }
+      }
+    }
+    active = next;
+  }
+  // Rare case: trailing elements after firstMark were removed and an ellipsis node must be appended.
+  const ellPending = [];
+  for (const s of finishEll) {
+    if (s.el.lastChild && !String(s.el.lastChild.textContent || '').endsWith('…')) {
+      const ell = document.createTextNode('…');
+      s.el.append(ell);
+      ellPending.push({ el: s.el, cw: s.cw, firstMark: s.firstMark, ell });
+    }
+  }
+  for (const item of ellPending) {
+    const { el, cw, firstMark, ell } = item;
+    while (el.scrollWidth > cw + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
       const prev = ell.previousSibling;
       if (prev.nodeType === 3) {
         const raw = prev.data.replace(/…$/, '');
@@ -665,7 +718,7 @@ function trimTail(el) {
         let best = -1;
         for (let i = cuts.length - 1; i >= 0; i--) {
           prev.data = raw.slice(0, cuts[i]).replace(/[,;:\s]+$/, '');
-          if (el.scrollWidth <= el.clientWidth + 1) { best = i; break; }
+          if (el.scrollWidth <= cw + 1) { best = i; break; }
         }
         if (best >= 0) break;
       }
@@ -691,8 +744,10 @@ function cutLines(lines) {
     for (const [el, ahead] of past) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el), ahead)));
     lines = past.map(p => p[0]);
   }
-  for (const el of all) trimTail(el);
-  for (const e of list.querySelectorAll('.fi-line')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it still overflows
+  trimTails(all);
+  const allLines = [...list.querySelectorAll('.fi-line')];
+  const overflows = allLines.map(e => e.scrollWidth > e.clientWidth + 2);
+  for (let i = 0; i < allLines.length; i++) allLines[i].classList.toggle('long', overflows[i]); // its end fades only when it still overflows
 }
 /** What a row is, wherever it stands among the others. */
 const idOf = x => [x.group, x.hash, x.is, x.name].filter(Boolean).join(' ');

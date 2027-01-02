@@ -714,8 +714,17 @@ export function mount(host, route, ctx) {
     if (chosen && !/\p{Lu}/u.test(word)) return null; const spot = chosen && lookedAt && flow.pageOf(lookedAt.textId)?.blocks.has(lookedAt.block) ? lookedAt : lastSeen();   // words of a printed note stand in no paragraph
     await book.words(); return book.met(word, furthestPlace(spot));
   };
-  let lookDismissedAt = 0;
+  let lookDismissedAt = 0, lookedSel = null;
   const look = ctx.api && makeWord({ host: root, api: ctx.api, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
+    ask: !ctx.quote && ctx.ask ? (word) => {
+      const part = lookedSel?.parts?.[0];
+      if (part?.el?.isConnected) {
+        const range = rangeOf(part.el, part.start, part.end);
+        ctx.ask({ parts: lookedSel.parts, quote: word || lookedSel.quote, ...(range ? { range } : {}) });
+      } else {
+        ctx.ask(sentence() || { quote: word, parts: [] });
+      }
+    } : null,
     go: async (hit, met) => {
       // In another book the address says which words to light.
       if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.kind === 'passage' && hit.end > hit.start && hit.open.includes('?at=') ? `${hit.open}&start=${hit.start}&end=${hit.end}` : hit.open);
@@ -734,7 +743,7 @@ export function mount(host, route, ctx) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
     const hs = headSpace();
     const footRect = foot.getBoundingClientRect();
-    const footVisible = Boolean(!document.body.classList.contains('book-away') && footRect.height > 0 && !foot.hidden);
+    const footVisible = Boolean(footRect.height > 0 && !foot.hidden);
     const top = Math.max(hostRect.top, hs.top) + 8;
     const leftEdge = Math.max(hostRect.left, hs.left) + 12;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
@@ -778,6 +787,7 @@ export function mount(host, route, ctx) {
       getSelection().removeAllRanges();
       lookedUp = part && raw && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: part.start, end: part.end } : null;
       lookedAt = part && raw ? { textId, block, start: part.start } : null;
+      lookedSel = part && raw ? { parts: sel.parts, quote: raw } : null;
       look.show(raw, { workId: book.work.id, textId, blockId: block, upTo: reach?.textId || textId, upToBlock: reach?.block || '', before, after }, backEl, anchorFn, () => lookBounds(anchorFn, { fullHost: Boolean(sel?.aside) }));
     });
   }
@@ -1550,7 +1560,7 @@ export function mount(host, route, ctx) {
     if (changed) { wake(); notes.resume(); return false; }
     flow.rejoin();
     if (flow.active) { voices(flow.active); flow.settle(flow.active); }
-    bookPages?.sync(flow.active, 'settle');
+    bookPages?.sync(flow.active, 'open');
     flow.syncFolios();
     tellPlace();
     paint();
