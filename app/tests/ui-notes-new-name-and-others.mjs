@@ -150,14 +150,17 @@ try {
     await p1.click('.ns-title');
     await p1.keyboard.type('Harbour Log');
     await p1.keyboard.press('Enter');
+    await p1.locator('.ns-body textarea.md-edit').waitFor();
     await p1.keyboard.type('Gulls over the breakwater');
     await p1.close({ runBeforeUnload: true });
 
-    await waitForCondition(async () => (await listNoteFiles()).includes('Harbour Log 2.md'), 'new note with taken title did not become Harbour Log 2.md', 8000);
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 2.md'), 'utf8').catch(() => '');
+      return text.includes('Gulls over the breakwater');
+    }, 'new note with taken title did not save as Harbour Log 2.md with its body words', 8000);
     const files1 = await listNoteFiles();
     assert.equal(files1.includes('Gulls over the breakwater.md'), false, `note was named after its first words instead of Harbour Log 2.md: ${JSON.stringify(files1)}`);
     assert.equal(files1.includes('Untitled.md'), false, `Untitled.md should not remain: ${JSON.stringify(files1)}`);
-    assert.ok((await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 2.md'), 'utf8')).includes('Gulls over the breakwater'));
 
     // Case 2: untitled note autosaved with body words, then given a taken title, then tab closes right away.
     const p2 = await ctx.newPage();
@@ -172,10 +175,12 @@ try {
     await p2.keyboard.type('Harbour Log');
     await p2.close({ runBeforeUnload: true });
 
-    await waitForCondition(async () => (await listNoteFiles()).includes('Harbour Log 3.md'), 'untitled note given taken title did not become Harbour Log 3.md', 8000);
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 3.md'), 'utf8').catch(() => '');
+      return text.includes('Lantern oil by the pier');
+    }, 'untitled note given taken title did not become Harbour Log 3.md', 8000);
     const files2 = await listNoteFiles();
     assert.equal(files2.includes('Lantern oil by the pier.md'), false, `temporary first-words file remained: ${JSON.stringify(files2)}`);
-    assert.ok((await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log 3.md'), 'utf8')).includes('Lantern oil by the pier'));
     assert.equal(await fs.readFile(path.join(archiveDir, 'memory', 'notes', 'Harbour Log.md'), 'utf8'), 'Earlier harbour log.\n');
   });
 
@@ -868,6 +873,7 @@ try {
       await page.keyboard.press('Enter');
       await waitForCondition(async () => (await listNoteFiles()).includes('Two spaces Renamed.md'), 'edited title did not rename note', 8000);
       assert.equal(moves.length, 1, 'explicit title edit should send one move');
+      await waitForCondition(async () => (await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8')).includes('[[Two spaces Renamed]]'), 'link did not follow explicit rename', 8000);
       const updatedLinks = await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8');
       assert.ok(updatedLinks.includes('[[Two spaces Renamed]]'), `expected link to follow explicit rename, got: ${updatedLinks}`);
       assert.ok(updatedLinks.includes('[[Wait...]]') && updatedLinks.includes('[[Chapter #1]]'), `other untidy links must stay untouched, got: ${updatedLinks}`);
