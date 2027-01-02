@@ -1202,6 +1202,60 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
       valid: Array.isArray(validation?.valid) ? validation.valid : [],
       refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
     };
+    // Refuse any returned graph directive naming a closed note or closed folder (never leaking that it exists).
+    if (exclusions && Array.isArray(exclusions.items) && exclusions.items.length > 0 && all.valid.length > 0) {
+      const isClosedLand = raw => {
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        const norm = raw.trim().replace(/^\/+|\/+$/g, '');
+        const segs = norm.split('/').filter(Boolean);
+        let acc = '';
+        for (const s of segs) {
+          acc = acc ? `${acc}/${s}` : s;
+          if (matchExclusion(exclusions, `note-folder:${acc}`, {}, archiveMap)) return true;
+        }
+        return false;
+      };
+      const isClosedNode = raw => {
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        const id = raw.trim();
+        if (matchExclusion(exclusions, id, {}, archiveMap)) return true;
+        if (id.startsWith('note:')) {
+          const rel = id.slice(5);
+          const slash = rel.lastIndexOf('/');
+          if (slash > 0 && isClosedLand(rel.slice(0, slash))) return true;
+        }
+        return false;
+      };
+      const targetClosed = t => {
+        if (!t || typeof t !== 'object') return false;
+        if (t.node && isClosedNode(t.node)) return true;
+        if (Array.isArray(t.nodes) && t.nodes.some(isClosedNode)) return true;
+        if (t.land && isClosedLand(t.land)) return true;
+        if (Array.isArray(t.lands) && t.lands.some(isClosedLand)) return true;
+        return false;
+      };
+      const keptValid = [];
+      for (const d of all.valid) {
+        if (d.verb === 'graph.direct' && Array.isArray(d.params?.list)) {
+          const innerKept = [];
+          for (const inner of d.params.list) {
+            if (targetClosed(inner?.target)) {
+              all.refused.push({ index: allowedList.indexOf(d), verb: String(inner?.verb || 'graph.direct'), reason: 'Target was not found.' });
+            } else {
+              innerKept.push(inner);
+            }
+          }
+          if (innerKept.length > 0) keptValid.push({ ...d, params: { ...d.params, list: innerKept } });
+          continue;
+        }
+        if (targetClosed(d.target)) {
+          all.refused.push({ index: allowedList.indexOf(d), verb: String(d.verb || ''), reason: 'Target was not found.' });
+          continue;
+        }
+        keptValid.push(d);
+      }
+      all.valid = keptValid;
+    }
     // A question on the morning page is held against its words a second time before anybody sees it.
     for (const d of all.valid.filter((x) => x.verb === 'morning.compose' && x.params.question)) {
       const wrong = await morning.look(d, (prompt) => executeAttempt(1, null, prompt));

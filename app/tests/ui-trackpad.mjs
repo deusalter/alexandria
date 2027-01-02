@@ -359,111 +359,6 @@ await check('Library shelf restOnRows ignores horizontal-dominant trackpad swipe
   equal(topAfter, 0, 'horizontal-dominant trackpad swipe must not snap the Library shelf down a row');
 });
 
-await check('pictures (plate.js) pinch-zoom around pointer over image and footer, and two-finger pan when zoomed', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
-  const res = await p.evaluate(async () => {
-    const { makePlate } = await import('/ui/reader/plate.js');
-    const host = document.createElement('div');
-    host.style.cssText = 'position:fixed;inset:0;z-index:90;';
-    document.body.append(host);
-    const img = document.createElement('img');
-    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#888"/></svg>');
-    img.width = 400; img.height = 300;
-    img.dataset.drawn = '';
-    document.body.append(img);
-    await img.decode().catch(() => {});
-    const plate = makePlate({ host, scale: () => 1, onClose: () => {} });
-    plate.show(img, { said: 'Test engraving' });
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const pic = host.querySelector('.near-pic');
-    const stage = host.querySelector('.near-stage');
-    const foot = host.querySelector('.near-foot');
-    const parseT = () => {
-      const m = /translate\(([^p]+)px,\s*([^p]+)px\)\s*scale\(([^)]+)\)/.exec(pic.style.transform || '');
-      return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]), k: parseFloat(m[3]) } : null;
-    };
-    const t0 = parseT();
-    const sr = stage.getBoundingClientRect();
-    let prevented = true;
-    for (let i = 0; i < 6; i++) {
-      const ev = new WheelEvent('wheel', { deltaY: -12, ctrlKey: true, clientX: sr.left + sr.width * 0.7, clientY: sr.top + sr.height * 0.3, bubbles: true, cancelable: true });
-      stage.dispatchEvent(ev);
-      if (!ev.defaultPrevented) prevented = false;
-    }
-    const t1 = parseT();
-    const footEv = new WheelEvent('wheel', { deltaY: -15, ctrlKey: true, clientX: sr.left + sr.width * 0.5, clientY: sr.bottom + 10, bubbles: true, cancelable: true });
-    foot.dispatchEvent(footEv);
-    const t2 = parseT();
-    // Two-finger pan while zoomed moves x/y without changing scale.
-    stage.dispatchEvent(new WheelEvent('wheel', { deltaX: 30, deltaY: 20, ctrlKey: false, bubbles: true, cancelable: true }));
-    const t3 = parseT();
-    plate.destroy();
-    host.remove();
-    img.remove();
-    return { t0, t1, t2, t3, prevented, footPrevented: footEv.defaultPrevented };
-  });
-  ok(res.prevented && res.footPrevented, `picture pinch calls preventDefault on stage and footer: ${JSON.stringify(res)}`);
-  ok(res.t1.k > res.t0.k * 1.6, `picture pinch zooms responsively (${res.t0?.k} -> ${res.t1?.k})`);
-  ok(res.t2.k > res.t1.k * 1.08, `pinch over picture footer still zooms picture (${res.t1?.k} -> ${res.t2?.k})`);
-  ok(res.t3.x !== res.t2.x || res.t3.y !== res.t2.y, `two-finger pan moves zoomed picture: ${JSON.stringify({ t2: res.t2, t3: res.t3 })}`);
-});
-
-await check('Original PDF horizontal two-finger swipe turns one page without inertia double-turn and pinch zooms', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
-  const res = await p.evaluate(async () => {
-    const { makeOriginal } = await import('/ui/reader/original.js');
-    const host = document.createElement('div');
-    host.style.cssText = 'position:fixed;inset:0;width:900px;height:700px;';
-    document.body.append(host);
-    const pages = [];
-    const fakePdf = {
-      numPages: 5,
-      async getPage() {
-        return {
-          getViewport: ({ scale }) => ({ width: 400 * scale, height: 550 * scale }),
-          render: () => ({ promise: Promise.resolve(), cancel() {} }),
-          cleanup() {},
-        };
-      },
-    };
-    const orig = makeOriginal({
-      host,
-      file: { scan: false, count: 5, bring: () => Promise.resolve({ promise: Promise.resolve(fakePdf) }), save() {} },
-      page: 1,
-      scale: () => 1,
-      label: (n) => String(n),
-      onPage: (n) => pages.push(n),
-      onOpen() {},
-      onClose() {},
-    });
-    orig.show(1);
-    await new Promise((r) => setTimeout(r, 80));
-    const stage = host.querySelector('.orig-stage');
-    const foot = host.querySelector('.orig-foot');
-    // Horizontal two-finger swipe with inertia tail turns exactly one page (1 -> 2).
-    for (const dx of [22, 36, 30, 18, 12, 8, 5, 3, 2, 1]) {
-      stage.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
-      await new Promise((r) => setTimeout(r, 16));
-    }
-    const afterSwipe = pages.slice();
-    // Pinch over footer zooms the PDF page too.
-    const fitBefore = host.querySelector('.orig-fit').hidden;
-    let pinchPrev = true;
-    for (let i = 0; i < 4; i++) {
-      const ev = new WheelEvent('wheel', { deltaY: -10, ctrlKey: true, bubbles: true, cancelable: true });
-      foot.dispatchEvent(ev);
-      if (!ev.defaultPrevented) pinchPrev = false;
-    }
-    await new Promise((r) => setTimeout(r, 40));
-    const fitAfter = host.querySelector('.orig-fit').hidden;
-    orig.destroy();
-    host.remove();
-    return { afterSwipe, fitBefore, fitAfter, pinchPrev };
-  });
-  equal(res.afterSwipe, [2], `Original PDF horizontal two-finger swipe turns one page without inertia double-turn: ${JSON.stringify(res)}`);
-  ok(res.pinchPrev && res.fitBefore === true && res.fitAfter === false, `Original PDF pinch over footer zooms page: ${JSON.stringify(res)}`);
-});
-
 await check('Atlas (default graph): two-finger trackpad pans within bounds, mouse wheel zooms, pinch stops where fingers stop, and Retina stays sharp', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
   await p.evaluate(() => AX.go('#library'));
@@ -588,6 +483,111 @@ await check('Atlas (default graph): two-finger trackpad pans within bounds, mous
   ok(res.ovPrevented && res.vOverlayPinch.k > res.vPinchAfterWait.k * 1.05, `atlas: pinch over overlay zooms directly (${res.vPinchAfterWait.k.toFixed(4)} -> ${res.vOverlayPinch.k.toFixed(4)})`);
   equal(res.backing.cw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: WebGL canvas stays at full grain/DPR: ${JSON.stringify(res.backing)}`);
   equal(res.backing.nw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: names canvas stays at full DPR: ${JSON.stringify(res.backing)}`);
+});
+
+await check('pictures (plate.js) pinch-zoom around pointer over image and footer, and two-finger pan when zoomed', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  const res = await p.evaluate(async () => {
+    const { makePlate } = await import('/ui/reader/plate.js');
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;z-index:90;';
+    document.body.append(host);
+    const img = document.createElement('img');
+    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#888"/></svg>');
+    img.width = 400; img.height = 300;
+    img.dataset.drawn = '';
+    document.body.append(img);
+    await img.decode().catch(() => {});
+    const plate = makePlate({ host, scale: () => 1, onClose: () => {} });
+    plate.show(img, { said: 'Test engraving' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const pic = host.querySelector('.near-pic');
+    const stage = host.querySelector('.near-stage');
+    const foot = host.querySelector('.near-foot');
+    const parseT = () => {
+      const m = /translate\(([^p]+)px,\s*([^p]+)px\)\s*scale\(([^)]+)\)/.exec(pic.style.transform || '');
+      return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]), k: parseFloat(m[3]) } : null;
+    };
+    const t0 = parseT();
+    const sr = stage.getBoundingClientRect();
+    let prevented = true;
+    for (let i = 0; i < 6; i++) {
+      const ev = new WheelEvent('wheel', { deltaY: -12, ctrlKey: true, clientX: sr.left + sr.width * 0.7, clientY: sr.top + sr.height * 0.3, bubbles: true, cancelable: true });
+      stage.dispatchEvent(ev);
+      if (!ev.defaultPrevented) prevented = false;
+    }
+    const t1 = parseT();
+    const footEv = new WheelEvent('wheel', { deltaY: -15, ctrlKey: true, clientX: sr.left + sr.width * 0.5, clientY: sr.bottom + 10, bubbles: true, cancelable: true });
+    foot.dispatchEvent(footEv);
+    const t2 = parseT();
+    // Two-finger pan while zoomed moves x/y without changing scale.
+    stage.dispatchEvent(new WheelEvent('wheel', { deltaX: 30, deltaY: 20, ctrlKey: false, bubbles: true, cancelable: true }));
+    const t3 = parseT();
+    plate.destroy();
+    host.remove();
+    img.remove();
+    return { t0, t1, t2, t3, prevented, footPrevented: footEv.defaultPrevented };
+  });
+  ok(res.prevented && res.footPrevented, `picture pinch calls preventDefault on stage and footer: ${JSON.stringify(res)}`);
+  ok(res.t1.k > res.t0.k * 1.6, `picture pinch zooms responsively (${res.t0?.k} -> ${res.t1?.k})`);
+  ok(res.t2.k > res.t1.k * 1.08, `pinch over picture footer still zooms picture (${res.t1?.k} -> ${res.t2?.k})`);
+  ok(res.t3.x !== res.t2.x || res.t3.y !== res.t2.y, `two-finger pan moves zoomed picture: ${JSON.stringify({ t2: res.t2, t3: res.t3 })}`);
+});
+
+await check('Original PDF horizontal two-finger swipe turns one page without inertia double-turn and pinch zooms', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  const res = await p.evaluate(async () => {
+    const { makeOriginal } = await import('/ui/reader/original.js');
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;width:900px;height:700px;';
+    document.body.append(host);
+    const pages = [];
+    const fakePdf = {
+      numPages: 5,
+      async getPage() {
+        return {
+          getViewport: ({ scale }) => ({ width: 400 * scale, height: 550 * scale }),
+          render: () => ({ promise: Promise.resolve(), cancel() {} }),
+          cleanup() {},
+        };
+      },
+    };
+    const orig = makeOriginal({
+      host,
+      file: { scan: false, count: 5, bring: () => Promise.resolve({ promise: Promise.resolve(fakePdf) }), save() {} },
+      page: 1,
+      scale: () => 1,
+      label: (n) => String(n),
+      onPage: (n) => pages.push(n),
+      onOpen() {},
+      onClose() {},
+    });
+    orig.show(1);
+    await new Promise((r) => setTimeout(r, 80));
+    const stage = host.querySelector('.orig-stage');
+    const foot = host.querySelector('.orig-foot');
+    // Horizontal two-finger swipe with inertia tail turns exactly one page (1 -> 2).
+    for (const dx of [22, 36, 30, 18, 12, 8, 5, 3, 2, 1]) {
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    const afterSwipe = pages.slice();
+    // Pinch over footer zooms the PDF page too.
+    const fitBefore = host.querySelector('.orig-fit').hidden;
+    let pinchPrev = true;
+    for (let i = 0; i < 4; i++) {
+      const ev = new WheelEvent('wheel', { deltaY: -10, ctrlKey: true, bubbles: true, cancelable: true });
+      foot.dispatchEvent(ev);
+      if (!ev.defaultPrevented) pinchPrev = false;
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    const fitAfter = host.querySelector('.orig-fit').hidden;
+    orig.destroy();
+    host.remove();
+    return { afterSwipe, fitBefore, fitAfter, pinchPrev };
+  });
+  equal(res.afterSwipe, [2], `Original PDF horizontal two-finger swipe turns one page without inertia double-turn: ${JSON.stringify(res)}`);
+  ok(res.pinchPrev && res.fitBefore === true && res.fitAfter === false, `Original PDF pinch over footer zooms page: ${JSON.stringify(res)}`);
 });
 
 await t.finish();
