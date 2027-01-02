@@ -398,4 +398,117 @@ await check('existing draft chapters offer Plan with a roomy non-overlapping edi
   await p.close();
 });
 
+await check('dashboard: status without Step back omits "null", Enter on a part tab keeps focus, double-pressing + New chapter adds one, plain letters never open or alter chapters, and Enter/Write open at end', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Part I · Ebb' }, { n: 2, title: 'Part II · Flood' }],
+    chapters: [
+      { n: 1, part: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, part: 2, title: 'The Salt Tally', text: 'Hale lifted the third sluice before noon.' },
+    ],
+  });
+  const p = await openTable(a);
+
+  // 1. Enter on a part tab switches parts AND keeps keyboard focus on that tab
+  const part1Tab = p.locator('.tb-part-tab', { hasText: 'Part I · Ebb' });
+  await part1Tab.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.tb-sheet[data-n="1"]');
+  const focusedTab = await p.evaluate(() => ({
+    isTab: document.activeElement?.classList.contains('tb-part-tab'),
+    selected: document.activeElement?.getAttribute('aria-selected'),
+    text: document.activeElement?.textContent || '',
+  }));
+  equal(focusedTab.isTab, true, 'Enter on a part tab keeps focus on the part tab');
+  equal(focusedTab.selected, 'true', 'Focused part tab is selected');
+  ok(focusedTab.text.includes('Part I · Ebb'), 'Focus stayed on Part I tab');
+
+  // 2. Double-pressing + New chapter adds only ONE chapter, even when the PUT is delayed
+  let putCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+    if (route.request().method() === 'PUT') {
+      putCount++;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await route.continue();
+  });
+  const addBtn = p.locator('.tb-add-chapter');
+  await addBtn.dblclick();
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 2);
+  await p.waitForTimeout(300);
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT');
+  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter');
+
+  // 3. Status message without Step back never appends the literal word "null"
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full.' }) }) : route.continue()));
+  await p.click('.tb-add-chapter');
+  await p.waitForSelector('.tb-status:not([hidden])');
+  const statusText = await p.locator('.tb-status').textContent();
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  ok(!statusText.includes('null'), `status without Step back must not contain "null" (got "${statusText}")`);
+
+  // 4. Plain letters typed on the dashboard never open or alter any chapter file, at 90 ms or 30 ms per key
+  const filesBefore = a.files();
+  const phrases = ['the tide turned', 'he waited', 'dawn came', 'salt and tide'];
+  for (const delay of [90, 30]) {
+    for (const phrase of phrases) {
+      if (await p.evaluate(() => !document.getElementById('hand')?.hidden)) {
+        await p.keyboard.press('Escape');
+        await p.waitForFunction(() => document.getElementById('hand')?.hidden);
+      }
+      await p.locator('.tb-title-text').click();
+      await p.keyboard.type(phrase, { delay });
+      await p.waitForTimeout(120);
+      ok(await p.locator('.page.studio-table').isVisible(), `"${phrase}" at ${delay} ms stays on the dashboard`);
+      equal(await p.locator('.writing-page .cm-content').count(), 0, `"${phrase}" at ${delay} ms never opens the editor`);
+      equal(a.files(), filesBefore, `"${phrase}" at ${delay} ms leaves every chapter file byte for byte as it was`);
+    }
+  }
+  if (await p.evaluate(() => !document.getElementById('hand')?.hidden)) {
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.getElementById('hand')?.hidden);
+  }
+
+  // 5. Enter on the dashboard opens the chapter you stopped in with the caret at the end
+  await p.locator('.tb-title-text').click();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.writing-page .cm-content');
+  const caretFromEnter = await p.evaluate(() => {
+    const v = window.AX.state.page.view;
+    const head = v.state.selection.main.head;
+    const doc = v.state.doc.toString();
+    return {
+      hash: location.hash,
+      before: doc.slice(Math.max(0, head - 12), head),
+      afterChar: doc[head] || '',
+    };
+  });
+  ok(caretFromEnter.hash.includes('#studio/' + t.MS + '/02'), `Enter opens stopped chapter 2 (got ${caretFromEnter.hash})`);
+  equal(caretFromEnter.before, 'before noon.', 'Enter puts caret at the end of the stopped chapter');
+  ok(caretFromEnter.afterChar === '' || caretFromEnter.afterChar === '\uE000' || caretFromEnter.afterChar === '\n', `caret is at chapter end (afterChar=${JSON.stringify(caretFromEnter.afterChar)})`);
+  equal(a.files(), filesBefore, 'Enter leaves chapter files unchanged');
+
+  // 6. Plain Write button also opens the stopped chapter with the caret at the end
+  await p.keyboard.press('Alt+m');
+  await p.waitForSelector('.page.studio-table .tb-write-btn');
+  await p.click('.tb-write-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  const caretFromWrite = await p.evaluate(() => {
+    const v = window.AX.state.page.view;
+    const head = v.state.selection.main.head;
+    const doc = v.state.doc.toString();
+    return {
+      hash: location.hash,
+      before: doc.slice(Math.max(0, head - 12), head),
+      afterChar: doc[head] || '',
+    };
+  });
+  ok(caretFromWrite.hash.includes('#studio/' + t.MS + '/02'), `Write opens stopped chapter 2 (got ${caretFromWrite.hash})`);
+  equal(caretFromWrite.before, 'before noon.', 'Write puts caret at the end of the stopped chapter');
+  ok(caretFromWrite.afterChar === '' || caretFromWrite.afterChar === '\uE000' || caretFromWrite.afterChar === '\n', `caret is at chapter end (afterChar=${JSON.stringify(caretFromWrite.afterChar)})`);
+  equal(a.files(), filesBefore, 'Write leaves chapter files unchanged');
+  await p.close();
+});
+
 await t.finish();

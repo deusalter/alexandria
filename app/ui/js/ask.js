@@ -362,7 +362,7 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf') || (signEl && signEl.contains(t))),
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .menu-list, .mdl-list, .who-menu, .dl-selbar, .word-leaf') || (signEl && signEl.contains(t))),
       onKey(e) {
         if (e.key === 'Escape') {
           if (document.querySelector('.word-leaf:not([hidden])')) return true;
@@ -417,7 +417,7 @@ function stand(o) {
       dismissOutside: true,
       trigger: document.getElementById('ask'),
       ignoreOutside: t => Boolean(
-        t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .word-leaf, #finder, #hand, .selbar')
+        t.closest?.('.dl-slip, .sl-menu, .menu-list, .mdl-list, .who-menu, .word-leaf, #finder, #hand, .selbar')
         || (o.about.place === 'studio' && t.closest?.('.cm-editor, .cm-content'))
       ),
       handleFocus: false,
@@ -441,7 +441,7 @@ function stand(o) {
       dismissOutside: true,
       trigger: document.getElementById('ask'),
       ignoreOutside: t => Boolean(
-        t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')
+        t.closest?.('.dl-slip, .sl-menu, .menu-list, .mdl-list, .who-menu')
         || (o.about.place === 'human-memory' && t.closest?.('.nt-leaf, textarea.ns-title, .ns-body, .md-edit'))
       ),
       handleFocus: false,
@@ -557,7 +557,8 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   }
   if (!open) return;
   const o = open; open = null;
-  unsaid(o.view.words.trim());
+  const typed = o.view.words.trim();
+  if (typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text)) unsaid(typed);
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
@@ -867,6 +868,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;

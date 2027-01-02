@@ -205,7 +205,7 @@ export function mountTable(host, route, ctx) {
     statusEl.hidden = false;
     statusEl.replaceChildren(
       h('span', { class: 'tb-status-text' }, text),
-      undoFn ? h('button', { type: 'button', class: 'tb-status-undo', onclick: () => runUndo() }, 'Step back') : null
+      ...(undoFn ? [h('button', { type: 'button', class: 'tb-status-undo', onclick: () => runUndo() }, 'Step back')] : [])
     );
     statusTimer = setTimeout(() => { if (!dead) { statusEl.hidden = true; statusEl.replaceChildren(); } }, 8000);
   }
@@ -243,6 +243,13 @@ export function mountTable(host, route, ctx) {
     if (ch && rawOffset != null) ctx.store.set('place.' + msId, placeIn(ch, rawOffset));
     ctx.store.set('last.studio', `${msId}/${nn(n)}`);
     ctx.go(`#studio/${msId}/${nn(n)}${suffix}`);
+  }
+
+  function openStoppedAtEnd() {
+    const openCh = chapterByN(stoppedN) || chapters()[0];
+    if (!openCh) return;
+    const openN = Number(openCh.n);
+    openChapterAt(openN, proseOf(openN).length);
   }
 
   function onDismiss(key, label, originEl) {
@@ -332,53 +339,62 @@ export function mountTable(host, route, ctx) {
     });
   }
 
+  let addingChapter = false;
   function addNewChapter() {
+    if (addingChapter) return;
+    addingChapter = true;
+    for (const btn of manuscriptCol.querySelectorAll('.tb-add-chapter')) btn.disabled = true;
     return inOrder(async () => {
-      if (dead || !draft) return;
-      if (draft.provisional) await freshDraftReady;
-      if (dead || !draft) return;
-      const chs = chapters(), wasEmpty = !chs.length;
-      const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
-      const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
-      const partRank = new Map(parts().map((p, i) => [Number(p.n), i]));
-      const targetRank = part == null ? -1 : (partRank.get(Number(part)) ?? partRank.size);
-      let insertAt = 0;
-      for (let i = 0; i < chs.length; i++) {
-        const r = chs[i].part == null ? -1 : (partRank.get(Number(chs[i].part)) ?? partRank.size);
-        if (r <= targetRank) insertAt = i + 1;
-      }
-      const nextChs = [...chs.slice(0, insertAt), { n: newN, title: '', part, words: 0, summary: '' }, ...chs.slice(insertAt)];
-      const base = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
       try {
-        const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
-          base, orderRev: draft.orderRev, order: buildOrderPayload(parts(), nextChs), texts: { [nn(newN)]: '' },
-        });
-        draft.manuscript = res.manuscript;
-        draft.orderRev = res.orderRev;
-        draft.nextN = newN + 1;
-        draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
-        if (wasEmpty) stoppedN = newN;
-        planKeeper.adoptServer(msId, newN, null);
-        ctx.kept?.(draft.manuscript);
-        ctx.onDraftMutated?.(msId);
-        keepTableCache(msId, { draft });
-        renderHeader();
-        renderManuscript();
-        manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open, .tb-open-sheet[data-n="${newN}"] .tb-open-hit`)?.focus({ preventScroll: true });
-        const myEpoch = orderEpoch;
-        pushUndo({
-          kind: 'order',
-          label: 'Added chapter.',
-          undo: () => inOrder(async () => {
-            if (dead || !draft || myEpoch !== orderEpoch) return;
-            const live = chapterByN(newN);
-            if (!live || (live.words || 0) > 0 || proseOf(newN).trim()) { setStatus('Chapter already has words and was kept.'); return; }
-            const keptChs = chapters().filter((c) => Number(c.n) !== newN);
-            await saveOrderNow(buildOrderPayload(parts(), keptChs), null, '', null);
-          }),
-        });
-      } catch (err) {
-        setStatus(err?.message || 'Could not add chapter.');
+        if (dead || !draft) return;
+        if (draft.provisional) await freshDraftReady;
+        if (dead || !draft) return;
+        const chs = chapters(), wasEmpty = !chs.length;
+        const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
+        const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
+        const partRank = new Map(parts().map((p, i) => [Number(p.n), i]));
+        const targetRank = part == null ? -1 : (partRank.get(Number(part)) ?? partRank.size);
+        let insertAt = 0;
+        for (let i = 0; i < chs.length; i++) {
+          const r = chs[i].part == null ? -1 : (partRank.get(Number(chs[i].part)) ?? partRank.size);
+          if (r <= targetRank) insertAt = i + 1;
+        }
+        const nextChs = [...chs.slice(0, insertAt), { n: newN, title: '', part, words: 0, summary: '' }, ...chs.slice(insertAt)];
+        const base = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
+        try {
+          const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
+            base, orderRev: draft.orderRev, order: buildOrderPayload(parts(), nextChs), texts: { [nn(newN)]: '' },
+          });
+          draft.manuscript = res.manuscript;
+          draft.orderRev = res.orderRev;
+          draft.nextN = newN + 1;
+          draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
+          if (wasEmpty) stoppedN = newN;
+          planKeeper.adoptServer(msId, newN, null);
+          ctx.kept?.(draft.manuscript);
+          ctx.onDraftMutated?.(msId);
+          keepTableCache(msId, { draft });
+          renderHeader();
+          renderManuscript();
+          manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open, .tb-open-sheet[data-n="${newN}"] .tb-open-hit`)?.focus({ preventScroll: true });
+          const myEpoch = orderEpoch;
+          pushUndo({
+            kind: 'order',
+            label: 'Added chapter.',
+            undo: () => inOrder(async () => {
+              if (dead || !draft || myEpoch !== orderEpoch) return;
+              const live = chapterByN(newN);
+              if (!live || (live.words || 0) > 0 || proseOf(newN).trim()) { setStatus('Chapter already has words and was kept.'); return; }
+              const keptChs = chapters().filter((c) => Number(c.n) !== newN);
+              await saveOrderNow(buildOrderPayload(parts(), keptChs), null, '', null);
+            }),
+          });
+        } catch (err) {
+          setStatus(err?.message || 'Could not add chapter.');
+        }
+      } finally {
+        addingChapter = false;
+        if (!dead) for (const btn of manuscriptCol.querySelectorAll('.tb-add-chapter')) btn.disabled = false;
       }
     });
   }
@@ -479,7 +495,7 @@ export function mountTable(host, route, ctx) {
       h(
         'div',
         { class: 'tb-head-right' },
-        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Esc)', onclick: () => openChapterAt(stoppedN) }, 'Write')
+        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Enter or Esc)', onclick: openStoppedAtEnd }, 'Write')
       )
     );
     if (focusedLeaf?.isConnected) {
@@ -717,6 +733,7 @@ export function mountTable(host, route, ctx) {
     const n = active.closest('[data-n]')?.dataset.n ?? null;
     if (active.classList.contains('tb-open-hit')) return { kind: 'control', selector: `.tb-open-sheet[data-n="${n}"] .tb-open-hit` };
     if (active.classList.contains('tb-sheet-open')) return { kind: 'control', selector: `.tb-sheet[data-n="${n}"] .tb-sheet-open` };
+    if (active.classList.contains('tb-part-tab')) return { kind: 'control', selector: `.tb-part-tab[data-part="${CSS.escape(active.dataset.part ?? '')}"]` };
     if (active.classList.contains('tb-add-chapter')) return { kind: 'control', selector: '.tb-add-chapter' };
     if (active.classList.contains('tb-card-readonly')) return { kind: 'control', selector: `.tb-plan-card[data-card-n="${active.closest('[data-card-n]')?.dataset.cardN}"] .tb-card-readonly` };
     return null;
@@ -810,21 +827,23 @@ export function mountTable(host, route, ctx) {
         });
       }
       const spreadChs = activeGroup.chapters.filter(c => !compact || Number(c.n) !== openN);
+      const roomy = !compact && spreadChs.length <= 6;
       const anySlip = spreadChs.some((c) => Number(c.words || 0) > 0 && hasPlanCardContent(planNow(Number(c.n))));
 
       const partsBar = hasParts
         ? h('div', { class: 'tb-parts-bar', role: 'tablist', 'aria-label': 'Parts' }, ...groups.map((g) => {
             const on = g.part === activeGroup.part;
-            return h('button', { type: 'button', role: 'tab', class: 'tb-part-tab' + (on ? ' is-on' : ''), 'aria-selected': String(on), onclick: () => { activePart = g.part; renderManuscript(); } }, h('span', { class: 'tb-part-name' }, g.title), h('span', { class: 'tb-part-count' }, num(g.chapters.length)));
+            return h('button', { type: 'button', role: 'tab', class: 'tb-part-tab' + (on ? ' is-on' : ''), 'data-part': g.part == null ? '' : String(g.part), 'aria-selected': String(on), onclick: () => { activePart = g.part; renderManuscript(); } }, h('span', { class: 'tb-part-name' }, g.title), h('span', { class: 'tb-part-count' }, num(g.chapters.length)));
           }))
         : null;
 
       const sheetNodes = spreadChs.map((ch) => {
         const n = Number(ch.n), idx = idxByN.get(n) ?? 0, plan = planNow(n), form = cardFormOf(ch, plan);
         const isHere = n === openN, hasPlan = hasPlanCardContent(plan), title = chapterLabel(ch, idx, essay);
-        const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: 2 }) : '';
+        const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: compact || roomy ? 3 : 2 }) : '';
+        const cardChars = compact || roomy ? 200 : 145;
         const planPreviewRaw = hasPlan ? planPreviewText(plan) : '';
-        const planText = form === 'plan' ? cleanExcerpt(planPreviewRaw, 145) : '';
+        const planText = form === 'plan' ? cleanExcerpt(planPreviewRaw, cardChars) : '';
         const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
         const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
           ? h(
@@ -875,7 +894,7 @@ export function mountTable(host, route, ctx) {
               },
               h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
-              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: 145, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: 145, open: true })) : null
+              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: cardChars, open: true })) : null
             ),
             canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
@@ -895,7 +914,7 @@ export function mountTable(host, route, ctx) {
 
       manuscriptCol.replaceChildren(
         focal,
-        h('section', { class: 'tb-spread' + (chs.length <= 4 && !hasParts ? ' is-compact' : '') + (anySlip ? ' has-slips' : ''), 'aria-label': 'Chapters' }, partsBar, h('div', { class: 'tb-sheets' }, ...sheetNodes, addSlot))
+        h('section', { class: 'tb-spread' + (compact ? ' is-compact' : roomy ? ' is-roomy' : '') + (anySlip ? ' has-slips' : ''), 'aria-label': 'Chapters' }, partsBar, h('div', { class: 'tb-sheets' }, ...sheetNodes, addSlot))
       );
     } finally {
       redrawing = false;
@@ -935,9 +954,9 @@ export function mountTable(host, route, ctx) {
   }
 
   function fitNotes() {
-    notebook.classList.remove('three', 'four');
-    if (notebook.hidden || !root.classList.contains('is-few-chapters') || root.clientWidth < 1550) return;
-    for (const size of ['three', 'four']) {
+    notebook.classList.remove('three', 'four', 'five');
+    if (notebook.hidden || notebook.classList.contains('is-band') || root.clientWidth < 1500) return;
+    for (const size of ['three', 'four', 'five']) {
       notebook.classList.add(size);
       if (root.scrollHeight > root.clientHeight + 1) { notebook.classList.remove(size); break; }
     }
@@ -951,7 +970,7 @@ export function mountTable(host, route, ctx) {
     notebook.hidden = !groups.length;
     notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
       h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
-      ...notes.slice(0, 4).map(note => {
+      ...notes.slice(0, 5).map(note => {
         const [title, date] = noteLabel(note.title);
         return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
       })
@@ -1189,6 +1208,13 @@ export function mountTable(host, route, ctx) {
         renderManuscript();
         root.focus({ preventScroll: true });
       } else openChapterAt(stoppedN);
+      return;
+    }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && editingPlanN == null && !notesLeafOpen) {
+      if (target?.closest?.('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openStoppedAtEnd();
       return;
     }
   };
