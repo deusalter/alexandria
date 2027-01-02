@@ -125,10 +125,14 @@ class SyncStandIn {
 
   async initFromShared() {
     const pcFiles = await scanSyncedFiles(this.dirs.pc);
+    const macFiles = await scanSyncedFiles(this.dirs.mac);
     for (const [rel, info] of pcFiles) {
+      if (rel.startsWith('.alexandria/peers/')) continue;
       this.cloud.set(rel, { buf: info.buf, hash: info.hash });
       this.sideBase.pc.set(rel, info.hash);
-      this.sideBase.mac.set(rel, info.hash);
+      if (macFiles.get(rel)?.hash === info.hash) {
+        this.sideBase.mac.set(rel, info.hash);
+      }
     }
   }
 
@@ -434,6 +438,34 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
     let createdNotes = 0;
     let renamedFolderCount = 0;
     let copiedFileCount = 0;
+    let closedSingleNotes = 0;
+    let refusedWrites = 0;
+
+    async function applySingleNoteSetting(side, step) {
+      createdNotes += 1;
+      const folder = pick(['Field', 'Reading']);
+      const targetPath = `${folder}/Single-${seed}-${createdNotes}-${side}.md`;
+      const setRes = await api[side]('POST', '/api/privacy/exclusions', {
+        ref: `note:${targetPath}`,
+        excluded: true,
+        kind: 'linked-note',
+        label: targetPath,
+      });
+      if (!setRes.ok) return false;
+      markedFiles.add(targetPath.normalize('NFC').toLowerCase());
+      closedSingleNotes += 1;
+      const tok = `SET-SINGLE-${seed}-${step}-${side}`;
+      const cr = await api[side]('POST', '/api/notes/file', {
+        path: targetPath,
+        content: `# Single ${createdNotes}\n\nSingle note line ${tok} on ${side}.\n`,
+      });
+      if (cr.ok) {
+        sentences.set(tok, { kind: 'note', deleted: false, step, side, target: targetPath });
+      } else {
+        refusedWrites += 1;
+      }
+      return true;
+    }
 
     async function checkFolderSettings(step, trigger) {
       for (const side of ['pc', 'mac']) {
@@ -534,6 +566,8 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
             });
             if (put.ok) {
               sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
+            } else {
+              refusedWrites += 1;
             }
           }
         }
@@ -692,7 +726,7 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
               });
             }
           }
-        } else if (sub < 0.72) {
+        } else if (sub < 0.62) {
           const nested = rng() < 0.5;
           const folder = nested ? `Reading/Sub-${seed}-${step}` : `Folder-${seed}-${step}`;
           const mk = await api[side]('POST', '/api/notes/folder', { path: folder });
@@ -711,6 +745,8 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
               }
             }
           }
+        } else if (sub < 0.80 && closedSingleNotes < 3) {
+          await applySingleNoteSetting(side, step);
         } else {
           const folder = `Ideas-${seed}-${step}`;
           const mk = await api[side]('POST', '/api/notes/folder', { path: folder });
@@ -726,6 +762,10 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
             }
           }
         }
+      }
+
+      if (step === Math.min(50, Math.max(10, Math.floor(steps / 3))) && closedSingleNotes === 0) {
+        await applySingleNoteSetting(side, step);
       }
 
       if (step % 2 === 0 || rng() < 0.6) {
@@ -837,12 +877,22 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
       problems.push(`conflicts differ: PC=${JSON.stringify(confSig(pcView))} vs Mac=${JSON.stringify(confSig(macView))}`);
     }
 
+    const minSentences = Math.max(15, Math.floor(steps * 0.25));
+    if (sentences.size < minSentences) {
+      problems.push(`too few written sentences: ${sentences.size} < ${minSentences} (refusedWrites=${refusedWrites})`);
+    }
+    if (closedSingleNotes < 1) {
+      problems.push('expected at least one individual note setting change during the week');
+    }
+
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     return {
       seed,
       ok: problems.length === 0 && ruleFinds.length === 0,
       sec,
       sentences: sentences.size,
+      closedSingleNotes,
+      refusedWrites,
       conflictsMade: sync.conflictCopiesMade,
       openConflicts: pcView.conflicts.length,
       problems,

@@ -25,7 +25,7 @@ try {
   Worker.prototype.emit = function (event, data, ...rest) {
     if (event === 'message' && data?.value?.parts instanceof Map) {
       replies++;
-      assert.ok(data.value.graph instanceof Uint8Array);
+      assert.ok(data.value.parts.size > 0 && [...data.value.parts.values()].every(part => part instanceof Uint8Array), 'the graph comes over as bytes');
       if (stale > 0) { stale--; idx._bumpRevision(); }
     }
     return emit.call(this, event, data, ...rest);
@@ -72,8 +72,8 @@ try {
   assert.equal(replies - before, 7, 'a fresh graph was returned on the second read');
   assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   // On the live path the worker hands back bytes. Pending requests must
-  // get a turn before the graph is decoded, before the first lookup for
-  // its openings, and between writing the two large JSON values.
+  // get a turn before the graph is decoded and before writing the corpus
+  // JSON, and the precomputed graph bytes are reused without re-stringifying.
   clear();
   const { parse, stringify } = JSON;
   const revision = idx.getRevision;
@@ -83,7 +83,11 @@ try {
   const graph = value => Array.isArray(value?.nodes) && Array.isArray(value?.clusters);
   const previous = Worker.prototype.emit;
   Worker.prototype.emit = function (event, data, ...rest) {
-    if (event === 'message' && data?.value?.parts instanceof Map) later();
+    if (event === 'message' && data?.value?.parts instanceof Map) {
+      const whole = [...data.value.parts.values()].filter(part => ['"nodes":[', '"clusters":['].every(name => new TextDecoder().decode(part).includes(name)));
+      assert.equal(whole.length, 1, 'the whole graph comes over once');
+      workerBuf = whole[0].buffer;
+    }
     return previous.call(this, event, data, ...rest);
   };
   try {
@@ -108,7 +112,7 @@ try {
     idx.getRevision = revision;
     Worker.prototype.emit = previous;
   }
-  assert.deepEqual(phases, [['decode', 1], ['openings', 2], ['graph', 2], ['corpus', 3]]);
+  assert.deepEqual(phases, [['decode', 1], ['openings', 1], ['corpus', 2]]);
   console.log('failed: 0');
 } finally {
   Worker.prototype.emit = emit;

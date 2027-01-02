@@ -44,7 +44,7 @@ try {
   const page = await ctx.newPage();
   await page.route(/\/api\/corpus\.js/, (r) => r.fulfill({ contentType: 'application/javascript', body: shelve30 }));
 
-  const selected = () => page.evaluate(() => document.querySelector('.shelf [role=option][aria-selected=true]')?.id || '');
+  const selected = () => page.evaluate(() => document.querySelector('.shelf [role=option][aria-selected=true], .shelf [role=option][data-cursor=true]')?.id || '');
 
   for (const theme of STAND_THEMES) {
     await runner.check(`${theme}: Down/Up/Left/Right on 30 standing volumes returns to the book you came from`, async () => {
