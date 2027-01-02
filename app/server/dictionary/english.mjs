@@ -6,6 +6,7 @@ import { unpack, unpackAsync } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
 import { afterFrame, inferPos, isProgressiveBe, verbSlot } from './context.mjs';
+import { bookDomains, DOMAIN_SENSE_RE, effectiveYear, isAnachronisticSense, isModernSlangSense, isSwearingContext, isVulgarSense } from './era.mjs';
 import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
@@ -109,7 +110,7 @@ function websterPointerTargets(dict, key, depth = 0) {
 }
 
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
-function keysFor(dict, asked, allowCompound = true) {
+function keysFor(dict, asked, allowCompound = true, oldBook = false) {
   const parts = !has(dict, asked) && contraction(asked);
   if (parts) {
     const kept = parts.filter((key) => has(dict, key));
@@ -126,7 +127,7 @@ function keysFor(dict, asked, allowCompound = true) {
   const ownStub = own !== undefined && isWebsterOnlyStub(dict, own);
   const lemmas = new Set();
   const tryGuesses = (target, known) => {
-    for (const { base, kinds, unless, unlessForm } of guesses(target, known)) {
+    for (const { base, kinds, unless, unlessForm } of guesses(target, known, oldBook)) {
       if (base === target || (unless && isA(dict, unless, kinds))) continue;
       if (unlessForm && (isA(dict, unlessForm, 'v') || formsOf(dict, unlessForm).length > 0)) continue;
       if (isA(dict, base, kinds, known)) lemmas.add(base);
@@ -172,7 +173,7 @@ function keysFor(dict, asked, allowCompound = true) {
     const pieces = bare.split('-');
     if (pieces.length >= 2 && pieces.length <= 4 && pieces.every((p) => p.length >= 2)) {
       const resolved = pieces.map((p) => {
-        const sub = keysFor(dict, p, false);
+        const sub = keysFor(dict, p, false, oldBook);
         return sub.own !== undefined ? [sub.own] : sub.lemmas.slice(0, 1);
       });
       if (resolved.every((r) => r.length > 0)) {
@@ -255,7 +256,7 @@ function cleanWebsterPart(part, nextPart = '') {
 
 /** Extracts the leading plain definition verbatim from a Webster 1913 text block, skipping POS/Etym headers.
  *  When `skipObsolete` is true, prefers the first living (non-[Obs.]) sense in the block when one exists. */
-function websterBriefFrom(text, { skipObsolete = false } = {}) {
+function websterBriefFrom(text, { skipObsolete = false, interrogative = false, oldBook = false } = {}) {
   const rawParts = String(text || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   if (!rawParts.length) return null;
   // Detect Webster POS label from the header line.
@@ -263,7 +264,9 @@ function websterBriefFrom(text, { skipObsolete = false } = {}) {
   let pos = null;
   if (/^(?:p\.\s*p\.\s*&\s*a|p\.\s*pr\.\s*&\s*a|p\.\s*a)\./i.test(head)) pos = 'adjective';
   else if (/^n\./i.test(head)) pos = 'noun';
-  else if (/^(?:v\.|imp\.|p\.\s*p\.|archaic\s+imp\.)/i.test(head)) pos = 'verb';
+  else if (oldBook
+    ? /^(?:v\.|imp\.|p\.\s*p\.|archaic\s+imp\.|\d+(?:st|nd|rd|th)\s+(?:&\s*\d+(?:st|nd|rd|th)\s+)?pers\.)/i.test(head)
+    : /^(?:v\.|imp\.|p\.\s*p\.|archaic\s+imp\.)/i.test(head)) pos = 'verb';
   else if (/^a\./i.test(head)) pos = 'adjective';
   else if (/^adv\./i.test(head)) pos = 'adverb';
   else if (/^prep\./i.test(head)) pos = 'preposition';
@@ -300,19 +303,28 @@ function websterBriefFrom(text, { skipObsolete = false } = {}) {
 
   let firstDef = '';
   let livingDef = '';
+  let interDef = '';
   for (let i = 0; i < parts.length; i++) {
     if (/^Syn\./i.test(parts[i])) break;
     if (/^Note:/i.test(parts[i])) continue;
-    const defLine = cleanWebsterPart(parts[i], parts[i + 1] || '');
+    let defLine = cleanWebsterPart(parts[i], parts[i + 1] || '');
     if (!defLine || /^Note:/i.test(defLine)) continue;
-    if (!firstDef) firstDef = defLine;
-    if (!OBS_MARK.test(defLine)) {
-      livingDef = defLine;
-      break;
+    // In old books, if a brief inflection pointer ("archaic imp. & p. p. of Wit, v.") is followed by a short gloss ("Knew."), include it.
+    if (oldBook && BARE_POINTER.test(defLine) && parts[i + 1] && !/^(?:Syn|Note|Etym)\b/i.test(parts[i + 1])) {
+      const gloss = cleanWebsterPart(parts[i + 1]);
+      if (gloss && gloss.length <= 60 && !defLine.endsWith(gloss) && !/\b(?:See|Same as)\b/i.test(gloss)) {
+        defLine = `${defLine} ${gloss}`;
+      }
     }
-    if (!skipObsolete) break;
+    if (interrogative && !interDef && /used interrogatively/i.test(defLine)) interDef = defLine;
+    if (!firstDef) firstDef = defLine;
+    if (!OBS_MARK.test(defLine) && !livingDef) {
+      livingDef = defLine;
+      if (!interrogative) break;
+    }
+    if (!skipObsolete && !interrogative) break;
   }
-  const chosen = skipObsolete && livingDef ? livingDef : firstDef;
+  const chosen = (interrogative && interDef) ? interDef : (skipObsolete && livingDef ? livingDef : firstDef);
   if (!chosen) return null;
   const obsolete = OBS_MARK.test(chosen);
   const tag = senseTag(chosen) || (!skipObsolete ? senseTag(text.slice(0, 120)) : null);
@@ -320,7 +332,7 @@ function websterBriefFrom(text, { skipObsolete = false } = {}) {
 }
 
 /** Picks the best Webster 1913 brief for an entry. When `strictPos` is true, only considers texts matching `wantPos`. */
-function websterBrief(texts, wantPos = null, strictPos = false, { skipObsolete = false } = {}) {
+function websterBrief(texts, wantPos = null, strictPos = false, { skipObsolete = false, interrogative = false, oldBook = false } = {}) {
   if (!texts?.length) return null;
   const matcher = wantPos && WB_POS_MATCH[wantPos];
   const ordered = matcher
@@ -328,7 +340,7 @@ function websterBrief(texts, wantPos = null, strictPos = false, { skipObsolete =
     : texts;
   let fallbackObs = null;
   for (const t of ordered) {
-    const b = websterBriefFrom(t, { skipObsolete });
+    const b = websterBriefFrom(t, { skipObsolete, interrogative, oldBook });
     if (!b?.definition) continue;
     if (skipObsolete && b.obsolete) {
       if (!fallbackObs) fallbackObs = b;
@@ -387,6 +399,52 @@ const SENSE_DOMAINS = [
     new Set('evidence solve validity demonstrate'.split(' '))],
   [new Set('driving calm melancholy gloom anger spite mood temper spirits soul despair'.split(' ')),
     new Set('anger resentful melancholy hypochondria mood'.split(' '))],
+];
+
+// Expanded historical domain cues used only for pre-1950 books.
+const OLD_SENSE_DOMAINS = [
+  [new Set('ship ships sea seas ocean oceans whale whales whaler whaling boat boats vessel vessels mast masts deck decks sail sails sailing captain crew wind harbor harbour anchor anchored cannon port stern bow bows prow helm keel splash swim tail spout harpoon blubber breach tide admiral bark frigate schooner brig galleon steamer bowsprit hawser cleat deadeye rail yard hatch swell cape headwind starboard larboard waves squall rigging amidships oars oar sheet sheets mainsail jib gaff spar spars leeward windward lee tackle halyard shroud shrouds yardarm forecastle quarterdeck mizzen topsail gunwale bulwark tiller rudder binnacle capstan scuppers bilge ballast fathom knots helmsman boatswain mate mariner seaman seamen gale breeze hull beam poop aft abaft aloft hove careen careened caulked mooring quay wharf pier voyage voyages afloat adrift'.split(' ')),
+    new Set('ship vessel boat sail nautical wind water marine sea cetacean whale tail lobe stern rigging mast spar'.split(' '))],
+  [new Set('crow crowed crowing hen hens fowl fowls poultry barnyard rooster farmyard'.split(' ')),
+    new Set('bird chicken fowl rooster male poultry'.split(' '))],
+  [new Set('town bell square market proclaim announcement announcements herald public court summons edict'.split(' ')),
+    new Set('official public announcements proclaim'.split(' '))],
+  [new Set('myrrh perfume incense scent smell fragrance aroma odor flowers rose spice spices'.split(' ')),
+    new Set('odor odorous scent smell fragrant aromatic'.split(' '))],
+  [new Set('fish shark whale sea ocean catch net hook fishing'.split(' ')),
+    new Set('fish marine atlantic arctic ocean sea'.split(' '))],
+  [new Set('fast rope cord chain tie tied bound knot hands secure hawser cleat'.split(' ')),
+    new Set('bind rope cord chain tie fasten secure'.split(' '))],
+  [new Set('word words term terms grammar speech phrase sentence language tongue'.split(' ')),
+    new Set('word words grammar ungrammatical language speech'.split(' '))],
+  [new Set('weakness faint exhaustion fatigue fever illness disease sank weary tired pain palpitation bed tumult sleep'.split(' ')),
+    new Set('energy exhaustion weakness sluggishness fatigue vitality feebleness'.split(' '))],
+  [new Set('disease malady cure heal physician doctor remedy thirst blood phlegm bile fluid fluids'.split(' ')),
+    new Set('medicine healing medical fluids liquid body'.split(' '))],
+  [new Set('herd crowd multitude mob people masses'.split(' ')),
+    new Set('masses people populace plebeian'.split(' '))],
+  [new Set('eyes gaze look glance inquiry inquiries question wonder child mind search'.split(' ')),
+    new Set('investigate learn inquisitive'.split(' '))],
+  [new Set('truth proof evidence trace track inlet solve mystery hint'.split(' ')),
+    new Set('evidence solve validity demonstrate'.split(' '))],
+  [new Set('driving calm melancholy gloom anger spite mood temper spirits soul despair'.split(' ')),
+    new Set('anger resentful melancholy hypochondria mood'.split(' '))],
+  [new Set('funeral grave corpse coffin tomb burial mourn mourning dead linen'.split(' ')),
+    new Set('burial corpse garment coffin grave cloak funeral'.split(' '))],
+  [new Set('friar monk abbey monastery priest nun cloister clad woollen robe'.split(' ')),
+    new Set('religious attire monk friar garment cloak robe'.split(' '))],
+  [new Set('oak oaken pine timber wood carpenter board cellar ceiling rafter floor roof plank'.split(' ')),
+    new Set('wood timber construction carpenter plank beam'.split(' '))],
+  [new Set('coach whip drove inn wheels harness'.split(' ')),
+    new Set('horses wheels vehicle animals coach'.split(' '))],
+  [new Set('seed seeds ploughed furrows sow harvest crop field garden radishes'.split(' ')),
+    new Set('sow seed scatter plant leaves garden'.split(' '))],
+  [new Set('skillet flour eggs milk oven bake kettle pan copper pot'.split(' ')),
+    new Set('flour eggs milk cooking pots kettles mending'.split(' '))],
+  [new Set('army armed marched angels legion battalion spear sword rampart siege battle'.split(' ')),
+    new Set('army multitude warfare military weapon thrown'.split(' '))],
+  [new Set('delivered speech citizens audience senate assembly oration'.split(' ')),
+    new Set('speech spoken audience formal delivering'.split(' '))],
 ];
 
 const TO_VERB_DEF = /\b(?:have in mind as a purpose|intend or have as a purpose|propose or intend|reach a decision|forget to do something|make believe with the intent to deceive)\b/i;
@@ -455,18 +513,74 @@ function matchVerbComplement(senses, after, hasPos) {
   return scores[0] >= 3;
 }
 
+const SWEAR_DEF_RE = /\b(?:profane or obscene expression|utter obscenities or profanities)\b/i;
+
+/**
+ * Re-orders senses for pre-1950 books using the dictionary's own register and era marks:
+ * - A sense marked vulgar/obscene/profane NEVER leads before 1950 when any non-vulgar sense exists,
+ *   unless the word is "oath", "curse", "expletive", or "swearing" in a sentence about swearing.
+ * - Modern slang/informal senses and era-anachronistic tech/aviation/sports/drug senses are demoted
+ *   below living historical senses unless the surrounding sentence mentions that modern domain.
+ * - Book-wide domains never reorder senses here (they only break ties when the sentence itself points there).
+ */
+function orderOldBookSenses(senses, era, ctxText = '', { allowSwearing = false } = {}) {
+  if (!senses || senses.length <= 1 || era == null || era > 1950) return;
+  const isBlockedVulgar = (def) => isVulgarSense(def) && !(allowSwearing && SWEAR_DEF_RE.test(def || ''));
+  const rankSense = (s) => {
+    const def = s.definition || '';
+    if (isBlockedVulgar(def)) return 3;
+    if (isAnachronisticSense(def, era, ctxText)) return 2;
+    if (isModernSlangSense(def)) return 2;
+    return 0;
+  };
+  const hasNormal = senses.some((s) => rankSense(s) === 0);
+  if (!hasNormal) {
+    const nonVulgar = senses.filter((s) => !isBlockedVulgar(s.definition));
+    if (nonVulgar.length && isBlockedVulgar(senses[0].definition)) {
+      const vulgar = senses.filter((s) => isBlockedVulgar(s.definition));
+      senses.splice(0, senses.length, ...nonVulgar, ...vulgar);
+    }
+    return;
+  }
+  const tagged = senses.map((s, idx) => ({ s, idx, tier: rankSense(s) }));
+  tagged.sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : a.idx - b.idx));
+  senses.splice(0, senses.length, ...tagged.map((x) => x.s));
+}
+
+// Common everyday body-part, measure, and basic words whose plain primary sense must never be displaced
+// merely by a broad background domain word (like "sailor", "sea", "board", "army") in the sentence.
+const EVERYDAY_PLAIN_WORDS = new Set(
+  'head hand lip lips eye eyes ear arm leg foot feet finger face neck heart blood bone skin hair tail belly mouth nose back top yard yards mile inch footstep step point carry bridge opening name cut draw sleep night form dome passage tender tenderness flash flashes axis perch grenadier blow'.split(' '),
+);
+const DOMAIN_TAG_RE = /^\((?:nautical|medicine|anatomy|pathology|physiology|military|law|architecture|linguistics|printing|sports|baseball|football|golf|tennis|slang|botany|zoology)\)/i;
+
+/** Absolute post-check: before 1950, a vulgar sense never leads if any non-vulgar sense exists (except swearing words in swearing context). */
+function enforcePre1950VulgarGuard(senses, era, { allowSwearing = false } = {}) {
+  if (!senses || senses.length <= 1 || era == null || era > 1950) return;
+  const isBlockedVulgar = (def) => isVulgarSense(def) && !(allowSwearing && SWEAR_DEF_RE.test(def || ''));
+  if (!isBlockedVulgar(senses[0]?.definition)) return;
+  const idx = senses.findIndex((s) => !isBlockedVulgar(s.definition));
+  if (idx > 0) {
+    const [safe] = senses.splice(idx, 1);
+    senses.unshift(safe);
+  }
+}
+
 /** Promotes a sense in `senses` when verb complement grammar, collocations, nearby words, or their field clearly match it. */
-function matchSense(senses, word, before, after, pos = null, hasPos = null, year = null, form = null) {
+function matchSense(senses, word, before, after, pos = null, hasPos = null, year = null, form = null, domains = null, { allowSwearing = false } = {}) {
   if (!senses || senses.length <= 1) return false;
   if (pos === 'verb' && after && hasPos && matchVerbComplement(senses, after, hasPos)) {
     return true;
   }
   const self = fold(word).replace(/'s$|s'$/, '');
   const formFold = fold(form || word);
+  const oldBook = year != null && year <= 1950;
   const cleanBefore = String(before || '').split(/[.!?;:\u2014\u2013\n]/).pop() || '';
   const cleanAfter = String(after || '').split(/[.!?;:\u2014\u2013\n]/)[0] || '';
   const beforeWords = (cleanBefore.toLowerCase().match(/[a-z]{2,}/g) || []);
   const afterWords = (cleanAfter.toLowerCase().match(/[a-z]{2,}/g) || []);
+  const sentBefore = String(before || '').split(/[.!?\n]/).pop() || '';
+  const sentAfter = String(after || '').split(/[.!?\n]/)[0] || '';
   const near = [...beforeWords.filter((w) => w.length >= 3).slice(-8), ...afterWords.filter((w) => w.length >= 3).slice(0, 8)]
     .filter((w) => !STOP.has(w) && w !== self);
   const nextWord = afterWords[0] || '';
@@ -484,6 +598,9 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     }
     return true;
   };
+  if (oldBook && allowSwearing) {
+    if (promoteMatching(SWEAR_DEF_RE)) return true;
+  }
   if (self === 'want' && pos === 'noun' && nextWord === 'of') {
     if (promoteMatching(/needing something that is absent|lack/i)) return true;
   }
@@ -511,11 +628,94 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   if (self === 'spleen' && pos === 'noun' && (nearSet.has('driving') || nearSet.has('regulating') || nearSet.has('melancholy') || nearSet.has('gloom'))) {
     if (promoteMatching(/resentful anger/i)) return true;
   }
-  if (self === 'heave' && pos === 'verb' && (formFold === 'hove' || nearSet.has('hull') || nearSet.has('vessel') || nearSet.has('ship'))) {
-    if (promoteMatching(/lift or elevate|move or cause to move/i)) return true;
-  }
-  if (self === 'humour' && pos === 'noun' && (nearSet.has('thirst') || nearSet.has('blood') || nearSet.has('bile') || nearSet.has('phlegm') || nearSet.has('body'))) {
-    if (promoteMatching(/four fluids|liquid parts of the body/i, 'dated')) return true;
+  if (oldBook) {
+    if (self === 'heave' && pos === 'verb' && (formFold === 'hove' || formFold === 'hove-to' || formFold === 'heave-to' || nearSet.has('hull') || nearSet.has('vessel') || nearSet.has('ship') || nearSet.has('sail'))) {
+      if (promoteMatching(/move or cause to move/i) || promoteMatching(/lift or elevate/i)) return true;
+    }
+    if (self === 'poop' && pos === 'noun') {
+      if (promoteMatching(/rear part of a ship/i)) return true;
+    }
+    if (self === 'coffer' && pos === 'noun' && !nearSet.has('ceiling') && !nearSet.has('dome') && !nearSet.has('panel') && !nearSet.has('vault') && !nearSet.has('arch')) {
+      if (promoteMatching(/chest.*valuables|storing valuables/i)) return true;
+    }
+    if (self === 'founder' && pos === 'noun' && (nextWord === 'of' || (!nearSet.has('horse') && !nearSet.has('hoof') && !nearSet.has('laminitis')))) {
+      if (promoteMatching(/person who founds|establishes/i)) return true;
+    }
+    if (self === 'repair' && pos === 'verb' && nextWord === 'to') {
+      if (promoteMatching(/move, travel, or proceed/i)) return true;
+    }
+    if (self === 'attend' && pos === 'verb' && (!nextWord || nextWord === 'here' || nextWord === 'to' || nextWord === 'unto')) {
+      if (promoteMatching(/give heed/i)) return true;
+    }
+    if ((self === 'humor' || self === 'humour') && pos === 'noun') {
+      if (nearSet.has('thirst') || nearSet.has('blood') || nearSet.has('bile') || nearSet.has('phlegm') || nearSet.has('body')) {
+        if (promoteMatching(/four fluids|liquid parts of the body/i, 'dated')) return true;
+      }
+      if (prevWord === 'good' || prevWord === 'ill' || prevWord === 'bad' || nearSet.has('temper') || nearSet.has('hilarity') || nearSet.has('mood')) {
+        if (promoteMatching(/state of feeling/i)) return true;
+      }
+    }
+    if (self === 'wit' && pos === 'noun' && year <= 1850 && !nearSet.has('joke') && !nearSet.has('jokes') && !nearSet.has('laughter') && !nearSet.has('laugh') && !nearSet.has('funny')) {
+      if (promoteMatching(/mental ability/i)) return true;
+    }
+    if (self === 'base' && pos === 'noun' && year <= 1900 && !nearSet.has('military') && !nearSet.has('army') && !nearSet.has('troops') && !nearSet.has('soldiers') && !nearSet.has('camp')) {
+      if (promoteMatching(/lowest support|bottom or lowest/i)) return true;
+    }
+    if (self === 'base' && pos === 'adjective' && year <= 1850 && (nearSet.has('birth') || nearSet.has('station') || nearSet.has('servile') || nearSet.has('noble') || nearSet.has('blood'))) {
+      if (promoteMatching(/low birth or station/i, 'dated')) return true;
+    }
+    if (self === 'host' && pos === 'noun' && year <= 1850 && (nearSet.has('armed') || nearSet.has('angels') || nearSet.has('army') || nearSet.has('marched') || nearSet.has('battle') || nearSet.has('heaven') || nearSet.has('rebel'))) {
+      if (promoteMatching(/archaic terms for army|vast multitude/i, 'dated')) return true;
+    }
+    if (self === 'bounty' && pos === 'noun' && year <= 1900 && !nearSet.has('criminal') && !nearSet.has('reward') && !nearSet.has('government') && !nearSet.has('capture') && !nearSet.has('kill') && !nearSet.has('pay') && !nearSet.has('paid') && !nearSet.has('money') && !nearSet.has('whalemen')) {
+      if (promoteMatching(/generosity|willingness to give freely/i)) return true;
+    }
+    if (self === 'list' && pos === 'noun' && (nearSet.has('starboard') || nearSet.has('larboard') || nearSet.has('vessel') || nearSet.has('ship') || nearSet.has('heel') || nearSet.has('tilt') || nearSet.has('port'))) {
+      if (promoteMatching(/departs from the vertical|tilt|lean/i)) return true;
+    }
+    if (self === 'main' && pos === 'noun' && (nearSet.has('rolling') || nearSet.has('ocean') || nearSet.has('sea') || nearSet.has('sail') || nearSet.has('ship') || nearSet.has('land') || nearSet.has('waves'))) {
+      if (promoteMatching(/any very large body of.*water|ocean/i)) return true;
+    }
+    if (self === 'fancy' && pos === 'noun' && year <= 1900) {
+      if (promoteMatching(/imagination or fantasy/i)) return true;
+    }
+    if (self === 'tinker' && pos === 'noun' && year <= 1900) {
+      if (promoteMatching(/formerly a person|mending pots/i)) return true;
+    }
+    if (self === 'apology' && pos === 'noun' && year <= 1900 && (nearSet.has('defence') || nearSet.has('defense') || nearSet.has('faith') || nearSet.has('christian') || nearSet.has('learned') || nearSet.has('wrote') || nearSet.has('written'))) {
+      if (promoteMatching(/formal written defense/i)) return true;
+    }
+    if (self === 'address' && pos === 'noun' && (nearSet.has('delivered') || nearSet.has('deliver') || nearSet.has('stirring') || nearSet.has('speech') || nearSet.has('citizens') || nearSet.has('audience') || nearSet.has('senate') || nearSet.has('assembly'))) {
+      if (promoteMatching(/spoken communication|speech/i)) return true;
+    }
+    if (self === 'nice' && pos === 'adjective' && year <= 1850 && (nearSet.has('distinction') || nearSet.has('point') || nearSet.has('judgment') || nearSet.has('sense') || nearSet.has('discernment') || nearSet.has('question') || nearSet.has('law'))) {
+      if (promoteMatching(/delicacy and skill|fastidious/i, 'dated')) return true;
+    }
+    if (self === 'presently' && pos === 'adverb' && year <= 1700) {
+      if (promoteMatching(/at this time or period/i, 'dated')) return true;
+    }
+    if (self === 'check' && pos === 'verb' && (nearSet.has('hospitality') || nearSet.has('affection') || nearSet.has('passion') || nearSet.has('pride') || nearSet.has('anger') || nearSet.has('ambition') || nearSet.has('advance') || nearSet.has('folly'))) {
+      if (promoteMatching(/hold in restraint|lessen the intensity/i)) return true;
+    }
+    if (self === 'wax' && pos === 'verb' && nextWord && hasPos && hasPos(nextWord, 'a')) {
+      if (promoteMatching(/go up or advance|increase in phase/i)) return true;
+    }
+    if (self === 'deuce' && pos === 'noun' && ((/\ba\s*$/i.test(cleanBefore) && nextWord === 'of') || (prevWord === 'the' && /^(?:what|who|where|how|why)$/.test(beforeWords.at(-2) || '')))) {
+      if (promoteMatching(/exclamations?/i)) return true;
+    }
+    if (self === 'running' && pos === 'noun' && !nearSet.has('business') && !nearSet.has('office') && !nearSet.has('company') && !nearSet.has('government') && !nearSet.has('household')) {
+      if (promoteMatching(/act of running|traveling on foot/i)) return true;
+    }
+    if (self === 'pass' && pos === 'noun' && !nearSet.has('soldier') && !nearSet.has('leave') && !nearSet.has('furlough') && !nearSet.has('camp') && !nearSet.has('barracks') && !nearSet.has('regiment')) {
+      if (promoteMatching(/location in the mountains|mountain|route|path|act of passing|narrow/i)) return true;
+    }
+  } else {
+    if (self === 'heave' && pos === 'verb' && (formFold === 'hove' || nearSet.has('hull') || nearSet.has('vessel') || nearSet.has('ship'))) {
+      if (promoteMatching(/lift or elevate|move or cause to move/i)) return true;
+    }
+    if (self === 'humour' && pos === 'noun' && (nearSet.has('thirst') || nearSet.has('blood') || nearSet.has('bile') || nearSet.has('phlegm') || nearSet.has('body'))) {
+      if (promoteMatching(/four fluids|liquid parts of the body/i, 'dated')) return true;
+    }
   }
   if (self === 'see' && pos === 'verb' && /^(?:what|who|whom|which|how|why|where|when|whether|if|that)$/.test(nextWord)) {
     if (promoteMatching(/perceive by sight|perceive \(an idea/i)) return true;
@@ -529,12 +729,21 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
 
   if (!near.length && !nextWord) return false;
 
+  const domainTable = oldBook ? OLD_SENSE_DOMAINS : SENSE_DOMAINS;
   const activeTargets = [];
-  for (const [triggers, targets] of SENSE_DOMAINS) {
+  for (const [triggers, targets] of domainTable) {
     if (near.some((w) => triggers.has(w))) activeTargets.push(targets);
   }
+  const everydayProtected = oldBook && EVERYDAY_PLAIN_WORDS.has(self);
+  const domainMatchesDef = (def) => {
+    if (!oldBook || !domains?.size || !def) return false;
+    for (const d of domains) {
+      if (DOMAIN_SENSE_RE[d]?.test(def)) return true;
+    }
+    return false;
+  };
 
-  const score = (s) => {
+  const score = (s, idx) => {
     let pts = 0;
     const defLow = s.definition.toLowerCase();
     // Explicit preposition collocation in WordNet ("(followed by ‘with’)", "(used with ‘of’ or ‘with’)", or example "<word> of").
@@ -542,25 +751,51 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
       if (new RegExp(`(?:followed by|used with)[^)]*[‘'\`]${nextWord}[’'\`]`, 'i').test(s.definition)) pts += 3;
       else if ((s.examples || []).some((ex) => new RegExp(`\\b${self}\\s+${nextWord}\\b`, 'i').test(ex))) pts += 3;
     }
-    const defBag = new Set(contentList([s.definition, ...(s.synonyms || [])].join(' ')));
+    // In old books, skip unrelated multi-word idioms ("pop the question" under "propose") while keeping
+    // compound synonyms and proper names that include the headword ("visiting card", "Benjamin Franklin").
+    const synList = oldBook
+      ? (s.synonyms || []).filter((syn) => !/\s/.test(syn) || syn.toLowerCase().includes(self))
+      : (s.synonyms || []);
+    const defBag = new Set(contentList([s.definition, ...synList].join(' ')));
     const exBag = new Set(contentList((s.examples || []).join(' ')));
+    let directPts = 0;
     for (const w of nearSet) {
-      if (w.length >= 4 && defBag.has(w)) pts += 2;
-      else if (w.length >= 4 && exBag.has(w)) pts += 0.75;
+      if (w.length >= 4 && defBag.has(w)) directPts += 2;
+      else if (w.length >= 4 && exBag.has(w)) directPts += 0.75;
     }
-    for (const targets of activeTargets) {
-      for (const t of targets) { if (defBag.has(t)) { pts += 1.5; break; } }
+    pts += directPts;
+    // For everyday body-part / measure / common words, a broad domain trigger alone (e.g. "sailor" near "head")
+    // must never override the plain primary sense unless the sentence directly matches the sense's own wording.
+    if (!everydayProtected || idx === 0 || directPts >= 2) {
+      for (const targets of activeTargets) {
+        for (const t of targets) { if (defBag.has(t)) { pts += 1.5; break; } }
+      }
+      if (activeTargets.length && /\(nautical\)/i.test(defLow)) pts += 1;
     }
-    // Slight bonus if the exact definition mentions a nautical/domain tag like "(nautical)".
-    if (activeTargets.length && /\(nautical\)/i.test(defLow)) pts += 1;
+    if (oldBook) {
+      // Never let a vulgar or anachronistic sense win a sentence-context match in a pre-1950 book.
+      if (isVulgarSense(s.definition) && !(allowSwearing && SWEAR_DEF_RE.test(s.definition || ''))) pts -= 10;
+      if (isAnachronisticSense(s.definition, year, `${sentBefore} ${sentAfter}`)) pts -= 4;
+      // Everyday plain words: a specialized domain-tagged sense needs stronger direct evidence (>= 4) to displace sense 0.
+      if (everydayProtected && idx > 0 && DOMAIN_TAG_RE.test(s.definition || '') && directPts < 4) pts = 0;
+    }
     return pts;
   };
 
-  const scores = senses.map(score);
+  const scores = senses.map((s, idx) => score(s, idx));
   if (scores[0] >= 1.5) return false;
   let bestIdx = 0;
-  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
-  if (bestIdx > 0 && scores[bestIdx] > scores[0] && scores[bestIdx] >= 1.5) {
+  for (let i = 1; i < scores.length; i++) {
+    if (scores[i] > scores[bestIdx]) {
+      bestIdx = i;
+    } else if (oldBook && scores[i] === scores[bestIdx] && scores[i] >= 1.5 && domains?.size) {
+      // What the book is about only breaks an exact tie between senses with equal sentence evidence.
+      if (domainMatchesDef(senses[i].definition) && !domainMatchesDef(senses[bestIdx].definition)) {
+        bestIdx = i;
+      }
+    }
+  }
+  if (bestIdx > 0 && scores[bestIdx] >= 1.5 && (scores[bestIdx] > scores[0] || (oldBook && scores[bestIdx] === scores[0] && domainMatchesDef(senses[bestIdx].definition) && !domainMatchesDef(senses[0].definition)))) {
     const [picked] = senses.splice(bestIdx, 1);
     senses.unshift(picked);
     return true;
@@ -658,7 +893,7 @@ function exampleHasWord(dict, example, word, spelled = null) {
 }
 
 /** Everything kept under one key, each entry signed with where it comes from. */
-function entriesAt(dict, key, spelled, form = null) {
+function entriesAt(dict, key, spelled, form = null, oldBook = false) {
   const { wordnet, webster } = dict.meta.sources;
   const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
   const rawKept = [...(dict.find('webster', key) || [])];
@@ -703,7 +938,7 @@ function entriesAt(dict, key, spelled, form = null) {
     else old.push({ word, source: webster.name, texts: [text], _pos: pos || '' });
   }
   for (const entry of old) {
-    const wb = websterBrief(entry.texts, null, false, { skipObsolete: true });
+    const wb = websterBrief(entry.texts, null, false, { skipObsolete: true, oldBook });
     if (wb?.definition) entry.brief = wb.definition;
     if (wb?.pos) entry.pos = wb.pos;
     else if (entry._pos && POS[entry._pos[0]]) entry.pos = POS[entry._pos[0]];
@@ -724,10 +959,13 @@ function entriesAt(dict, key, spelled, form = null) {
  */
 export function lookup(spelled, opts = null) {
   const dict = book();
-  const { own, lemmas, compound, contraction: isContraction } = keysFor(dict, fold(spelled));
+  const year = effectiveYear(opts);
+  const oldBook = year != null && year <= 1950;
+  const domains = oldBook ? bookDomains(opts) : null;
+  const { own, lemmas, compound, contraction: isContraction } = keysFor(dict, fold(spelled), true, oldBook);
   const entries = [
-    ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
-    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({
+    ...(own === undefined ? [] : entriesAt(dict, own, spelled, null, oldBook)),
+    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled, oldBook).map((entry) => ({
       ...entry,
       form: spelled,
       ...(compound ? { compound: true } : {}),
@@ -748,30 +986,44 @@ export function lookup(spelled, opts = null) {
   if (own === undefined && isMidSentenceName(spelled, before) && !ordered.some((e) => /^\p{Lu}/u.test(e.word) && e.source === dict.meta.sources.wordnet.name)) {
     return [];
   }
-  const year = opts?.year != null && opts.year !== '' && Number.isFinite(Number(opts.year)) ? Number(opts.year) : null;
   const hasContext = Boolean(before || after);
   const hasPos = (w, kind) => isA(dict, fold(w), kind, true);
   const foldedSpelled = fold(spelled);
+  const isInterrogative = /\?/.test(String(after || '').split(/[.!\n]/)[0] || '');
 
   // If the first entry is a bare Webster pointer or wholly obsolete stub (e.g. "spake", "durst", "strode",
   // "kelson", "trowsers", "pens", "seeth", "hove", "o'er", "'twixt") and a real resolved base entry exists,
   // put the real base entry first while keeping the pointer entry below it for More.
+  // In old books, never replace a glossed archaic verb ("wot" = "of Wit, to know", "wist" = "... Knew.") with a noun-only homograph ("wit").
   const isStubEntry = (e) => {
     if (!e || e.groups?.length || !e.texts?.length) return false;
     const b = (e.brief || '').trim();
     if (!b) return true;
     if (/^see\s+[A-Z][a-z']+,\s*(?:a|an|the)\s+[a-z]{3,}/i.test(b)) return false;
+    if (oldBook && /\bof\s+[A-Z][a-z']+,\s*to\s+[a-z]{2,}/i.test(b)) return false;
+    if (oldBook && /\b(?:imp|p\.\s*p)\.?\s+of\s+[A-Z][a-z']+,\s*v\.\s+[A-Z][a-z]{2,}/i.test(b)) return false;
     return BARE_POINTER.test(b) || OBS_MARK.test(b);
   };
   if (ordered.length > 1 && !ordered[0].contraction && isStubEntry(ordered[0])) {
-    const realIdx = ordered.findIndex((e, i) => i > 0 && e.form && !isStubEntry(e) && !name(e));
+    const stub = ordered[0];
+    const stubIsVerb = oldBook && (stub.pos === 'verb' || /\b(?:imp|p\.\s*p|pres|v)\./i.test(stub.brief || ''));
+    const realIdx = ordered.findIndex((e, i) => {
+      if (i === 0 || !e.form || isStubEntry(e) || name(e)) return false;
+      if (stubIsVerb && e.groups?.length && !e.groups.some((g) => g.pos === 'verb')) return false;
+      return true;
+    });
     if (realIdx > 0) {
-      const stub = ordered[0];
       const [real] = ordered.splice(realIdx, 1);
       if (!real.tag && stub.tag) real.tag = stub.tag;
       else if (!real.tag && /\b(?:archaic|obs\.?)\b/i.test(stub.brief || '')) real.tag = 'dated';
       ordered.unshift(real);
     }
+  }
+
+  // "wherefore" in an interrogative sentence ("wherefore art thou...?") prefers Webster's interrogative sense ("For what reason; why").
+  if (oldBook && foldedSpelled === 'wherefore' && isInterrogative && ordered[0]?.texts?.length) {
+    const wb = websterBrief(ordered[0].texts, 'adverb', false, { skipObsolete: true, interrogative: true, oldBook });
+    if (wb?.definition) ordered[0].brief = wb.definition;
   }
 
   // "withal": when not at the end of a clause, prefer its adverb sense ("together with this; likewise") over the
@@ -838,7 +1090,7 @@ export function lookup(spelled, opts = null) {
         const e0Senses = e0.groups?.[0]?.senses || [];
         const narrowAdj = !e0.groups || (e0Senses.length <= 2 && lemmaVerbSenses >= 5 && (lemmaVerbSenses >= 8 || e0Senses.every((s) => /^\(of\b/i.test(s.definition || ''))));
         if (hasContext) {
-          const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos, { inflectedVerb: true, participle: true, ownAdj: true });
+          const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos, { inflectedVerb: true, participle: true, ownAdj: true, oldBook });
           if (pos === 'verb' || (pos !== 'adjective' && isEdForm && narrowAdj)) promoteVerbLemma();
         } else if (isEdForm && narrowAdj) {
           promoteVerbLemma();
@@ -846,9 +1098,11 @@ export function lookup(spelled, opts = null) {
       } else if (hasContext && isIrregularForm && !isEdForm && e0Pos !== 'adjective') {
         const afterTrim = String(after || '').trimStart();
         const allCan = new Set([...(e0.groups || []).map((g) => g.pos), 'verb']);
-        const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true });
+        const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true, oldBook });
+        const grindObjRe = /^(?:(?:the|a|some|my|his|her|our|their|fresh|dry|dried|roasted|raw|coarse|fine)\s+){0,2}(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard|teeth|knife|knives|blade|blades|axe|axes|flour|beans|seeds|herbs|salt)\b/i;
         if (foldedSpelled === 'ground' && fold(verbEntry.word) === 'grind'
-            && /^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)) {
+            && (/^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)
+              || (pos === 'verb' && grindObjRe.test(afterTrim)))) {
           promoteVerbLemma();
         } else if (pos === 'verb') {
           const slot = verbSlot(before, after, hasPos);
@@ -857,14 +1111,23 @@ export function lookup(spelled, opts = null) {
               if (slot.intransitiveAfter) promoteVerbLemma();
             } else if (foldedSpelled === 'wound' && fold(verbEntry.word) === 'wind') {
               const windCue = slot.participleSlot || slot.singularThirdSubj
-                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream)\b/i.test(afterTrim.slice(0, 48));
+                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream|bandage|ribbon|string|spool)\b/i.test(afterTrim.slice(0, 48));
               if (windCue) promoteVerbLemma();
             } else if (foldedSpelled === 'bore' && fold(verbEntry.word) === 'bear'
+                && !slot.singularThirdSubj
                 && /^(?:a\s+|the\s+|an\s+)?(?:hole|holes|tunnel|well|shaft|passage|through|into)\b/i.test(afterTrim)) {
               // Keep own verb "bore" (drill/make a hole).
             } else if (foldedSpelled === 'saw' && fold(verbEntry.word) === 'see'
-                && /^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber|tree|trees|in\s+half)(?![-\w])/i.test(afterTrim)) {
-              // Keep own verb "saw" (cut with a saw).
+                && !slot.singularThirdSubj
+                && (/^(?:logs|wood|timber|boards|planks|lumber|firewood)(?![-\w])/i.test(afterTrim)
+                  || /^(?:in\s+(?:half|two)|through\s+(?:the|a)\s+(?:log|wood|timber|board|plank|branch|beam)|off\s+(?:the|a)\s+(?:branch|limb|end|top))\b/i.test(afterTrim)
+                  || (/^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber)\b/i.test(afterTrim)
+                    && /\b(?:in\s+half|in\s+two|into\s+(?:planks|boards|lengths|pieces|logs|firewood)|with\s+a\s+(?:hand\s*)?saw|for\s+a\s+living)\b/i.test(afterTrim.slice(0, 64))))) {
+              // Keep own verb "saw" (cut with a saw) only for explicit sawing phrases, never "I saw a tree" or "I saw the trees".
+            } else if (foldedSpelled === 'fell' && fold(verbEntry.word) === 'fall'
+                && !slot.singularThirdSubj
+                && /^(?:(?:tall|old|dead|large|great|thick)\s+)?(?:trees?|pines?|oaks?|firs?|cedars?|elms?|ashes?|timber)\b/i.test(afterTrim)) {
+              // Keep own transitive verb "fell" (cut down trees) for plural/1st-person tree-felling.
             } else if (!e0VerbSenses) {
               promoteVerbLemma();
             } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
@@ -879,12 +1142,12 @@ export function lookup(spelled, opts = null) {
   // Apply sentence-context POS ordering when context is supplied (or possessive/archaic morphology is unambiguous).
   // Skip split parts of an unlisted hyphenated compound ("well-fill'd" -> "well" + "fill") since each part has its own role.
   const wnCount = ordered.filter((e) => e.groups?.length).length;
-  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled)) {
+  if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled) || (oldBook && /^hove(?:-to)?$/i.test(foldedSpelled))) {
     for (const entry of ordered) {
-      if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
+      if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-') && !(oldBook && /^(?:hove|heave)-to$/i.test(foldedSpelled)))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
-        const { pos, sure } = inferPos(spelled, before, after, can, hasPos);
+        const { pos, sure } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true } : null);
         if (pos && can.has(pos)) {
           const idx = entry.groups.findIndex((g) => g.pos === pos);
           if (idx > 0) {
@@ -898,13 +1161,13 @@ export function lookup(spelled, opts = null) {
       } else if (entry.texts?.length > 1 && hasContext) {
         const can = new Set(['noun', 'verb', 'adjective', 'adverb'].filter((p) => entry.texts.some((t) => WB_POS_MATCH[p].test(t.trim()))));
         if (can.size > 1) {
-          const { pos } = inferPos(spelled, before, after, can, hasPos);
+          const { pos } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true } : null);
           if (pos && WB_POS_MATCH[pos]) {
             entry.texts = [
               ...entry.texts.filter((t) => WB_POS_MATCH[pos].test(t.trim())),
               ...entry.texts.filter((t) => !WB_POS_MATCH[pos].test(t.trim())),
             ];
-            const wb = websterBrief(entry.texts, pos, false, { skipObsolete: true });
+            const wb = websterBrief(entry.texts, pos, false, { skipObsolete: true, oldBook });
             if (wb?.definition) entry.brief = wb.definition;
             if (wb?.pos) entry.pos = wb.pos;
             if (wb?.tag) entry.tag = wb.tag;
@@ -916,10 +1179,17 @@ export function lookup(spelled, opts = null) {
 
   // Match verb complement grammar (to + verb, that + clause, to + person, etc.) or nearby sentence words/domain clues
   // to senses inside the chosen POS group (e.g. "propose to write", "hull" + "oceans", "replete with").
-  if (hasContext && ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
-    if (matchSense(ordered[0].groups[0].senses, ordered[0].word, before, after, ordered[0].groups[0].pos, hasPos, year, spelled)) {
-      ordered[0].matchedSense = true;
+  // For pre-1950 books, apply historical sense ordering and the pre-1950 vulgarity guard as well.
+  const fullCtx = `${before} ${after}`;
+  if (ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
+    const allowSwearing = oldBook && isSwearingContext(before, after, fold(ordered[0].word), foldedSpelled);
+    if (oldBook) orderOldBookSenses(ordered[0].groups[0].senses, year, fullCtx, { allowSwearing });
+    if (hasContext || oldBook) {
+      if (matchSense(ordered[0].groups[0].senses, ordered[0].word, before, after, ordered[0].groups[0].pos, hasPos, year, spelled, domains, { allowSwearing })) {
+        ordered[0].matchedSense = true;
+      }
     }
+    if (oldBook) enforcePre1950VulgarGuard(ordered[0].groups[0].senses, year, { allowSwearing });
   }
 
   // Derive plain readable pronunciation AFTER POS reordering, from the selected primary group only, and omit when ambiguous.
@@ -968,15 +1238,17 @@ export function lookup(spelled, opts = null) {
         };
 
         // When the sentence/era strongly calls for the 1913 sense ahead of a narrow or modern-only WordNet sense
-        // (e.g. "without let or hindrance", 1643 "physic", "nervous language", reflexive "demean themselves",
-        // "inure to", pre-1900 "hypo", "meat for natural hunger", "quick cause"), place the verbatim 1913 sense
-        // first in the group clearly tagged `dated` with `year: 1913`, keeping WordNet's modern sense directly below.
+        // (e.g. "fain", "without let or hindrance", 1643 "physic", "nervous language", reflexive "demean themselves",
+        // "inure to", pre-1900 "hypo", "meat for natural hunger", "quick", "weal", "dole", pre-1700 "prevent"/"convenient",
+        // "leach's art"), place the verbatim 1913 sense first in the group clearly tagged `dated` with `year: 1913`,
+        // keeping WordNet's modern sense directly below.
         const pw = primary.word.toLowerCase();
         const pPos = primary.groups[0]?.pos || '';
         const ctxText = `${before} ${after}`.toLowerCase();
         const afterClean = String(after || '').trimStart().toLowerCase();
         let leadWithHistorical = false;
-        if (pw === 'let' && pPos === 'noun' && (/hindrance|without\b/.test(ctxText) || year <= 1920)) leadWithHistorical = true;
+        if (pw === 'fain' && pPos === 'adjective') leadWithHistorical = true;
+        else if (pw === 'let' && pPos === 'noun' && (/hindrance|without\b/.test(ctxText) || year <= 1920)) leadWithHistorical = true;
         else if (pw === 'physic' && pPos === 'noun' && (/\b(?:disease|malady|cure|doctor|physician|health|heal|medicine)\b/.test(ctxText) || year <= 1850)) leadWithHistorical = true;
         else if (pw === 'nervous' && pPos === 'adjective' && /\b(?:language|style|prose|diction|sentence|sentences|vigor|force|strength|arm|hand)\b/.test(ctxText)) {
           // Prefer sense 2 ("characterized by force or strength in sentiment or style") for language/style contexts.
@@ -988,6 +1260,11 @@ export function lookup(spelled, opts = null) {
         else if (pw === 'meat' && pPos === 'noun' && /\b(?:meal|hunger|hungry|bread|drink|table|feast|nourishment)\b/.test(ctxText)) leadWithHistorical = true;
         else if (pw === 'inure' && pPos === 'verb' && /^to\b/.test(afterClean) && !/\b(?:was|were|is|are|been|be)\s+$/i.test(before)) leadWithHistorical = true;
         else if (pw === 'hypo' && pPos === 'noun' && year <= 1900 && !/\b(?:photo|photograph|darkroom|develop|syringe|needle|inject)\b/.test(ctxText)) leadWithHistorical = true;
+        else if (pw === 'weal' && pPos === 'noun' && year <= 1900 && !/\b(?:whip|skin|mark|lash|bruise|welt|allerg)\b/.test(ctxText)) leadWithHistorical = true;
+        else if (pw === 'dole' && pPos === 'noun' && (year <= 1800 || /\b(?:eternal|grief|sorrow|woe|weep|lament)\b/.test(ctxText))) leadWithHistorical = true;
+        else if (pw === 'prevent' && pPos === 'verb' && year <= 1700 && /\b(?:asleep|alive|before|precede|dawn|morning|coming)\b/.test(ctxText)) leadWithHistorical = true;
+        else if (pw === 'convenient' && pPos === 'adjective' && year <= 1700) leadWithHistorical = true;
+        else if (pw === 'leach' && pPos === 'noun' && isSpellingRef && /\b(?:art|skill|physician|doctor|heal|cure|medicin)\b/.test(ctxText)) leadWithHistorical = true;
 
         if (leadWithHistorical) {
           primary.groups[0].senses.unshift({

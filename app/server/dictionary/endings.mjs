@@ -169,7 +169,13 @@ const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', ha
   thoo: 'thou', yer: 'your', "not'ing": 'nothing', summat: 'somewhat', nowt: 'nothing', owt: 'aught',
   "mother-o'-pearl": 'mother-of-pearl' }));
 
-export function guesses(word, known) {
+// Additional period spellings/forms resolved only for pre-1950 books.
+const OLD_BOOK_VERBS = new Map(Object.entries({
+  twixt: 'betwixt', squitchy: 'squishy', 'hove-to': 'heave', 'heave-to': 'heave',
+}));
+
+export function guesses(word, known, oldBook = false) {
   if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];
+  if (oldBook && OLD_BOOK_VERBS.has(word)) return [{ base: OLD_BOOK_VERBS.get(word), kinds: '' }];
   return known ? inflections(word, true) : [...inflections(word, false), ...others(word)];
 }
