@@ -244,6 +244,12 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
     const id = activeId(), w = byId.get(id);
     return { id, ids: order, more: w ? more(w) : '' };
   });
+  // The first arrow after you come takes the keyboard to the shelf; one pressed in a panel or on a button leaves it there.
+  const focusShelf = () => {
+    const at = document.activeElement;
+    if (shelf.isConnected && (!at || at === document.body || at.id === 'main')) shelf.focus({ preventScroll: true });
+  };
+  const keyNav = fn => () => { focusShelf(); fn(); };
   const move = id => { if (!id) return; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); };
   const step = by => {
     const cur = activeId();
@@ -252,14 +258,14 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
     move(order[nextIdx]);
   };
   const across = by => { const id = shelf._beside && shelf._beside(activeId(), by); if (id) move(id); };
-  app.onKey(['ArrowRight', ']'], () => step(1));
-  app.onKey(['ArrowLeft', '['], () => step(-1));
-  app.onKey(['ArrowDown'], () => across(1));
-  app.onKey(['ArrowUp'], () => across(-1));
-  app.onKey(['PageDown'], () => jump(groupAt(activeId()) + 1));
-  app.onKey(['PageUp'], () => { const cur = activeId(), gi = groupAt(cur); jump(gi - (gi >= 0 && cur === groups[gi].ids[0] ? 1 : 0)); });
-  app.onKey(['Home'], () => move(order[0]));
-  app.onKey(['End'], () => move(order.at(-1)));
+  app.onKey(['ArrowRight', ']'], keyNav(() => step(1)));
+  app.onKey(['ArrowLeft', '['], keyNav(() => step(-1)));
+  app.onKey(['ArrowDown'], keyNav(() => across(1)));
+  app.onKey(['ArrowUp'], keyNav(() => across(-1)));
+  app.onKey(['PageDown'], keyNav(() => jump(groupAt(activeId()) + 1)));
+  app.onKey(['PageUp'], keyNav(() => { const cur = activeId(), gi = groupAt(cur); jump(gi - (gi >= 0 && cur === groups[gi].ids[0] ? 1 : 0)); }));
+  app.onKey(['Home'], keyNav(() => move(order[0])));
+  app.onKey(['End'], keyNav(() => move(order.at(-1))));
   app.onKey(['Enter'], () => ctx.enter ? ctx.enter() : ctx.open(activeId()));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
