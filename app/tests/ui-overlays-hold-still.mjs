@@ -55,11 +55,22 @@ try {
     const measureBlock = async (blockId) => p.evaluate((bid) => {
       const el = document.querySelector(`.reading-host .blk[data-block="${CSS.escape(bid)}"]`);
       const scroller = document.querySelector('.reading-host > .page-run');
-      const r = el.getBoundingClientRect();
+      const host = document.querySelector('.reading-host');
+      const sheet = document.querySelector('.type-sheet:not([hidden])');
+      const col = document.querySelector('.reading-host .book .column');
+      const rects = [...el.getClientRects()].filter((x) => x.width > 1 && x.height > 1);
+      const visRects = rects.filter((x) => x.right > 0 && x.left < innerWidth);
+      const r = visRects[0] || el.getBoundingClientRect();
+      const visRight = visRects.length ? Math.max(...visRects.map((x) => x.right)) : r.right;
+      const colR = col ? col.getBoundingClientRect().right : visRight;
       return {
         x: Math.round(r.left * 10) / 10,
+        right: Math.round(Math.min(visRight, colR) * 10) / 10,
         y: Math.round(r.top * 10) / 10,
+        h: Math.round(r.height * 10) / 10,
         scrollTop: Math.round((scroller?.scrollTop || 0) * 10) / 10,
+        typeLayout: host?.dataset.typeLayout || '',
+        sheetL: sheet ? Math.round(sheet.getBoundingClientRect().left * 10) / 10 : null,
       };
     }, blockId);
 
@@ -99,8 +110,20 @@ try {
       const during = await measureBlock(base.block);
       const dxOpen = Math.abs(during.x - before.x);
       const dyOpen = Math.abs(during.y - before.y);
-      ok(dxOpen <= 0.6 && dyOpen <= 0.6,
-        `${label} [${name} open]: text shifted dx=${(during.x - before.x).toFixed(1)} dy=${(during.y - before.y).toFixed(1)} scroll=${before.scrollTop}->${during.scrollTop}`);
+      const dhOpen = Math.abs(during.h - before.h);
+      if (name === 'Type' && during.typeLayout === 'shifted') {
+        // When the free margin is under 380 px but text and sheet fit side-by-side, Type shifts the page aside
+        // as-is (zero reflow, same vertical height) so it covers no word, then restores it on close.
+        ok(dyOpen <= 0.6 && dhOpen <= 0.6,
+          `${label} [Type open shifted]: line height/vertical position moved dy=${(during.y - before.y).toFixed(1)} dh=${(during.h - before.h).toFixed(1)}`);
+        if (during.sheetL != null) {
+          ok(during.right <= during.sheetL + 1,
+            `${label} [Type open shifted]: active text overlapped sheet (${during.right} > ${during.sheetL})`);
+        }
+      } else {
+        ok(dxOpen <= 0.6 && dyOpen <= 0.6,
+          `${label} [${name} open]: text shifted dx=${(during.x - before.x).toFixed(1)} dy=${(during.y - before.y).toFixed(1)} scroll=${before.scrollTop}->${during.scrollTop}`);
+      }
       await closeFn();
       await p.waitForTimeout(160);
       const after = await measureBlock(base.block);
