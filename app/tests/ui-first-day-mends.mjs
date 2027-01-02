@@ -94,8 +94,10 @@ try {
     assert.equal(cue.visible, true, `Unfold cue must be visible when folded on Scrolled Reader: ${JSON.stringify(cue)}`);
     assert.ok(cue.top >= 40, `Unfold cue must sit below macOS traffic lights (y >= 40), got ${cue.top}`);
 
-    // Clicking the unfold cue opens the left bar
-    await page.locator('#rail-edge svg').click();
+    // The first press on the sign lets the bar float over the page, the next one keeps it open
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 4000 });
+    await page.locator('#rail-fold').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 4000 });
 
     // Refold and switch to Facing pages -> cue hides so left margin stays a clean page turner

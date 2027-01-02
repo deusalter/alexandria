@@ -386,6 +386,33 @@ html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3
 /* the night on a cover without a picture (trails.js) */ html[data-theme=zwischenraum] .z-trails { position: absolute; inset: 0; width: 100%; height: 100%; } html[data-theme=zwischenraum] .st-book:has(> .z-trails) .st-author { font-weight: 500; }
 html[data-theme=zwischenraum] .book .text-head .chap { margin-bottom: var(--s-4); }
 
+/* Studio dashboard and projects sit on the black cloth: text directly on the ground reads in light ink while paper sheets keep dark ink. */
+html[data-theme=zwischenraum] .page.studio-table {
+  --tb-paper: var(--leaf);
+  --tb-paper-edge: #3a3731;
+  --tb-pile-leaf: color-mix(in srgb, var(--leaf) 92%, #c9c1ae);
+  --tb-pile-rule: #8b8579;
+  --tb-slip-bg: var(--leaf);
+  --tb-slip-edge: #6f6a60;
+  --tb-day-ink: var(--ground-ink);
+  color: var(--ground-ink);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-title-text, .tb-part-name, .tb-days-head, .tb-changes-h, .tb-other-h, .tb-foot, .tb-way:hover) {
+  color: var(--ground-ink);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-stats, .tb-way, .tb-part-count, .tb-add-chap, .tb-foot-act, .tb-other-empty) {
+  color: var(--ground-soft);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-sheet, .tb-sheet, .tb-folio, .tb-proj, .tb-switcher-menu, .tb-notes-leaf) {
+  color: var(--ink);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-sheet, .tb-sheet, .tb-folio, .tb-proj) :is(.tb-open-title, .tb-folio h3, .tb-proj-name) {
+  color: var(--ink);
+}
+html[data-theme=zwischenraum] .page.projects :is(.sp-hero-title, .sp-proj-title) {
+  color: var(--ground-ink);
+}
+
 /* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */
 html[data-nav="left"][data-theme=zwischenraum] #head {
   background: #080807;
