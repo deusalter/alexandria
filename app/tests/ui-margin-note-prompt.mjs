@@ -510,13 +510,17 @@ await notesSuite(({ check, open, kept }) => [
       await pf.keyboard.press('ArrowRight');
       await pf.waitForTimeout(120);
 
-      // Pick three visible blocks on the current spread (top, middle, bottom).
-      const targets = await pf.evaluate(() => {
+      // Pick three visible blocks on the current spread (top, middle, bottom) whose opening words sit on this spread.
+      const targets = await pf.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
         const P = AX.state.page.flow.active;
         const col = P.col.getBoundingClientRect();
         const list = [...P.col.querySelectorAll('p.blk')].map((el) => {
-          const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.right > col.left + 2 && r.left < col.right - 2 && r.bottom > col.top + 2 && r.top < col.bottom - 2);
-          return rs.length && (el._text || '').length >= 40 ? { id: el.dataset.block, top: Math.max(col.top, rs[0].top) } : null;
+          if ((el._text || '').length < 40) return null;
+          const r = rangeOf(el, 0, 28)?.getClientRects?.()[0];
+          return r && r.width > 8 && r.height > 4 && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom
+            ? { id: el.dataset.block, top: r.top }
+            : null;
         }).filter(Boolean).sort((a, b) => a.top - b.top);
         if (!list.length) return [];
         const pick = [list[0], list[Math.floor(list.length / 2)], list[list.length - 1]];
