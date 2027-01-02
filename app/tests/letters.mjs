@@ -33,7 +33,7 @@ await check('what an editor calls by a number is called by its first words, unle
   equal([byWords('Paragraph 1 opens late; [2] is short. In paragraphs 1 and 2 nothing moves.', P), byWords('See paragraph 2, and [4], and paragraph 9.', P)],
     ['The paragraph “The sea was there, and …” opens late; “Seven” is short. In the paragraphs “The sea was there, and …” and “Seven” nothing moves.', 'See paragraph 2, and [4], and paragraph 9.']);
   equal(answerFrom({ says: 'Paragraph 2 holds.' }, P).says, 'The paragraph “Seven” holds.');
-  equal(corrected('It all holds here.', { places: [{ words: 'It all holds here.', instead: 'Only paragraph 2 holds.', why: 'w' }] }, P).letter, 'Only the paragraph “Seven” holds.');
+  equal(corrected('It all holds here.', { places: [{ words: 'It all holds here.', instead: 'Paragraph 2 holds alone.', why: 'w' }] }, P).letter, 'The paragraph “Seven” holds alone.');
 });
 await check('a plain slip follows the letter in a P.S., only when both places say it and no letter has named it', () => {
   const P = [{ n: 1, text: 'There are two long windows in the hall.' }, { n: 2, text: 'I pulled down the blinds of the three long windows. Nothing else was done.' }], ps = 'You have “two long windows” early on, and later “the three long windows”.';
