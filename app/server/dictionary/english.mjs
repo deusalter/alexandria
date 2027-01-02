@@ -1099,8 +1099,10 @@ export function lookup(spelled, opts = null) {
         const afterTrim = String(after || '').trimStart();
         const allCan = new Set([...(e0.groups || []).map((g) => g.pos), 'verb']);
         const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true, oldBook });
+        const grindObjRe = /^(?:(?:the|a|some|my|his|her|our|their|fresh|dry|dried|roasted|raw|coarse|fine)\s+){0,2}(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard|teeth|knife|knives|blade|blades|axe|axes|flour|beans|seeds|herbs|salt)\b/i;
         if (foldedSpelled === 'ground' && fold(verbEntry.word) === 'grind'
-            && /^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)) {
+            && (/^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)
+              || (pos === 'verb' && grindObjRe.test(afterTrim)))) {
           promoteVerbLemma();
         } else if (pos === 'verb') {
           const slot = verbSlot(before, after, hasPos);
@@ -1109,14 +1111,23 @@ export function lookup(spelled, opts = null) {
               if (slot.intransitiveAfter) promoteVerbLemma();
             } else if (foldedSpelled === 'wound' && fold(verbEntry.word) === 'wind') {
               const windCue = slot.participleSlot || slot.singularThirdSubj
-                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream)\b/i.test(afterTrim.slice(0, 48));
+                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream|bandage|ribbon|string|spool)\b/i.test(afterTrim.slice(0, 48));
               if (windCue) promoteVerbLemma();
             } else if (foldedSpelled === 'bore' && fold(verbEntry.word) === 'bear'
+                && !slot.singularThirdSubj
                 && /^(?:a\s+|the\s+|an\s+)?(?:hole|holes|tunnel|well|shaft|passage|through|into)\b/i.test(afterTrim)) {
               // Keep own verb "bore" (drill/make a hole).
             } else if (foldedSpelled === 'saw' && fold(verbEntry.word) === 'see'
-                && /^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber|tree|trees|in\s+half)(?![-\w])/i.test(afterTrim)) {
-              // Keep own verb "saw" (cut with a saw).
+                && !slot.singularThirdSubj
+                && (/^(?:logs|wood|timber|boards|planks|lumber|firewood)(?![-\w])/i.test(afterTrim)
+                  || /^(?:in\s+(?:half|two)|through\s+(?:the|a)\s+(?:log|wood|timber|board|plank|branch|beam)|off\s+(?:the|a)\s+(?:branch|limb|end|top))\b/i.test(afterTrim)
+                  || (/^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber)\b/i.test(afterTrim)
+                    && /\b(?:in\s+half|in\s+two|into\s+(?:planks|boards|lengths|pieces|logs|firewood)|with\s+a\s+(?:hand\s*)?saw|for\s+a\s+living)\b/i.test(afterTrim.slice(0, 64))))) {
+              // Keep own verb "saw" (cut with a saw) only for explicit sawing phrases, never "I saw a tree" or "I saw the trees".
+            } else if (foldedSpelled === 'fell' && fold(verbEntry.word) === 'fall'
+                && !slot.singularThirdSubj
+                && /^(?:(?:tall|old|dead|large|great|thick)\s+)?(?:trees?|pines?|oaks?|firs?|cedars?|elms?|ashes?|timber)\b/i.test(afterTrim)) {
+              // Keep own transitive verb "fell" (cut down trees) for plural/1st-person tree-felling.
             } else if (!e0VerbSenses) {
               promoteVerbLemma();
             } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
