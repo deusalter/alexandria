@@ -2087,19 +2087,26 @@ async function begin() {
         addByLand.set(k, list);
       }
       const tokensOf = s => new Set(String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3));
-      const oldNeighborsById = new Map();
-      for (const e of edges) {
-        const a = nodes[e.source]?.id, b = nodes[e.target]?.id;
-        if (!a || !b || a === b) continue;
-        (oldNeighborsById.get(a) || (oldNeighborsById.set(a, new Set()), oldNeighborsById.get(a))).add(b);
-        (oldNeighborsById.get(b) || (oldNeighborsById.set(b, new Set()), oldNeighborsById.get(b))).add(a);
+      let needsRenameScore = false;
+      for (const [landKey, adds] of addByLand) {
+        const rems = remByLand.get(landKey);
+        if (rems && rems.length && (adds.length > 1 || rems.length > 1)) { needsRenameScore = true; break; }
       }
+      const oldNeighborsById = new Map();
       const nextNeighborsById = new Map();
-      for (const e of nextEdges) {
-        const a = nextNodes[e.source]?.id, b = nextNodes[e.target]?.id;
-        if (!a || !b || a === b) continue;
-        (nextNeighborsById.get(a) || (nextNeighborsById.set(a, new Set()), nextNeighborsById.get(a))).add(b);
-        (nextNeighborsById.get(b) || (nextNeighborsById.set(b, new Set()), nextNeighborsById.get(b))).add(a);
+      if (needsRenameScore) {
+        for (const e of edges) {
+          const a = nodes[e.source]?.id, b = nodes[e.target]?.id;
+          if (!a || !b || a === b) continue;
+          (oldNeighborsById.get(a) || (oldNeighborsById.set(a, new Set()), oldNeighborsById.get(a))).add(b);
+          (oldNeighborsById.get(b) || (oldNeighborsById.set(b, new Set()), oldNeighborsById.get(b))).add(a);
+        }
+        for (const e of nextEdges) {
+          const a = nextNodes[e.source]?.id, b = nextNodes[e.target]?.id;
+          if (!a || !b || a === b) continue;
+          (nextNeighborsById.get(a) || (nextNeighborsById.set(a, new Set()), nextNeighborsById.get(a))).add(b);
+          (nextNeighborsById.get(b) || (nextNeighborsById.set(b, new Set()), nextNeighborsById.get(b))).add(a);
+        }
       }
       for (const [landKey, adds] of addByLand) {
         const rems = remByLand.get(landKey);
