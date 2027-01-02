@@ -401,7 +401,7 @@ export function makeFlow(scroller, o) {
   function syncEnd(P) { if (P.id !== o.endsAt) return; P.end ??= o.end?.() || null; if (P.end && P.col.lastElementChild !== P.end) P.col.append(P.end); }
 
   // When the books come after the page, as at a first start, they are put there without moving you.
-  function ending() { const P = pages.get(o.endsAt); if (!P?.page || P.end) return; const put = () => { syncEnd(P); if (P.end && type.turned && P === active) P.sheets = count(P); }; if (P === active) stay(put); else put(); if (P.end && P.page.isConnected) settle(P); }
+  function ending() { const P = pages.get(o.endsAt); if (!P?.page || P.end) return; const put = () => { syncEnd(P); if (P.end && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); } }; if (P === active) stay(put); else put(); if (P.end && P.page.isConnected) settle(P); }
 
   // ---- a chapter as a page ----
   const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
@@ -634,7 +634,7 @@ export function makeFlow(scroller, o) {
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
-    if (moved && type.turned && P === active) { P.sheets = count(P); leafBed.invalidate(); }
+    if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
@@ -1196,10 +1196,22 @@ export function makeFlow(scroller, o) {
       const nextGeo = geometry();
       if (sameGeo(geo, nextGeo)) {
         const P = active;
-        P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
-        for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-        if (type.turned) level(P);
-        leafBed.sync();
+        let sheetsChanged = false;
+        if (type.turned) {
+          const prevSheets = P.sheets;
+          const sheets = count(P);
+          if (sheets !== prevSheets) {
+            sheetsChanged = true;
+            sheet = clamp(sheet, 0, Math.max(0, sheets - 1));
+            leafBed.invalidate();
+          }
+          P.col.scrollLeft = to(P, sheet);
+        }
+        settle(P);
+        if (type.turned && sheetsChanged) tellNow();
+        if (!type.turned) {
+          for (const [, Q] of pages) if (Q.page && Q !== P && Q.page.isConnected) settle(Q);
+        }
         return;
       }
     }
