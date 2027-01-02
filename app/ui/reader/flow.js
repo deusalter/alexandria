@@ -1103,7 +1103,6 @@ export function makeFlow(scroller, o) {
         P.setting = null;
         lines.free(els);
         P.page.remove();
-        P.end?.syncTime?.();
       }
       P.page.inert = false;
     }
@@ -1544,7 +1543,7 @@ export function makeFlow(scroller, o) {
     }
     const isLast = end >= chapter.blocks.length;
     if (isLast) { syncColophon(P); syncEnd(P); }
-    else { P.col.querySelector(':scope > .book-colophon')?.remove(); if (P.end?.parentNode === P.col) { P.end.remove(); P.end.syncTime?.(); } }
+    else { P.col.querySelector(':scope > .book-colophon')?.remove(); if (P.end?.parentNode === P.col) P.end.remove(); }
     for (let k = P.items.right.length - 1; k >= 0; k--) {
       if (P.items.right[k].kind === 'book') { P.items.right[k].el.remove(); P.items.right.splice(k, 1); }
     }
@@ -2756,7 +2755,7 @@ export function makeFlow(scroller, o) {
     }
   }
   function pruneFar(id) {
-    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => { P.page.remove(); P.end?.destroy?.(); }); pages.delete(pid); if (below?.page) settle(below); }
+    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
   }
   async function beside() {
     if (type.turned || !active) return;
@@ -2963,7 +2962,7 @@ export function makeFlow(scroller, o) {
     if (active === P) return; const prevActive = active; active = P; cancelNeighbors(); for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
     if (type.turned) {
       scroller.classList.remove('long-scroll-run'); facing.clear(P);
-      for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) { Q.end?.destroy?.(); pages.delete(id); } else Q.end?.syncTime?.(); }
+      for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); }
       if (!P.page.isConnected) scroller.append(P.page);
       scroller.scrollTop = 0;
       const useHeadOnly = Boolean(P._chunked && !P._chunksComplete);
@@ -3455,7 +3454,7 @@ export function makeFlow(scroller, o) {
     const P = active;
     facing.clear(null);
     // Turned pages take a long chapter in pieces: one brought while you scrolled is whole and in bands, and is brought again.
-    for (const [id, Q] of pages) if (Q.page && Q !== P && type.turned) { Q.page.remove(); if (!Q._chunked && Q.chapter.blocks.length >= CHUNK_THRESHOLD) { Q.end?.destroy?.(); pages.delete(id); } else Q.end?.syncTime?.(); }
+    for (const [id, Q] of pages) if (Q.page && Q !== P && type.turned) { Q.page.remove(); if (!Q._chunked && Q.chapter.blocks.length >= CHUNK_THRESHOLD) pages.delete(id); }
     if (P?.page) {
       if (type.turned && P.chapter.blocks.length >= CHUNK_THRESHOLD) {
         initChunks(P);
@@ -3787,7 +3786,7 @@ export function makeFlow(scroller, o) {
     arrive(); endCarry(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false;
     active?.page?.classList.remove('selecting-all');
     ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); window.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); document.fonts.removeEventListener('loadingdone', faces);
-    for (const P of pages.values()) { P.end?.destroy?.(); releaseOrnaments(P); }
+    for (const P of pages.values()) releaseOrnaments(P);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
   function resume() {
@@ -3836,5 +3835,5 @@ export function makeFlow(scroller, o) {
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, syncRibbon: lie, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, leadOf: (P) => facing.leadOn(P), get mate() { return facing.mate; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); window.removeEventListener('pointermove', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointerdown', onPointerQuiet); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('pointerdown', onTouch, true); facing.destroy(); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) { P.end?.destroy?.(); releaseOrnaments(P); } for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
+    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); window.removeEventListener('pointermove', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointerdown', onPointerQuiet); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('pointerdown', onTouch, true); facing.destroy(); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }

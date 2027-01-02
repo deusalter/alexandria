@@ -421,8 +421,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot .read-door { display: inline-flex; align-items: center; flex: none; font: inherit; line-height: inherit; }
 .read-foot .read-time { flex: none; font: inherit; line-height: inherit; color: inherit; min-height: var(--control-h, 36px); padding-inline: var(--s-1); outline-offset: -2px; }
 .read-foot:not(.foot-no-time) .read-tail.is-merged > .read-left { display: none; }
-.reading-host.has-end-time .read-time { display: none; }
-.reading-host.has-end-time .read-year-label { display: inline; }
+.reading-host:has(.book-end:not([inert]) .be-time) .read-time { display: none; }
+.reading-host:has(.book-end:not([inert]) .be-time) .read-year-label { display: inline; }
 .read-n:not([hidden]):not(:empty) ~ .read-tail .read-door::before,
 :is(.read-n, .read-left):not([hidden]):not(:empty) ~ .read-door::before { content: '·'; margin-inline: var(--s-2) calc(var(--s-2) - var(--s-1)); color: var(--ground-soft); }
 .read-n { flex: none; white-space: nowrap; cursor: pointer; }

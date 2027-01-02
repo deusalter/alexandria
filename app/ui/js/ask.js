@@ -2389,7 +2389,6 @@ function syncDlOut() {
   if (dlOutMain && dlOutMain !== main) dlOutMain.classList.remove('has-dl-out');
   dlOutMain = has ? main : null;
   main?.classList.toggle('has-dl-out', has);
-  document.documentElement.classList.toggle('has-dl-out', has);
 }
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
 async function openOut(o, show = true) {

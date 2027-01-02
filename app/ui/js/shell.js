@@ -294,7 +294,6 @@ function render(options = {}) {
   }
   if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
-  document.body.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays where it is, with the keyboard in it

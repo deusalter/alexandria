@@ -34,13 +34,7 @@ export function bookEnd(work) {
   }, { rootMargin: '600px' }); watch.observe(el);
   // Keep the line in the existing space above the bindings. It must never move a word.
   const line = h('span', { class: 'be-time', dir: 'ltr' });
-  let request = 0, host = null;
-  const syncEndTime = () => {
-    const cur = el.isConnected ? el.closest('.reading-host') : null;
-    if (host && host !== cur) host.classList.remove('has-end-time');
-    host = cur;
-    if (host) host.classList.toggle('has-end-time', !el.inert && line.parentNode === el && Boolean(line.textContent));
-  };
+  let request = 0;
   el.refreshTime = async () => {
     if (el.inert || !el.isConnected) return;
     const mine = ++request;
@@ -49,21 +43,12 @@ export function bookEnd(work) {
       if (mine !== request || !el.isConnected) return;
       line.textContent = lastLine(rows, store.get('reading.days', {}));
       if (line.textContent) el.prepend(line); else line.remove();
-      syncEndTime();
-    } catch { if (mine === request) { line.remove(); syncEndTime(); } }
+    } catch { if (mine === request) line.remove(); }
   };
   // The keyboard finds them when you are there: Tab in the middle of the chapter would carry you to its end.
-  const io = new IntersectionObserver(seen => {
+  new IntersectionObserver(seen => {
     el.inert = !seen.at(-1).isIntersecting;
-    syncEndTime();
     if (!el.inert) el.refreshTime();
-  });
-  io.observe(el);
-  el.syncTime = syncEndTime;
-  el.destroy = () => {
-    watch.disconnect();
-    io.disconnect();
-    if (host) { host.classList.remove('has-end-time'); host = null; }
-  };
+  }).observe(el);
   el.placed = draw; return el;
 }

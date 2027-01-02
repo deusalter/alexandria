@@ -218,18 +218,7 @@ export function makeBeside(o) {
   function take(x) { prior = null; el.focus({ preventScroll: true }); const still = watch(); if (x.question) { o.set({ question: x.question }); question(x.question).then(() => focus(still)); } else if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter).then(() => focus(still)); } else if (x.note || x.called != null) { const freshNote = !x.note; note(x.note || null, { called: x.called }).then(() => focus(still)); if (freshNote) startPending(); } else { o.set({ work: x.work }); read(x.work, null, still).then((ok) => ok && focus(still)); } }
 
   // ---- the room it takes ----
-  let lastMain = null;
-  const syncOpen = () => {
-    const wholeOn = open && el.classList.contains('whole');
-    o.host.classList.toggle('has-beside', open);
-    const main = document.getElementById('main');
-    if (lastMain && lastMain !== main) lastMain.classList.remove('has-desk-beside');
-    lastMain = open ? main : null;
-    main?.classList.toggle('has-desk-beside', open);
-    document.body.classList.toggle('has-desk-beside', open);
-    document.body.classList.toggle('has-desk-beside-whole', wholeOn);
-  };
-  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44), nextMargin = whole ? '' : w + 'px'; if (o.root.style.marginInlineEnd !== nextMargin) o.onBeforeResize?.(); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = nextMargin; syncOpen(); second?.dress(); }
+  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44), nextMargin = whole ? '' : w + 'px'; if (o.root.style.marginInlineEnd !== nextMargin) o.onBeforeResize?.(); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = nextMargin; second?.dress(); }
   const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
   const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
   const whole = () => o.host.clientWidth < 1000 * o.scale();
@@ -247,12 +236,12 @@ export function makeBeside(o) {
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
-  function show(by, to = true, { fresh = false } = {}) { from = by || null; open = true; syncOpen(); resize(); el.hidden = false; if (fresh) { choose(to, { kind: 'notes' }); return; } if (to) el.focus({ preventScroll: true }); const still = to ? watch() : () => false; const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
+  function show(by, to = true, { fresh = false } = {}) { from = by || null; open = true; resize(); el.hidden = false; if (fresh) { choose(to, { kind: 'notes' }); return; } if (to) el.focus({ preventScroll: true }); const still = to ? watch() : () => false; const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {
     if (editing() || (takeFocus === false && whole())) return false;
     const still = takeFocus ? watch() : () => false;
-    open = true; syncOpen(); el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id });
+    open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id });
     if (!await read(id, to, still)) return;
     const it = reader; if (takeFocus) focus(still); if (!to?.end) return;
     await it?.ready;
@@ -282,8 +271,8 @@ export function makeBeside(o) {
     }
   }
   // One of your notes, or a chapter, whatever stood here before.
-  function bring(what, quote) { open = true; syncOpen(); el.hidden = false; resize(); el.focus({ preventScroll: true }); const still = watch(); if (what.called != null) { note(null, what).then(() => focus(still)); startPending(); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
-  function close() { if (!open) return; open = false; syncOpen(); leave(); el.hidden = true; resize(); o.onClose(from); }
+  function bring(what, quote) { open = true; el.hidden = false; resize(); el.focus({ preventScroll: true }); const still = watch(); if (what.called != null) { note(null, what).then(() => focus(still)); startPending(); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
+  function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus(may = () => open) { if (!may()) { clearPending(); return; } if (second) { clearPending(); return second.focus(); } if (leaf) return Promise.resolve(leaf.focus()).then(() => { if (may()) flushPending(); else clearPending(); }); clearPending(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus({ preventScroll: true }); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
   const enter = (e) => e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
@@ -291,5 +280,5 @@ export function makeBeside(o) {
   function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (inReaderNote(e)) return false; if (leaf && place.contains(e.target)) { if (enter(e) && leaf.reads(e.target)) { leaf.write(); return true; } if (e.key !== 'Escape' || leaf.busy()) return false; leaf.close(); } if (second?.key(e)) return true; if (second && enter(e) && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   /** A note has keys of its own, as in Notes. */
   const holds = (e) => (!!leaf && !leaf.asked && place.contains(e.target) || inReaderNote(e)) && altKey(e) !== 'b';
-  return { el, show, at, bring, close, prepare, resize, key, holds, editing, whole, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { open = false; syncOpen(); leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
+  return { el, show, at, bring, close, prepare, resize, key, holds, editing, whole, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

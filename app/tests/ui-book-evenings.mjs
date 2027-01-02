@@ -41,7 +41,6 @@ await t.runner.check('time left returns when leaving the end of the book', async
   equal(await p.locator('.read-time:visible').count(), 0, 'hidden at the end of the book');
   await p.evaluate(() => { location.hash = '#reader/t-heart-of-darkness-1'; });
   await p.waitForFunction(() => AX.state.page?.flow?.active?.id === 't-heart-of-darkness-1');
-  await p.waitForFunction(() => !document.querySelector('.reading-host')?.classList.contains('has-end-time'));
   await p.locator('.read-foot .read-time:visible').waitFor({ timeout: 5000 });
 });
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
