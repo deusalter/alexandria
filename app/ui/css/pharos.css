@@ -594,8 +594,12 @@ html.desktop-mac:not(.desktop-fullscreen) body.in-pharos .page.pharos::before {
   content: ""; position: absolute; top: 0; left: 84px; right: 0; height: 36px; z-index: 6;
   -webkit-app-region: drag;
 }
-html.desktop-mac:not(.desktop-fullscreen)[data-nav="left"] .ph-setup {
+html.desktop-mac:not(.desktop-fullscreen)[data-nav="left"]:not([data-rail-folded="true"], [data-rail-peek="true"]) .ph-setup {
   padding-top: max(46px, calc(clamp(14px, 2.1vh, 26px) + 24px));
+}
+html.desktop-mac:not(.desktop-fullscreen)[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]) .ph-setup {
+  min-height: 100%;
+  padding-top: clamp(10px, 1.4vh, 18px);
 }
 
 @media (prefers-reduced-motion: reduce) {
