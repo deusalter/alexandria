@@ -384,17 +384,19 @@ try {
       assert.equal(beforeShelf.source, 'picture', 'Unedited pictured book should bind from sampled picture');
 
       // 2. Open Edit details -> Spine -> choose a swatch contrasting with the sampled colour (exact review flow).
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#book/${wid}`, { timeout: 30000 });
-      await page.waitForSelector('button:has-text("Edit details")');
-      await page.locator('button:has-text("Edit details")').first().click();
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${wid}/details`, { timeout: 30000 });
+      await page.waitForSelector('button.bs-edit-btn');
+      await page.locator('button.bs-edit-btn').first().click();
       await page.waitForSelector('.det-cloth button[role="radio"]');
       const beforeRgb = parseRgb(beforeShelf.board);
       const wantName = beforeRgb && beforeRgb[1] > beforeRgb[0] && beforeRgb[1] > beforeRgb[2] ? 'Oxblood' : 'Moss';
       const swatch = page.locator(`.det-cloth button[aria-label="${wantName}"], .det-cloth button[title="${wantName}"]`).first();
       const chosenBtn = (await swatch.count()) ? swatch : page.locator('.det-cloth button[role="radio"]').last();
       const chosenHex = await chosenBtn.getAttribute('data-id');
-      await chosenBtn.click();
-      await page.waitForTimeout(300);
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/works/${encodeURIComponent(wid)}`) && r.request().method() === 'PATCH' && r.ok()),
+        chosenBtn.click(),
+      ]);
 
       // Helper to read face-out shelf bound board colour & source
       const checkShelf = async (theme, light, stage) => {
