@@ -169,7 +169,8 @@ function look(host) {
   const lecternTitle = h('b', null, themes[state.theme]?.name || '');
   const lecternLine = h('i', { 'aria-hidden': 'true' });
   const lecternIn = h('div', { class: 'look-in' }, lecternTitle, lecternLine);
-  const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryTheme(state.theme, '.look-lectern .look-try') }, 'On your page');
+  const themeTryLabel = id => `Try ${themes[id]?.name || 'this theme'} on your page`;
+  const tryThemeBtn = h('button', { type: 'button', class: 'word look-try', 'aria-label': themeTryLabel(state.theme), onclick: () => tryTheme(state.theme, '.look-lectern .look-try') }, 'On your page');
   const lectern = h('div', { class: 'look-lectern' }, lecternIn, tryThemeBtn);
   const row = h('div', { class: 'looks' }, lectern, lookCase);
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
@@ -186,7 +187,8 @@ function look(host) {
   const shownGraph = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 
   const tryGraph = (id = shownGraph(), returnFocus = null) => startGraphTrial(id, { graphs: GRAPHS, chooseGraph, showTrialGraph, returnFocus });
-  const tryGraphBtn = h('button', { type: 'button', class: 'word look-try', onclick: () => tryGraph(shownGraph(), '.set-graph-plate .look-try') }, 'On your graph');
+  const graphTryLabel = id => `Try ${GRAPHS[id]?.name || 'this graph'} on your graph`;
+  const tryGraphBtn = h('button', { type: 'button', class: 'word look-try', 'aria-label': graphTryLabel(shownGraph()), onclick: () => tryGraph(shownGraph(), '.set-graph-plate .look-try') }, 'On your graph');
   const plateArt = h('div', { class: 'sgp-art', 'aria-hidden': 'true' });
   const plateName = h('span', { class: 'sgp-name' });
   const plateLine = h('i', { 'aria-hidden': 'true' });
@@ -200,6 +202,7 @@ function look(host) {
     const spec = GRAPHS[id];
     if (!spec) return;
     plateName.textContent = spec.name;
+    tryGraphBtn.setAttribute('aria-label', graphTryLabel(id));
     handLine(plateLine, 'graph-look');
     if (plateRaf) cancelAnimationFrame(plateRaf);
     plateRaf = requestAnimationFrame(() => { plateRaf = 0; paintPlate(id); });
@@ -308,6 +311,7 @@ function look(host) {
     markChoice(graphRow, shownGraph());
     markChoice(light, followsComputer() ? 'computer' : state.light);
     lecternTitle.textContent = themes[state.theme]?.name || '';
+    tryThemeBtn.setAttribute('aria-label', themeTryLabel(state.theme));
     if (lastThemeDrawn && lastThemeDrawn !== state.theme && !reduced()) {
       lecternIn.classList.remove('turning');
       void lecternIn.offsetWidth;
@@ -418,7 +422,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -437,7 +442,6 @@ function agents(host) {
           'data-agent': id,
           'aria-pressed': String(onNow),
           onclick: () => {
-            if (!onNow && !usable.length) showAll = true;
             touched.add(id);
             setAgentTaken(id, !onNow, found);
             drawRows();
@@ -493,16 +497,6 @@ function agents(host) {
     }
   }
 
-  away = comingBack(async () => {
-    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
-    try {
-      const now = await fetchAgents({ force: true });
-      if (!list.isConnected) return;
-      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
-      const next = now.filter(x => x.installed).map(x => x.id).join();
-      if (prev !== next) redraw();
-    } catch {}
-  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
