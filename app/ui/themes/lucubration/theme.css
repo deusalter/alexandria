@@ -1088,3 +1088,24 @@ html[data-theme=lucubration] .book p.drop { --initial: 5; }
 html[data-theme=lucubration] .book p.drop::first-letter { color: var(--accent); }
 /* the light in which your sources stand (shadows.js) ends nowhere with an edge */
 html[data-theme=lucubration] .src-drawn[data-under=true] { mask: linear-gradient(transparent, #000 12%); } html[data-theme=lucubration] .src-drawn .at { position: absolute; inset: 0; }
+
+/* Left navigation bar face (bar.js): indigo mezzotint plate & warm study-lamp glow at the right seam. */
+html[data-nav="left"][data-theme=lucubration] #head {
+  background: var(--ground);
+  border-right: 1px solid color-mix(in srgb, var(--accent) 34%, var(--rule));
+  box-shadow: inset -6px 0 0 color-mix(in srgb, var(--accent) 3%, transparent), inset -7px 0 0 color-mix(in srgb, var(--rule) 55%, transparent);
+  padding-right: calc(7 * var(--u));
+}
+html[data-nav="left"][data-theme=lucubration][data-light=night] #head {
+  background: #0D1026;
+}
+html[data-nav="left"][data-theme=lucubration] #places .place.here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=lucubration][data-light=night] #places .place.here { color: #F4D19B; }
+html[data-nav="left"][data-theme=lucubration] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=lucubration] #rail-face .lu-bar-glide { transition: transform 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-theme=lucubration] #rail-face .lu-bar-glide { transition: none; }
+}
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=lucubration] #places .place.here::after { display: block; }
+}

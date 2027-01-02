@@ -117,6 +117,7 @@ async function load(id, o, KEY, free, both) {
     const state = st; if (!state) return true; const all = dirty(state); lost = emptied(state, all); const words = all.filter(([k]) => !lost.includes(k)), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; if (!lost.length) came = []; say(lost.length ? missing() : null); journal(); return !lost.length; }
     const whole = came, taken = given.length; tried.add(named);
     try {
+      o.onSaving?.();
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
       for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(lost.length ? missing() : null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
