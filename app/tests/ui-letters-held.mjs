@@ -94,6 +94,7 @@ try {
   });
 
   const sheetHolds = async (hash, opening, sheet, what) => {
+    await page.goto('about:blank'); // a change of hash alone would keep what the check before left open
     await open(hash);
     await opening();
     await page.locator(sheet).first().waitFor();
@@ -115,12 +116,14 @@ try {
   await runner.check('in Type where you read', () => sheetHolds('#library', async () => {
     await page.waitForSelector('.shelf [role=option]');
     await page.locator('.shelf [role=option]', { hasNotText: 'Long Tide' }).first().dblclick();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/t-')); // the address has come to rest on a chapter
     await page.waitForSelector('.column .blk');
     await type();
   }, '.type-line', 'Type in the Reader'));
 
   await runner.check('in Choose a notes folder', () => sheetHolds('#studio/ms-long-tide/home', async () => {
-    await page.locator('.tb-way-notes').click();
+    await page.waitForSelector('.tb-way-notes', { state: 'attached' }); // in the left bar it is the bar's word that you press
+    await page.locator('#rail-here .rh-studio-notes:visible, .tb-way-notes:visible').first().click();
     await page.waitForSelector('.tb-notes-leaf-item');
   }, '.tb-notes-leaf', 'the folder chooser'));
 
