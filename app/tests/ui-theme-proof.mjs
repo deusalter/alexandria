@@ -741,6 +741,18 @@ try {
     }
   });
 
+  await runner.check('Search sheet and Graph Find carry Proof sheet stock by day and night', async () => {
+    for (const [light, wantBg] of [['day', 'rgb(244, 243, 238)'], ['night', 'rgb(27, 29, 37)']]) {
+      const p = await open('#library', light, [1440, 900]);
+      await p.waitForSelector('#to-search');
+      await p.keyboard.press('Control+k');
+      await p.waitForSelector('#finder:not([hidden]) .fi-sheet');
+      const bg = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-sheet')).backgroundColor);
+      assert.equal(bg, wantBg, `Proof ${light} Search sheet stock: ${bg}`);
+      await p.context().close();
+    }
+  });
+
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
