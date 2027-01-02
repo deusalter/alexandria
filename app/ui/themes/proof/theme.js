@@ -334,6 +334,9 @@ kit.registerTheme({
         if (mine || !w.author || /^unknown$/i.test(String(w.author).trim())) return { text: '', px: basePx };
         const full = String(w.author).trim();
         if (measure(full, basePx) * 1.04 <= textW) return { text: full, px: basePx };
+        if (/\b(?:of|de|da|du|von|van|ibn|al-)\b/i.test(full) && !w.authorSort?.includes(',')) {
+          return { text: full, px: Math.max(10.5, basePx - 0.5) };
+        }
         const sortPart = w.authorSort ? String(w.authorSort).split(',')[0].trim() : '';
         const parts = full.split(/\s+/);
         const short = sortPart && sortPart.length < full.length ? sortPart : (parts.length > 1 ? parts.at(-1) : full);
@@ -351,7 +354,7 @@ kit.registerTheme({
       };
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 132, most: few ? 236 : 198, across: few ? 28 : 16, down: few ? 18 : 10, head: 2, grow: 1,
+        least: 130, most: few ? 236 : 198, across: few ? 28 : 16, down: few ? 18 : 10, head: 2, grow: 1,
         tall: w => Math.round(w * 1.32 + 9),
         good: (w, high) => Math.min(w, high / 1.32),
         row(at, { floor, wide, runs: segs, u }) {

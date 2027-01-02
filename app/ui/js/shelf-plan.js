@@ -922,7 +922,8 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const hiC = Math.min(Math.max(1, n), Math.max(c0 + 1, Math.ceil(c0 * 1.15)));
     const loC = Math.max(1, Math.floor(c0 * .7));
     for (let c = hiC; c >= loC; c--) {
-      if (cell(c) < least * .92 * u && c > c0) continue;
+      if (cell(c) < least * .94 * u && c > c0) continue;
+      if (cell(c) > least * 1.18 * u && c < c0) continue;
       const row = top(c, cell(c)) + tall(cell(c) / u) * u, k = Math.floor(caseH / (row + Math.max(gy * .5, over))); if (!k) continue; // the gap under a row holds the room above the first
       let cost;
       if (named) {
@@ -947,7 +948,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   );
   const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
   const rowH = drawn(
-    whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)
+    whole ? Math.min(caseH / whole, air + h + Math.max(gy * 2.5, 32 * u))
     : tight ? air + h + gy
     : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.2 + gy, Math.max(air + h + gy, preferRowH)))
     : Math.min(air + h * 1.3 + gy, maxRowH)
