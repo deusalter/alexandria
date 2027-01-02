@@ -65,11 +65,96 @@ async function sky() {
   }
 }
 
+async function shadedHemisphere() {
+  for (const [title, author, year] of [
+    ['The Salt Ledger', 'Aldous Fen', '1888'],
+    ['Winter Soundings', 'Harriet Oakhurst', '1902'],
+    ['Estuary Charts', 'M. Bramwell', '1914'],
+    ['Pilotage Notes', 'E. Corbyn', '1921'],
+    ['Breakwater Almanac', 'R. Hallow', '1934'],
+  ]) {
+    await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({
+        title,
+        author,
+        year,
+        chapters: Array.from({ length: 6 }, (_, i) => ({
+          title: `Chapter ${i + 1}`,
+          body: [`Passage ${i + 1} from ${title} on tide lines, soundings, granite walls and lantern bearings.`],
+        })),
+      }),
+      `${title.toLowerCase().replace(/\s+/g, '-')}.epub`,
+    );
+  }
+  const context = await browser.newContext({ viewport: { width: 640, height: 480 }, reducedMotion: 'reduce' });
+  await authenticateContext(context, srv);
+  const page = await context.newPage(),
+    errors = [];
+  page.setDefaultTimeout(60000);
+  page.on('pageerror', e => errors.push(e.message));
+  try {
+    await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
+    await page.goto(`${srv.baseUrl}/ui/graphs/planet/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'commit' });
+    await page.waitForFunction(() => window.isReady && window.__planet && window.graph?.resting?.());
+    await page.addStyleTag({ content: '#labels, #hud, #legend, #col { visibility: hidden }' });
+    const picture = (await page.screenshot()).toString('base64');
+    const stats = await page.evaluate(async picture => {
+      const { C, S } = window.__planet;
+      const image = new Image();
+      image.src = `data:image/png;base64,${picture}`;
+      await image.decode();
+      const ctx = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, image.width, image.height);
+      const lum = (x, y) => {
+        const k = (y * image.width + x) * 4;
+        return 0.2126 * data[k] + 0.7152 * data[k + 1] + 0.0722 * data[k + 2];
+      };
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const seaR = C.radius(0) + 1e-6;
+      const space = [], sunLand = [], darkLand = [], darkSea = [];
+      for (let y = 24; y < image.height - 24; y += 8) {
+        for (let x = 24; x < image.width - 24; x += 8) {
+          const d = C.toGround(x, y, true);
+          const l = lum(x, y);
+          if (!d) {
+            if (x < 96 || x > image.width - 96) space.push(l);
+            continue;
+          }
+          const sun = dot(d, S.sun);
+          const isLand = C.groundR(d) > seaR;
+          if (isLand && sun > 0.35) sunLand.push(l);
+          else if (isLand && sun < -0.10) darkLand.push(l);
+          else if (!isLand && sun < -0.15) darkSea.push(l);
+        }
+      }
+      const mean = a => (a.length ? a.reduce((p, q) => p + q, 0) / a.length : 0);
+      return {
+        n: { space: space.length, sunLand: sunLand.length, darkLand: darkLand.length, darkSea: darkSea.length },
+        space: mean(space),
+        sunLand: mean(sunLand),
+        darkLand: mean(darkLand),
+        darkSea: mean(darkSea),
+      };
+    }, picture);
+    console.log(JSON.stringify(stats));
+    must(stats.n.sunLand >= 8 && stats.n.darkLand >= 8 && stats.n.darkSea >= 8, `too few hemisphere samples: ${JSON.stringify(stats.n)}`);
+    must(stats.darkLand > stats.space + 22, `shaded land merges into space: ${JSON.stringify(stats)}`);
+    must(stats.darkLand > stats.darkSea + 12, `shaded land does not separate from shaded sea: ${JSON.stringify(stats)}`);
+    must(stats.sunLand > stats.darkLand * 1.25, `terminator contrast lost: ${JSON.stringify(stats)}`);
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   srv = await startRealServer();
   await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }), 'one.epub');
   browser = await launchBrowser();
   await runner.check('the sky is painted where no ground stands before it', sky);
+  await runner.check('the shaded hemisphere keeps its land readable above space', shadedHemisphere);
 } finally {
   await browser?.close();
   await srv?.stop();
