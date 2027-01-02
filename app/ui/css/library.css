@@ -46,12 +46,12 @@
   place-items: center;
   border: 0;
   background: none;
-  color: var(--ground-soft);
+  color: color-mix(in srgb, var(--ground-ink) 78%, var(--ground));
   font: 400 calc(20 * var(--u))/1 var(--f-label);
-  opacity: .58;
+  opacity: 1;
   cursor: pointer;
 }
-.lib-flap-close:hover, .lib-flap-close:focus-visible { opacity: 1; color: var(--ground-ink); }
+.lib-flap-close:hover, .lib-flap-close:focus-visible { color: var(--ground-ink); background: var(--wash-1); }
 
 .lib-flap-head {
   display: grid;
