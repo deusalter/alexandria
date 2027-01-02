@@ -206,7 +206,11 @@ function cloneReadAllValue(v) {
   return {
     ...v,
     rules: v.rules
-      ? { ...v.rules, items: [...v.rules.items], allow: [...v.rules.allow] }
+      ? {
+          ...v.rules,
+          ...(Array.isArray(v.rules.items) ? { items: [...v.rules.items] } : {}),
+          ...(Array.isArray(v.rules.allow) ? { allow: [...v.rules.allow] } : {}),
+        }
       : null,
     copies: [...v.copies],
     copyDocs: [...v.copyDocs],
