@@ -236,8 +236,8 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
     }
     const pool = at.each ? sample.filter(w => titleOf(w).split(/\s+/).every(wd => look.measure(wd, least) <= at.wide * u * .97)) : sample;
     const sizes = (pool.length ? pool : sample).map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
-    look.size = w => Math.min(usual, own(w));
-    look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
+    look.size = at.keepSize ? () => usual : w => Math.min(usual, own(w));
+    look.name = at.cssClamp ? titleOf : w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
   const low = o => (ctx.close ? { least: least * .84 } : ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });

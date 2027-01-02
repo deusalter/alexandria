@@ -131,9 +131,18 @@ try {
         const res = await inspectRows(p, cfg);
         equal(res.violations, [], `Proof ${cfg.vp.width}x${cfg.vp.height} (${cfg.uiSize}px): ${JSON.stringify(res)}`);
         equal(res.rows[0].names[0]?.name, 'Reading', 'row 0 starts with Reading');
-        equal(res.rows[0].books.map((b) => b.id), ['w-walden'], 'row 0 holds only Reading when Waiting wraps');
-        equal(res.rows[1].names[0]?.name, 'Waiting', 'row 1 starts Waiting on its own row with its heading');
-        ok(res.rows[1].books.every((b) => b.group === 'Waiting'), 'row 1 holds Waiting books');
+        const waitIds = res.rows[0].books.filter((b) => b.group === 'Waiting').map((b) => b.id);
+        if (waitIds.length) {
+          // When all of Waiting fits completely beside Reading on row 0 without wrapping, both short shelves share row 0
+          // with both headings, and the wrapped era shelf starts on row 1.
+          equal(waitIds.length, 6, 'if Waiting shares row 0, all 6 Waiting books must finish on row 0 without wrapping');
+          ok(res.rows[0].names.some((n) => n.name === 'Waiting'), 'row 0 carries the Waiting heading beside Reading');
+          ok(res.rows[1].names.length > 0 && res.rows[1].books.every((b) => b.group === 'Era'), 'row 1 starts the era shelf on its own row');
+        } else {
+          equal(res.rows[0].books.map((b) => b.id), ['w-walden'], 'row 0 holds only Reading when Waiting wraps');
+          equal(res.rows[1].names[0]?.name, 'Waiting', 'row 1 starts Waiting on its own row with its heading');
+          ok(res.rows[1].books.every((b) => b.group === 'Waiting'), 'row 1 holds Waiting books');
+        }
       } finally {
         await ctx.close();
       }
