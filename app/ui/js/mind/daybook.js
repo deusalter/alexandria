@@ -108,7 +108,8 @@ async function beside(k, gone) {
   return 0;
 }
 
-let fresh = null; // today before it has a file: { date, text, making, timer, since, late }
+let fresh = null; // today before it has a file: { date, text, key, making, timer, since, late }
+const freshKey = () => 'd-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 let waiting = null; // and of those where the caret stood at the end of today, and nothing had been done there yet
 async function begin(opts = {}) {
@@ -117,8 +118,9 @@ async function begin(opts = {}) {
   f.since = 0;
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
+  f.key ||= freshKey();
   const text = (f.sent = f.text);
-  const payload = { date: f.date, title: longDate(f.date), body: text };
+  const payload = { date: f.date, title: longDate(f.date), body: text, clientKey: f.key };
   const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
   if (ka) f.keepaliveSent = text;
   try {
@@ -156,7 +158,8 @@ function flushLeaving(e, { allowPrompt = false } = {}) {
   if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) { // emptied while it is on its way, it would come back
     if (fresh.keepaliveSent !== fresh.text) {
       clearTimeout(fresh.timer);
-      const ok = !fresh.making && last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text });
+      fresh.key ||= freshKey();
+      const ok = !fresh.making && last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text, clientKey: fresh.key });
       if (ok) fresh.keepaliveSent = fresh.text;
       safe = ok && !fresh.late && safe;
     }
@@ -675,8 +678,8 @@ function writeToday(P, has) {
   const made = has || (fresh && fresh.id && fresh.date === today ? { id: fresh.id, date: today, title: longDate(today) } : null);
   const says = made && (kept.has(made.id) ? kept.get(made.id).text : ((A.get(made.id) || {}).text || []).join('\n'));
   if (made && says.trim()) return yours(P, made);
-  if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
-  fresh ||= { date: today, text: '' };
+  if (made) fresh = { date: today, text: '', id: made.id, key: freshKey() }; // everything in it was taken out again
+  fresh ||= { date: today, text: '', key: freshKey() };
   const f = fresh;
   const box = h('textarea', { class: 'mk-you db-write', rows: 1, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
   box.value = f.text || f.given || ''; // given: what a template wrote, kept in a file once you write on it
