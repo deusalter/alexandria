@@ -230,28 +230,12 @@ try {
     await until(() => list(notes).some(f => f.startsWith('Terns') && read(notes, f).includes('six of them')), 'the words are not in the file');
     const file = list(notes).find(f => f.startsWith('Terns')).slice(0, -3);
     must(note(file).startsWith('# Terns $& all\n\nSeen on the walk\n\nsix of them'), 'the file does not have the name: ' + JSON.stringify(note(file)));
-    // A first heading that is letter by letter the old name follows the new name, and one Step back takes both back.
+    // Your words are on it now: a new name is the file's, and the page stays as it is.
     await sees(() => location.hash.startsWith('#human-memory/n/'), 'the address is not the note’s');
     await title.fill('Waders');
     await title.press('Enter');
     await until(() => note('Waders')?.includes('six of them'), 'not renamed');
-    must(note('Waders').startsWith('# Waders\n\nSeen on the walk\n\nsix of them'), 'matching heading did not follow rename: ' + JSON.stringify(note('Waders')));
-    await page.locator('#toast button', { hasText: 'Step back' }).click();
-    await until(() => note(file)?.startsWith('# Terns $& all\n') && note('Waders') === null, 'Step back did not restore name and heading: ' + JSON.stringify(list(notes)));
-    // Once you have changed the heading yourself, renaming leaves the page untouched.
-    await page.locator('.ns-body .md-block', { hasText: 'Seen on the walk' }).click();
-    const headEdit = page.locator('.ns-body textarea.md-edit');
-    await headEdit.waitFor();
-    await page.keyboard.press('Home');
-    await page.keyboard.press('ArrowUp');
-    await sees(() => document.querySelector('.ns-body textarea.md-edit')?.value === '# Terns $& all', 'ArrowUp did not enter the leading heading');
-    await headEdit.fill('# Terns on the marsh');
-    await page.keyboard.press('Escape');
-    await until(() => note(file)?.startsWith('# Terns on the marsh\n'), 'edited heading was not saved: ' + JSON.stringify(note(file)));
-    await title.fill('Waders');
-    await title.press('Enter');
-    await until(() => note('Waders')?.includes('six of them'), 'not renamed after editing heading');
-    must(note('Waders').startsWith('# Terns on the marsh\n'), 'a heading you changed yourself was altered: ' + JSON.stringify(note('Waders')));
+    must(note('Waders').startsWith('# Terns $& all\n'), 'a page you had written on was changed: ' + JSON.stringify(note('Waders')));
     // A name that is taken goes from the page as it goes from its field.
     await begin();
     await page.keyboard.type('Waders');
