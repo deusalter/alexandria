@@ -43,12 +43,8 @@ const ALLOWED = [
   /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
   /^const SMALL_WORDS = new Set\(`a an the and or but nor yet so for /, // common English stopwords
   /^const BARE_COPULA = new Set\('i he she it they we you am is are was were /, // English copula and pronoun words
-  /^const (?:THIRD_PARTY_TAG_Q|LITERARY_QUESTION)_RE = \//, // pronouns in a person's question about a book
   /^const SPEECH_FOLLOW_RE = \/\^\(\?:he\|she\|they\|it\|someone\|somebody\)/, // English dialogue attribution filter for book headings
-  /^const STAGE_DIRECTION_PLAIN_RE = \/\^\(\?:\(\?:Enter\|Re-enter\|Exeunt\)\\s\+\(\?!The\\b\|Any\\b\|All\\b\|/, // English determiner lookahead for stage-direction filter in book-headings.mjs
-  /^\s*if \(anchorText && \(promptNames\.size === 0 && .*\(\?:this\|that\|it\|he\|him\|/, // words a question points at the open paragraph with
-  /^\s*mat\.push\(`Paragraph the person is on \("this" \/ /, // the same words, named to the agent
-  /^const RECALL_RE = \/\\b\(\?:what did \(\?:we\|you\|i\)/, // questions about an earlier answer, in route-model.mjs
+  /^const LITERARY_QUESTION_RE = \/\^.*make \(\?:her\|him\|them\|/, // English literary/editorial prompt matcher in route-model.mjs
 ];
 
 let failed = 0;
