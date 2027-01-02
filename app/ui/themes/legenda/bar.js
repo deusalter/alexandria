@@ -108,7 +108,7 @@ export function bar(host, ctx) {
     g.stroke();
   }
 
-  // 3. Tiny blue conservator cross-stitches (×) in the left margin at the four structural seams
+  // 3. Tiny blue conservator cross-stitches (×) in the left margin at the top and section seams
   const stitch = (x, y) => {
     g.strokeStyle = blue;
     g.globalAlpha = night ? 0.65 : 0.58;
@@ -124,5 +124,4 @@ export function bar(host, ctx) {
   stitch(9, Math.round(22 * u));
   stitch(9, places.bottom);
   stitch(9, tools.top);
-  stitch(9, h - Math.round(18 * u));
 }
