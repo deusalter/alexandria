@@ -799,7 +799,7 @@ export function makeFlow(scroller, o) {
     const now = look(); all.forEach((el, i) => { if (el._full.to != null && now[i].top % L < .1) { el._full.to = null; draw(el); } });   // smaller for nothing
   }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); keepWhole(P); level(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n === 2) {
@@ -1197,6 +1197,7 @@ export function makeFlow(scroller, o) {
         const P = active;
         P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
         for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+        if (type.turned) level(P);
         leafBed.sync();
         return;
       }
