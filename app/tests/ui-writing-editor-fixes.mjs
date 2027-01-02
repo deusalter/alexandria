@@ -193,7 +193,7 @@ try {
 
   await runner.check('holding Enter on Studio dashboard opens the chapter without inserting blank lines', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${encodeURIComponent(msId)}/table`);
-    await page.waitForSelector('.tb-write-btn');
+    await page.waitForSelector('.sf-write');
     await page.evaluate(() => document.querySelector('.tb-root, [tabindex="-1"]')?.focus?.());
     // Dispatch initial Enter followed by repeated Enter events (simulating holding Enter down).
     await page.evaluate(() => {

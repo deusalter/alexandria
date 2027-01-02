@@ -38,7 +38,7 @@ export async function open({ texts = [ONE, TWO], book = false } = {}) {
   }
   const srv = await startServer({ archiveDir: dir, port: 0 }), base = `http://127.0.0.1:${srv.port}`;
   servers.push(srv);
-  const api = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { 'X-Alexandria-Token': srv.token, Origin: base, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) }); return { status: r.status, ...(await r.json()) }; };
+  const api = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { 'X-Alexandria-Token': srv.token, Origin: base, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) }); const text = await r.text(); return { status: r.status, ...(/^\s*\{/.test(text) ? JSON.parse(text) : { text }) }; };
   const ms = (method, url, body) => api(method, `/api/manuscripts/${MS}${url}`, body);
   const done = (id) => until(async () => { const { letter } = await ms('GET', `/letters/${id}`); return letter.state !== 'running' && letter; }, 'the letter is finished');
   return { dir, at, api, ms, done, file: (n) => path.join(at, `0${n}-c${n}.md`), ask: (more = {}) => ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }), read: async (more) => { const r = await ms('POST', '/letters', { agent: 'claude', about: { chapters: [1] }, ...more }); equal(r.status, 202, JSON.stringify(r)); return done(r.letter.id); } };

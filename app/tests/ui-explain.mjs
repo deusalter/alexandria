@@ -213,7 +213,7 @@ try {
     // 2. Quiet knows: line appears and expands on click.
     await page.waitForSelector('.ex-card .ex-knows-toggle', { timeout: 5000 });
     const knowsLabel = (await page.locator('.ex-card .ex-knows-toggle').textContent()).trim();
-    must(knowsLabel.startsWith('knows: '), `Quiet knows line shown: ${knowsLabel}`);
+    must(!/^knows:/i.test(knowsLabel) && /this (chapter|page)/i.test(knowsLabel), `Quiet knows line shown: ${knowsLabel}`);
     await page.click('.ex-card .ex-knows-toggle');
     await page.waitForSelector('.ex-card .ex-knows-list .ex-knows-item', { timeout: 4000 });
     const omit = page.locator('.ex-card .ex-knows-out').first();
@@ -823,7 +823,7 @@ try {
     if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
 
-    // (1) With words chosen on opening drop-cap paragraph, button titles show E / Shift+E, E explains (not Evidence), Shift+E opens Evidence.
+    // (1) With words chosen on opening drop-cap paragraph, button titles use canonical space-separated keys (E / Shift E, and foot Full uses Shift F), E explains (not Evidence), Shift+E opens Evidence.
     const picked = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 30);
     must(picked, 'Selected words starting at offset 0 of opening paragraph');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
@@ -831,7 +831,10 @@ try {
     must(explainTitle === 'Explain (E)', `Explain button title is Explain (E), got ${explainTitle}`);
     await page.click('.selbar .sel-more');
     const evTitle = await page.locator('.selbar button:text-is("Evidence")').getAttribute('title');
-    must(evTitle === 'Evidence (Shift+E)', `Evidence button title is Evidence (Shift+E), got ${evTitle}`);
+    const expectedEvKey = await page.evaluate(async () => (await import('/ui/js/commands.js')).keyLabel('Shift E'));
+    must(evTitle === `Evidence (${expectedEvKey})`, `Evidence button title is Evidence (${expectedEvKey}), got ${evTitle}`);
+    const fullTitle = await page.locator('.read-foot button:text-is("Full")').getAttribute('title');
+    if (fullTitle) must(!/\b(?:Ctrl|Shift|Alt|Cmd)\+/.test(fullTitle), `Reader Full button title must use space-separated keys, got ${fullTitle}`);
 
     // Press Shift+E -> opens Evidence picker (not Explain).
     await page.keyboard.press('Shift+E');

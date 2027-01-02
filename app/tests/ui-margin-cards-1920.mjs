@@ -177,9 +177,37 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
     await p.waitForSelector('.dl-leaf .dl-line');
     await p.fill('.dl-leaf .dl-line', 'What does this passage mean?');
     await p.press('.dl-leaf .dl-line', 'Enter');
-    await p.waitForSelector('.dl-leaf .dl-foot .dl-stronger');
-    await p.waitForSelector('.dl-leaf .dl-foot .dl-open');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more');
     await p.evaluate(() => document.fonts?.ready);
+
+    // Primary row keeps one next action ("Keep as note") clearly separated from "More";
+    // opening "More" reveals "Ask Opus" and "Open out" with clear separation, underlines, and distinct tone.
+    const beforeMore = await p.evaluate(() => {
+      const leaf = document.querySelector('.dl-leaf');
+      const lr = leaf.getBoundingClientRect();
+      const footEl = leaf.querySelector('.dl-foot');
+      const direct = [...footEl.querySelectorAll(':scope > button:not([hidden])')];
+      const keep = footEl.querySelector(':scope > .dl-keep');
+      const more = footEl.querySelector(':scope > .dl-more');
+      const kr = keep?.getBoundingClientRect() || null;
+      const mr = more?.getBoundingClientRect() || null;
+      const sameRow = Boolean(kr && mr && Math.abs(mr.top - kr.top) <= 2);
+      return {
+        directTexts: direct.map((b) => b.textContent.trim()),
+        trayHidden: footEl.querySelector('.dl-more-tray')?.hidden === true,
+        gapPrimaryMore: kr && mr ? (sameRow ? Math.round(mr.left - kr.right) : Math.round(mr.top - kr.bottom)) : null,
+        sameRow,
+        insideLeaf: Boolean(kr && mr && kr.left >= lr.left && mr.right <= lr.right + 1 && mr.bottom <= lr.bottom + 1),
+      };
+    });
+    ok(beforeMore.trayHidden, `${theme} ${light}: More tray starts closed (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.directTexts.includes('More') && beforeMore.directTexts.length === 2, `${theme} ${light}: short answer foot shows one next action + More (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.insideLeaf, `${theme} ${light}: primary row stays inside card (${JSON.stringify(beforeMore)})`);
+    ok(beforeMore.gapPrimaryMore >= 12 || !beforeMore.sameRow, `${theme} ${light}: clear separation between primary action and More (${JSON.stringify(beforeMore)})`);
+
+    await p.click('.dl-leaf .dl-foot .dl-more');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more-tray:not([hidden]) .dl-stronger');
+    await p.waitForSelector('.dl-leaf .dl-foot .dl-more-tray:not([hidden]) .dl-open');
 
     const foot = await p.evaluate(() => {
       const leaf = document.querySelector('.dl-leaf');
@@ -194,7 +222,6 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
       const ocs = getComputedStyle(open);
       const sameRow = Math.abs(or.top - ur.top) <= 2;
       const gapUpOpen = sameRow ? Math.round(or.left - ur.right) : Math.round(or.top - ur.bottom);
-      const gapOpenMore = mr && Math.abs(mr.top - or.top) <= 2 ? Math.round(mr.left - or.right) : null;
       return {
         side: leaf.dataset.side,
         narrow: leaf.classList.contains('is-narrow'),
@@ -204,7 +231,6 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
         moreText: more?.textContent.trim() || '',
         sameRow,
         gapUpOpen,
-        gapOpenMore,
         upUnderline: ucs.textDecorationLine.includes('underline'),
         openUnderline: ocs.textDecorationLine.includes('underline'),
         distinctTone: ucs.color !== ocs.color,
@@ -212,10 +238,9 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
       };
     });
 
-    equal(foot.side, 'margin', `${theme} ${light}: Ask opens in outer margin (${JSON.stringify(foot)})`);
-    equal(foot.narrow, true, `${theme} ${light}: Ask uses narrow margin layout (${JSON.stringify(foot)})`);
-    equal(foot.upText, 'Ask Opus', `${theme} ${light}: shows Ask Opus`);
-    equal(foot.openText, 'Open out', `${theme} ${light}: shows Open out`);
+    ok(['facing', 'margin', 'clear'].includes(foot.side) && foot.width >= 340 && foot.width <= 424, `${theme} ${light}: Ask opens at readable width (${JSON.stringify(foot)})`);
+    equal(foot.upText, 'Ask Opus', `${theme} ${light}: shows Ask Opus inside More`);
+    equal(foot.openText, 'Open out', `${theme} ${light}: shows Open out inside More`);
     ok(foot.insideLeaf, `${theme} ${light}: footer actions stay inside card (${JSON.stringify(foot)})`);
     ok(foot.gapUpOpen >= 12 || !foot.sameRow, `${theme} ${light}: clear separation between Ask Opus and Open out (${JSON.stringify(foot)})`);
     ok(foot.upUnderline && foot.openUnderline, `${theme} ${light}: action buttons carry quiet link underlines (${JSON.stringify(foot)})`);

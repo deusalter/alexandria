@@ -4,7 +4,7 @@ import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { commandOf, heldKey, keyLabel, keyName, keyed } from '../commands.js';
 import { h } from '../dom.js';
-import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
+import { preserveAnswerScroll, quietKnows, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
 import { calm, registerOverlay } from '../overlay.js';
 import { go } from '../router.js';
@@ -133,6 +133,7 @@ export function dialogue(act) {
   const selBarReg = registerOverlay({
     el: selBar,
     group: 'selbar',
+    lies: false,
     coexist: true,
     dismissOutside: true,
     restoreFocus: false,
@@ -319,13 +320,18 @@ export function dialogue(act) {
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, keepBtn, errandReady ? sendOff : null, removeBtn].filter(Boolean);
+    const all = [quickBtn, earlierBtn, workBtn, keepBtn, upBtn, ...otherBtns, openBtn, errandReady ? sendOff : null, removeBtn].filter(Boolean);
     const shown = [];
-    const lead = quickBtn || earlierBtn || workBtn || upBtn || otherBtns[0];
-    if (lead) shown.push(lead);
-    if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
+    if (!answered.length) {
+      const lead = quickBtn || earlierBtn;
+      if (lead) shown.push(lead);
+    } else {
+      const longOrMulti = Boolean(footState.multiTurn) || (said.scrollHeight > said.clientHeight + 24) || (said.textContent || '').length > 900;
+      const lead = workBtn || keepBtn || upBtn || otherBtns[0];
+      if (lead) shown.push(lead);
+      if (longOrMulti && openBtn && !shown.includes(openBtn)) shown.push(openBtn);
+    }
     const rest = all.filter(b => !shown.includes(b));
-    while (shown.length < 2 && rest.length) shown.push(rest.shift());
     if (!rest.length) {
       moreOpen = false;
       foot.replaceChildren(...shown);
@@ -372,11 +378,14 @@ export function dialogue(act) {
     const isOpen = knowsOpen.has(key);
     const items = Array.isArray(k.items) ? k.items : [];
     const outSet = leftOut.get(k.workId) || new Set();
+    const quietLabel = quietKnows(k.summary);
     const toggle = h(
       'button',
       {
         type: 'button',
         class: 'dl-knows-toggle',
+        title: `What it read: ${k.summary}`,
+        'aria-label': `What it read: ${k.summary}`,
         'aria-expanded': String(isOpen),
         onclick: () => {
           const next = !knowsOpen.has(key);
@@ -390,7 +399,7 @@ export function dialogue(act) {
           el.querySelector(`.dl-a[data-turn="${CSS.escape(key)}"] .dl-knows-toggle`)?.focus({ preventScroll: true });
         },
       },
-      `knows: ${k.summary}`,
+      quietLabel,
     );
     if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
     const hasLiveOut = k.workId && leftOut.has(k.workId);
@@ -618,7 +627,7 @@ export function dialogue(act) {
     const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
-    footState = { busy, answered, last, others, upLabel, latestAns, have };
+    footState = { busy, answered, last, others, upLabel, latestAns, have, multiTurn: all.length > 1 || Boolean(now.two) };
     renderFoot();
     rows();
     const noticeText = typeof now.notice === 'string' ? now.notice : (now.notice?.textContent || '');

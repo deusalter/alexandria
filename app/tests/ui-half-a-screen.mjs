@@ -93,7 +93,7 @@ try {
       await page.setViewportSize({ width: w, height: h });
       for (const [hash, sel] of [
         ['#library', '.page.library .lib-lead h1'],
-        [`#studio/${msId}/home`, '.page.studio-table .tb-title-text'],
+        [`#studio/${msId}/home`, '.page.studio-front .sf-title'],
         ['#settings/look', '.page.settings .set-nav a'],
       ]) {
         await page.evaluate(x => window.AX.go(x), hash);

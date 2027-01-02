@@ -175,6 +175,7 @@ try {
               hasSlip: !!b.querySelector('.hb-slip'),
             }));
             return {
+              mode: shelf?.dataset?.mode || 'row',
               hasRuler: !!ruler,
               majorCount: (majorD.match(/V/g) || []).length,
               phaedrusSlip: !!phaedrus?.querySelector('.hb-slip'),
@@ -188,13 +189,30 @@ try {
           ok(!spines.bad.length, `${tag}: ${spines.bad.slice(0, 4).join('; ')}`);
           ok(data.hasRuler && data.majorCount >= 8, `${tag}: archival millimeter ruler missing (${data.majorCount} major ticks)`);
           ok(!data.phaedrusSlip, `${tag}: yearless book (Phaedrus) must NOT carry a specimen slip`);
-          ok(spines.slips.length >= 4, `${tag}: expected taped year specimen slips, got ${spines.slips.length}`);
+          // In case mode (1280x800 with 14 volumes), 3 Waiting books stack flat and 2 face out, leaving fewer standing dated spines than a single row.
+          const minSlips = data.mode === 'row' ? 4 : 3;
+          ok(spines.slips.length >= minSlips, `${tag}: expected >= ${minSlips} taped year specimen slips (${data.mode}), got ${spines.slips.length}`);
           for (const s of spines.slips) {
             const bg = parseRgb(s.bg), ink = parseRgb(s.ink);
             ok(bg && ink && contrast(ink, bg) >= 7.0, `${tag} ${s.id}: slip contrast ${bg && ink ? contrast(ink, bg).toFixed(2) : 'n/a'} < 7.0`);
           }
           ok(data.mss.length >= 2 && data.mss.some(m => m.hasTies) && data.mss.every(m => !m.hasSlip),
             `${tag}: expected linen-tied herbarium manuscripts without year slips: ${JSON.stringify(data.mss)}`);
+          // At 1280x800, also verify author order (no flat Waiting stack) renders >= 4 crisp year slips.
+          if (data.mode !== 'row') {
+            await page.evaluate(async () => {
+              const { store } = await import('/ui/js/store.js');
+              const { redraw } = await import('/ui/js/router.js');
+              store.set('libSort', 'author');
+              redraw({ keepScroll: false });
+            });
+            await page.waitForSelector('.st-book');
+            await page.evaluate(() => document.fonts.ready);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const byAuthor = await checkSpines(page);
+            ok(!byAuthor.bad.length, `${tag} author: ${byAuthor.bad.slice(0, 4).join('; ')}`);
+            ok(byAuthor.slips.length >= 4, `${tag} author: expected >= 4 taped year specimen slips, got ${byAuthor.slips.length}`);
+          }
         }
       }
     } finally {

@@ -615,9 +615,10 @@ function buildTrail(folderNorm) {
 async function forDisplay(archiveDir, sync, partial) {
   if (!sync && partial && getActiveArchiveIndex(archiveDir)?.readingFolder()) {
     const db = await openNoteIndex(archiveDir);
-    return { db, folders: db.prepare('SELECT path FROM folders ORDER BY path').all().map(row => row.path) };
+    return { db, folders: db.prepare('SELECT path FROM folders ORDER BY path').all().map(row => row.path), partial: true };
   }
-  return ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  const ready = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  return { ...ready, partial: false };
 }
 
 /**
@@ -669,12 +670,39 @@ async function resolveMovedFolder(archiveDir, folderNorm) {
   return st && st.isDirectory() ? cur : null;
 }
 
+async function dirFsId(absPath) {
+  try {
+    const st = await fsp.stat(absPath, { bigint: true });
+    return st.isDirectory() ? `${st.dev}:${st.ino}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function findFolderByFsId(root, fsId) {
+  if (!fsId || typeof fsId !== 'string' || !/^\d+:\d+$/.test(fsId)) return null;
+  const queue = [''];
+  while (queue.length) {
+    const cur = queue.shift();
+    const dirAbs = cur ? path.join(root, ...cur.split('/')) : root;
+    const ents = await fsp.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
+    for (const ent of ents) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const rel = cur ? `${cur}/${ent.name}` : ent.name;
+      const abs = path.join(dirAbs, ent.name);
+      if ((await dirFsId(abs)) === fsId) return rel;
+      queue.push(rel);
+    }
+  }
+  return null;
+}
+
 export async function getNotesTree(
   archiveDir,
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders: allFolders } = await forDisplay(archiveDir, sync, partial && !forAgents);
+  const { db, folders: allFolders, partial: isPartial } = await forDisplay(archiveDir, sync, partial && !forAgents);
   const privacyDoc = await readPrivacyDoc(archiveDir);
 
   const prefix = folderNorm ? `${folderNorm}/` : '';
@@ -789,21 +817,28 @@ export async function getNotesTree(
     }
   }
 
-  const foldersOut = [...directChildren.values()]
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
-    .map((c) => ({
-      path: c.path,
-      name: c.name,
-      notes: c.notes,
-      ...(forAgents ? { open: c.open } : {}),
-      folders: c.subFolders.size,
-      attachments: c.attachments,
-      pictures: c.pictures,
-      words: c.words,
-      updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
-      mtimeMs: c.maxMtime || null,
-      allowAgents: evaluateAgentAccess(privacyDoc, c.path, { isFolder: true }).allowed,
-    }));
+  const notesRoot = notesRootDir(archiveDir);
+  const foldersOut = await Promise.all(
+    [...directChildren.values()]
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+      .map(async (c) => {
+        const fsId = await dirFsId(path.join(notesRoot, ...c.path.split('/')));
+        return {
+          path: c.path,
+          name: c.name,
+          ...(fsId ? { fsId } : {}),
+          notes: c.notes,
+          ...(forAgents ? { open: c.open } : {}),
+          folders: c.subFolders.size,
+          attachments: c.attachments,
+          pictures: c.pictures,
+          words: c.words,
+          updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
+          mtimeMs: c.maxMtime || null,
+          allowAgents: evaluateAgentAccess(privacyDoc, c.path, { isFolder: true }).allowed,
+        };
+      })
+  );
 
   // Direct files inside folderNorm only
   const directFileRows = includeAttachments
@@ -845,12 +880,15 @@ export async function getNotesTree(
     folderExists = Boolean(st && st.isDirectory());
   }
   const movedTo = !folderExists ? await resolveMovedFolder(archiveDir, folderNorm) : null;
+  const folderFsId = folderNorm ? await dirFsId(path.join(notesRoot, ...folderNorm.split('/'))) : null;
 
   return {
     root: folderNorm,
     folder: folderNorm,
     exists: folderExists,
+    ...(isPartial ? { reading: true } : {}),
     ...(movedTo ? { movedTo } : {}),
+    ...(folderFsId ? { folderFsId } : {}),
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
@@ -883,7 +921,7 @@ export async function getNotesCatalogue(
   archiveDir,
   { recent = 4, perFolder = 7, looseLimit = 21, sort = 'name', sync = false } = {}
 ) {
-  const { db, folders: allFolders } = await forDisplay(archiveDir, Boolean(sync), true);
+  const { db, folders: allFolders, partial: isPartial } = await forDisplay(archiveDir, Boolean(sync), true);
   const recentLimit = Math.max(0, Math.min(12, Number(recent) || 4));
   const folderLimit = Math.max(1, Math.min(24, Number(perFolder) || 7));
   const looseCap = Math.max(folderLimit, Math.min(5000, Number(looseLimit) || 21));
@@ -1013,6 +1051,7 @@ export async function getNotesCatalogue(
   const recentLoose = recentRows.filter((r) => !r.folder).length;
   return {
     total,
+    ...(isPartial ? { reading: true } : {}),
     recent: recentRows.map((r) => ({
       path: r.path,
       folder: r.folder,
@@ -1095,7 +1134,7 @@ export async function listNotes(
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders } = await forDisplay(archiveDir, sync, partial);
+  const { db, folders, partial: isPartial } = await forDisplay(archiveDir, sync, partial);
   const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
     version: 1,
     updated: null,
@@ -1178,6 +1217,7 @@ export async function listNotes(
     }
     return {
       ...(search && finder === 'notes' && !off ? { fileCount, folders: named } : {}),
+      ...(isPartial ? { reading: true } : {}),
       total,
       limit: cap,
       offset: off,
@@ -1273,6 +1313,7 @@ export async function listNotes(
     total: Math.max(0, (totalRow?.c || 0) - hiddenWaiting),
     limit: cap,
     offset: off,
+    ...(isPartial ? { reading: true } : {}),
     ...(tagged ? { tagged: true } : {}),
     notes: visibleRows.map((r) => ({
       id: `note:${r.path}`,
@@ -2275,7 +2316,7 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, alreadyQueued = false } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, fromId = null, alreadyQueued = false } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -2283,11 +2324,25 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const run = async () => {
     await finishMove(archiveDir, { letGo: true }); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
-    const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
+    let toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);
-    const canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
+    let canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
+    if (!canonicalFrom && typeof fromId === 'string' && /^\d+:\d+$/.test(fromId)) {
+      const relocated = await findFolderByFsId(root, fromId);
+      if (relocated) {
+        canonicalFrom = relocated;
+        const fromDir = path.posix.dirname(requestedFrom);
+        const toDir = path.posix.dirname(requestedTo);
+        if (fromDir === toDir) {
+          const curParent = path.posix.dirname(relocated);
+          const newBase = path.posix.basename(requestedTo);
+          toPath = curParent && curParent !== '.' ? `${curParent}/${newBase}` : newBase;
+          toPath = await canonicalizeExistingSegments(root, toPath, { includeFinal: false });
+        }
+      }
+    }
     if (!canonicalFrom) {
-      throw httpError(404, 'Source note or folder not found.');
+      throw httpError(404, fromId ? 'That folder is not here any more.' : 'Source note or folder not found.');
     }
     // A name it had before is no new one: it can have it back.
     await assertGoodNewSegments(root, toPath, path.posix.basename(canonicalFrom)).catch(async (err) => {
@@ -2903,7 +2958,7 @@ export async function trashPath(
   }
   const guarded = Boolean(wantedRev || checkMtime || onlyEmpty);
   if (!guarded && (await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
-  return enqueueWrite(archiveDir, async () => {
+  const out = await enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
     const normPath = await resolveCanonicalRelPath(root, requestedPath);
@@ -2994,8 +3049,11 @@ export async function trashPath(
     await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`, { prefix: isDir }).catch(() => {});
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
-    return { trashed: entry };
+    return { trashed: entry, _purge: { path: normPath, isFolder: isDir } };
   });
+  const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+  await purgeNoteTracesInAsked(archiveDir, out._purge).catch(() => {});
+  return { trashed: out.trashed };
 }
 
 const IGNORABLE_OS_DIR_ENTRIES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);

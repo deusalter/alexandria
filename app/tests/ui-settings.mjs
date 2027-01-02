@@ -313,7 +313,10 @@ await check('Look lectern fills with real paragraphs, shows chapter opening, rea
       window.AX.userSetTheme(th, { quiet: true });
       window.AX.setLight(th === 'proof' || th === 'lucubration' ? 'night' : 'day', { transient: true });
     }, theme);
-    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.querySelector('.look-head > .opens')?.children.length > 0, theme, { timeout: 8000 });
+    await p.waitForFunction((th) => {
+      const o = document.querySelector('.look-head > .opens');
+      return document.documentElement.dataset.theme === th && o && o._theme === th && !!o._key;
+    }, theme, { timeout: 8000 });
     await p.waitForTimeout(140);
     const m = await p.evaluate(() => {
       const lec = document.querySelector('.look-lectern');
@@ -350,7 +353,8 @@ await check('Look lectern fills with real paragraphs, shows chapter opening, rea
     ok(!m.clipped, `${theme}: lectern cuts cleanly at a whole line (${JSON.stringify(m)})`);
     ok(m.hasMask, `${theme}: lectern fades the last whole line when overflowing`);
     equal(m.marks, 0, `${theme}: must not invent a highlight on the person's book when they have no mark`);
-    ok(m.hasOpens, `${theme}: chapter opening is drawn in the lectern`);
+    if (theme === 'glossa') equal(m.hasOpens, false, 'glossa: stays quiet in Settings lectern without a stray frame');
+    else ok(m.hasOpens, `${theme}: chapter opening is drawn in the lectern`);
     ok(m.footBook.includes('Moby') && /\bp\.\s*\d+/.test(m.footPg) && m.footFits, `${theme}: foot shows book and page (${JSON.stringify(m)})`);
   }
 

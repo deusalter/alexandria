@@ -192,11 +192,16 @@ async function one(P, path, naming) {
     saved = body.text();
   }
   P.stop.push(onFiles('template', () => inTurn(catchUp)));
-  const rename = () =>
+  let titleEdited = false;
+  const rename = (writing = true) =>
     inTurn(async () => {
-      const name = title.value.trim();
-      if (!name || name === t.name) return void ((title.value = t.name), fit());
       await write(); // the words first: did the template change somewhere else, their copy gets the name
+      if (writing && titleEdited && document.activeElement === title) return fit();
+      const name = title.value.trim();
+      if (!name || name === t.name) {
+        if (document.activeElement !== title) title.value = t.name;
+        return fit();
+      }
       const was = t.id;
       try {
         await put({ name });
@@ -215,19 +220,31 @@ async function one(P, path, naming) {
         knownIds?.add(t.id);
       }
       renamed(place => (place === file(was) ? file(t.id) : null));
-      title.value = t.name;
+      if (document.activeElement !== title && title.value.trim() === name) title.value = t.name;
       title.placeholder = t.name;
       fit();
       if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
     });
-  title.addEventListener('input', fit);
-  title.addEventListener('blur', rename);
+  title.addEventListener('focus', () => { if (title.value.trim() === t.name) titleEdited = false; });
+  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); });
+  title.addEventListener('blur', () => {
+    if (document.activeElement === title) return; // window lost focus (Alt+Tab): stay in the name
+    titleEdited = false;
+    rename(true);
+  });
   title.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      titleEdited = false;
+      rename(false);
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
+      titleEdited = false;
       title.value = t.name;
       title.blur();
     }
@@ -281,7 +298,10 @@ async function one(P, path, naming) {
   function safe() {
     return body.text() === saved;
   }
-  const done = keeps(() => save().then(safe));
+  const done = keeps(() => {
+    const pendingName = Boolean(title.value.trim() && title.value.trim() !== t.name);
+    return (pendingName ? rename(false) : save()).then(safe);
+  });
   let keepaliveSent = null;
   const flushLeaving = (e, { allowPrompt = false } = {}) => {
     const page = body.text();
@@ -291,15 +311,15 @@ async function one(P, path, naming) {
     clearTimeout(timer);
     const payload = { id: t.id, expectedRev: t.rev, ...(page !== saved ? { page } : {}), ...(nameChanged ? { name: renamed } : {}) };
     const bodyStr = JSON.stringify(payload);
-    if (!under && bodyStr.length < 60000) {
+    if ((!under || !allowPrompt || (safe() && nameChanged)) && bodyStr.length < 60000) {
       if (keepaliveSent !== bodyStr) {
         keepaliveSent = bodyStr;
         fetch('/api/templates/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
       }
-      if (allowPrompt && e) e.preventDefault();
       return;
     }
-    save();
+    if (nameChanged) rename(false);
+    else save();
     if (allowPrompt && e) e.preventDefault();
   };
   const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
@@ -307,8 +327,9 @@ async function one(P, path, naming) {
   const onVis = () => {
     if (document.visibilityState !== 'hidden') return;
     keepaliveSent = null;
+    const holdingName = document.activeElement === title && titleEdited;
     if (!safe()) save();
-    else if (title.value.trim() && title.value.trim() !== t.name) rename();
+    else if (!holdingName && title.value.trim() && title.value.trim() !== t.name) rename(false);
   };
   addEventListener('beforeunload', onBeforeUnload);
   addEventListener('pagehide', onPageHide);
@@ -323,7 +344,8 @@ async function one(P, path, naming) {
   P.stop.push(() => {
     body.close();
     body.destroy();
-    const kept = save().then(() => {
+    const pendingName = Boolean(title.value.trim() && title.value.trim() !== t.name);
+    const kept = (pendingName ? rename(false) : save()).then(() => {
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     });

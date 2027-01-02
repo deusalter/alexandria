@@ -89,11 +89,10 @@ export function makeContents(o) {
     sources: h('button', { type: 'button', onclick: () => o.openTool?.('sources') }, 'Sources'),
     questions: h('a', { href: '#questions/' + encodeURIComponent(o.msId || '') }, 'Questions'),
     export: h('button', { type: 'button', onclick: () => o.openTool?.('export') }, 'Export'),
-    versions: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('versions') }, 'Versions'),
+    history: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('history') }, 'History'),
     people: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('people') }, 'People'),
-    days: h('button', { type: 'button', hidden: true, onclick: () => o.openTool?.('days') }, 'Days'),
   };
-  const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
+  const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.history, footBtns.people);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
   const cardSlot = h('div', { class: 'pp-card-slot', hidden: true }, card);
   const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, endBar, notes.el, drawerFoot, cardSlot), { from: 'left' }); o.host.append(el); list.append(gap);
@@ -131,7 +130,7 @@ export function makeContents(o) {
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
   const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
+  const onVis = () => { if (document.visibilityState === 'hidden') commit(true); };
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
 
@@ -152,7 +151,7 @@ export function makeContents(o) {
     if (isNotes) { card.hidden = cardSlot.hidden = true; notes.show(focus); } else { notes.hide(); placeCard(); if (focus) list.focus({ preventScroll: true }); }
   }
   function syncDrawerFoot() {
-    for (const k of ['versions', 'people', 'days']) footBtns[k].hidden = !hasTool[k];
+    for (const k of ['history', 'people']) footBtns[k].hidden = !hasTool[k];
     const shown = Object.values(footBtns).filter((b) => !b.hidden).length;
     drawerFoot.classList.toggle('two-rows', shown > 4);
   }
@@ -160,7 +159,7 @@ export function makeContents(o) {
     syncDrawerFoot(); if (!o.api || !o.msId) return; const gen = ++toolsGen;
     const [vers, ppl, dys] = await Promise.all([draft.versions().catch(() => []), o.total() > 0 ? o.api('GET', `/api/manuscripts/${encodeURIComponent(o.msId)}/people?now=1`).catch(() => null) : Promise.resolve(null), draft.days().catch(() => null)]);
     if (dead || gen !== toolsGen) return;
-    hasTool.versions = Array.isArray(vers) && vers.length > 0; hasTool.people = Boolean(ppl && Array.isArray(ppl.lines) && ppl.lines.length > 0); hasTool.days = Boolean(dys && Array.isArray(dys.days) && dys.days.length > 0);
+    hasTool.people = Boolean(ppl && Array.isArray(ppl.lines) && ppl.lines.length > 0); hasTool.history = (Array.isArray(vers) && vers.length > 0) || Boolean(dys?.days?.length);
     syncDrawerFoot();
   }
 
