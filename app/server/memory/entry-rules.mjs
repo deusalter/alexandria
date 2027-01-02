@@ -20,17 +20,10 @@ export function filesOfRule(rule) {
     : rule.fromRename === true
       ? { fromRename: true }
       : {};
-  const closedAt = typeof rule.closedAt === 'string' && rule.closedAt.trim()
-    ? { closedAt: rule.closedAt.trim() }
-    : {};
-  const openedAt = typeof rule.openedAt === 'string' && rule.openedAt.trim()
-    ? { openedAt: rule.openedAt.trim() }
-    : {};
-  const stamps = { ...closedAt, ...openedAt };
   const hasFromRename = Boolean(fromRename.fromRename);
-  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename, ...stamps };
-  return files.length || said.includes('id') || hasFromRename || closedAt.closedAt || openedAt.openedAt
-    ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename, ...stamps }
+  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename };
+  return files.length || said.includes('id') || hasFromRename
+    ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename }
     : {};
 }
 

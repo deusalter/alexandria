@@ -60,22 +60,24 @@ export function noteRule(P, revision) {
 // Folder and work share the same line. A work can see and distinguish the rules of its folders.
 export function ruleLine(scope) {
   let expanded = false, turn = 0, actedHere = false;
+  const hideWhenEmpty = scope.folder != null && !scope.showEmpty;
+  const queryScope = scope.showEmpty ? { folder: scope.folder } : scope;
   const body = h('div'), heading = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => {
     expanded = !expanded;
     draw();
   } }, 'Agent rules');
-  const root = h('div', { class: 'project-rules', hidden: scope.folder != null }, heading, body);
+  const root = h('div', { class: 'project-rules', hidden: hideWhenEmpty }, heading, body);
   async function draw() {
     const mine = ++turn, focusedBefore = root.contains(document.activeElement);
     heading.setAttribute('aria-expanded', String(expanded));
     if (!expanded) body.replaceChildren();
-    const data = await read(expanded ? scope : { ...scope, summary: 1 }).catch(() => null);
+    const data = await read(expanded ? queryScope : { ...queryScope, summary: 1 }).catch(() => null);
     if (mine !== turn) return;
     const hadFocus = focusedBefore || actedHere || root.contains(document.activeElement);
     actedHere = false;
     if (!data) { if (expanded) body.textContent = 'Could not read the rules.'; return; }
     const { rules, candidates } = data;
-    const willHide = scope.folder != null && !rules.length && !expanded;
+    const willHide = hideWhenEmpty && !rules.length && !expanded;
     root.hidden = willHide;
     heading.textContent = rules.length ? 'Agent rules · ' + rules.length : 'Agent rules';
     if (willHide) {
@@ -100,7 +102,7 @@ export function ruleLine(scope) {
       const found = unused.filter(c => q ? (c.path + ' /' + (c.name || '')).toLowerCase().includes(q) : c.suggested);
       more.replaceChildren(...found.slice(0, 12).map(({ path, rev, skill }) => row(path,
         h('button', { type: 'button', 'aria-label': 'Add ' + label(path) + ' as a rule',
-          onclick: () => { actedHere = true; put({ ...scope, path, rev }, skill ? 'skill' : 'when'); } }, 'Add'))));
+          onclick: () => { actedHere = true; put({ ...queryScope, path, rev }, skill ? 'skill' : 'when'); } }, 'Add'))));
     }
     body.replaceChildren(...rules.map(r => {
       const shared = scope.work && !r.work, here = candidates.find(c => c.path === r.path);
@@ -238,4 +240,4 @@ export function offerSkills(line, source, grown, after = line.parentElement) {
   return list;
 }
 
-window.renderProjectRules = (container, work, { folder } = {}) => container.replaceChildren(ruleLine(folder ? { folder } : { work }));
+window.renderProjectRules = (container, work, { folder, showEmpty } = {}) => container.replaceChildren(ruleLine(folder ? { folder, ...(showEmpty ? { showEmpty: true } : {}) } : { work }));

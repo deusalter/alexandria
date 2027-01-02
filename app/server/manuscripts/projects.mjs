@@ -33,7 +33,18 @@ export function momentOf(raw, fileMtimeMs = 0) {
   }
   return mtime;
 }
-const STOP_WORDS = new Set(['The', 'And', 'But', 'Who', 'What', 'When', 'Where', 'Does', 'Chapter', 'Act', 'Part', 'Low', 'Water', 'Winter', 'Spring', 'White', 'Ground', 'Rain', 'Salt', 'Third', 'North', 'October', 'Monday', 'Every', 'Memory', 'Compare', 'Commissioners', 'Michaelmas', 'Easter']);
+const STOP_WORDS = new Set([
+  'The', 'And', 'But', 'Who', 'What', 'When', 'Where', 'Does', 'Chapter', 'Act', 'Part', 'Low', 'Water', 'Winter',
+  'Spring', 'White', 'Ground', 'Rain', 'Salt', 'Third', 'North', 'October', 'Monday', 'Every', 'Memory', 'Compare',
+  'Commissioners', 'Michaelmas', 'Easter',
+  'Add', 'Ask', 'Begin', 'Bring', 'Build', 'Call', 'Change', 'Check', 'Close', 'Come', 'Continue', 'Cut',
+  'Decide', 'Describe', 'Draft', 'Edit', 'End', 'Establish', 'Explain', 'Find', 'Finish', 'Fix', 'Follow',
+  'Give', 'Have', 'Hold', 'Introduce', 'Keep', 'Leave', 'Let', 'Link', 'List', 'Look', 'Make', 'Mention',
+  'Move', 'Need', 'Note', 'Open', 'Outline', 'Place', 'Plan', 'Prepare', 'Pull', 'Put', 'Read', 'Recall',
+  'Remember', 'Remove', 'Resolve', 'Return', 'Reveal', 'Review', 'Revise', 'Rewrite', 'See', 'Send', 'Set',
+  'Show', 'Split', 'Start', 'Stay', 'Stop', 'Take', 'Tell', 'Test', 'Think', 'Tighten', 'Trim', 'Try',
+  'Turn', 'Update', 'Use', 'Verify', 'Visit', 'Wait', 'Watch', 'Work', 'Write',
+]);
 
 function cleanFormatted(raw, maxLen = 280) {
   const s = String(raw || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\[\^[^\]]*\]/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -114,7 +125,7 @@ const workOrderKey = (w) => {
   return `${rank}:${String(w.title || '').toLowerCase()}`;
 };
 
-function collectStrands(gatherings, plans, cast) {
+function collectStrands(gatherings, plans, cast, proseByN = null) {
   const rawLines = Array.isArray(cast?.lines) ? cast.lines : [];
   if (rawLines.length && gatherings.length) {
     const idxByN = new Map(gatherings.map((g, i) => [g.n, i]));
@@ -136,18 +147,27 @@ function collectStrands(gatherings, plans, cast) {
     }).filter((s) => s.stops.length > 0).sort((a, b) => b.stops.length - a.stops.length || b.hits - a.hits).slice(0, 4).map(({ name, stops }) => ({ name, stops }));
   }
   if (gatherings.length <= 1) return [];
-  const byName = new Map();
+  const byName = new Map(), midSentence = new Set();
   for (let i = 0; i < gatherings.length; i++) {
     const p = plans[formatChapterKey(gatherings[i].n)];
-    const txt = [p?.plan || '', ...(p?.scenes || []), ...(p?.questions || [])].join(' ');
-    for (const m of txt.matchAll(/\b([A-Z][a-z]{2,16})\b/g)) {
-      if (STOP_WORDS.has(m[1])) continue;
-      if (!byName.has(m[1])) byName.set(m[1], new Set());
-      byName.get(m[1]).add(i);
+    const prose = proseByN?.get(gatherings[i].n) || '';
+    const segments = [p?.plan || '', ...(p?.scenes || []), ...(p?.questions || []), ...(prose ? [prose.slice(0, 16000)] : [])].filter(Boolean);
+    for (const seg of segments) {
+      for (const m of seg.matchAll(/\b([A-Z][a-z]{2,16})\b/g)) {
+        const w = m[1];
+        if (STOP_WORDS.has(w)) continue;
+        const before = seg.slice(0, m.index).trimEnd();
+        if (before && !/[.!?:;\n—–-]$/.test(before)) midSentence.add(w);
+        if (!byName.has(w)) byName.set(w, new Set());
+        byName.get(w).add(i);
+      }
     }
   }
-  return [...byName.entries()].map(([name, set]) => ({ name, stops: [...set].sort((a, b) => a - b) }))
-    .filter((s) => s.stops.length >= 1).sort((a, b) => b.stops.length - a.stops.length).slice(0, 3);
+  return [...byName.entries()]
+    .filter(([name, set]) => midSentence.has(name) || set.size >= 2)
+    .map(([name, set]) => ({ name, stops: [...set].sort((a, b) => a - b) }))
+    .sort((a, b) => b.stops.length - a.stops.length)
+    .slice(0, 3);
 }
 
 async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null) {
@@ -168,6 +188,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
   let latestDraftCh = null, latestDraftText = '', latestDraftMs = -1;
   let latestDate = String(meta.lastEdited || meta.updated || meta.started || '');
   let maxFileMtimeMs = metaStat?.mtimeMs || 0;
+  let maxPlanMtimeMs = 0;
   let maxChMs = 0;
   let totalWords = 0;
   const gatherings = [], proseByN = new Map();
@@ -189,6 +210,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     if (plan?.file) {
       const pStat = await fs.stat(safeResolve(msPath, 'plans', plan.file)).catch(() => null);
       if (pStat?.mtimeMs > maxFileMtimeMs) maxFileMtimeMs = pStat.mtimeMs;
+      if (pStat?.mtimeMs > maxPlanMtimeMs) maxPlanMtimeMs = pStat.mtimeMs;
     }
     if (prose.trim()) proseByN.set(n, prose);
     totalWords += w;
@@ -205,9 +227,10 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     gatherings.push({ n, index: i + 1, title: ch.title || '', form, words: w, scenesCount: plan?.scenes?.length || 0, thick: form === 'draft' ? draftThickness(w) : 0, preview, previewKind });
   }
 
-  const lastEditedMs = Math.max(momentOf(latestDate, maxFileMtimeMs), maxChMs);
+  const lastEditedMs = Math.max(momentOf(latestDate, maxFileMtimeMs), maxChMs, maxPlanMtimeMs);
   const lastEditedAt = lastEditedMs > 0 ? new Date(lastEditedMs).toISOString() : '';
-  const lastEdited = latestDate || (lastEditedMs > 0 ? todayIso(new Date(lastEditedMs)) : String(meta.started || ''));
+  const planDay = maxPlanMtimeMs > 0 && maxPlanMtimeMs === lastEditedMs ? todayIso(new Date(maxPlanMtimeMs)) : '';
+  const lastEdited = planDay && planDay > latestDate ? planDay : (latestDate || (lastEditedMs > 0 ? todayIso(new Date(lastEditedMs)) : String(meta.started || '')));
 
   const savedCh = savedN != null ? chapters.find((c) => Number(c.n) === Number(savedN)) || null : null;
   const stoppedCh = savedCh || latestDraftCh || chapters[0] || null;
@@ -234,7 +257,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     words: totalWords || Number(meta.words || 0), targetWords: Number(meta.targetWords || 0) || null,
     chapterCount: chapters.length, draftedCount: gatherings.filter((g) => g.form === 'draft').length,
     plannedCount: gatherings.filter((g) => g.form === 'plan').length, thoughtCount: gatherings.filter((g) => g.form === 'thought').length,
-    gatherings, strands: collectStrands(gatherings, plans, cast), lastPage, lastPageFormatted, lastPageKind, stoppedN, stoppedTitle,
+    gatherings, strands: collectStrands(gatherings, plans, cast, proseByN), lastPage, lastPageFormatted, lastPageKind, stoppedN, stoppedTitle,
     lastEdited, lastEditedAt, lastEditedMs, stage: stageOfWork({ ...meta, lastEdited }, lastEditedMs, nowMs),
     folders: belongs.folders || [], guessedFolder: Boolean(belongs.guessed),
   };
