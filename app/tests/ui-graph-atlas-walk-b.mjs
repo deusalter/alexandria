@@ -122,6 +122,29 @@ try {
         assert.ok(Math.abs(step1.atSlice[i] - beforeSnap.atCopy[i]) < 0.01, `real at[${i}] mutated during local graph`);
       }
 
+      // Drag a 1-step neighbour inside Around view by 90x60: real coordinates must remain untouched
+      const nbPt = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const ni = a.nodes.findIndex(n => n.label === 'Tide Ledger');
+        return ni >= 0 ? { x: a.SX(ni), y: a.SY(ni), ni } : null;
+      });
+      assert.ok(nbPt, 'Tide Ledger must exist for Around drag check');
+      const fb = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
+      await page.mouse.move(fb.x + nbPt.x, fb.y + nbPt.y);
+      await page.mouse.down();
+      await page.mouse.move(fb.x + nbPt.x + 90, fb.y + nbPt.y + 60, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+      const nbAfter = await f.evaluate(ni => ({
+        sx: window.graph.atlas.SX(ni),
+        sy: window.graph.atlas.SY(ni),
+        atSlice: Array.from(window.graph.atlas.at.slice(0, window.graph.atlas.nodes.length * 2)),
+      }), nbPt.ni);
+      assert.ok(Math.hypot(nbAfter.sx - nbPt.x, nbAfter.sy - nbPt.y) > 40, 'Around drag must actually move the temporary view position');
+      for (let i = 0; i < beforeSnap.atCopy.length; i++) {
+        assert.ok(Math.abs(nbAfter.atSlice[i] - beforeSnap.atCopy[i]) < 0.01, `Around drag mutated real at[${i}]`);
+      }
+
       // Expand to 2 steps
       const step2Btn = page.locator('.gc .gc-step[data-depth="2"]');
       await step2Btn.waitFor({ state: 'visible', timeout: 6000 });
@@ -564,6 +587,75 @@ try {
       }
     } finally {
       await srv6.stop().catch(() => {});
+    }
+  });
+
+  // 7. Large archive (>64 KiB places payload): keepPlaces saves atlas-places.json without hitting keepalive's 64 KiB browser cap
+  await runner.check('large archive with >64 KiB places payload saves atlas-places.json and restores note positions on reload', async () => {
+    const srvLarge = await startRealServer();
+    try {
+      const notesDir = path.join(srvLarge.archiveDir, 'memory', 'notes');
+      const folders = Array.from({ length: 12 }, (_, k) => `Section-${String(k + 1).padStart(2, '0')}`);
+      for (const fl of folders) await fsp.mkdir(path.join(notesDir, fl), { recursive: true });
+      const total = 1440; // ~85 KiB places JSON (> 64 KiB keepalive cap)
+      for (let base = 0; base < total; base += 64) {
+        const batch = [];
+        for (let i = base; i < Math.min(total, base + 64); i++) {
+          const fl = folders[i % folders.length];
+          const name = `Entry-${String(i + 1).padStart(4, '0')}`;
+          batch.push(fsp.writeFile(path.join(notesDir, fl, `${name}.md`), `# ${name}\n\nNote ${i + 1}.\n`, 'utf8'));
+        }
+        await Promise.all(batch);
+      }
+
+      const placesPath = path.join(srvLarge.archiveDir, '.alexandria', 'graph', 'atlas-places.json');
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srvLarge);
+      const page = await ctx.newPage();
+      try {
+        await page.goto(`${srvLarge.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+        const f = await waitAtlasReady(page, 60000);
+
+        // Wait for keepPlaces (900ms debounce + PUT) to write atlas-places.json > 64 KiB
+        const deadline = Date.now() + 15000;
+        let stat = null;
+        while (Date.now() < deadline) {
+          stat = await fsp.stat(placesPath).catch(() => null);
+          if (stat && stat.size > 65536) break;
+          await page.waitForTimeout(200);
+        }
+        assert.ok(stat && stat.size > 65536, `expected atlas-places.json > 64 KiB, got ${stat ? stat.size : 'missing'}`);
+
+        const firstPos = await f.evaluate(() => {
+          const a = window.graph.atlas;
+          const out = {};
+          for (let i = 0; i < a.nodes.length; i++) out[a.nodes[i].id] = [a.at[2 * i], a.at[2 * i + 1]];
+          return out;
+        });
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        const f2 = await waitAtlasReady(page, 60000);
+        const secondPos = await f2.evaluate(() => {
+          const a = window.graph.atlas;
+          const out = {};
+          for (let i = 0; i < a.nodes.length; i++) out[a.nodes[i].id] = [a.at[2 * i], a.at[2 * i + 1]];
+          return out;
+        });
+
+        let moved = 0, maxDrift = 0;
+        for (const [id, p1] of Object.entries(firstPos)) {
+          const p2 = secondPos[id];
+          assert.ok(p2, `note ${id} missing after reload`);
+          const d = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+          if (d > maxDrift) maxDrift = d;
+          if (d > 4) moved++;
+        }
+        assert.equal(moved, 0, `${moved} of ${total} notes stood elsewhere after reload (max drift ${maxDrift.toFixed(1)} units)`);
+      } finally {
+        await ctx.close();
+      }
+    } finally {
+      await srvLarge.stop().catch(() => {});
     }
   });
 } finally {

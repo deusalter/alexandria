@@ -110,11 +110,13 @@ async function begin() {
   function saveUserAtlas() {
     if (!arranged) return;
     const value = arranged.exportUserState();
+    const body = JSON.stringify({ key: 'atlas', value });
+    const bytes = new TextEncoder().encode(body).length;
     fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'atlas', value }),
-      keepalive: true,
+      body,
+      ...(bytes <= 60000 ? { keepalive: true } : {}),
     }).catch(() => {});
   }
   // ---------- what there is ----------
@@ -753,7 +755,9 @@ async function begin() {
         ...(didTidy ? { tidied: true } : {}),
         ...(Object.keys(keptHues).length ? { hues: keptHues } : {}),
       });
-      fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {}); // a place that is not kept is no loss
+      // Browsers reject keepalive bodies over 64 KiB; omit keepalive for large libraries so places are always saved.
+      const bytes = new TextEncoder().encode(body).length;
+      fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, ...(bytes <= 60000 ? { keepalive: true } : {}) }).catch(() => {}); // a place that is not kept is no loss
     };
     now ? keep() : (keeping = setTimeout(keep, 900));
   }
@@ -1543,9 +1547,10 @@ async function begin() {
     canvas.focus?.({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
     const sticky = stickyPicked(e.clientX, e.clientY);
-    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY), k = (i >= 0 || localGraph) ? -1 : landAt(e.clientX, e.clientY);
+    const inLocal = Boolean(localGraph);
     const landStart = k >= 0 ? lands.map((_, idx) => [at[2 * (N + idx)], at[2 * (N + idx) + 1]]) : null;
-    drag = { i, k, sticky: sticky >= 0, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
+    drag = { i, k, inLocal, sticky: sticky >= 0, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
   });
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
@@ -1560,10 +1565,18 @@ async function begin() {
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
     if (drag.i >= 0) {
-      userMovedAny = true;
-      needsUntidiedUpgrade = false;
-      tidy.length = 0;
-      worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+      if (drag.inLocal || localGraph) {
+        if (localGraph?.pos?.has(drag.i)) {
+          localGraph.pos.set(drag.i, [wx, wy]);
+          drawAtDirty = true;
+          posGen++;
+        }
+      } else {
+        userMovedAny = true;
+        needsUntidiedUpgrade = false;
+        tidy.length = 0;
+        worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+      }
     }
     else if (drag.k >= 0) {
       userMovedAny = true;
@@ -1593,8 +1606,10 @@ async function begin() {
     }
     if (d.went) {
       if (d.i >= 0) {
-        userMovedAny = true;
-        worker.postMessage({ op: 'drop', i: d.i });
+        if (!d.inLocal && !localGraph) {
+          userMovedAny = true;
+          worker.postMessage({ op: 'drop', i: d.i });
+        }
       }
       else if (d.k >= 0) {
         userMovedAny = true;
