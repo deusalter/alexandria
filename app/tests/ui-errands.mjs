@@ -83,13 +83,13 @@ try {
     if (checkFocus) {
       await page.locator('.dl-errand').waitFor();
       const offers = () => page.locator('.dl-foot :is(.dl-open, .dl-errand)').evaluateAll(all => all.map(el => getComputedStyle(el).opacity));
-      await page.mouse.move(1, 1);
+      await page.mouse.move(1278, 798);
       await page.evaluate(() => document.activeElement.blur());
       equal(await offers(), ['0', '0'], 'The two offers recede when reading elsewhere');
       await page.locator('.dl-q').hover();
       ok(await page.locator('.dl-errand').evaluate(b => b.getBoundingClientRect().right <= b.closest('.dlg').getBoundingClientRect().right + 1), 'The offer fits the margin');
       equal(await offers(), ['1', '1'], 'Pointing at the question brings them back');
-      await page.mouse.move(1, 1);
+      await page.mouse.move(1278, 798);
       await page.locator('.dl-line').focus();
       equal(await offers(), ['1', '1'], 'Keyboard focus brings them back too');
     }
