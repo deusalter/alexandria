@@ -780,7 +780,29 @@ export function mount(host, route, ctx) {
     await book.words(); return book.met(word, furthestPlace(spot));
   };
   let lookDismissedAt = 0, lookedSel = null;
+  function visibleReadingRects() {
+    const P = flow.active;
+    if (!P?.col) return [];
+    const col = P.col.getBoundingClientRect();
+    const left = Math.max(0, col.left), right = Math.min(window.innerWidth, col.right);
+    const top = Math.max(0, col.top), bottom = Math.min(window.innerHeight, col.bottom);
+    const out = [];
+    for (const el of P.col.querySelectorAll('[data-block], .text-head')) {
+      if (el.matches('.shut')) continue;
+      for (const r of el.getClientRects()) {
+        if (r.width > 4 && r.height > 4 && r.right > left + 1 && r.left < right - 1 && r.bottom > top + 1 && r.top < bottom - 1) {
+          const l = Math.max(left, r.left), ri = Math.min(right, r.right);
+          const t = Math.max(top, r.top), b = Math.min(bottom, r.bottom);
+          if (ri - l > 4 && b - t > 4) out.push({ left: l, right: ri, top: t, bottom: b, width: ri - l, height: b - t });
+        }
+      }
+    }
+    return out;
+  }
   const look = ctx.api && makeWord({ host: root, api: ctx.api, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
+    preferMargin: !ctx.quote,
+    preferFacing: !ctx.quote,
+    marginRects: !ctx.quote ? visibleReadingRects : null,
     ask: !ctx.quote && ctx.ask ? (word) => {
       const part = lookedSel?.parts?.[0];
       if (part?.el?.isConnected) {

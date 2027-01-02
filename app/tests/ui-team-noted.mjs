@@ -99,5 +99,25 @@ const checks = [
     a.said.answer = ['say', 'Since the boat.', 'end']; await p.click('.thr-act >> text=Answer'); await p.waitForSelector('.thr-ask[aria-label="Your answer"]'); await p.fill('.thr-ask', 'Since when?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.nc-work .thr:not(.short) .gloss:has-text("Since the boat.")'); equal([await over(), ...await p.locator('.nc-work .thr.short .thr-asked').allTextContents()], ['Since when?', 'What does she know?'], 'the new one is open');
     await p.click('.nc-work .thr.short .thr-asked'); await p.waitForSelector('.nc-work .thr:not(.short) .thr-said:has-text("What does she know?")'); await p.click('.thr-act >> text=Step back'); await within(() => a.ines() === PAGE && a.text(1) === ONE, 'all of it back');
   }),
+  () => check('multi-file work offers one step back per file without undoing the others, and clicking a hanging sheet keeps the thread open', async () => {
+    const TOBIT_REL = 'The Salt Assize/People/Tobit.md', TOBIT_ORIG = 'Tobit keeps the carts by the gate.\n';
+    const TOBIT_CHG = change(TOBIT_REL, 'keeps the carts by the gate.', 'holds the second ledger key by the gate.', 'Raises his stake.');
+    const a = await open({ more: { 'People/Tobit.md': TOBIT_ORIG }, answer: [...KNOWN, ...TOBIT_CHG, ...DRAFT, 'say', 'Strengthened all three.', 'end'] }), { p } = a;
+    const tobit = () => fs.readFileSync(a.note('People/Tobit.md'), 'utf8');
+    await a.ask('Strengthen Ines across her note, Tobit, and chapter 1.');
+    await a.done();
+    ok(a.ines().includes('by the summer') && tobit().includes('second ledger key') && a.text(1).includes('forty and six'), 'all three files changed');
+    // Click Tobit's hanging sheet: opens Tobit and keeps the thread open in the rail
+    await p.locator('.nc-work .thr-sheet', { hasText: 'Tobit' }).locator('.thr-sheet-open').click();
+    await p.waitForSelector('.nt-col .thr:not(.short) .thr-act:has-text("Take this note back")');
+    // Take back ONLY Tobit via "Take this note back": Ines and chapter 1 stay changed
+    await p.locator('.nt-col .thr-act', { hasText: 'Take this note back' }).click();
+    await within(() => tobit() === TOBIT_ORIG, 'Tobit restored alone');
+    ok(a.ines().includes('by the summer') && a.text(1).includes('forty and six'), 'Ines and chapter 1 keep the agent edits');
+    // Take back ONLY Ines from its hanging sheet: chapter 1 still keeps its edit
+    await p.locator('.nc-work .thr-sheet', { hasText: 'Ines' }).locator('.thr-sheet-back').click();
+    await within(() => a.ines() === PAGE, 'Ines restored alone');
+    ok(a.text(1).includes('forty and six'), 'chapter 1 still keeps its edit');
+  }),
 ];
 await run(checks);

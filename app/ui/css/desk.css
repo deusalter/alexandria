@@ -75,7 +75,7 @@ html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index:
 html .writing-page .desk-sides .column { background: none; border: 0; box-shadow: none; } .writing-page .desk-sides .margin > * { pointer-events: auto; font-size-adjust: .47; }
 .writing-page .margin.right > * { left: 0; right: 0; } html .writing-page.narrow .desk-sides { grid-template-columns: 0 var(--measure) 0; column-gap: 30px; }
 .writing-page .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
-.writing-page .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; } .writing-page .gloss.folded > :not(.who, .gx) { display: none; } .writing-page .gloss.folded:has(.gf .mk-asked) { display: flex; flex-direction: column; } .writing-page .gloss.folded:has(.gf .mk-asked) > .who { display: none; } .writing-page .gloss.folded:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; } .writing-page .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.writing-page .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; } .writing-page .gloss.folded > :not(.who, .gx) { display: none; } .writing-page .gloss.folded:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; } .writing-page .gloss.folded:has(.gf .mk-asked) > .who { display: none; } .writing-page .gloss.folded:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; } .writing-page .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .desk-host .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; } .desk-host .note .nt { font-size: inherit; line-height: inherit; font-style: italic; min-height: 1.4em; min-width: 1ch; outline: none; text-wrap: pretty; } .desk-host .note .nt em { font-style: normal; }
 .desk-host .nt mark { background: var(--mark-bg); color: inherit; padding: .04em 0; } .desk-host .nt u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; } .desk-host .nt .sc { font-variant-caps: small-caps; }
 .desk-host .fnote { font-family: var(--f-you); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; display: flex; gap: .4em; cursor: text; } .desk-host .fnote .nt { flex: 1; min-width: 1ch; min-height: 1.45em; outline: none; text-wrap: pretty; } .desk-host .fnmark { color: var(--accent-ink); }
@@ -346,7 +346,10 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .pp-toc .pp-tab[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); box-shadow: none; }
 .pp-tab-n { font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
 .pp-toc .pp-toc-top { padding-bottom: 0; }
-.pp-toc .pp-list { border-top: 0; }
+.pp-toc .pp-list { border-top: 0; padding-bottom: var(--s-6); -webkit-mask-image: none; mask-image: none; }
+.pp-toc .pp-list.fade-top { --m: linear-gradient(transparent, #000 var(--s-3)); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list.fade-end { --m: linear-gradient(#000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list.fade-top.fade-end { --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
 
 /* Notes pane inside left drawer */
 .pp-notes-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -402,7 +405,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 
 /* Chapter Plan slip tucked under the sheet above each chapter title */
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
-.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
+.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; }
 /* The folded slip occupies part of the three lines already above the first title. */
 .cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
 .writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {
