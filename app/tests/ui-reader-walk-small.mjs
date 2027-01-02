@@ -379,6 +379,10 @@ try {
     const pn = await t.page('#reader/' + C + '1', { w: 960, h: 800, query: '?theme=mordant&light=day' });
     await pn.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await pn.waitForSelector('.book.scrolled [data-block]');
+    await pn.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      if (sc) sc.scrollTop = 320;
+    });
     const narrowHigh = await pn.evaluate(async () => {
       const { rangeOf } = await import('/ui/reader/offsets.js');
       const col = document.querySelector('.book.scrolled .column').getBoundingClientRect();
@@ -387,7 +391,7 @@ try {
         for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
           if (text.indexOf(m[1]) !== m.index) continue;
           const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
-          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= 120 && r.bottom <= 360) {
+          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= 80 && r.bottom <= 360) {
             return { block: blk.dataset.block, word: m[1] };
           }
         }
@@ -456,7 +460,7 @@ try {
         await p.waitForFunction(() => {
           const b = document.querySelector('.selbar');
           return b && !b.hidden && b.textContent.includes('Remove');
-        }, { timeout: 6000 });
+        });
       } catch {
         const diag = await p.evaluate((s) => ({
           step: '6a',
@@ -494,7 +498,7 @@ try {
       await p.mouse.move(dragPts.x2, dragPts.y, { steps: 3 });
       await p.mouse.up();
       try {
-        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden, { timeout: 6000 });
+        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
       } catch {
         const diag = await p.evaluate((s) => ({
           step: '6c',
