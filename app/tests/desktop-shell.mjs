@@ -563,8 +563,14 @@ try {
     assert.ok(viewMenu.submenu.some((i) => i.accelerator === 'CmdOrCtrl+Shift+F'));
     assert.ok(!viewMenu.submenu.some((i) => i.role === 'toggleDevTools'), 'Packaged builds hide DevTools menu item');
 
-    const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: false });
+    const newWinCalls = [];
+    const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: false, actions: { newWindow: () => newWinCalls.push('mac') } });
     assert.equal(macMenu[0].label, 'Alexandria');
+    const macFile = macMenu.find((m) => m.label === 'File');
+    const macNewWin = macFile.submenu.find((i) => i.label === 'New Window');
+    assert.ok(macNewWin && macNewWin.accelerator === 'CmdOrCtrl+Shift+N', 'macOS File menu must offer New Window (CmdOrCtrl+Shift+N)');
+    macNewWin.click();
+    assert.deepEqual(newWinCalls, ['mac']);
     const macView = macMenu.find((m) => m.label === 'View');
     assert.ok(macView.submenu.some((i) => i.accelerator === 'Ctrl+Command+F'));
 
@@ -701,6 +707,8 @@ try {
         // The logs have their place beside the version, where no row of menus is left to hold them.
         await electronApp.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push(p); return ''; }; });
         await page.evaluate(() => { location.hash = '#settings/about'; });
+        const moreSummary = page.locator('.set-about .set-more > summary');
+        if (await moreSummary.count()) await moreSummary.click();
         await page.locator('.set-line:has(.set-name:text-is("Logs")) button:text-is("Open")').click();
         for (let i = 0; i < 50 && !(await electronApp.evaluate(() => globalThis.__opened.length)); i++) await page.waitForTimeout(100);
         assert.match((await electronApp.evaluate(() => globalThis.__opened))[0], /[\\/]logs$/);
@@ -734,6 +742,24 @@ try {
         );
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
+
+        // 1b. File > New Window opens a second live window and closing it keeps the first alive.
+        const [secondPage] = await Promise.all([
+          electronApp.waitForEvent('window', { timeout: 25000 }),
+          electronApp.evaluate(({ Menu }) => {
+            const file = Menu.getApplicationMenu().items.find((m) => m.label === 'File');
+            const nw = file && file.submenu.items.find((i) => i.label === 'New Window');
+            if (!nw || typeof nw.click !== 'function') throw new Error('File > New Window missing');
+            nw.click();
+          }),
+        ]);
+        await secondPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, { timeout: 25000 });
+        assert.equal(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2, 'New Window must open a second BrowserWindow');
+        await secondPage.close();
+        await waitForCondition(
+          async () => (await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 1,
+          { timeoutMs: 10000, message: 'Closing the second window must leave the first window open' }
+        );
 
         // 2. Dropping two EPUBs imports both books.
         await electronApp.evaluate(({ BrowserWindow, ipcMain }, files) => {

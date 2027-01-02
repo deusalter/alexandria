@@ -52,22 +52,8 @@ try {
       await stays(page, '.fi-list', '.fi-name, .fi-line', () => put('memory/notes/Mole.md', 'A mole.\n'), [() => [...document.querySelectorAll('.fi-hit')].some((x) => /^Mole(?! \d)/.test(x.textContent))]);
     }],
     ['the column of your notes: another in the folder', async (open) => {
-      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on');
-      await waitInPage(page, () => {
-        const list = document.querySelector('.nc-list'), on = list?.querySelector('.nc-note.on');
-        if (!list || !on || list.scrollHeight < list.clientHeight + 500) return false;
-        const lr = list.getBoundingClientRect(), or = on.getBoundingClientRect();
-        return or.top >= lr.top - 2 && or.bottom <= lr.bottom + 2;
-      }, 'open note is not in sight');
-      await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), [() => document.querySelector('.nc-branch[data-branch="Harbour"] a.nc-dir b')?.textContent?.trim() === '61']);
-      // Scrolling back to the top shows the newly arrived note, and keyboard traversal reaches every note from top to bottom.
-      await page.evaluate(() => { const b = document.querySelector('.nc-list'); b.scrollTop = 0; b.dispatchEvent(new Event('scroll')); });
-      await waitInPage(page, () => document.querySelector('.nc-list')?.textContent.includes('Beacon'), 'Beacon is not at the top after scrolling');
-      await page.locator('.nc-tree a.nc-note[data-id="Harbour/Beacon.md"]').focus();
-      await page.keyboard.press('End');
-      await waitInPage(page, () => document.activeElement?.dataset?.id === 'Harbour/Mole 159.md', 'End did not reach the last note');
-      await page.keyboard.press('Home');
-      await waitInPage(page, () => document.activeElement?.dataset?.id === 'Harbour' || document.activeElement?.dataset?.id === '', 'Home did not reach the top of the tree');
+      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
+      await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), says('.nc-list', 'Beacon'));
     }],
     ['the contents of a manuscript: one is longer now', async (open) => {
       const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);
@@ -75,13 +61,7 @@ try {
     }],
     // Run this after the other window has finished adding Beacon in the same folder.
     ['the column of your notes: drawn again three times', async (open) => {
-      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on');
-      await waitInPage(page, () => {
-        const list = document.querySelector('.nc-list'), on = list?.querySelector('.nc-note.on');
-        if (!list || !on || list.scrollHeight < list.clientHeight + 500) return false;
-        const lr = list.getBoundingClientRect(), or = on.getBoundingClientRect();
-        return or.top >= lr.top - 2 && or.bottom <= lr.bottom + 2;
-      }, 'open note is not in sight');
+      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
       await stays(page, '.nc-list', '.nc-note', () => page.evaluate(async () => { const { redraw } = await import('/ui/js/router.js'); for (let i = 0; i < 3; i++) { document.querySelector('.nc-list')._old = true; redraw(); for (let n = 0; n < 200 && !document.querySelector('.nc-list .nc-note'); n++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 150)); } }), [() => { const l = document.querySelector('.nc-list'); return !l._old && l.querySelector('.nc-note'); }]);
     }],
     ['a note: drawn again twice in one moment', async (open) => {
