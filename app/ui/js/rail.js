@@ -1521,20 +1521,21 @@ function drawReaderRail(host, seq) {
           || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
         const hdTitle = displayHeadingTitle(hd.title);
-        const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
+        const target = hd.blockId ? ('#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId)) : ('#reader/' + hd.textId);
         list.append(h('a', {
           href: target,
           class: 'rh-item rh-ch' + (on ? ' on' : ''),
           'data-text': hd.textId,
-          'data-block': hd.blockId,
+          'data-block': hd.blockId || null,
           'data-heading-idx': String(i),
           'aria-current': on ? 'location' : null,
           title: pg ? `${hdTitle}, p.\u00a0${pg}` : hdTitle,
           onclick: (e) => {
             if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
-            if (state.place?.jumpTo) state.place.jumpTo({ textId: hd.textId, block: hd.blockId, at: 0 });
-            else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
+            const dest = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
+            if (state.place?.jumpTo) state.place.jumpTo(dest);
+            else go('#reader/' + hd.textId, hd.blockId ? { state: { block: hd.blockId, at: 0 } } : undefined);
             if (peeking) setPeek(false);
           },
         }, h('span', { class: 'rh-ch-t' }, hdTitle), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
