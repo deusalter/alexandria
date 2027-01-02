@@ -5,7 +5,7 @@ import { must, profile, runPicturesSmooth } from './helpers/pictures-smooth.mjs'
 
 await runPicturesSmooth(async ({ runner, page, cdp, measureBaseline }) => {
   await runner.check('profile painting washes, offscreen pause, and draft reveal at 2560x1440', async () => {
-    const { baseline, p95Limit, longMaxLimit, smoothOk } = await measureBaseline();
+    const { baseline, judgeSmooth } = await measureBaseline();
 
     await page.evaluate(() => (location.hash = '#graph/pictures'));
     await page.waitForSelector('.pictures[data-ready]');
@@ -71,7 +71,8 @@ await runPicturesSmooth(async ({ runner, page, cdp, measureBaseline }) => {
     });
     await page.evaluate(() => window.says('done', { done: true }));
 
-    must(smoothOk(painting), `painting-washes not smooth (limit=${p95Limit}ms, longMaxLimit=${longMaxLimit}ms, baseline=${baseline.p95}ms): longCount=${painting.longCount} longMax=${painting.longMax} p90=${painting.p90}ms p95=${painting.p95}ms ownWork=${(painting.paintMs + painting.layoutMs + painting.styleMs + painting.decodeMs).toFixed(1)}ms`);
+    const verdict = judgeSmooth(painting);
+    must(verdict.ok, `painting-washes not smooth (${verdict.reasons.join(', ')}; baseline p95=${baseline.p95}ms own=${baseline.ownWork}ms maxTask=${baseline.maxTaskMs}ms): longCount=${painting.longCount} longMax=${painting.longMax}ms longSum=${painting.longSum}ms p95=${painting.p95}ms ownWork=${painting.ownWork}ms mainWork=${painting.mainWork}ms`);
     must(painting.activeFilters.every(f => !f.includes('sh-water')), `live SVG filter #sh-water running during washes: ${painting.activeFilters}`);
     must(draftReveal.activeFilters.every(f => !f.includes('blur(')), `live full-sheet CSS blur running on draft: ${draftReveal.activeFilters}`);
   });

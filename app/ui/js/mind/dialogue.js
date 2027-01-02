@@ -303,15 +303,21 @@ export function dialogue(act) {
     const workBtn = answered.length && now.canWork ? button('Work on this', () => { moreOpen = false; act.work(last.asked, answered.at(-1)); }, { class: 'mbt dl-work' }) : null;
     const otherBtns = others.map(id => button(plain(id) + ' too', () => { moreOpen = false; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }));
     const openBtn = answered.length && now.opens && !now.out ? button('Open out', () => { moreOpen = false; act.out(); }, { class: 'mbt dl-open' }) : null;
+    const keepBtn = answered.length && now.canKeep && act.keepNote
+      ? button(now.keptNote ? 'Kept' : 'Keep as note', () => { moreOpen = false; act.keepNote(); }, { class: 'mbt dl-keep', disabled: Boolean(now.keptNote || now.keepingNote) })
+      : null;
+    const removeBtn = now.canRemove && act.remove
+      ? button('Remove', () => { moreOpen = false; act.remove(); }, { class: 'mbt dl-remove' })
+      : null;
     const errandReady = Boolean(sendOff.textContent && !now.slip && !writing && !line.disabled);
     if (!inLeaf) {
       moreOpen = false;
       sendOff.hidden = !errandReady;
-      foot.replaceChildren(sendOff, ...[quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
+      foot.replaceChildren(sendOff, ...[quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, keepBtn, removeBtn].filter(Boolean));
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
+    const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, keepBtn, errandReady ? sendOff : null, removeBtn].filter(Boolean);
     const shown = [];
     const lead = quickBtn || earlierBtn || workBtn || upBtn || otherBtns[0];
     if (lead) shown.push(lead);

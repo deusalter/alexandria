@@ -6,7 +6,6 @@ import { authenticateContext, startRealServer, launchBrowser } from './ui-harnes
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'page-ranges-'));
 const folder = path.join(dir, 'books', 'w-voices'), text = path.join(folder, 'text');
-const titles = ['MARA', 'SIMON', 'MARA', 'NELL'];
 const textIds = ['t-v-1', 't-v-2'];
 let server, browser;
 try {
@@ -19,7 +18,6 @@ try {
     const blocks = [];
     for (const n of [2 * i, 2 * i + 1]) {
       const page = n * 20 + 1;
-      blocks.push({ id: id + ':' + (blocks.length + 1), kind: 'h', level: 3, text: titles[n], page });
       blocks.push({ id: id + ':' + (blocks.length + 1), kind: 'p', page, text: ('The old road ran between the houses and the fields, past a stone wall and down to the shore. ').repeat(30).trim() });
     }
     const raw = JSON.stringify({ id, workId: meta.id, title: meta.toc[i].label, blocks, form: 'prose', footnotes: [] });
@@ -38,7 +36,7 @@ try {
         await page.goto('about:blank');
         const url = server.baseUrl + '/ui/index.html?theme=' + theme + '&light=' + light + '&nohint';
         await page.goto(url + '#reader/t-v-1');
-        await page.waitForSelector('[data-block="t-v-1:1"]');
+        await page.waitForSelector('.book [data-block="t-v-1:1"]');
         await page.locator('.read-left').first().waitFor({ state: 'attached' });
         assert.equal(await page.locator('.text-head:visible').count(), 0);
         assert.equal(await page.locator('.read-left:visible').count(), 0);
@@ -50,7 +48,7 @@ try {
         assert.equal(await rows.count(), 2);
         assert.match(await rows.last().innerText(), /Pages 41.80/i);
         await rows.last().click();
-        await page.waitForSelector('[data-block="t-v-2:1"]');
+        await page.waitForSelector('.book [data-block="t-v-2:1"]');
         assert.equal(await page.locator('.text-head:visible').count(), 0);
         await page.keyboard.press('Escape');
         await page.keyboard.press('p');

@@ -336,6 +336,7 @@ function arrive() {
   for (const [n, job] of asked) {
     if (n !== busy && job.wanted && !job.wanted()) asked.delete(n);
   }
+  if (!busy && !asked.size && hand) { clearTimeout(idle); idle = 0; rest(); }
   quietAt = performance.now() + (hand && !/^#studio(?:[/?]|$)/.test(page) ? 250 : 1000);
   if (wake != null) {
     clearTimeout(wake);

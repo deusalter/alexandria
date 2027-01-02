@@ -247,4 +247,198 @@ await check('local system font picker hides macOS dot-prefixed private UI fonts 
   ], 'private macOS dot-prefixed fonts are omitted and family names use clean CSS string quotes');
 });
 
+await check('Look lectern fills with real paragraphs, shows chapter opening, real mark only, whole-line fade, and book/page foot across all 11 themes', async () => {
+  // 1. Empty archive (no books yet): welcome Divine Comedy seed with its single built-in mark and p. 1 foot.
+  const emptyPage = await t.page('#settings/look', {
+    w: 1920,
+    h: 1080,
+    ready: '.look-lectern .look-words mark.hl',
+    query: '?theme=proof&light=night&nohint',
+    init: () => {
+      const real = window.fetch;
+      window.fetch = (u, o) => {
+        const url = String(u?.url ?? u);
+        if (url.includes('/api/texts/')) return Promise.resolve(Response.json({ error: 'Chapter not found.' }, { status: 404 }));
+        return real.call(window, u, o);
+      };
+    },
+  });
+  const emptyCheck = await emptyPage.evaluate(() => ({
+    text: document.querySelector('.look-lectern .look-words')?.textContent || '',
+    footBook: document.querySelector('.look-lectern .look-foot-book')?.textContent || '',
+    footPg: document.querySelector('.look-lectern .look-foot-pg')?.textContent || '',
+    marks: document.querySelectorAll('.look-lectern mark.hl').length,
+  }));
+  ok(emptyCheck.text.includes('Midway upon the journey') && emptyCheck.text.includes('So bitter is it'), `welcome fallback fills beyond 6 lines with real seed stanzas: ${JSON.stringify(emptyCheck)}`);
+  equal(emptyCheck.footBook, 'The Divine Comedy', 'welcome fallback foot shows book title');
+  ok(/\bp\.\s*1\b/.test(emptyCheck.footPg), 'welcome fallback foot shows p. 1');
+  equal(emptyCheck.marks, 1, 'welcome fallback may show one mark');
+
+  // 2. Real book without a user mark (Moby-Dick): fills card, NO invented mark, all 11 themes draw chapter opening & whole-line fade.
+  const p = await t.page(book, { w: 1920, h: 1080, ready: '.book .blk', query: '?theme=proof&light=night&nohint' });
+  await go(p, '#settings/look');
+  await p.waitForSelector('.look-lectern .look-words > span');
+  for (const theme of ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration']) {
+    await p.evaluate(async (th) => {
+      window.AX.userSetTheme(th, { quiet: true });
+      window.AX.setLight(th === 'proof' || th === 'lucubration' ? 'night' : 'day', { transient: true });
+    }, theme);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.querySelector('.look-head > .opens')?.children.length > 0, theme, { timeout: 8000 });
+    await p.waitForTimeout(140);
+    const m = await p.evaluate(() => {
+      const lec = document.querySelector('.look-lectern');
+      const words = lec.querySelector('.look-words');
+      const foot = lec.querySelector('.look-foot');
+      const wr = words.getBoundingClientRect();
+      const fr = foot.getBoundingClientRect();
+      const lr = lec.getBoundingClientRect();
+      let clipped = false;
+      const seenTops = [];
+      const rg = document.createRange();
+      const tw = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) {
+        if (!n.nodeValue.trim()) continue;
+        rg.selectNodeContents(n);
+        for (const r of rg.getClientRects()) {
+          if (r.width < 1 || r.height < 1) continue;
+          if (r.top < wr.bottom - 1 && r.bottom > wr.bottom + 2) clipped = true;
+          if (r.bottom <= wr.bottom + 1.5 && !seenTops.some(t => Math.abs(t - r.top) < 8)) seenTops.push(r.top);
+        }
+      }
+      return {
+        lines: seenTops.length,
+        clipped,
+        hasMask: Boolean(words.style.maskImage || words.style.webkitMaskImage),
+        marks: lec.querySelectorAll('mark.hl').length,
+        footBook: lec.querySelector('.look-foot-book')?.textContent || '',
+        footPg: lec.querySelector('.look-foot-pg')?.textContent || '',
+        footFits: fr.bottom <= lr.bottom + 1,
+        hasOpens: (lec.querySelector('.look-head > .opens')?.children.length || 0) > 0,
+      };
+    });
+    ok(m.lines >= 4, `${theme}: lectern fills card (${JSON.stringify(m)})`);
+    ok(!m.clipped, `${theme}: lectern cuts cleanly at a whole line (${JSON.stringify(m)})`);
+    ok(m.hasMask, `${theme}: lectern fades the last whole line when overflowing`);
+    equal(m.marks, 0, `${theme}: must not invent a highlight on the person's book when they have no mark`);
+    ok(m.hasOpens, `${theme}: chapter opening is drawn in the lectern`);
+    ok(m.footBook.includes('Moby') && /\bp\.\s*\d+/.test(m.footPg) && m.footFits, `${theme}: foot shows book and page (${JSON.stringify(m)})`);
+  }
+
+  // 3. Dialogue (short paragraphs kept consecutively + saved place on a short paragraph + real user mark shown),
+  //    a poem (one line per block kept consecutively without dropping short lines), and a scan-only picture PDF (falls back to Divine Comedy, never showing app notice).
+  const fidelity = await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const savedWorks = A.works.slice(), savedTexts = A.texts.slice(), savedAnns = A.annotations.slice();
+    const origLoadText = A.loadText, origLoadWorkTexts = A.loadWorkTexts;
+    const extraWorks = [
+      { id: 'w-ferry', title: 'The Ferry', short: 'The Ferry', passages: [], toc: [{ textId: 't-ferry-1', label: 'Chapter 1', chars: 500 }], anchorTexts: ['t-ferry-1'] },
+      { id: 'w-poem', title: 'Harbour Lines', short: 'Harbour Lines', passages: [], toc: [{ textId: 't-poem-1', label: 'I', chars: 400 }], anchorTexts: ['t-poem-1'] },
+      { id: 'w-scan', title: 'Old Atlas Scan', short: 'Old Atlas Scan', passages: [], scanned: true, hasTextLayer: false, toc: [{ textId: 't-scan-1', label: 'Pages', chars: 110 }], anchorTexts: ['t-scan-1'] },
+      { id: 'w-reading-in', title: 'Incoming Book', short: 'Incoming Book', passages: [], filled: 0.4, toc: [{ textId: 't-reading-in-1', label: 'One', chars: 200 }], anchorTexts: ['t-reading-in-1'] },
+    ];
+    const extraTexts = [
+      {
+        id: 't-ferry-1', workId: 'w-ferry', n: 1, title: 'Chapter 1', _blocksLoaded: true, footnotes: [],
+        blocks: [
+          { id: 't-ferry-1:1', kind: 'p', text: '“Did the ferry come?”' },
+          { id: 't-ferry-1:2', kind: 'p', text: '“No.”' },
+          { id: 't-ferry-1:3', kind: 'p', text: '“Not at all?”' },
+          { id: 't-ferry-1:4', kind: 'p', text: '“Not once.”' },
+          { id: 't-ferry-1:5', kind: 'p', text: 'The keeper shut the ledger and laid the brass key beside the lamp.' },
+          { id: 't-ferry-1:6', kind: 'p', text: '“Then he lied.”' },
+          { id: 't-ferry-1:7', kind: 'p', text: '“He did.”' },
+        ],
+      },
+      {
+        id: 't-poem-1', workId: 'w-poem', n: 1, title: 'I', _blocksLoaded: true, footnotes: [],
+        blocks: [
+          { id: 't-poem-1:1', kind: 'verse', text: 'Salt.' },
+          { id: 't-poem-1:2', kind: 'verse', text: 'Gray water.' },
+          { id: 't-poem-1:3', kind: 'verse', text: 'A bell rings from the outer shoal,' },
+          { id: 't-poem-1:4', kind: 'verse', text: 'And the tide turns.' },
+        ],
+      },
+      {
+        id: 't-scan-1', workId: 'w-scan', n: 1, title: 'Pages', _blocksLoaded: true, footnotes: [],
+        blocks: [
+          { id: 't-scan-1:1', kind: 'p', text: 'This PDF appears to be scanned pages with no text layer. View the original pages alongside to read it.' },
+          { id: 't-scan-1:2', kind: 'pdf-page', text: '' },
+        ],
+      },
+      {
+        id: 't-reading-in-1', workId: 'w-reading-in', n: 1, title: 'One', _blocksLoaded: true, footnotes: [],
+        blocks: [{ id: 't-reading-in-1:1', kind: 'p', text: 'A chapter whose book is still being read in.' }],
+      },
+    ];
+    const byExtra = new Map([...extraWorks, ...extraTexts].map(x => [x.id, x]));
+    A.works.push(...extraWorks);
+    A.texts.push(...extraTexts);
+    A.reindex();
+    A.loadText = async (id, opts) => (byExtra.has(id) ? byExtra.get(id) : origLoadText(id, opts));
+    A.loadWorkTexts = async (workId) => {
+      const own = extraTexts.filter(t => t.workId === workId);
+      return own.length ? own : origLoadWorkTexts(workId);
+    };
+
+    const visitLook = async () => {
+      window.AX.go('#settings/about');
+      await new Promise(r => setTimeout(r, 40));
+      window.AX.go('#settings/look');
+      await new Promise(r => setTimeout(r, 180));
+      const spans = [...document.querySelectorAll('.look-lectern .look-words > span')].map(s => s.textContent);
+      const marks = [...document.querySelectorAll('.look-lectern mark.hl')].map(m => m.textContent);
+      const footBook = document.querySelector('.look-lectern .look-foot-book')?.textContent || '';
+      return { spans, marks, footBook };
+    };
+
+    try {
+      // Dialogue from start (no user mark) -> keeps "No.", "Not at all?", "Not once." in order, 0 marks
+      window.AX.store.set('last.reader', 't-ferry-1', { immediate: true });
+      window.AX.store.set('place.w-ferry', null, { immediate: true });
+      const dlgStart = await visitLook();
+
+      // Dialogue starting on short paragraph "No." + real user mark on "The keeper shut the ledger"
+      window.AX.store.set('place.w-ferry', { textId: 't-ferry-1', block: 't-ferry-1:2' }, { immediate: true });
+      A.annotations.push({ id: 'ann-ferry-1', workId: 'w-ferry', textId: 't-ferry-1', quote: 'The keeper shut the ledger' });
+      const dlgMid = await visitLook();
+
+      // Poem kept one line per block (including 5-char "Salt.") -> all consecutive lines, no stanza gap between lines
+      window.AX.store.set('last.reader', 't-poem-1', { immediate: true });
+      const poem = await visitLook();
+
+      // Scanned picture-only PDF -> falls back to Divine Comedy, never shows app notice
+      window.AX.store.set('last.reader', 't-scan-1', { immediate: true });
+      const scan = await visitLook();
+
+      // Book still being read in (filled < 1) -> falls back to Divine Comedy
+      window.AX.store.set('last.reader', 't-reading-in-1', { immediate: true });
+      const readingIn = await visitLook();
+
+      return { dlgStart, dlgMid, poem, scan, readingIn };
+    } finally {
+      A.loadText = origLoadText;
+      A.loadWorkTexts = origLoadWorkTexts;
+      A.works.length = 0; A.works.push(...savedWorks);
+      A.texts.length = 0; A.texts.push(...savedTexts);
+      A.annotations.length = 0; A.annotations.push(...savedAnns);
+      A.reindex();
+    }
+  });
+
+  equal(fidelity.dlgStart.spans.slice(0, 5), [
+    '“Did the ferry come?”',
+    '“No.”',
+    '“Not at all?”',
+    '“Not once.”',
+    'The keeper shut the ledger and laid the brass key beside the lamp.',
+  ], 'dialogue keeps every consecutive short paragraph without omission');
+  equal(fidelity.dlgStart.marks, [], 'dialogue without user annotation has no invented mark');
+  equal(fidelity.dlgMid.spans.slice(0, 2), ['“No.”', '“Not at all?”'], 'saved place on a short paragraph starts at that exact short paragraph');
+  equal(fidelity.dlgMid.marks, ['The keeper shut the ledger'], 'real user annotation near the top is highlighted');
+  equal(fidelity.poem.spans, ['Salt.', 'Gray water.', 'A bell rings from the outer shoal,', 'And the tide turns.'], 'poem one-line-per-block keeps short lines consecutively without blank gaps');
+  equal(fidelity.poem.marks, [], 'poem without user annotation has no invented mark');
+  ok(fidelity.scan.footBook === 'The Divine Comedy' && !fidelity.scan.spans.join(' ').includes('scanned pages'), `picture-only PDF must fall back to Divine Comedy, never app notice: ${JSON.stringify(fidelity.scan)}`);
+  ok(fidelity.readingIn.footBook === 'The Divine Comedy', `book still being read in must fall back to Divine Comedy: ${JSON.stringify(fidelity.readingIn)}`);
+});
+
 await t.finish();
