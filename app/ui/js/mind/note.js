@@ -16,6 +16,7 @@ import { noteRule } from '../project-rules.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
+import { attachLinkHover } from './link-hover.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -1092,7 +1093,9 @@ export async function note(P, at) {
   addEventListener('beforeunload', onBeforeUnload);
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
+  const stopHover = attachLinkHover(body.el, scroll);
   function finish() {
+    stopHover();
     done();
     back?.();
     removeEventListener('beforeunload', onBeforeUnload);

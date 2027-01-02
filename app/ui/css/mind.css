@@ -526,6 +526,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg > svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .mg > svg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
 .wl.lit { background: var(--wash-2); text-decoration-thickness: 2px; }
+/* Hover preview slip for resolved wikilinks in Notes */
+.wl-hover { position: fixed; z-index: 44; width: min(calc(340 * var(--u)), calc(100vw - 20px)); max-height: calc(240 * var(--u)); overflow: hidden auto; padding: var(--s-3) var(--s-4); background: var(--leaf); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 8px 26px color-mix(in srgb, var(--ink) 14%, transparent); scrollbar-width: thin; }
+.wl-hover-title { display: block; text-decoration: none; color: var(--ink); font: var(--title-style) var(--title-weight, 400) var(--t-4)/1.2 var(--f-display); margin-bottom: calc(2 * var(--u)); }
+.wl-hover-title:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .16em; }
+.wl-hover-meta { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); margin-bottom: var(--s-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-hover-body { font: var(--t-2)/1.48 var(--f-you); color: var(--ink); }
+.wl-hover-body p { margin: 0 0 var(--s-2); }
+.wl-hover-body p:last-child { margin-bottom: 0; }
+.wl-hover-h { font: 600 var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); margin: var(--s-2) 0 var(--s-1); }
+.wl-hover-h:first-child { margin-top: 0; }
+.wl-hover-empty { margin: 0; font: var(--t-2)/1.4 var(--f-label); color: var(--ink-soft); }
 .ns-file { padding: var(--s-5); display: grid; place-items: center; min-height: 0; }
 .is-pdf > .ns-head { max-width: calc(760 * var(--u)); }
 /* A canvas takes the whole table: the leaf runs to the edge, and nothing stands beside it. */
