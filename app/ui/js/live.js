@@ -112,13 +112,16 @@ function reading(count) {
   // notes:changed below already asks Search for the final results.
   emit('search:reading', { active: !!count, counted: !slot.hidden, done: done || 0, total: total || 0 });
   if (!total) {
-    if (slot.hidden) return;
-    slot.hidden = true;
-    slot.removeAttribute('data-done');
-    slot.textContent = '';
-    document.querySelector('#finder .reading-files')?.remove();
-    emit('notes:changed', { words: false });
-    emit('reading:done');
+    if (!slot.hidden) {
+      slot.hidden = true;
+      slot.removeAttribute('data-done');
+      slot.textContent = '';
+      document.querySelector('#finder .reading-files')?.remove();
+      emit('notes:changed', { words: false });
+      emit('reading:done');
+    } else {
+      emit('reading:idle');
+    }
     return;
   }
   const name = count.files != null ? 'Reading files' : 'Reading notes';
