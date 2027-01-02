@@ -58,7 +58,8 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
+  const themeId = currentTheme().id;
+  const chosen = store.get('graph.of.' + themeId, null) ?? store.get('graph.' + themeId, null);
   return GRAPHS[chosen] ? chosen : 'atlas';
 }
 /** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
@@ -80,6 +81,42 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+let atlasPreload = null;
+function prefetchAtlas() {
+  const token = localStorage.getItem('alexandria.token') || '';
+  const headers = token ? { 'X-Alexandria-Token': token } : undefined;
+  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store', headers })
+    .then(async r => {
+      if (!r.ok) throw new Error('The graph could not be read.');
+      return {
+        data: await r.json(),
+        stale: r.headers.get('x-graph-stale') === '1',
+        revision: Number(r.headers.get('x-graph-revision') || 0) || 0,
+      };
+    });
+  const placesP = fetch('/api/graph/places?graph=atlas', { cache: 'no-store', headers })
+    .then(r => (r.status === 200 ? r.json() : null))
+    .catch(() => null);
+  const stateP = fetch('/api/state', { cache: 'no-store', headers })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+  const freshP = graphP.then(
+    res => (res.stale
+      ? fetch('/api/graph?shape=atlas', { cache: 'no-store', headers })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : null),
+    () => null,
+  );
+  return { graphP, placesP, stateP, freshP, view: null };
+}
+if (typeof window !== 'undefined') {
+  window.__axTakeAtlasPreload = () => {
+    const p = atlasPreload;
+    atlasPreload = null;
+    return p;
+  };
+}
 /** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
 function cover(covered) {
   host.classList.toggle('on', G.shown && !covered);
@@ -92,6 +129,12 @@ function ensureHost() {
   // Search covers the whole window. The graph watches its host's visibility
   // to stop drawing and resume the same view, just as when leaving the page.
   heed('search:visibility', cover);
+  heed('theme', () => {
+    if (shown && shown.startsWith('last-')) {
+      veil.querySelector('.gv-pic')?.remove();
+      shown = null;
+    }
+  });
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -123,6 +166,7 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
+  if (gid === 'atlas' && !G.frames[gid] && !atlasPreload) atlasPreload = prefetchAtlas();
   const seen = veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
@@ -157,7 +201,18 @@ function wire(f, rec) {
   win.__axWired = true;
   forwardKeys(win);
   watchNames(doc, f);
-  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => {
+    emit('here', e);
+    if (what !== 'pointermove' && G.gid && G.gid !== 'atlas' && shadows.has(G.gid)) {
+      requestAnimationFrame(() => {
+        if (G.gid && G.gid !== 'atlas' && shadows.has(G.gid) && (state.about || askOpen() || G.api()?.away?.())) {
+          cancelShadow(G.gid);
+          old = true;
+          updateInFlight = false;
+        }
+      });
+    }
+  }, { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => {
     try { return !!f.contentDocument && [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length); }
@@ -281,6 +336,7 @@ window.addEventListener('message', ev => {
     else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
+    else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
     card.link(m.link);
@@ -310,9 +366,12 @@ const painted = () => Promise.race([
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
+  const theme = document.documentElement.dataset.theme || 'mordant';
+  const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
+  const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
   const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src))).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
@@ -415,6 +474,7 @@ async function markReady(gid) {
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   applyPendingRestore(gid);
   days?.ready();
+  if (G.shown) find?.replay?.();
   keepLook(gid, rec);
 }
 
@@ -601,6 +661,7 @@ function drop() {
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
+  if (id === 'atlas') atlasPreload = null;
   cancelShadow(id);
   const rec = G.frames[id];
   if (rec) {
@@ -629,7 +690,7 @@ function swapFrame(gid) {
   const g = GRAPHS[gid];
   const snapView = G.api()?.view?.() ?? null;
   const snapAway = Boolean(G.api()?.away?.());
-  const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+  const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
   const calm = reducedMotion();
   Object.assign(f.style, {
     opacity: '0',
@@ -678,7 +739,14 @@ async function finishShadow(sh) {
     cancelShadow(gid);
     return;
   }
+  if (state.about || askOpen() || G.api()?.away?.()) {
+    cancelShadow(gid);
+    old = true;
+    updateInFlight = false;
+    return;
+  }
   shadows.delete(gid);
+  delete sh.frame.dataset.shadow;
   G.frames[gid] = sh;
   G.frame = sh.frame;
   G.ready = true;
@@ -726,8 +794,8 @@ function flushChange() {
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
     return;
   }
-  // Older drawings (or a still-loading frame): defer while card/Ask is open, else soft double-buffered swap.
-  if (state.about || askOpen()) {
+  // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.
+  if (state.about || askOpen() || G.api()?.away?.()) {
     old = true;
     return;
   }
@@ -795,6 +863,9 @@ const shownNow = () => {
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
 export function mount(main, route, app) {
+  if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
+    atlasPreload = prefetchAtlas();
+  }
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
   if (bare) {
     if (written === null) {

@@ -6,8 +6,34 @@ import { h } from './dom.js';
 import { store } from './store.js';
 
 const TTL = 15_000;
+const LAST_KEY = 'agents.last';
 let cache = null; // { at, list }
 let inflight = null;
+
+const todayStamp = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
+function rememberAgents(list) {
+  store.set(LAST_KEY, {
+    day: todayStamp(),
+    list: AGENTS.map((id) => {
+      const a = list.find((x) => x.id === id);
+      if (!a) return { id, installed: false, signedIn: false, version: null, keepsCopy: false, warning: null, models: [], today: null };
+      return {
+        id,
+        installed: a.installed === true,
+        signedIn: a.signedIn === false ? false : a.signedIn === true ? true : null,
+        version: a.version || null,
+        keepsCopy: Boolean(a.keepsCopy),
+        warning: a.warning || null,
+        models: Array.isArray(a.models) ? a.models.map((m) => (typeof m === 'string' ? m : { id: m.id, label: m.label })) : [],
+        today: a.today?.label ? { label: a.today.label } : null,
+      };
+    }),
+  });
+}
 
 /** Drop the cached probe so the next lookup asks the server anew. */
 export function invalidateAgents() { cache = null; }
@@ -23,6 +49,7 @@ export function fetchAgents({ force = false } = {}) {
       return a ? { signedIn: null, ...a, id, installed: a.installed === true } : { id, installed: false, signedIn: false, version: null };
     });
     cache = { at: Date.now(), list };
+    rememberAgents(list);
     const atHash = location.hash || '';
     if (!hasChosenAgents() && !/^#pharos\b/.test(atHash) && (list.some((a) => a.installed) || /^#settings\b/.test(atHash))) {
       commitDefaultTaken(list);
@@ -35,6 +62,35 @@ export function fetchAgents({ force = false } = {}) {
 
 /** Cached probe list, or null when stale/unknown. */
 export const knownAgentList = () => (cache && Date.now() - cache.at < TTL ? cache.list : null);
+
+/** Last known agent list (from memory or previous visit), or null if never probed and nothing chosen. */
+export function lastKnownAgents() {
+  if (cache?.list) return cache.list;
+  const saved = store.get(LAST_KEY, null);
+  const raw = Array.isArray(saved) ? saved : Array.isArray(saved?.list) ? saved.list : null;
+  if (raw) {
+    const sameDay = saved?.day === todayStamp();
+    return AGENTS.map((id) => {
+      const a = raw.find((x) => x?.id === id);
+      if (!a) return { id, installed: false, signedIn: false, version: null, models: [] };
+      return {
+        id,
+        installed: a.installed === true,
+        signedIn: a.signedIn === false ? false : a.signedIn === true ? true : null,
+        version: a.version || null,
+        keepsCopy: Boolean(a.keepsCopy),
+        warning: a.warning || null,
+        models: Array.isArray(a.models) ? a.models : [],
+        ...(sameDay && a.today?.label ? { today: a.today } : {}),
+      };
+    });
+  }
+  const chosen = store.get('agents.yours', null);
+  if (Array.isArray(chosen) && chosen.length) {
+    return AGENTS.map((id) => ({ id, installed: chosen.includes(id) ? true : null, signedIn: null, version: null, models: [] }));
+  }
+  return null;
+}
 
 /** The ones found and signed in on this computer (taken by default before you have chosen). */
 export const defaultTaken = (list) => AGENTS.filter((id) => {

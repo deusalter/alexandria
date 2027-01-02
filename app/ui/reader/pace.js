@@ -239,6 +239,13 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   moved();
   return {
     moved,
+    prime() {
+      if (dead || suspended || moving || !flow.active || sent) return sending;
+      clearTimeout(timer);
+      timer = null;
+      sample();
+      return sending;
+    },
     leaving() {
       // Contents, search, chapter keys and returns may wait for the next chapter.
       // Close the old view now. A pulse cannot restart it while the book is loading.

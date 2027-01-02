@@ -21,7 +21,9 @@ import {
   formatSharedWordsWhy,
 } from './graph-real.mjs';
 
-const TERMS_BATCH_SIZE = 48;
+const TERMS_BATCH_SIZE = 8;
+const WORKER_TERMS_BATCH_SIZE = 32;
+const SQLITE_WRITE_SLICE = 16;
 const LARGE_ARCHIVE_THRESHOLD = 2000;
 const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
@@ -95,12 +97,73 @@ function hasGraphTermsTable(idx) {
 }
 
 /**
+ * Extract chapter term vectors from disk JSON files. Runs either in `read-worker.mjs`
+ * (off the server event loop) or in small sliced batches locally when no worker is active.
+ */
+export async function extractTermsBatch(archiveDir, items, isLarge, stopped = null) {
+  const out = [];
+  for (let i = 0; i < items.length; i += TERMS_BATCH_SIZE) {
+    if (stopped && stopped()) return out;
+    const slice = items.slice(i, i + TERMS_BATCH_SIZE);
+    const computed = await Promise.all(
+      slice.map(async (t) => {
+        const filePath = path.join(archiveDir, 'books', t.dir_name, 'text', t.file_name);
+        let terms = [];
+        try {
+          const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+          if (isLarge) {
+            const parts = [];
+            if (Array.isArray(raw && raw.blocks)) {
+              for (const b of raw.blocks) {
+                if (!b || typeof b !== 'object') continue;
+                if (typeof b.text === 'string' && b.text) parts.push(b.text);
+                else if (Array.isArray(b.lines)) {
+                  for (const l of b.lines) {
+                    if (typeof l === 'string') parts.push(l);
+                    else if (l && typeof l.text === 'string') parts.push(l.text);
+                  }
+                }
+              }
+            }
+            terms = extractTermsFromPlainText(parts.join('\n'), LARGE_MAX_TERMS_PER_CHAPTER);
+          } else {
+            const blocks = Array.isArray(raw && raw.blocks)
+              ? raw.blocks.map((b, bi) => {
+                  const bn = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+                  return { ...b, n: bn, id: (b && typeof b.id === 'string' && b.id) || `${t.text_id}:${bn}` };
+                })
+              : [];
+            terms = extractChapterTerms(blocks, t.text_id, 0);
+          }
+        } catch {
+          terms = [];
+        }
+        return {
+          text_id: t.text_id,
+          work_id: t.work_id,
+          dir_name: t.dir_name,
+          file_name: t.file_name,
+          mtime_ms: t.mtime_ms,
+          size: t.size,
+          terms,
+          termsJson: JSON.stringify(terms),
+        };
+      })
+    );
+    for (const r of computed) out.push(r);
+    if (!stopped) await yieldEventLoop();
+  }
+  return out;
+}
+
+/**
  * Incrementally keep `graph_terms` in sync with `texts` + `files`.
  * On small archives (<= 2,000 chapters), parses chapter JSONs for exact block-level term positions.
- * On large archives (> 2,000 chapters), reads plain text directly from SQLite `search_docs` in
- * batches (avoiding 36,000+ disk opens and keeping RSS well under 400 MB).
+ * On large archives (> 2,000 chapters), samples chapters per book and extracts plain text terms.
+ * Offloads CPU parsing/extraction to `read-worker.mjs` when shared, and slices SQLite writes with
+ * event-loop yields so concurrent server requests are never stalled during cold builds.
  */
-async function syncGraphTerms(idx) {
+async function syncGraphTerms(idx, { useWorker = false } = {}) {
   ensureGraphTables(idx);
   const canPersist = !idx.readOnly && hasGraphTermsTable(idx);
 
@@ -210,45 +273,15 @@ async function syncGraphTerms(idx) {
         )
       : null;
 
-    if (isLarge) {
-      // Async disk batch extraction for sampled chapters with event-loop yields between chunks
-      // (book chapter full text lives on disk rather than duplicated in search_docs.content).
-      const CHUNK = 48;
-      for (let i = 0; i < toExtract.length; i += CHUNK) {
-        const slice = toExtract.slice(i, i + CHUNK);
-        const computed = await Promise.all(
-          slice.map(async (t) => {
-            const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
-            let content = '';
-            try {
-              const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
-              const parts = [];
-              if (Array.isArray(raw && raw.blocks)) {
-                for (const b of raw.blocks) {
-                  if (!b || typeof b !== 'object') continue;
-                  if (typeof b.text === 'string' && b.text) parts.push(b.text);
-                  else if (Array.isArray(b.lines)) {
-                    for (const l of b.lines) {
-                      if (typeof l === 'string') parts.push(l);
-                      else if (l && typeof l.text === 'string') parts.push(l.text);
-                    }
-                  }
-                }
-              }
-              content = parts.join('\n');
-            } catch {
-              content = '';
-            }
-            return [t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)];
-          })
-        );
-
+    const persistBatch = async (batch) => {
+      for (let j = 0; j < batch.length; j += SQLITE_WRITE_SLICE) {
+        const chunk = batch.slice(j, j + SQLITE_WRITE_SLICE);
         if (persistActive) {
           try {
             idx.db.exec('BEGIN IMMEDIATE');
             try {
-              for (const [t, terms] of computed) {
-                upStmt.run(t.text_id, t.work_id, t.dir_name, t.file_name, t.mtime_ms, t.size, JSON.stringify(terms));
+              for (const r of chunk) {
+                upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, r.termsJson);
               }
               idx.db.exec('COMMIT');
             } catch (err) {
@@ -258,57 +291,34 @@ async function syncGraphTerms(idx) {
           } catch {
             persistActive = false;
             if (!inMemTerms) inMemTerms = new Map();
-            for (const [t, terms] of computed) inMemTerms.set(t.text_id, terms);
+            for (const r of chunk) inMemTerms.set(r.text_id, r.terms);
           }
         } else {
-          for (const [t, terms] of computed) inMemTerms.set(t.text_id, terms);
+          for (const r of chunk) inMemTerms.set(r.text_id, r.terms);
         }
         await yieldEventLoop();
       }
-    } else {
-      // Small archive: exact JSON block extraction so densest block ids and small-archive parity are exact
-      for (let i = 0; i < toExtract.length; i += TERMS_BATCH_SIZE) {
-        const slice = toExtract.slice(i, i + TERMS_BATCH_SIZE);
-        const batch = await Promise.all(
-          slice.map(async (t) => {
-            const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
-            let terms = [];
-            try {
-              const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
-              const blocks = Array.isArray(raw && raw.blocks)
-                ? raw.blocks.map((b, bi) => {
-                    const bn = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
-                    return { ...b, n: bn, id: (b && typeof b.id === 'string' && b.id) || `${t.text_id}:${bn}` };
-                  })
-                : [];
-              terms = extractChapterTerms(blocks, t.text_id, 0);
-            } catch {
-              terms = [];
-            }
-            return { ...t, terms };
-          })
-        );
-        if (persistActive) {
-          try {
-            idx.db.exec('BEGIN IMMEDIATE');
-            try {
-              for (const r of batch) {
-                upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, JSON.stringify(r.terms));
-              }
-              idx.db.exec('COMMIT');
-            } catch (err) {
-              try { idx.db.exec('ROLLBACK'); } catch {}
-              throw err;
-            }
-          } catch {
-            persistActive = false;
-            if (!inMemTerms) inMemTerms = new Map();
-            for (const r of batch) inMemTerms.set(r.text_id, r.terms);
-          }
-        } else {
-          for (const r of batch) inMemTerms.set(r.text_id, r.terms);
+    };
+
+    const stepSize = useWorker ? WORKER_TERMS_BATCH_SIZE : TERMS_BATCH_SIZE;
+    for (let i = 0; i < toExtract.length; i += stepSize) {
+      const slice = toExtract.slice(i, i + stepSize);
+      let batch = null;
+      if (useWorker) {
+        try {
+          batch = await readJob(
+            idx.archiveDir,
+            { kind: 'extractTerms', archiveDir: idx.archiveDir, items: slice, isLarge },
+            { background: true }
+          );
+        } catch {
+          batch = null;
         }
       }
+      if (!Array.isArray(batch)) {
+        batch = await extractTermsBatch(idx.archiveDir, slice, isLarge);
+      }
+      await persistBatch(batch);
     }
   }
 
@@ -612,6 +622,50 @@ function readCachedJson(idx, cacheKey, revision = null) {
   }
 }
 
+function validCachedGraphJson(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && Array.isArray(parsed.nodes));
+  } catch {
+    return false;
+  }
+}
+
+function readCachedBytes(idx, cacheKey, revision = null) {
+  const row = revision !== null
+    ? idx.db.prepare('SELECT value_json, revision FROM graph_cache WHERE cache_key = ? AND revision = ?').get(cacheKey, revision)
+    : idx.db.prepare('SELECT value_json, revision FROM graph_cache WHERE cache_key = ?').get(cacheKey);
+  if (!row || typeof row.value_json !== 'string' || !row.value_json) return null;
+  if (!validCachedGraphJson(row.value_json)) {
+    if (!idx.readOnly) {
+      try { idx.db.prepare('DELETE FROM graph_cache WHERE cache_key = ?').run(cacheKey); } catch {}
+    }
+    return null;
+  }
+  return { bytes: Buffer.from(row.value_json, 'utf8'), revision: Number(row.revision) || 0 };
+}
+
+function readLatestCachedAtlas(idx) {
+  const latestKey = idx.getMeta('graph_atlas_latest_key');
+  const keys = latestKey ? [latestKey, 'shape:atlas'] : ['shape:atlas'];
+  for (const key of keys) {
+    const hit = readCachedBytes(idx, key, null);
+    if (hit) return { key, ...hit };
+  }
+  const row = idx.db
+    .prepare("SELECT cache_key, value_json, revision FROM graph_cache WHERE cache_key LIKE 'shape:atlas%' ORDER BY revision DESC LIMIT 1")
+    .get();
+  if (!row || typeof row.value_json !== 'string' || !row.value_json) return null;
+  if (!validCachedGraphJson(row.value_json)) {
+    if (!idx.readOnly) {
+      try { idx.db.prepare('DELETE FROM graph_cache WHERE cache_key = ?').run(row.cache_key); } catch {}
+    }
+    return null;
+  }
+  return { key: row.cache_key, bytes: Buffer.from(row.value_json, 'utf8'), revision: Number(row.revision) || 0 };
+}
+
 function writeCachedJson(idx, key, rev, value) {
   saveGraphPart(idx, { rev }, key, JSON.stringify(value));
 }
@@ -621,12 +675,17 @@ async function privacyVersion(dir) {
   return JSON.stringify([rules.items, rules.allow]);
 }
 
-function saveGraphPart(idx, { rev, defaultKey }, key, value) {
+function saveGraphPart(idx, { rev, defaultKey, privacy }, key, value) {
   if (idx.readOnly) return;
   try {
     if (key === defaultKey) {
       idx.db.prepare("DELETE FROM graph_cache WHERE (cache_key LIKE 'group:%' OR cache_key LIKE 'notes:%') AND revision != ?").run(rev);
       idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'default:d:%' AND cache_key != ?").run(defaultKey);
+    }
+    if (key === 'shape:atlas' || key.startsWith('shape:atlas:')) {
+      idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'shape:atlas:d:%' AND cache_key != ?").run(key);
+      idx.setMeta('graph_atlas_latest_key', key);
+      if (typeof privacy === 'string') idx.setMeta('graph_atlas_privacy', privacy);
     }
     idx.db.prepare('INSERT OR REPLACE INTO graph_cache (cache_key, revision, value_json) VALUES (?, ?, CAST(? AS TEXT))')
       .run(key, rev, value);
@@ -1133,7 +1192,7 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false, allowStale = false, withMeta = false } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const normShape = shape === 'atlas' ? 'atlas' : null;
   const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
@@ -1147,12 +1206,59 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
   const sliceKey = hasNotesPaging ? `notes:${normOffset}:${normLimit}` : null;
   const inflightKey = `${path.resolve(archiveDir)}::${normShape || 'classic'}::${sliceKey || groupKey || 'default'}`;
 
-  const deliver = built => {
-    if (!built) return null;
-    if (encoded && normSeed === 1 && Buffer.isBuffer(built)) return built;
-    const graph = Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built;
-    return applySeedRotation(graph, normSeed);
+  const deliver = (built, meta = null) => {
+    if (!built) return withMeta ? null : null;
+    const out = (encoded && normSeed === 1 && Buffer.isBuffer(built))
+      ? built
+      : applySeedRotation(Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built, normSeed);
+    return withMeta ? { graph: out, stale: Boolean(meta?.stale), revision: meta?.revision ?? 0 } : out;
   };
+
+  // Fast stale-while-revalidate path for the Atlas UI: returns the last start's disk cache from
+  // `<archive>/.alexandria/index.db` immediately (only when privacy/exclusion rules match) and
+  // triggers a non-blocking fresh build in the background when the archive may have changed.
+  if (allowStale && normShape === 'atlas' && normSeed === 1) {
+    const fast = await withArchiveIndex(archiveDir, async (idx) => {
+      ensureGraphTables(idx);
+      const rules = await privacyVersion(archiveDir);
+      const savedPrivacy = idx.getMeta('graph_atlas_privacy');
+      if (!savedPrivacy || savedPrivacy !== rules) return null;
+      const indexFresh = !idx.isColdIndexing()
+        && !idx._warmBgTimer
+        && !idx._warmReconciling
+        && Boolean(idx._hasSyncedOnce)
+        && !idx._watchNeedsFullScan
+        && (!idx._watchDirtyPaths || idx._watchDirtyPaths.size === 0);
+      if (indexFresh) {
+        const [discoveries, { version: sourcesVersion }] = await Promise.all([
+          loadAllDiscoveries(archiveDir),
+          getCachedSourcesMap(archiveDir).catch(() => ({ sourceMap: null, version: '' })),
+        ]);
+        const activeDiscSig = discoveries
+          .filter((d) => d && d.status !== 'dismissed')
+          .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
+          .join('|');
+        const sigSource = `${activeDiscSig}::src:${sourcesVersion || ''}`;
+        const discHash = (activeDiscSig || sourcesVersion)
+          ? crypto.createHash('sha1').update(sigSource).digest('hex').slice(0, 12)
+          : '';
+        const exactKey = discHash ? `shape:atlas:d:${discHash}` : 'shape:atlas';
+        const exact = readCachedBytes(idx, exactKey, idx.getRevision());
+        if (exact) return { bytes: exact.bytes, stale: false, revision: exact.revision };
+      }
+      const latest = readLatestCachedAtlas(idx);
+      if (!latest) return null;
+      return { bytes: latest.bytes, stale: true, revision: latest.revision };
+    }).catch(() => null);
+
+    if (fast) {
+      if (fast.stale) {
+        void getCachedGraph(archiveDir, { encoded: true, seed: 1, shape: 'atlas', allowStale: false }).catch(() => {});
+      }
+      return deliver(fast.bytes, fast);
+    }
+  }
+
   if (_inflightGraphBuilds.has(inflightKey)) {
     const built = await _inflightGraphBuilds.get(inflightKey);
     return deliver(built);
@@ -1162,11 +1268,20 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     if (idx.isColdIndexing()) {
       await idx.waitForColdIndex();
     }
-    if (!skipSync) await idx.sync();
+    if (!skipSync) {
+      if (idx._warmBgTimer || idx._warmReconciling) {
+        await idx.sync({ dirtyPaths: new Set(['memory/notes']) });
+      } else {
+        await idx.sync();
+      }
+    }
     ensureGraphTables(idx);
     const rev = idx.getRevision();
-    const discoveries = await loadAllDiscoveries(archiveDir);
-    const { sourceMap, version: sourcesVersion } = await getCachedSourcesMap(archiveDir).catch(() => ({ sourceMap: null, version: '' }));
+    const [discoveries, { sourceMap, version: sourcesVersion }, rules] = await Promise.all([
+      loadAllDiscoveries(archiveDir),
+      getCachedSourcesMap(archiveDir).catch(() => ({ sourceMap: null, version: '' })),
+      privacyVersion(archiveDir),
+    ]);
     const activeDiscSig = discoveries
       .filter((d) => d && d.status !== 'dismissed')
       .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
@@ -1181,13 +1296,24 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
       ? (discHash ? `${baseKey}:d:${discHash}` : baseKey)
       : defaultKey;
 
-    // 1. Warm cache hit
-    const cached = readCachedJson(idx, cacheKey, rev);
-    if (cached) {
-      return cached;
+    // 1. Warm cache hit (return raw UTF-8 bytes directly when encoded so large graphs skip parse+stringify)
+    if (encoded && normSeed === 1) {
+      const cachedBytes = readCachedBytes(idx, cacheKey, rev);
+      if (cachedBytes) {
+        if (normShape === 'atlas' && !idx.readOnly && idx.getMeta('graph_atlas_privacy') !== rules) {
+          try {
+            idx.setMeta('graph_atlas_latest_key', cacheKey);
+            idx.setMeta('graph_atlas_privacy', rules);
+          } catch {}
+        }
+        return cachedBytes.bytes;
+      }
+    } else {
+      const cached = readCachedJson(idx, cacheKey, rev);
+      if (cached) return cached;
     }
 
-    const plan = { rev, defaultKey, cacheKey, shape: normShape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
+    const plan = { rev, defaultKey, cacheKey, privacy: rules, shape: normShape, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
     // Only the server maintains the term index. In-memory archives and
     // short-lived command-line readers have no shared worker or database.
     const shared = !idx.inMemory && !idx.readOnly && getActiveArchiveIndex(archiveDir) === idx;
@@ -1197,12 +1323,11 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     // Let the reader load its graph code while the server fills graph_terms.
     // A failed preload must not prevent a later attempt at the actual read.
     if (needTerms) readJob(archiveDir, { kind: 'prepareGraph' }, { background: true }).catch(() => {});
-    const prepared = needTerms ? await syncGraphTerms(idx) : null;
+    const prepared = needTerms ? await syncGraphTerms(idx, { useWorker: shared }) : null;
     if (!shared || (prepared && !prepared.canPersist)) {
       return assembleGraph(idx, plan, prepared, (key, value) => saveGraphPart(idx, plan, key, JSON.stringify(value)));
     }
 
-    const rules = await privacyVersion(archiveDir);
     const result = await readJob(archiveDir, { kind: 'graph', file: idx.dbPath, plan, prepared }, { background: true });
     // This is the writer's whole graph. Agents still pass through
     // privateGroups on the server. Never publish a build across a change
@@ -1314,23 +1439,22 @@ async function assembleGraph(idx, plan, prepared, keep) {
         };
         keep('relations', cachedRelations);
       }
-      return { corpus, rel, noteTermLinks, noteMentionLinks, isLarge };
+      return { corpus, rel, noteTermLinks, isLarge };
     };
 
     if (shape === 'atlas') {
       const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
       const prevPositions = extractPrevPositions(prevAtlas);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       const atlasGraph = buildRealGraph(corpus, {
         shape: 'atlas',
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
-        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
-        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + noteMentionLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
         sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
       keep(cacheKey, atlasGraph);
@@ -1342,7 +1466,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,

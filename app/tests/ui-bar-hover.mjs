@@ -842,6 +842,110 @@ try {
     await fCtx.close();
   });
 
+  await runner.check('14. Walk mends: mouse-opened bar menu + Esc leaves, drag out leaves after drop, facing bar stays opaque & fits 2560 margin, peekRail(false) never cancels edge hover, 1280 wordmark clears corner', async () => {
+    const wCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(wCtx, srv);
+    const wp = await wCtx.newPage();
+    wp.on('pageerror', e => errors.push(String(e)));
+
+    await wp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await wp.waitForSelector('.book .blk', { timeout: 15000 });
+    await wp.evaluate(() => window.AX.go('#library'));
+    await wp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await wp.locator('#rail-fold').click();
+    await wp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 4000 });
+    await wp.mouse.move(960, 500);
+    await wp.waitForTimeout(320);
+
+    // (a) Right-click #back history menu from floating bar, move mouse over page, Esc closes menu -> bar leaves on its own
+    await openHoverBar(wp, 320);
+    await wp.locator('#back').click({ button: 'right' });
+    await wp.waitForSelector('.menu-list, [role="menu"]', { timeout: 3000 });
+    await glide(wp, [56, 30], [960, 500], { steps: 8, stepMs: 15 });
+    await wp.waitForTimeout(650);
+    assert.equal(await isPeeking(wp), true, 'bar must stay open while history menu is open');
+    await wp.keyboard.press('Escape');
+    await wp.waitForFunction(() => !document.querySelector('.menu-list, [role="menu"]'), null, { timeout: 3000 });
+    await wp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (b) Drag a link out of the floating bar into the page and release -> bar stays during drag, then leaves after drop
+    await openHoverBar(wp, 360);
+    const dragSrc = await wp.evaluate(() => {
+      const a = document.querySelector('#rail-here a, #places a');
+      const r = a.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+    await wp.mouse.move(dragSrc.x, dragSrc.y);
+    await wp.mouse.down();
+    await glide(wp, [dragSrc.x, dragSrc.y], [960, 480], { steps: 10, stepMs: 20 });
+    await wp.waitForTimeout(350);
+    assert.equal(await isPeeking(wp), true, 'bar must stay open while dragging out into the page');
+    await wp.mouse.up();
+    await wp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
+
+    // (c) Facing pages at 2560x1440: floating bar is solid opaque, fits inside left margin, and peekRail(false) does not cancel pending or hovered peek
+    await wp.setViewportSize({ width: 2560, height: 1440 });
+    await wp.evaluate(id => window.AX.go(`#reader/${id}`), ch1);
+    await wp.waitForSelector('.book .blk', { timeout: 15000 });
+    if (!(await wp.locator('.book.turned').count())) {
+      await wp.keyboard.press('p');
+      await wp.waitForSelector('.book.turned .blk', { timeout: 10000 });
+    }
+    await wp.mouse.move(1280, 720);
+    await wp.waitForTimeout(320);
+    // Start edge hover, immediately invoke peekRail(false) while enterTimer is pending -> hover must still open the bar
+    await glide(wp, [700, 720], [3, 720], { steps: 5, stepMs: 12 });
+    await wp.evaluate(async () => {
+      const { peekRail } = await import('/ui/js/rail.js');
+      peekRail(false);
+    });
+    await wp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && Math.abs(document.getElementById('head').getBoundingClientRect().left) < 2, null, { timeout: 3500 });
+    // Invoke peekRail(false) again while pointer hovers the open bar -> must stay open
+    await wp.evaluate(async () => {
+      const { peekRail } = await import('/ui/js/rail.js');
+      peekRail(false);
+    });
+    await wp.waitForTimeout(200);
+    const facing2560 = await wp.evaluate(() => {
+      const h = document.getElementById('head');
+      const cs = getComputedStyle(h);
+      const hr = h.getBoundingClientRect();
+      const col = document.querySelector('.book.turned .column')?.getBoundingClientRect();
+      return {
+        peek: document.documentElement.dataset.railPeek === 'true',
+        opaque: !/rgba\([^)]+,\s*0?\.\d+\)/.test(cs.backgroundColor) && !/color\([^)]+\/\s*0?\.\d+\)/.test(cs.backgroundColor) && cs.backdropFilter === 'none',
+        headW: Math.round(hr.width),
+        colLeft: col ? Math.round(col.left) : 0,
+      };
+    });
+    assert.equal(facing2560.peek, true, `peekRail(false) must not close bar while hovered: ${JSON.stringify(facing2560)}`);
+    assert.equal(facing2560.opaque, true, `facing-pages floating bar must be solid opaque: ${JSON.stringify(facing2560)}`);
+    assert.ok(facing2560.colLeft > 0 && facing2560.headW <= facing2560.colLeft - 10, `2560x1440 facing bar must fit inside left margin: ${JSON.stringify(facing2560)}`);
+
+    // (d) 1280x800 narrow bar: wordmark clears #rail-corner cleanly without overlapping its bottom
+    await wp.setViewportSize({ width: 1280, height: 800 });
+    await wp.evaluate(() => window.AX.go('#library'));
+    await wp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await openHoverBar(wp, 360);
+    const narrow1280 = await wp.evaluate(() => {
+      const wm = document.querySelector('#head .wordmark')?.getBoundingClientRect();
+      const corner = document.getElementById('rail-corner')?.getBoundingClientRect();
+      return {
+        wmTop: wm ? Math.round(wm.top) : 0,
+        wmLeft: wm ? Math.round(wm.left) : 0,
+        cornerBottom: corner ? Math.round(corner.bottom) : 0,
+        cornerRight: corner ? Math.round(corner.right) : 0,
+      };
+    });
+    assert.ok(narrow1280.wmTop >= narrow1280.cornerBottom - 1 || narrow1280.wmLeft >= narrow1280.cornerRight, `1280x800 wordmark must clear #rail-corner: ${JSON.stringify(narrow1280)}`);
+
+    await wp.evaluate(async () => {
+      window.AX.store.set('nav.folded', false, { immediate: true });
+      await window.AX.store.settled();
+    });
+    await wCtx.close();
+  });
+
   await ctx.close();
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } catch (err) {

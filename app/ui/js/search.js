@@ -17,7 +17,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, chapterCount, go, goToTrail, isAutoPicked, lastText, openLabel, openTarget, parse, placeName, studioTarget, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -29,7 +29,7 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching()) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
@@ -90,7 +90,7 @@ let things = null, draft = '', mentioned = new Map();
 let ten = null;
 function theTen() {
   if (ten) return ten; ten = [];
-  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching()) look(false); }, () => { ten = null; });
+  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching() && !soon) look(false); }, () => { ten = null; });
   return ten;
 }
 function gather() {
@@ -165,14 +165,36 @@ const studies = () => studied.filter(x => !x.of || !A.get(x.of)); // a source th
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, also: c.also, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold([x.name, x.also].filter(Boolean).join(' ')) }));
+const studioMs = () => {
+  const argId = state.route?.surface === 'studio' ? String(state.route.arg || '').split('/')[0] : '';
+  return (argId && A.manuscripts.find(m => m.id === argId)) || studioTarget()?.ms || null;
+};
+const openStudioTool = (ms, which) => {
+  if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page:not(.blank-sheet)')) {
+    emit('studio:panel', { which, open: true });
+    return;
+  }
+  const saved = String(store.get('last.studio', '') || '');
+  const chN = (saved.startsWith(ms.id + '/') && Number(saved.split('/')[1])) || ms.chapters?.[0]?.n || 1;
+  const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)') ? '&from=home' : '';
+  go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome}`);
+};
 /** What stands inside a place, and has a name you would look for: name, where, how to get there, and what else it is called. The name of the place helps to find it, and does not find it alone. */
-const inside = () => [
-  ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
-  ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
-  ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
-  ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
-  ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
-].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
+const inside = () => {
+  const ms = studioMs();
+  return [
+    ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
+    ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
+    ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
+    ...(ms ? [
+      ['People', ms.title || 'Studio', () => openStudioTool(ms, 'people'), 'characters places cast glossary'],
+      ['Days', ms.title || 'Studio', () => openStudioTool(ms, 'days'), 'writing pace streak word count'],
+      ['Versions', ms.title || 'Studio', () => openStudioTool(ms, 'versions'), 'snapshots drafts history'],
+    ] : []),
+    ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
+    ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
+  ].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
+};
 
 /** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either. */
 const inPlace = (x, loose) => { const some = x.within ? loose.filter(t => !isSmall(t.s)) : [], own = some.filter(t => seek(x.folded, t) >= 0); return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose); };
@@ -382,8 +404,9 @@ function askFor(words) {
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
-    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
-    const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
+    const wantPlans = A.manuscripts.length > 0;
+    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = wantPlans ? 4 : 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
+    const here = (part, quiet = false) => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && !quiet && searching() && field.value === words) look(false); };
     // Indexing can change the snapshot while a passage worker is reading it.
     // Retry that read once. A busy index must not erase a known chapter name.
     const read = () => passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words);
@@ -397,9 +420,10 @@ function askFor(words) {
       }
     };
     try {
-      await Promise.all([ // the books are asked first, and do not wait for the notes
+      await Promise.all([ // the books are asked first, and do not wait for the notes or chapter plans
         chapters(words, ctrl.signal).then(chapters => here({ chapters })),
-        Promise.all([inBooks(), planHits(words, ctrl.signal).catch(() => [])]).then(([found, plans]) => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, plans, words: found.hits.map(hitOf), total: found.total })),
+        inBooks().then(found => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, words: found.hits.map(hitOf), total: found.total })),
+        wantPlans ? planHits(words, ctrl.signal).catch(() => []).then(plans => here({ plans }, !plans.length)) : null,
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
         // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
         Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
@@ -601,6 +625,7 @@ const noteAt = hash => {
   return m && dec(m[1]);
 };
 const noteIt = () => {
+  if (isAutoPicked()) return;
   const r = state.route;
   if (!r?.arg || (r.surface !== 'reader' && r.surface !== 'studio')) return;
   const at = r.hash.split('?')[0];
@@ -609,7 +634,7 @@ const noteIt = () => {
   // An address may name a book, not a chapter of it: the Reader moves on to the chapter, and that is what is asked for.
   if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => store.set('lately.book', { at, work: t.workId || t.id, title: t.title || t.label || '' }), () => {});
 };
-on('route', noteIt); on('address', noteIt); // a Reader and a draft run on into the next chapter
+on('route', noteIt); on('address', noteIt); on('picked:touched', noteIt); // a Reader and a draft run on into the next chapter
 /** What stands at an address, by its own name: a book, a chapter of yours, a note. Null for any other place. */
 function thingAt(hash) {
   const path = noteAt(hash);
@@ -654,7 +679,7 @@ function lately(full) {
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
     const x = thingAt(e.hash);
-    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i, trailIndex: i });
   }
   // What you were in before this window was opened, in the order you left it.
   for (const what of store.get('lately', [])) {
@@ -1303,6 +1328,7 @@ function open(x) {
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
+  else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
@@ -1434,8 +1460,8 @@ function refreshResults() {
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
   cancelAsking(); things = null; line?.it?.stop?.(); line = null; whereOf.clear(); asked.clear();
-  if (searching()) { look(false); wanted = enter; }
+  if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
-on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching()) look(false); });
+on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
