@@ -8,10 +8,17 @@ const noon = (day) => new Date(day + 'T12:00:00');
 const monday = (day) => { const d = noon(day); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return dayOf(d); };
 const long = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const month = (day) => noon(day).toLocaleDateString('en-GB', { month: 'long', ...(day.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) });
+const CAME = { pasted: 'pasted', quoted: 'quoted', suggested: 'suggested', restored: 'brought back' };
 let lines = 0;
 
 /** choose(version id) is called when you choose another entry. num(n) writes a number as the page does. */
 export function makeTimeline({ choose, num = String }) {
+  // What a day added and took away, in words.
+  const told = (d = {}) => {
+    const out = [], put = (n, what) => { if (n) out.push(`${num(n)} ${what}`); };
+    put(d.written, 'written'); put(d.untold?.added, 'added'); for (const k in CAME) put(d.came?.[k], CAME[k]); put(d.elsewhere, 'from elsewhere'); put((d.out || 0) + (d.untold?.out || 0), 'taken out');
+    return out;
+  };
   const own = 'ht-' + ++lines + '-';
   const list = h('div', { class: 'ht-list', role: 'listbox', tabindex: '0', 'aria-label': 'Days you wrote and versions you named' });
   const beneath = h('div', { class: 'ht-beneath', hidden: true });
@@ -22,12 +29,13 @@ export function makeTimeline({ choose, num = String }) {
   const ofDay = (versions, day) => (versions.findLast((v) => dayOf(new Date(v.at)) === day) || versions.find((v) => dayOf(new Date(v.at)) < day) || versions.at(-1)).id;
 
   function set(versions, days) {
+    const record = new Map((days || []).map((d) => [d.day, d]));
     const written = new Map((days || []).map((d) => [d.day, d.written || 0]));
     for (const v of versions) { const k = dayOf(new Date(v.at)); if (!written.has(k)) written.set(k, 0); }
     const most = Math.max(1, ...written.values());
     const weeks = new Map();
     const week = (day) => { const k = monday(day); if (!weeks.has(k)) weeks.set(k, { days: [], named: [] }); return weeks.get(k); };
-    for (const [day, n] of written) week(day).days.push({ key: 'd:' + day, day, id: ofDay(versions, day), n });
+    for (const [day, n] of written) week(day).days.push({ key: 'd:' + day, day, id: ofDay(versions, day), n, told: told(record.get(day)) });
     for (const v of versions) if (v.name) { const d = new Date(v.at); week(dayOf(d)).named.push({ key: v.id, day: dayOf(d), id: v.id, name: v.name, at: d.getTime() }); }
 
     all = []; rows = [];
@@ -47,7 +55,7 @@ export function makeTimeline({ choose, num = String }) {
           d.column = (noon(d.day).getDay() + 6) % 7;
           d.time = noon(d.day).getTime();
           row.push(d);
-          return option(d, { class: 'ht-day', style: `grid-column:${d.column + 1};--much:${(d.n / most).toFixed(3)}`, 'aria-label': `${long(noon(d.day))}${d.n ? `, ${num(d.n)} written` : ''}` }, h('b', null, String(noon(d.day).getDate())), h('i', null));
+          return option(d, { class: 'ht-day', style: `grid-column:${d.column + 1};--much:${(d.n / most).toFixed(3)}`, 'aria-label': [long(noon(d.day)), ...d.told].join(', ') }, h('b', null, String(noon(d.day).getDate())), h('i', null));
         })));
         rows.push(row);
       }
@@ -102,7 +110,10 @@ export function makeTimeline({ choose, num = String }) {
       pick(entry, false);
       return key.startsWith('d:') ? entry?.id : key;
     },
-    beneath(node) { beneath.hidden = !node; beneath.replaceChildren(...(node ? [node] : [])); },
+    beneath(node) {
+      beneath.hidden = !node;
+      beneath.replaceChildren(...(node ? [on?.told?.length ? h('p', { class: 'ht-told' }, on.told.join('  ·  ')) : null, node].filter(Boolean) : []));
+    },
     destroy() { el.remove(); },
   };
 }
