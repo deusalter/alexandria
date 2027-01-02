@@ -12,7 +12,7 @@ import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
-import { against, changeIn, cutBy, find, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
+import { against, asItWas, changeIn, cutBy, find, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
 import { sentenceOf } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
@@ -524,6 +524,130 @@ await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it 
   const t2 = (await b.call('POST', `/asked/${r2.id}/take`, { only: ['c1', 'c2'] })).asked;
   equal(b.chapter(2), '\n', 'emptied chapter is never restored or written into');
   equal(t2.stayed, ['c1', 'c2'], 'changes stay unapplied');
+});
+
+await check('Step back follows notes renamed or moved outside the app, even after a restart or an unrelated edit', async () => {
+  const BRAM = 'The Salt Assize/People/Bram.md', BRAM_TEXT = 'Bram walks the north wall.\n\nHe carries an iron lantern.\n';
+  const a = await open({ notes: { [BRAM]: BRAM_TEXT } });
+  says(
+    { ref: 'note:' + BRAM, words: 'an iron lantern.', instead: 'a brass lantern.' },
+    { page: 'People/Bram Ledger', text: 'Bram keeps the gate tally.' },
+  );
+  const r = await a.ask({ about: { path: BRAM }, ask: 'Update Bram.' });
+  ok(a.note(BRAM).includes('a brass lantern.') && a.note('The Salt Assize/People/Bram Ledger.md'), 'work written');
+
+  // Rename and move both notes outside the app, plus add an unrelated edit to the changed note, then restart.
+  const notesDir = path.join(a.dir, 'memory', 'notes');
+  const castDir = path.join(notesDir, 'The Salt Assize', 'Cast');
+  fs.mkdirSync(castDir, { recursive: true });
+  const movedBram = 'The Salt Assize/Cast/Bram North.md';
+  const movedLedger = 'The Salt Assize/Cast/Bram Record.md';
+  fs.renameSync(path.join(notesDir, BRAM), path.join(notesDir, movedBram));
+  fs.renameSync(path.join(notesDir, 'The Salt Assize/People/Bram Ledger.md'), path.join(notesDir, movedLedger));
+  fs.writeFileSync(path.join(notesDir, movedBram), fs.readFileSync(path.join(notesDir, movedBram), 'utf8').replace('north wall.', 'north wall at dusk.'));
+  await a.srv.close();
+  await a.start();
+
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed], ['back', undefined], 'Step back reaches both notes moved outside the app');
+  equal(a.note(movedBram), 'Bram walks the north wall at dusk.\n\nHe carries an iron lantern.\n', 'agent edit undone while outside edit stays');
+  equal(a.note(movedLedger), null, 'renamed new page moved to trash');
+  equal([back.changes[0].path, back.pages[0].path], [movedBram, movedLedger], 'record updated to new paths');
+
+  // Put it in again works at the new paths too.
+  const again = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+  equal([again.state, again.stayed], ['done', undefined], 'Put it in again succeeds at moved paths');
+  ok(a.note(movedBram).includes('a brass lantern.') && a.note(movedLedger), 'restored at new paths');
+});
+
+await check('a new page still steps back after a linked note is renamed, unless you also edited the page yourself', async () => {
+  const rename = async (a, from, to) => {
+    const res = await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token },
+      body: JSON.stringify({ from, to }),
+    });
+    equal(res.status, 200, await res.text());
+  };
+  const a = await open();
+  says({ page: 'People/Bram Dossier', text: 'Notes on [[Ines Quarrie]] and [[The salt law]].' });
+  const r1 = await a.ask({ ask: 'Create dossier.' });
+  const dossier = 'The Salt Assize/People/Bram Dossier.md';
+  ok(a.note(dossier).includes('[[Ines Quarrie]]'), 'new page links to Ines Quarrie');
+
+  await rename(a, 'The Salt Assize/People/Ines Quarrie.md', 'The Salt Assize/People/Ines Marsh.md');
+  ok(a.note(dossier).includes('[[Ines Marsh]]'), 'app rewrote link in new page');
+  const back1 = (await a.call('POST', `/asked/${r1.id}/back`, {})).asked;
+  equal([back1.state, back1.stayed, a.note(dossier)], ['back', undefined, null], 'app link rewrite does not block Step back');
+
+  // Negative case: if you edited the new page yourself before a link rewrite, Step back must keep it.
+  says({ page: 'People/Cora Dossier', text: 'Notes on [[The salt law]].' });
+  const r2 = await a.ask({ about: { path: 'The Salt Assize/People/Ines Marsh.md' }, ask: 'Create second dossier.' });
+  const dossier2 = 'The Salt Assize/People/Cora Dossier.md';
+  await saveNote(a.dir, dossier2, a.note(dossier2) + '\nMy own note.\n');
+  await rename(a, 'The Salt Assize/World/The salt law.md', 'The Salt Assize/World/The brine law.md');
+  ok(a.note(dossier2).includes('[[The brine law]]') && a.note(dossier2).includes('My own note.'), 'both your edit and link rewrite stand');
+  const back2 = (await a.call('POST', `/asked/${r2.id}/back`, {})).asked;
+  equal([back2.state, back2.stayed], ['done', ['p1']], 'page edited by you stays on Step back');
+  ok(a.note(dossier2).includes('My own note.'), 'your words kept');
+});
+
+await check('a folder renamed while the agent works does not come back when new pages land', async () => {
+  const rename = async (a, from, to) => {
+    const res = await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token },
+      body: JSON.stringify({ from, to }),
+    });
+    equal(res.status, 200, await res.text());
+  };
+  const a = await open();
+  const notesDir = path.join(a.dir, 'memory', 'notes');
+  says(
+    { first: async () => { await rename(a, 'The Salt Assize/People', 'The Salt Assize/Characters'); } },
+    { ...HERS, ref: 'note:The Salt Assize/People/Ines Quarrie.md' },
+    { page: 'People/Alder', text: 'Alder guards the south pier.' },
+    { page: 'The Salt Assize/People/Cora', text: 'Cora keeps the harbour bell.' },
+  );
+  const r = await a.ask({ about: { path: 'The Salt Assize/People/Ines Quarrie.md' }, ask: 'Add companions.' });
+  equal(fs.existsSync(path.join(notesDir, 'The Salt Assize', 'People')), false, 'old People folder was not recreated');
+  equal(r.pages.map((p) => [p.state, p.path]), [['made', 'The Salt Assize/Characters/Alder.md'], ['made', 'The Salt Assize/Characters/Cora.md']], 'new pages landed in renamed folder');
+  ok(a.note('The Salt Assize/Characters/Alder.md') && a.note('The Salt Assize/Characters/Cora.md'), 'files written under Characters');
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed, a.note('The Salt Assize/Characters/Alder.md'), a.note('The Salt Assize/Characters/Cora.md')], ['back', undefined, null, null], 'Step back removes both cleanly');
+
+  // Chained rename: subfolder renamed, then root novel folder renamed while agent works.
+  says(
+    { first: async () => { await rename(a, 'The Salt Assize/Characters', 'The Salt Assize/Cast'); await rename(a, 'The Salt Assize', 'Salt'); } },
+    { page: 'Characters/Dorian', text: 'Dorian rows the ferry.' },
+  );
+  const r2 = await a.ask({ about: { path: 'The Salt Assize/Characters/Ines Quarrie.md' }, ask: 'Add ferryman.' });
+  equal(fs.existsSync(path.join(notesDir, 'Salt', 'Characters')), false, 'old subfolder not recreated under renamed root');
+  equal(fs.existsSync(path.join(notesDir, 'The Salt Assize')), false, 'old root folder not recreated');
+  equal(r2.pages[0].path, 'Salt/Cast/Dorian.md', 'page followed both renames');
+});
+
+await check('mixed line endings, pure CRLF, and UTF-8 BOM are preserved across agent edits and Step back', async () => {
+  const MIXED_BOM = '\uFEFFFirst line.\r\nSecond line.\nThird line.\r\nFourth line.\n';
+  const CRLF_BOM = '\uFEFFAlpha.\r\nBeta.\r\n';
+  equal(asItWas(MIXED_BOM, '\uFEFFFirst line.\nSecond line, revised.\nThird part one.\nThird part two.\nFourth line.\n'), '\uFEFFFirst line.\r\nSecond line, revised.\nThird part one.\r\nThird part two.\r\nFourth line.\n', 'asItWas preserves per-line mixed endings and BOM');
+  equal(asItWas(CRLF_BOM, '\uFEFFAlpha.\nBeta.\nGamma.\n'), '\uFEFFAlpha.\r\nBeta.\r\nGamma.\r\n', 'asItWas keeps pure CRLF and BOM');
+
+  const REL_MIXED = 'The Salt Assize/People/Mixed.md';
+  const REL_CRLF = 'The Salt Assize/People/Crlf.md';
+  const a = await open({ notes: { [REL_MIXED]: MIXED_BOM, [REL_CRLF]: CRLF_BOM } });
+  says(
+    { ref: 'note:' + REL_MIXED, words: 'Second line.', instead: 'Second line, revised.' },
+    { ref: 'note:' + REL_MIXED, words: 'Third line.', instead: 'Third part one.\nThird part two.' },
+    { ref: 'note:' + REL_CRLF, words: 'Beta.', instead: 'Beta, updated.' },
+  );
+  const r = await a.ask({ about: { path: REL_MIXED }, ask: 'Revise lines.' });
+  equal(a.note(REL_MIXED), '\uFEFFFirst line.\r\nSecond line, revised.\nThird part one.\r\nThird part two.\r\nFourth line.\n', 'mixed file keeps exact per-line endings and BOM after agent edit');
+  equal(a.note(REL_CRLF), '\uFEFFAlpha.\r\nBeta, updated.\r\n', 'CRLF file keeps CRLF and BOM after agent edit');
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed], ['back', undefined], 'Step back succeeds');
+  equal(a.note(REL_MIXED), MIXED_BOM, 'mixed file returns byte-for-byte identical after Step back');
+  equal(a.note(REL_CRLF), CRLF_BOM, 'CRLF file returns byte-for-byte identical after Step back');
 });
 
 await end();

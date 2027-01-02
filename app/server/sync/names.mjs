@@ -112,14 +112,22 @@ export function detectCloudPlaceholder(fileName, stat = null) {
 }
 
 /** The names beside a file, ready to be asked many times: `parseConflictFilename` takes it in place of a list. */
+const siblingLookupCache = new WeakMap();
 export function buildSiblingLookup(siblingNames) {
   if (siblingNames instanceof Map) return siblingNames;
+  if (Array.isArray(siblingNames)) {
+    const cached = siblingLookupCache.get(siblingNames);
+    if (cached && cached.count === siblingNames.length) return cached.map;
+  }
   const map = new Map();
   if (!siblingNames) return map;
   for (const name of siblingNames) {
     if (typeof name !== 'string' || !name) continue;
     const key = canonicalPathKey(name);
     if (!map.has(key)) map.set(key, name);
+  }
+  if (Array.isArray(siblingNames)) {
+    siblingLookupCache.set(siblingNames, { count: siblingNames.length, map });
   }
   return map;
 }
@@ -190,7 +198,7 @@ export function originalNameOf(fileName) {
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false, knownHosts = null, oneDriveDeviceOnly = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -350,7 +358,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     }
   }
 
-  if (!allowAmbiguous) return null;
+  if (!allowAmbiguous || oneDriveDeviceOnly) return null;
 
   // 5b. OneDrive / Windows ` - Copy` suffix (structured archive directories only)
   m = ONEDRIVE_COPY_CONFLICT_RE.exec(base);
@@ -415,7 +423,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
  * Strip one conflict suffix from `base` without requiring the stripped name to exist on disk yet.
  * Returns `{ candidate, provider, device, timestamp, unambiguous, knownHost, detail }` or `null`.
  */
-function stripOneConflictSuffix(base, { allowAmbiguous = false, anyStem = false, knownHosts = null } = {}) {
+function stripOneConflictSuffix(base, { allowAmbiguous = false, anyStem = false, knownHosts = null, oneDriveDeviceOnly = false } = {}) {
   if (!base || base.startsWith('.')) return null;
 
   let m = SYNCTHING_CONFLICT_RE.exec(base);
@@ -525,7 +533,7 @@ function stripOneConflictSuffix(base, { allowAmbiguous = false, anyStem = false,
     }
   }
 
-  if (!allowAmbiguous) return null;
+  if (!allowAmbiguous || oneDriveDeviceOnly) return null;
 
   m = ONEDRIVE_COPY_CONFLICT_RE.exec(base);
   if (m) {

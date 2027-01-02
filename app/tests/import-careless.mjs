@@ -41,6 +41,11 @@ try {
     assert.ok(said(one)[0].startsWith('The first word of it.') && said(one)[1].startsWith('And a second place. The road'), said(one)[1].slice(0, 60));
     assert.equal(more.length, 0, 'nothing after them: ' + more.map((c) => c.title));
   });
+  await check('what stands raised or lowered in the book stays so, on its own letters', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>Salt water is not H<sub>2</sub>O alone, and the field was x<sup>2</sup> wide. ${LONG}</p>` }, [['One', 'one.xhtml']]);
+    const b = one.blocks.find((x) => x.text.startsWith('Salt water'));
+    assert.deepEqual([b.sub, b.sup].map((r) => (r || []).map(([a, z]) => b.text.slice(a - 1, z))), [['H2'], ['x2']]);
+  });
   await check('a list of terms that calls nothing stays a list of terms', async () => {
     const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>${LONG}</p><dl><dt>Brine</dt><dd>Water that has kept its salt.</dd><dt>a</dt><dd>The first letter.</dd></dl>` }, [['One', 'one.xhtml']]);
     assert.deepEqual(one.footnotes, []); assert.ok(['Brine', 'Water that has kept its salt.', 'The first letter.'].every((w) => said(one).join('\n').includes(w)), said(one).join('|').slice(-120));

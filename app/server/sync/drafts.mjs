@@ -1,9 +1,12 @@
 // The lists that lie beside the chapters of a draft, when two computers have written them apart: what agents would change,
-// what they found that cannot both be true, and what you say of the names. Of each list everything stays. What was settled
+// what they found that cannot both be true, and what you say of the names and of what the book is after. Of each list everything
+// stays, and so it is with the letters about it, a file each. What was settled
 // on one computer is settled, for the other only did not know of it yet. Both computers come to the same file.
 import { hashOf } from '../given-ids.mjs';
 import { withManuscriptLock } from '../manuscripts/paths.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
 import { bothSaid } from '../people/index.mjs';
+import { bothPoetics, oneLetter } from '../readers/both.mjs';
 
 const isRecord = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 
@@ -35,11 +38,14 @@ const LISTS = {
   suggestions: { fits: Array.isArray, both: (a, b) => bothLists(a, b, ['agent', 'date', 'asked', 'chapter', 'kind', 'before', 'words', 'after', 'instead']) },
   disagreements: { fits: Array.isArray, both: (a, b) => bothLists(a, b, ['agent', 'date', 'name', 'about', 'first', 'second']) },
   people: { fits: isRecord, both: bothSaid },
+  poetics: { fits: isRecord, both: bothPoetics },
 };
-const PLACE = /^manuscripts\/(ms-[a-z0-9-]+)\/(suggestions|disagreements|people)\.json$/i;
+const LETTER = /^manuscripts\/(ms-[a-z0-9-]+)\/letters\/l-\d{4}-\d{2}-\d{2}-[a-f0-9]{6}\.json$/i;
+const PLACE = /^manuscripts\/(ms-[a-z0-9-]+)\/(suggestions|disagreements|people|poetics)\.json$/i;
 
 /** `{ id, inTurn, fits, both }` of a list beside a draft's chapters, or null. */
 export function listOfDraft(rel) {
-  const [, draft, name] = PLACE.exec(rel) || [];
-  return name ? { id: draft, inTurn: (base, fn) => withManuscriptLock(base, draft, fn), ...LISTS[name] } : null;
+  const [, draft, name] = PLACE.exec(rel) || [], [, its] = LETTER.exec(rel) || [], letters = (id) => (base, fn) => withArchiveLock(base, `letters-${id}`, fn);
+  if (its) return { id: its, inTurn: letters(its), fits: isRecord, both: oneLetter };
+  return name ? { id: draft, inTurn: name === 'poetics' ? letters(draft) : (base, fn) => withManuscriptLock(base, draft, fn), ...LISTS[name] } : null;
 }

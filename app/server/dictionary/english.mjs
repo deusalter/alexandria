@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import { unpack, unpackAsync } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
-import { afterFrame, inferPos, isProgressiveBe } from './context.mjs';
+import { afterFrame, inferPos, isProgressiveBe, verbSlot } from './context.mjs';
 import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
@@ -523,6 +523,9 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   if (self === 'cleave' && pos === 'verb' && nextWord === 'to') {
     if (promoteMatching(/stick or hold together/i)) return true;
   }
+  if (self === 'bound' && pos === 'adjective' && (nextWord === 'for' || nextWord === 'on' || beforeWords.some((w) => /^(?:whither|where|homeward|eastward|westward|northward|southward|outward|inward|seaward|landward|upward|downward)$/.test(w)))) {
+    if (promoteMatching(/headed or intending to head/i)) return true;
+  }
 
   if (!near.length && !nextWord) return false;
 
@@ -804,25 +807,70 @@ export function lookup(spelled, opts = null) {
     }
   }
 
-  // Cross-entry POS disambiguation for participles/past tenses whose own entry is adjective-only ("wrought",
-  // Webster-only "disseminated" (Min.)) while a competing `form` lemma is a verb ("work", "disseminate").
-  if (hasContext && ordered.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
+  // Cross-entry POS disambiguation for inflected verb forms (regular "-ed" / "'d" like "stopped", "disseminated",
+  // and irregular past/participles like "left", "found", "bound", "saw", "rose", "lay", "felt", "ground", "wound",
+  // "bore", "spoke", "fell", "wrought") when a competing `form` lemma is a verb.
+  if (ordered.length > 1 && !ordered[0].form && !ordered[0].compound && !ordered[0].contraction) {
     const e0 = ordered[0];
-    const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
-    const allowCrossVerb = !e0.groups || e0.word.toLowerCase() === 'wrought';
-    if (e0Pos === 'adjective' && allowCrossVerb) {
-      const verbIdx = ordered.findIndex((e, i) => i > 0 && e.form && e.groups?.some((g) => g.pos === 'verb'));
-      if (verbIdx > 0) {
-        const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos);
-        if (pos === 'verb') {
-          const [verbEntry] = ordered.splice(verbIdx, 1);
-          const vGroupIdx = verbEntry.groups.findIndex((g) => g.pos === 'verb');
-          if (vGroupIdx > 0) {
-            const [vg] = verbEntry.groups.splice(vGroupIdx, 1);
-            verbEntry.groups.unshift(vg);
+    const verbIdx = ordered.findIndex((e, i) => i > 0 && e.form && e.groups?.some((g) => g.pos === 'verb'));
+    if (verbIdx > 0) {
+      const verbEntry = ordered[verbIdx];
+      const promoteVerbLemma = () => {
+        const [picked] = ordered.splice(verbIdx, 1);
+        const vGroupIdx = picked.groups.findIndex((g) => g.pos === 'verb');
+        if (vGroupIdx > 0) {
+          const [vg] = picked.groups.splice(vGroupIdx, 1);
+          picked.groups.unshift(vg);
+        }
+        picked.matchedPos = 'verb';
+        ordered.unshift(picked);
+      };
+      const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
+      const isEdForm = /(?:ed|'d)$/.test(foldedSpelled);
+      const isIrregularForm = formsOf(dict, foldedSpelled).includes(fold(verbEntry.word));
+      const participle = isEdForm || isIrregularForm;
+      const lemmaVerbSenses = verbEntry.groups.find((g) => g.pos === 'verb')?.senses?.length || 0;
+      const e0VerbSenses = e0.groups?.find((g) => g.pos === 'verb')?.senses?.length || 0;
+
+      if (e0Pos === 'adjective' && (isEdForm || !e0.groups || e0.word.toLowerCase() === 'wrought')) {
+        // Regular "-ed" inflected form whose own entry is adjective-only (e.g. "stopped" = "(of a nose) blocked"):
+        // lead with the base verb unless sentence context clearly calls for the adjective.
+        const e0Senses = e0.groups?.[0]?.senses || [];
+        const narrowAdj = !e0.groups || (e0Senses.length <= 2 && lemmaVerbSenses >= 5 && (lemmaVerbSenses >= 8 || e0Senses.every((s) => /^\(of\b/i.test(s.definition || ''))));
+        if (hasContext) {
+          const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos, { inflectedVerb: true, participle: true, ownAdj: true });
+          if (pos === 'verb' || (pos !== 'adjective' && isEdForm && narrowAdj)) promoteVerbLemma();
+        } else if (isEdForm && narrowAdj) {
+          promoteVerbLemma();
+        }
+      } else if (hasContext && isIrregularForm && !isEdForm && e0Pos !== 'adjective') {
+        const afterTrim = String(after || '').trimStart();
+        const allCan = new Set([...(e0.groups || []).map((g) => g.pos), 'verb']);
+        const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true });
+        if (foldedSpelled === 'ground' && fold(verbEntry.word) === 'grind'
+            && /^(?:coffee|corn|wheat|grain|pepper|spice|spices|meat|beef|pork|lamb|glass|lens|lenses|cinnamon|ginger|nutmeg|cloves|almonds|oats|meal|chalk|pigment|ochre|flax|mustard)\b/i.test(afterTrim)) {
+          promoteVerbLemma();
+        } else if (pos === 'verb') {
+          const slot = verbSlot(before, after, hasPos);
+          if (!slot.baseOnly) {
+            if (foldedSpelled === 'lay' && fold(verbEntry.word) === 'lie') {
+              if (slot.intransitiveAfter) promoteVerbLemma();
+            } else if (foldedSpelled === 'wound' && fold(verbEntry.word) === 'wind') {
+              const windCue = slot.participleSlot || slot.singularThirdSubj
+                || /\b(?:round|around|up|down|through|back|off|tight|clock|watch|rope|cord|thread|wire|yarn|spring|path|river|road|stream)\b/i.test(afterTrim.slice(0, 48));
+              if (windCue) promoteVerbLemma();
+            } else if (foldedSpelled === 'bore' && fold(verbEntry.word) === 'bear'
+                && /^(?:a\s+|the\s+|an\s+)?(?:hole|holes|tunnel|well|shaft|passage|through|into)\b/i.test(afterTrim)) {
+              // Keep own verb "bore" (drill/make a hole).
+            } else if (foldedSpelled === 'saw' && fold(verbEntry.word) === 'see'
+                && /^(?:a\s+|the\s+|some\s+)?(?:log|logs|wood|timber|board|boards|plank|planks|branch|branches|lumber|tree|trees|in\s+half)(?![-\w])/i.test(afterTrim)) {
+              // Keep own verb "saw" (cut with a saw).
+            } else if (!e0VerbSenses) {
+              promoteVerbLemma();
+            } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
+              promoteVerbLemma();
+            }
           }
-          verbEntry.matchedPos = 'verb';
-          ordered.unshift(verbEntry);
         }
       }
     }
@@ -833,7 +881,7 @@ export function lookup(spelled, opts = null) {
   const wnCount = ordered.filter((e) => e.groups?.length).length;
   if (hasContext || /(?:'s|s'|eth|'st|'dst|edst)$/i.test(foldedSpelled)) {
     for (const entry of ordered) {
-      if (entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
+      if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-'))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
         const { pos, sure } = inferPos(spelled, before, after, can, hasPos);

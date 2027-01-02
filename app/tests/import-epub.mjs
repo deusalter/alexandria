@@ -776,6 +776,18 @@ async function run() {
       const noContainer = new AdmZip();
       noContainer.addFile('hello.txt', Buffer.from('hi'));
       await assert.rejects(() => importEpubBuffer(tmpArchive, noContainer.toBuffer(), 'nocontainer.epub'), (e) => e.statusCode === 400);
+      const badContainerXml = new AdmZip();
+      badContainerXml.addFile('META-INF/container.xml', Buffer.from('<a>'.repeat(105) + '</a>'.repeat(105), 'utf8'));
+      await assert.rejects(
+        () => importEpubBuffer(tmpArchive, badContainerXml.toBuffer(), 'badcontainer.epub'),
+        (e) => e.statusCode === 400 && /damaged|not really an EPUB/i.test(e.message) && !/container\.xml|package file/i.test(e.message)
+      );
+      const noRootfile = new AdmZip();
+      noRootfile.addFile('META-INF/container.xml', Buffer.from('<?xml version="1.0"?><container version="1.0"><rootfiles/></container>', 'utf8'));
+      await assert.rejects(
+        () => importEpubBuffer(tmpArchive, noRootfile.toBuffer(), 'norootfile.epub'),
+        (e) => e.statusCode === 400 && /damaged|not really an EPUB/i.test(e.message) && !/container\.xml|package file/i.test(e.message)
+      );
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });

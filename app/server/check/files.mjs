@@ -1,7 +1,8 @@
 // What may be done with a file without reading it wrongly: whether it is only in the cloud, whether it is one of our
 // own unfinished saves, and what becomes of such a save. Nothing here deletes anything.
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 /** Only the name our atomic write makes: `.<file>.<process>.<12 hex>.tmp`. Anything else ending in .tmp is yours. */
@@ -10,15 +11,49 @@ export const UNFINISHED_RE = /^\.(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/i;
 /** A dead process number says nothing on a synced folder, so an unfinished save must also be this old. */
 export const UNFINISHED_AGE_MS = 24 * 60 * 60 * 1000;
 
-const SYNCED_RE = /(^|[\\/])(OneDrive[^\\/]*|Dropbox[^\\/]*|iCloudDrive|iCloud Drive|Mobile Documents|Google Drive|My Drive)([\\/]|$)/i;
+const SYNCED_RE = /(^|[\\/])(OneDrive[^\\/]*|Dropbox[^\\/]*|iCloudDrive|iCloud Drive|Mobile Documents|Google ?Drive[^\\/]*|My Drive|CloudStorage)([\\/]|$)/i;
 
 /** The folder on the way whose name says that it is synced, or null. */
-export const syncedPart = (full) => SYNCED_RE.exec(full)?.[2] ?? null;
+export function syncedPart(full) {
+  const m = SYNCED_RE.exec(full);
+  if (!m) return null;
+  if (/^cloudstorage$/i.test(m[2])) {
+    const rest = full.slice(m.index + m[0].length).split(/[\\/]/).find(Boolean);
+    return rest || m[2];
+  }
+  return m[2];
+}
 
-export function isSyncedFolder(dir) {
+/** On macOS, check whether ~/Documents or ~/Desktop is backed by iCloud Drive via Mobile Documents. */
+export function macICloudFolderMatch(home = os.homedir()) {
+  const cloudDocs = path.posix.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs');
+  for (const name of ['Documents', 'Desktop']) {
+    const local = path.posix.join(home, name);
+    const cloud = path.posix.join(cloudDocs, name);
+    try {
+      const a = statSync(local), b = statSync(cloud);
+      if (a.dev === b.dev && a.ino === b.ino) return true;
+    } catch { /* absent or unreadable */ }
+    try {
+      if (realpathSync.native(local) === realpathSync.native(cloud)) return true;
+    } catch { /* absent or unreadable */ }
+  }
+  return false;
+}
+
+export function isSyncedFolder(dir, { platform = process.platform, home = os.homedir() } = {}) {
   const full = path.resolve(dir);
   const one = process.env.OneDrive;
-  return syncedPart(full) !== null || Boolean(one && full.toLowerCase().startsWith(one.toLowerCase() + path.sep));
+  if (syncedPart(full) !== null || Boolean(one && full.toLowerCase().startsWith(one.toLowerCase() + path.sep))) return true;
+  if (platform === 'darwin') {
+    const low = full.toLowerCase();
+    const inDocsOrDesk = ['Documents', 'Desktop'].some((name) => {
+      const root = path.posix.join(home, name).toLowerCase();
+      return low === root || low.startsWith(root + '/');
+    });
+    if (inDocsOrDesk && macICloudFolderMatch(home)) return true;
+  }
+  return false;
 }
 
 /**

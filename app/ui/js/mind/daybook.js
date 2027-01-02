@@ -12,6 +12,7 @@ import { go, hrefFor, openTarget, redraw } from '../router.js';
 import { inDay, placeAfter, spotAt, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
+import { saveMarks } from './marks-file.js';
 import { ofNotes, toNote, wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -309,21 +310,33 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     }
   } };
   const bookHeading = () => (one ? h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title)) : null);
+  // Your marks can be taken with you: those of this book, or all of them (or what Find kept in sight).
+  let shownMarks = null;
+  const take = only === 'marks' && days.length ? h('button', {
+    type: 'button',
+    class: 'db-take',
+    onclick: async () => {
+      if (take.disabled) return;
+      take.disabled = true;
+      try { await saveMarks(book, shownMarks); } finally { take.disabled = false; }
+    },
+  }, 'Save as Markdown') : null,
+    headings = () => [bookHeading(), take && !take.hidden ? take : null].filter(Boolean);
   // Among your marks only those stay that have the words you look for in the column.
   const narrow = typed => {
     const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
+    shownMarks = yes ? some.map(x => x.a) : null;
+    if (take) take.hidden = !some.length;
     head = last = from = '';
     at.length = 0;
-    const titleEl = bookHeading();
-    scroll.replaceChildren(...(titleEl ? [titleEl] : []));
+    scroll.replaceChildren(...headings());
     fill(some);
     if (typed && !some.length) scroll.append(h('div', { class: 'mind-empty' }, h('p', null, `No marks with “${typed}”`)));
     light(scroll.querySelectorAll('.db-quote q, .db-note > .mk-you'), typed);
   };
   if (only === 'marks' && days.length) narrow(P.find.value.trim());
   else {
-    const titleEl = bookHeading();
-    if (titleEl) scroll.append(titleEl);
+    scroll.append(...headings());
     fill(days);
   }
   const alone = writing && at.length === 1; // your first day is a page of its own, and the theme makes its number
@@ -533,7 +546,7 @@ async function follow(target, triggerEl = null) {
       act: () => go(b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId)),
     }));
     if (triggerEl?.isConnected) openMenu(triggerEl, items, { label: 'Choose a book' });
-    else items[0].act();
+    else if (location.hash.startsWith('#human-memory')) openMenu(null, items, { label: 'Choose a book' });
   }
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
@@ -805,7 +818,7 @@ function writeToday(P, has) {
   };
   let left = null, leftClosed = false; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault();
     const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
     if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
     e.preventDefault();

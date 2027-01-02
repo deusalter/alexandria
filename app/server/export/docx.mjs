@@ -1208,7 +1208,7 @@ function buildEssayTitleBlock(ms, options, smartTypography) {
   return body;
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+export function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = false) {
   if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
@@ -1235,7 +1235,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}, previ
   const preset = resolvePreset(ms, options);
   const font = resolveFont(preset, options);
   const sceneBreakGlyph = resolveSceneBreak(preset, options);
-  const smartTypography = options.smartTypography !== false;
+  // A Word file is written on in: it holds the characters that were typed.
+  const smartTypography = options.smartTypography === true;
   const paper = PAPER_SIZES[options.paperSize] || PAPER_SIZES.letter;
   const includeBibliography = options.includeBibliography !== false;
   const includeTitlePage =

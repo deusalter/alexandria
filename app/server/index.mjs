@@ -101,6 +101,7 @@ export const DEFERRED_ROUTE_HINTS = [
   ['/api/manuscripts', 'people.mjs'],
   ['/api/manuscripts', 'scholar.mjs'],
   ['/api/manuscripts', 'asked.mjs'],
+  ['/api/manuscripts', 'letters.mjs'],
   ['/api/studio/notes', 'asked.mjs'],
   ['/api/project-skills', 'asked.mjs'],
   ['/api/project-rules', 'asked.mjs'],

@@ -54,29 +54,137 @@ const KIND_DYE = {
 const kindDye = w => (w.mine || String(w.id || '').startsWith('ms-')) ? 'rose' : (KIND_DYE[w.kind] || 'lime');
 export const dyeOf = w => (w ? kindDye(w) : 'rose');   // a manuscript is yours
 
-// Dyed-silk cloth bindings: rich twill grounds with >= 6:1 ink contrast day & night
+// Natural-dye linen & woven cloth bindings: calm, close in strength (indigo, madder, weld, walnut, undyed; >= 6.5:1 ink contrast day & night)
 const CLOTH_DAY = {
-  lapis:   { bg: '#1D337A', ink: '#F5F4EE', trim: '#E8A825' },
-  violet:  { bg: '#4E2274', ink: '#F6F3FA', trim: '#E5B24A' },
-  ink:     { bg: '#232645', ink: '#F3F4F1', trim: '#E88800' },
-  sun:     { bg: '#C78E18', ink: '#1B1A2B', trim: '#1C2030' },
-  leaf:    { bg: '#155946', ink: '#F3F7F4', trim: '#E8A825' },
-  azur:    { bg: '#16538A', ink: '#F3F7FA', trim: '#E8A825' },
-  scarlet: { bg: '#96231A', ink: '#FAF4F0', trim: '#F2B84B' },
-  rose:    { bg: '#8C1744', ink: '#FAF3F6', trim: '#F2A71B' },
-  lime:    { bg: '#515714', ink: '#F6F7EE', trim: '#E8B838' },
+  lapis:   { bg: '#263A5C', ink: '#F3EFE6', trim: '#8FA0B8' }, // woad indigo
+  violet:  { bg: '#582B36', ink: '#F5EFEA', trim: '#C39AA2' }, // botanical madder-wine
+  ink:     { bg: '#2C3449', ink: '#F2EFE7', trim: '#9DA4BC' }, // deep indigo-slate
+  sun:     { bg: '#5E532F', ink: '#F5F0E3', trim: '#C4B98F' }, // natural weld-ochre
+  leaf:    { bg: '#4B4034', ink: '#F4EFE6', trim: '#BAA892' }, // walnut bark
+  azur:    { bg: '#2A4357', ink: '#F2F0E8', trim: '#92ACB8' }, // pale woad
+  scarlet: { bg: '#683036', ink: '#F6F0EB', trim: '#CBA2A6' }, // deep madder
+  rose:    { bg: '#7E363E', ink: '#FAF2EE', trim: '#D6B47B' }, // madder-linen manuscripts
+  lime:    { bg: '#6D6555', ink: '#F7F3E9', trim: '#CFC6B2' }, // undyed raw linen
 };
 const CLOTH_NIGHT = {
-  lapis:   { bg: '#1C2F6B', ink: '#F2F3F7', trim: '#F2A429' },
-  violet:  { bg: '#422063', ink: '#F3EEF9', trim: '#F2A429' },
-  ink:     { bg: '#262847', ink: '#EFEFE9', trim: '#F2A429' },
-  sun:     { bg: '#7D540D', ink: '#FAF5E8', trim: '#F5C451' },
-  leaf:    { bg: '#144D3D', ink: '#EEF6F2', trim: '#F2A429' },
-  azur:    { bg: '#154775', ink: '#EEF5FA', trim: '#F2A429' },
-  scarlet: { bg: '#7D1E18', ink: '#F9F0EC', trim: '#F5B84B' },
-  rose:    { bg: '#7A163D', ink: '#F9EEF3', trim: '#F2A429' },
-  lime:    { bg: '#444A14', ink: '#F3F5E8', trim: '#E8C24A' },
+  lapis:   { bg: '#233350', ink: '#EFEBE0', trim: '#8294AC' },
+  violet:  { bg: '#4B2530', ink: '#F2EBE5', trim: '#B68E96' },
+  ink:     { bg: '#272E42', ink: '#EEEBE2', trim: '#9198B0' },
+  sun:     { bg: '#52492A', ink: '#F1ECE0', trim: '#B8AD86' },
+  leaf:    { bg: '#42372C', ink: '#EFEAE0', trim: '#AE9C88' },
+  azur:    { bg: '#243A4C', ink: '#EEECE3', trim: '#849EA8' },
+  scarlet: { bg: '#5B292F', ink: '#F3ECE7', trim: '#BE969A' },
+  rose:    { bg: '#72323A', ink: '#F7EEEA', trim: '#CCA870' },
+  lime:    { bg: '#5B5448', ink: '#F1EDE3', trim: '#BFB6A2' },
 };
+
+const svHash = s => {
+  let h = 2166136261 >>> 0;
+  s = String(s || '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+};
+
+/** Resolve the single volume being read now from the same source as the left bar's Reader entry. */
+function activeReadingId(all, target = kit.readerTarget(null, { openedOnly: true })) {
+  const list = (all && all.length ? all : kit.A.works) || [];
+  const eligible = w => w && !w.offered && !kit.unknown(w) && !String(w.id || '').startsWith('ms-');
+  if (target?.work?.id) {
+    const hit = list.find(w => w.id === target.work.id && eligible(w));
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+/** Balanced 2-line split for stitched linen title tapes. */
+function twoLineMax(words, px, measure) {
+  let best = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const m = Math.max(measure(words.slice(0, k).join(' '), px), measure(words.slice(k).join(' '), px));
+    if (m < best) best = m;
+  }
+  return best;
+}
+
+/** Fit a stitched undyed linen title tape on roughly a third of standing volumes,
+ *  strictly inside the spine and clearly shorter than it; long titles stay directly on the cloth. */
+function fitLinenTape(book, w, b, { u, small, measure }) {
+  if (svHash('sv-tape:' + w.id) % 3 !== 0) return;
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim();
+  if (!spine || !span || !text) return;
+  const padY = (small ? 1.6 : 2.8) * u;
+  const padX = (small ? 1.2 : 1.9) * u;
+  const bdr = 2;
+  const sideCloth = (small ? 2.0 : 2.8) * u;
+  const maxW = b.w - 2 * sideCloth;
+  const maxH = b.label ? b.h * 0.44 : b.h * 0.60;
+  if (maxW < 10 * u || maxH < 24 * u) return;
+  const minPx = (small ? 9.5 : 10.5) * u;
+  const words = text.split(/\s+/).filter(Boolean);
+  const scales = [1, 0.93];
+
+  for (const sc of scales) {
+    const px = b.px * sc;
+    if (px < minPx) break;
+    const len = measure(text, px);
+    const plateH = Math.ceil(len * 1.04 + 2 * padY + bdr + 2);
+    const plateW = px * 1.18 + 2 * padX + bdr;
+    if (plateH <= maxH && plateW <= maxW) {
+      book.classList.add('sv-taped');
+      if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+      spine.style.whiteSpace = 'nowrap';
+      span.style.height = '';
+      return;
+    }
+  }
+
+  if (words.length >= 2) {
+    for (const sc of scales) {
+      const px = b.px * sc;
+      if (px < minPx) break;
+      const lineLen = twoLineMax(words, px, measure);
+      const innerH = Math.ceil(lineLen * 1.10 + 3);
+      const plateH = innerH + Math.ceil(2 * padY + bdr);
+      const plateW = px * 1.18 * 2 + 2 * padX + bdr;
+      if (plateH <= maxH && plateW <= maxW) {
+        book.classList.add('sv-taped');
+        if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+        spine.style.whiteSpace = '';
+        span.style.height = plateH + 'px';
+        return;
+      }
+    }
+  }
+}
+
+/** Woven undyed linen selvedge tape along the shelf floor. */
+function drawLoomTape(at, { u, floor, width, small }) {
+  const W = Math.max(1, Math.round(width));
+  const barH = (small ? 3.8 : 5.2) * u;
+  const H = Math.ceil(barH + 2);
+  const f = n => +n.toFixed(2);
+  const svg = svgEl('svg', {
+    class: 'sv-shelf-tape' + (small ? ' is-case' : ''),
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    style: `top:${floor.toFixed(1)}px`,
+    'aria-hidden': 'true',
+  });
+  svg.append(svgEl('rect', { class: 'sv-tp-bg', x: 0, y: 0.5, width: W, height: f(barH) }));
+  // Quiet woven weft picks along the selvedge tape
+  const step = Math.max(5, Math.round((small ? 8 : 6) * u));
+  let weaveD = '';
+  for (let x = 2; x < W - 2; x += step) {
+    weaveD += `M${f(x)} ${f(barH * 0.28 + 0.5)}h${f(step * 0.45)}`;
+  }
+  if (weaveD) svg.append(svgEl('path', { class: 'sv-tp-weft', d: weaveD }));
+  svg.append(svgEl('line', { class: 'sv-tp-edge', x1: 0, y1: 0.5, x2: W, y2: 0.5 }));
+  svg.append(svgEl('line', { class: 'sv-tp-edge', x1: 0, y1: f(barH + 0.5), x2: W, y2: f(barH + 0.5) }));
+  at.append(svg);
+}
 
 // Among your sources a thread tells how old each one is (ages.js).
 let ages = null;
@@ -193,17 +301,28 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m.day(tintRgb))),
-    opening: kit.later(() => import('./opening.js').then(m => m.opening)),
+    opening: kit.later(() => Promise.all([import('./opening.js'), document.fonts.load('700 40px "Vollkorn"', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')]).then(([m]) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // Dyed-silk cloth bindings on a woven shelf: standing spines and face-out covers with woven bands and a marigold reading ribbon.
+    // Calm natural-dye linen bindings (indigo, madder, weld, walnut, undyed), stitched linen tapes on a few,
+    // running stitch strictly on manuscripts below lettering, and a woven linen selvedge shelf tape.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
       if (ctx.plate && ctx.all[0]) el.dataset.svDye = kindDye(ctx.all[0]);
+      let cacheKey = '', cachedNowId = null;
+      const nowId = () => {
+        const works = kit.A.works || ctx.all || [];
+        const target = kit.readerTarget(null, { openedOnly: true });
+        const key = `${works.length}|${works[0]?.id || ''}|${target?.work?.id || ''}`;
+        if (key !== cacheKey) { cacheKey = key; cachedNowId = activeReadingId(works, target); }
+        return cachedNowId;
+      };
       kit.stand(el, ctx, {
         spine: { font: '500 "Crimson Pro"' }, cover: { font: '600 "Crimson Pro"' }, air: 60,
-        dress(book, w, b, { night }) {
+        dress(book, w, b, look) {
+          const { u, night, small } = look;
           const dye = kindDye(w), pal = (night ? CLOTH_NIGHT : CLOTH_DAY)[dye] || (night ? CLOTH_NIGHT : CLOTH_DAY).lapis;
+          const mine = String(w.id || '').startsWith('ms-');
           book.dataset.svDye = dye;
           if (kit.unknown(w)) return;
           book.style.setProperty('--sv-bg', pal.bg);
@@ -213,14 +332,45 @@ kit.registerTheme({
           const own = b.face && kit.hasPicture(w);
           if (!own) {
             book.prepend(h('i', { class: 'sv-head', 'aria-hidden': 'true' }), h('i', { class: 'sv-foot', 'aria-hidden': 'true' }));
-            if (b.face) book.prepend(h('i', { class: 'sv-frame', 'aria-hidden': 'true' }));
+            if (b.face) {
+              book.prepend(h('i', { class: 'sv-frame', 'aria-hidden': 'true' }));
+            } else if (!b.flat && !w.offered) {
+              if (mine) {
+                // Vertical ochre-linen running stitch ONLY on manuscripts, strictly in free space below lettering.
+                // Manuscripts render in Vollkorn (wider than Crimson Pro), so add extra reach margin.
+                const sp = book.querySelector('.st-spine');
+                const txt = sp?.querySelector(':scope > span')?.textContent?.trim() || '';
+                const px = parseFloat(sp?.style.fontSize) || b.px || 14 * u;
+                const insetTop = Math.max(13 * u, b.h * 0.046);
+                const avail = Math.max(12, b.h - insetTop * 2);
+                const fullLen = txt && look.measure ? look.measure(txt, px) * 1.24 : 0;
+                const free = kit.spineFreeBand(book, b, look, {
+                  gap: (small ? 10 : 14) * u,
+                  bottomReserve: (small ? 10 : 14) * u,
+                });
+                const safeTop = Math.max(free.freeTop, insetTop + Math.min(avail, fullLen) + (small ? 10 : 14) * u);
+                const safeH = Math.max(0, free.freeBot - safeTop);
+                if (safeH >= (small ? 18 : 26) * u) {
+                  book.prepend(h('i', {
+                    class: 'sv-run-stitch',
+                    'aria-hidden': 'true',
+                    style: {
+                      top: Math.round(safeTop) + 'px',
+                      height: Math.round(safeH) + 'px',
+                    },
+                  }));
+                }
+              } else {
+                fitLinenTape(book, w, b, look);
+              }
+            }
           }
-          if (far(w) > 0) book.append(h('i', { class: 'sv-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          if (far(w) > 0 && !mine) book.append(h('i', { class: 'sv-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
           if (n && !ctx.plate) book.append(h('span', { class: 'sv-stitches', 'aria-hidden': 'true' }, ...Array.from({ length: n }, () => h('i'))));
-          if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'sv-ribbon', 'aria-hidden': 'true' }));
+          if (!mine && w.id === nowId()) book.append(h('i', { class: 'sv-ribbon', 'aria-hidden': 'true' }));
         },
-        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'sv-shelf-rail', style: { top: floor + 'px' } })); },
+        row: (at, look) => { if (!ctx.plate && !ctx.alone) drawLoomTape(at, look); },
       });
     },
 

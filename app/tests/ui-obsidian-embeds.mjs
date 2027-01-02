@@ -241,8 +241,12 @@ try {
     must(await far.locator('.md-box').isDisabled(), 'a box that ticks nothing can be pressed');
     await far.locator('a.wl.new').focus();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => location.hash.endsWith('/Sub/Not%20yet.md'));
-    must(fs.existsSync(path.join(root, 'Sub', 'Not yet.md')), 'made beside the note that speaks of it');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('#human-memory/new/Sub?name=Not yet'));
+    await page.waitForSelector('.md-edit:focus');
+    must(!fs.existsSync(path.join(root, 'Sub', 'Not yet.md')), 'empty file not created before typing');
+    await page.keyboard.type('First words beside Far.');
+    await waitForCondition(() => fs.existsSync(path.join(root, 'Sub', 'Not yet.md')), 'made beside the note that speaks of it');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Sub/Not yet.md'));
     must(fs.readFileSync(path.join(root, 'Sub', 'Far.md'), 'utf8') === 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'Far.md was modified');
   });
 
@@ -262,8 +266,12 @@ try {
     must((await links.filter({ hasText: 'the web' }).getAttribute('href')) === 'https://example.org/a.md', 'an address of the web stays as it is');
     must(decodeURIComponent(await links.filter({ hasText: 'the quay' }).getAttribute('href')) === '#human-memory/n/Sub/Near.md?at=Old quay', 'it leads to ' + (await links.filter({ hasText: 'the quay' }).getAttribute('href')));
     await links.filter({ hasText: 'a new one' }).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('#human-memory/new/Sub?name=Made here'));
+    await page.waitForSelector('.md-edit:focus');
+    must(!fs.existsSync(path.join(root, 'Sub', 'Made here.md')), 'empty file not created before typing');
+    await page.keyboard.type('Made along the relative way.');
+    await waitForCondition(() => fs.existsSync(path.join(root, 'Sub', 'Made here.md')), 'made where the way leads');
     await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Sub/Made here.md'));
-    must(fs.existsSync(path.join(root, 'Sub', 'Made here.md')), 'made where the way leads');
   });
 
   await runner.check('a heading with a # in its name is found, and one in a folded callout is unfolded', async () => {
@@ -379,7 +387,7 @@ try {
   });
 
   await runner.check('a link in a new note leads on at once, before the note was kept for the first time', async () => {
-    for (const [words, name, made] of [['[quick](./Quick new.md)', 'quick', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other/Far new.md']]) {
+    for (const [words, name, folder, title, made] of [['[quick](./Quick new.md)', 'quick', 'Sub', 'Quick new', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other', 'Far new', 'Other/Far new.md']]) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Sub`);
       await page.waitForSelector('.fp');
       await pressShortcut(page, 'n');
@@ -389,8 +397,12 @@ try {
       await page.keyboard.insertText(words);
       await page.locator('.md-edit').evaluate(x => x.blur());
       await page.locator('.sheet a.wl', { hasText: name }).click();
+      await page.waitForFunction(([f, t]) => decodeURIComponent(location.hash).includes(`#human-memory/new/${f}?name=${t}`), [folder, title]);
+      await page.waitForSelector('.md-edit:focus');
+      must(!fs.existsSync(path.join(root, made)), made + ' was created before typing');
+      await page.keyboard.type('Saved from the new link.');
+      await waitForCondition(() => fs.existsSync(path.join(root, made)), made + ' was not made');
       await page.waitForFunction(to => decodeURIComponent(location.hash).endsWith('/' + to), made);
-      must(fs.existsSync(path.join(root, made)), made + ' was not made');
     }
   });
 

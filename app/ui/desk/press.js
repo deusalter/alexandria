@@ -238,5 +238,5 @@ export function makePress(o) {
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   Promise.resolve(o.cites).then((c) => { if (!c || dead) return; cites = { ...c, first: c.style }; held = c.gone ? null : c.style; draw(); }, () => { /* the pages are drawn all the same */ });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); unwatch?.(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, skip: () => kinds.querySelector('[aria-checked="true"]'), again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); unwatch?.(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
 }

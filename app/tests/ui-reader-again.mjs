@@ -3,8 +3,10 @@
 import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
 
 const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK, 'w-phaedrus', 'w-moby-dick']), { check } = t.runner;
-const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p, id = BOOK) => p.locator('#book-' + id);
-const shelf = async (p, id = BOOK) => { await go(p, '#library/' + id); await p.waitForSelector(`#book-${id}[aria-selected=true]`); return p.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), id); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
+const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p, id = BOOK) => p.locator(LIBRARY + ' #book-' + id);
+// The book's own page (About, and its form) draws the same book under the same id, and stays until the Library is drawn: a press there opens nothing.
+const LIBRARY = '.page.library:not(.book-sheet)';
+const shelf = async (p, id = BOOK) => { await go(p, '#library/' + id); await p.waitForSelector(`${LIBRARY} #book-${id}[aria-selected=true]`); return p.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), id); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
 const toEnd = async (p) => { await go(p, '#reader/' + T + '3'); await active(p, 3); await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); };
 const start = async (p) => { await active(p, 1); equal([(await at(p)).block, await p.evaluate(() => document.querySelector('.page-run').scrollTop < 40)], [null, true], 'at the head of the first chapter'); };
 

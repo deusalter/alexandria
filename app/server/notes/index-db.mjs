@@ -15,9 +15,9 @@ import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
-import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { buildSiblingLookup, canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from '../sync/unreadable.mjs';
-import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
+import { copyOfNote, copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
 
@@ -374,6 +374,36 @@ async function isTakenIn(archiveDir, entry, pendingFiles) {
 }
 
 /**
+ * Return already-indexed sibling names in `sortedIndexed` whose name begins with `name`'s stem
+ * followed by a conflict separator (`-`, ` `, `(`, `.`, `_`). Every conflict copy starts with
+ * the original's stem, so binary searching a per-folder sorted list avoids O(N*M) scans on large arrivals.
+ */
+function indexedPrefixNeighbors(sortedIndexed, name) {
+  if (!sortedIndexed.length) return [];
+  const ext = path.posix.extname(name);
+  const stemLow = (ext ? name.slice(0, -ext.length) : name).normalize('NFC').toLowerCase();
+  if (!stemLow) return [];
+  let lo = 0;
+  let hi = sortedIndexed.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedIndexed[mid].low < stemLow) lo = mid + 1;
+    else hi = mid;
+  }
+  const out = [];
+  for (let i = lo; i < sortedIndexed.length; i += 1) {
+    const item = sortedIndexed[i];
+    if (!item.low.startsWith(stemLow)) break;
+    if (item.sib === name) continue;
+    const sep = item.low[stemLow.length];
+    if (sep === '-' || sep === ' ' || sep === '(' || sep === '.' || sep === '_') {
+      out.push(item.sib);
+    }
+  }
+  return out;
+}
+
+/**
  * Fast incremental watcher sync for a small batch of externally modified/created
  * regular files when the index is already fully synced. Falls back to false (full
  * syncNoteIndex) for directories, deletions/renames, symlinks, new folders, or any
@@ -390,10 +420,12 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     'SELECT mtime_ms, size, stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
   );
   const isFolder = db.prepare('SELECT 1 FROM folders WHERE path = ?');
+  const indexedInDir = db.prepare('SELECT name FROM files WHERE folder = ?');
 
   const toParse = [];
   const newFiles = [];
   const siblingCache = new Map();
+  const indexedCache = new Map();
   let peers = null;
 
   for (const rel of pendingFiles) {
@@ -446,6 +478,22 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
+      // If a sibling already indexed alone is now an unambiguous sync copy of this newly arrived
+      // file (copy-first sync arrival), fall back to a full sync so the copy leaves the note list.
+      // Ambiguous names already in the list before their partner arrived stay notes of their own.
+      let sortedIndexed = indexedCache.get(parentAbs);
+      if (!sortedIndexed) {
+        const indexedNames = new Set(indexedInDir.all(dir).map((r) => r.name));
+        sortedIndexed = sibs
+          .filter((sib) => indexedNames.has(sib))
+          .map((sib) => ({ sib, low: sib.normalize('NFC').toLowerCase() }))
+          .sort((a, b) => (a.low < b.low ? -1 : a.low > b.low ? 1 : 0));
+        indexedCache.set(parentAbs, sortedIndexed);
+      }
+      for (const sib of indexedPrefixNeighbors(sortedIndexed, name)) {
+        const match = copyOfNote(sib, sibs);
+        if (match?.matchedSibling === name) return false;
+      }
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
     }
     toParse.push({ path: rel, absPath: abs, mtimeMs, size: st.size, prev: prev || null });
@@ -731,6 +779,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
     }
 
     const siblingFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+    const siblingLookup = buildSiblingLookup(siblingFileNames);
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
@@ -742,7 +791,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
         entry.isFile() &&
         (isSyncTempFile(name) ||
           detectCloudPlaceholder(name) ||
-          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingLookup, { peers, seenNotes: knownSeen, relPrefix })) ||
           (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relChild}`, { siblingNames: siblingFileNames })))
       ) {
         continue;
@@ -807,6 +856,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   const stem = ext ? name.slice(0, -ext.length) : name;
   const kind = classifyExtension(ext);
 
+  const titleFromName = (stem || name).normalize('NFC');
   const baseRecord = {
     path: relPath,
     folder,
@@ -816,7 +866,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     name_lower: asKey(name),
     ext,
     kind,
-    title: stem || name,
+    title: titleFromName,
     opening: '',
     mtime_ms: mtimeMs,
     size,
@@ -836,7 +886,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const names = { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem };
+    const names = { fallbackTitle: isUntitledEmpty ? '' : titleFromName, fileName: stem.normalize('NFC') };
     const parsed = parseMarkdown(raw, names);
     if (isDrawing(raw)) {
       // Of a drawing only its words are read; what it leads to and shows stands in the rest of it.
@@ -981,7 +1031,7 @@ function commonPrefixDepth(folderA, folderB) {
   const a = folderA ? folderA.split('/') : [];
   const b = folderB ? folderB.split('/') : [];
   let i = 0;
-  while (i < a.length && i < b.length && a[i].toLowerCase() === b[i].toLowerCase()) i++;
+  while (i < a.length && i < b.length && asKey(a[i]) === asKey(b[i])) i++;
   return i;
 }
 
@@ -991,8 +1041,10 @@ const named = (lookup, rel) => (lookup.byPath.get(rel) || lookup.byPath.get(`${r
 /** Where two names in one folder differ only in their capitals, a link means the one that is written like it. */
 function inTheseLetters(paths, name, end) {
   if (paths.length < 2) return paths;
-  const { dirname, basename } = path.posix, own = paths.filter((p) => basename(p).replace(end, '') === name);
-  return paths.filter((p) => own.includes(p) || !own.some((o) => dirname(o) === dirname(p)));
+  const { dirname, basename } = path.posix;
+  const want = name.normalize('NFC');
+  const own = paths.filter((p) => basename(p).replace(end, '').normalize('NFC') === want);
+  return paths.filter((p) => own.includes(p) || !own.some((o) => asKey(dirname(o)) === asKey(dirname(p))));
 }
 
 function disambiguateCandidates(candidates, sourcePath) {
@@ -1004,7 +1056,7 @@ function disambiguateCandidates(candidates, sourcePath) {
   // 1. Exact same folder wins
   const sameFolder = candidates.filter((c) => {
     const f = path.posix.dirname(c) === '.' ? '' : path.posix.dirname(c);
-    return f.toLowerCase() === srcFolder.toLowerCase();
+    return asKey(f) === asKey(srcFolder);
   });
   if (sameFolder.length === 1) {
     return { path: sameFolder[0], ambiguous: false, candidates };
@@ -1286,7 +1338,7 @@ function writeFileRecordToDb(db, stmts, rec, leads = null) {
 
   stmts.deleteTagsForSource.run(rec.path);
   for (const tag of rec.tags) {
-    stmts.insertTag.run(tag.toLowerCase(), tag, rec.path);
+    stmts.insertTag.run(asKey(tag), tag, rec.path);
   }
 
   stmts.deleteTasksForSource.run(rec.path);
@@ -1657,7 +1709,7 @@ async function parseAll(files, readers, archiveDir = null) {
 }
 
 /** Whether the file or folder found there has exactly this name: Windows and macOS find `Town` under `town` too. */
-const isCalled = (real, rel) => real.split(path.sep).join('/').endsWith('/' + rel);
+const isCalled = (real, rel) => real.split(path.sep).join('/').normalize('NFC').endsWith('/' + rel.normalize('NFC'));
 
 /**
  * What other programs did to the files since the last look: a copy of your words is kept where one wrote over them, and a note
@@ -2181,11 +2233,29 @@ export async function removeIndexedPaths(archiveDir, relPaths) {
   }
 }
 
+/** Resolves a caller's relative path to the indexed path in SQLite, matching NFC and NFD forms transparently. */
+function indexedPath(db, relPath) {
+  if (!relPath) return relPath;
+  const exact = db.prepare('SELECT path FROM files WHERE path = ?').get(relPath);
+  if (exact) return exact.path;
+  for (const alt of [relPath.normalize('NFC'), relPath.normalize('NFD')]) {
+    if (alt === relPath) continue;
+    const hit = db.prepare('SELECT path FROM files WHERE path = ?').get(alt);
+    if (hit) return hit.path;
+  }
+  const want = asKey(relPath);
+  const nameKey = asKey(path.posix.basename(relPath));
+  const cand = db.prepare('SELECT path FROM files WHERE name_lower = ?').all(nameKey);
+  const found = cand.find((r) => asKey(r.path) === want);
+  return found ? found.path : relPath;
+}
+
 /**
  * Query backlinks pointing at `relPath`, including the full sentence (or list item)
  * holding the link and exact `[start, end]` character offsets of the link inside `text`.
  */
 export function queryBacklinks(db, relPath) {
+  const target = indexedPath(db, relPath);
   const rows = db.prepare(`
     SELECT
       l.source_path AS path,
@@ -2210,7 +2280,7 @@ export function queryBacklinks(db, relPath) {
     JOIN files f ON f.path = l.source_path
     WHERE l.resolved_path = ?
     ORDER BY l.source_path ASC, l.line ASC
-  `).all(relPath);
+  `).all(target);
 
   return rows.map((r) => ({
     path: r.path,
@@ -2238,6 +2308,7 @@ export function queryBacklinks(db, relPath) {
  * Query outgoing links from `relPath`.
  */
 export function queryOutgoingLinks(db, relPath) {
+  const source = indexedPath(db, relPath);
   return db.prepare(`
     SELECT
       l.raw_target AS raw,
@@ -2246,7 +2317,6 @@ export function queryOutgoingLinks(db, relPath) {
       l.heading,
       l.block_id AS blockId,
       l.alias,
-      l.kind,
       l.line,
       l.snippet,
       l.resolved_path AS resolvedPath,
@@ -2258,7 +2328,7 @@ export function queryOutgoingLinks(db, relPath) {
     LEFT JOIN files f ON f.path = l.resolved_path
     WHERE l.source_path = ?
     ORDER BY l.line ASC, l.id ASC
-  `).all(relPath);
+  `).all(source);
 }
 
 /**
@@ -2427,7 +2497,7 @@ function saidInside(all, rawQuery) {
 export function queryNamed(db, paths) {
   const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
   const alike = db.prepare('SELECT COUNT(*) AS c FROM files WHERE stem_lower = ?');
-  const rows = paths.slice(0, 50).map((p) => row.get(p)).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
+  const rows = paths.slice(0, 50).map((p) => row.get(indexedPath(db, p))).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
   return { total: rows.length, rows };
 }
 
@@ -2486,7 +2556,10 @@ function nearlyRows(db, q, scopeSql, scopeParams, seen) {
  * note has it, those that begin so. Null when no note has them; then they are words like any other.
  */
 export function filesTagged(db, tags) {
-  const one = (tag, begins) => ({ sql: "EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))", params: [tag, `${escapeSqlLike(tag)}${begins ? '' : '/'}%`] });
+  const one = (tag, begins) => {
+    const k = asKey(tag);
+    return { sql: "EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))", params: [k, `${escapeSqlLike(k)}${begins ? '' : '/'}%`] };
+  };
   for (const begins of [false, true]) {
     const all = tags.map((t, i) => one(t, begins && i === tags.length - 1)), sql = all.map((x) => x.sql).join(' AND '), params = all.flatMap((x) => x.params);
     if (db.prepare(`SELECT 1 FROM files f WHERE ${sql} LIMIT 1`).get(...params)) return { sql, params };
@@ -2504,7 +2577,7 @@ export function queryListSearch(
   { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0, nearlyToo = false, finder = null } = {}
 ) {
   const q = String(rawQuery || '').trim();
-  const qLower = apart(q.toLowerCase());
+  const qLower = apart(asKey(q));
   const cap = Math.max(1, Math.min(500, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
 
@@ -2526,7 +2599,7 @@ export function queryListSearch(
     scopeParams.push(String(kind));
   }
   if (tag) {
-    const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
+    const tLower = asKey(String(tag).trim().replace(/^#/, ''));
     scopeConds.push('EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND t.tag_lower = ?)');
     scopeParams.push(tLower);
   }

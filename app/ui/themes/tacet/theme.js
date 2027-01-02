@@ -84,7 +84,7 @@ function fitScorePlate(book, b, { u, small, measure }) {
   if (maxW < 10 * u || maxH < 24 * u) return;
   const minPx = (small ? 9.5 : 10.5) * u;
   const words = text.split(/\s+/).filter(Boolean);
-  const scales = [1, 0.92, 0.85, 0.78];
+  const scales = [1, 0.93];
 
   // 1. Try a single compact line first
   for (const sc of scales) {

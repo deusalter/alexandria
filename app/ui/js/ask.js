@@ -22,7 +22,7 @@ import { openLeaf } from './leaf.js';
 import { dismissRailPeek } from './rail.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, pressClosed, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
+import { addressedAgent, agentListNow, fetchAgents, hasAnySignedOut, invalidateAgents, isAgentSignedOut, knownAgentList, pickAgent, readyAgents, signedOutNotice, unresolvedHandleNotice, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -33,15 +33,26 @@ let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
 let leavingAsk = null; // finish handle for a closing dock/ghost still gliding out
 const finishLeaving = () => { const h = leavingAsk; leavingAsk = null; h?.finish(); };
 const DRAFTS_KEY = 'ask.drafts';
+const FAILED_KEY = 'ask.failed';
 const MAX_DRAFTS = 40;
 const memoryDrafts = new Map();
+const memoryFailed = new Map();
 let unloading = false;
 if (typeof addEventListener === 'function') {
   for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
 }
-const joinDraft = (...parts) => parts.map(p => String(p || '').trim()).filter(Boolean).join('\n');
-/** Among words of yours, a question that stands there on lines of its own; and those words without it. */
 const holds = (words, question) => Boolean(question) && ('\n' + words.trim() + '\n').includes('\n' + question + '\n');
+const joinDraft = (...parts) => {
+  let out = '';
+  for (const raw of parts) {
+    const p = String(raw || '').trim();
+    if (!p) continue;
+    if (!out) out = p;
+    else if (!holds(out, p)) out = out + '\n' + p;
+  }
+  return out;
+};
+/** Among words of yours, a question that stands there on lines of its own; and those words without it. */
 const without = (words, question) => (holds(words, question) ? ('\n' + words.trim() + '\n').replace('\n' + question + '\n', () => '\n').trim() : words);
 const decodePart = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function memoryKeyOf(about) {
@@ -110,9 +121,62 @@ function getDraft(slot) {
   const map = readDraftMap();
   return typeof map[slot.key] === 'string' ? map[slot.key] : '';
 }
+function readFailedMap() {
+  const raw = store.get(FAILED_KEY, null);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+}
+function writeFailedMap(map, { immediate = false } = {}) {
+  const keys = Object.keys(map);
+  if (keys.length > MAX_DRAFTS) {
+    for (const k of keys.slice(0, keys.length - MAX_DRAFTS)) delete map[k];
+  }
+  store.set(FAILED_KEY, Object.keys(map).length ? map : null, immediate ? { immediate: true } : undefined);
+}
+function getFailed(slot) {
+  if (!slot || !slot.key) return null;
+  const rec = slot.persist ? readFailedMap()[slot.key] : memoryFailed.get(slot.key);
+  return rec && typeof rec === 'object' && typeof rec.question === 'string' && rec.question.trim() ? rec : null;
+}
+function setFailed(slot, rec, { immediate = false } = {}) {
+  if (!slot || !slot.key) return;
+  const q = String(rec?.question || '').trim();
+  if (!q) return clearFailed(slot, { immediate });
+  const agents = Array.isArray(rec?.agents) ? [...new Set(rec.agents.filter(Boolean))] : [];
+  const entry = {
+    question: q,
+    agent: rec.agent || agents[0] || null,
+    ...(agents.length > 1 ? { agents } : {}),
+    error: String(rec.error || '').trim(),
+    ...(rec.errorCode ? { errorCode: rec.errorCode } : {}),
+    ...(rec.shut ? { shut: rec.shut } : {}),
+    ...(rec.leftOut ? { leftOut: rec.leftOut } : {}),
+    at: rec.at || new Date().toISOString(),
+  };
+  if (!slot.persist) {
+    memoryFailed.set(slot.key, entry);
+    return;
+  }
+  const map = readFailedMap();
+  delete map[slot.key];
+  map[slot.key] = entry;
+  writeFailedMap(map, { immediate });
+}
+function clearFailed(slot, { immediate = false } = {}) {
+  if (!slot || !slot.key) return;
+  if (!slot.persist) {
+    memoryFailed.delete(slot.key);
+    return;
+  }
+  const map = readFailedMap();
+  if (!(slot.key in map)) return;
+  delete map[slot.key];
+  writeFailedMap(map, { immediate });
+}
 function setDraft(slot, words, { immediate = false } = {}) {
   if (!slot || !slot.key) return;
   const clean = String(words || '').trim();
+  const fail = getFailed(slot);
+  if (fail && (!clean || !holds(clean, fail.question))) clearFailed(slot, { immediate });
   if (!slot.persist) {
     if (clean) memoryDrafts.set(slot.key, clean);
     else memoryDrafts.delete(slot.key);
@@ -130,6 +194,7 @@ function setDraft(slot, words, { immediate = false } = {}) {
   writeDraftMap(map, { immediate });
 }
 const draftFor = about => getDraft(draftSlotOf(about));
+const failedFor = about => getFailed(draftSlotOf(about));
 function syncKept(o) {
   const line = o?.view?.el?.querySelector?.('.dl-line');
   if (!line) return;
@@ -155,7 +220,7 @@ keeps(async () => {
     }
   }
   try {
-    await store.flush(DRAFTS_KEY);
+    await Promise.all([store.flush(DRAFTS_KEY), store.flush(FAILED_KEY)]);
     return true;
   } catch {
     return false;
@@ -181,14 +246,17 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
   }
 }
 /** Your question got no answer: it is kept among what you have not sent, before your other words. */
-function keepRefused(o, question) {
+function keepRefused(o, question, failInfo = null) {
   o.refusedDraft = question;
-  if (open === o) return saveBoxDraft(o, o.view.words, question);
-  unsaidFor(o.about, question); // closed meanwhile: what you had typed stays, also if another box is open on this slot
+  if (open === o) saveBoxDraft(o, o.view.words, question);
+  else unsaidFor(o.about, question); // closed meanwhile: what you had typed stays, also if another box is open on this slot
+  if (failInfo) setFailed(draftSlotOf(o.about), { question, ...failInfo }, { immediate: true });
 }
 /** The server has your question now: only that leaves what you have not sent. */
 function dropAsked(o, question) {
   const slot = draftSlotOf(o.about), kept = slot.key ? getDraft(slot) : '';
+  const fail = getFailed(slot);
+  if (fail && (fail.question === question || holds(question, fail.question))) clearFailed(slot, { immediate: true });
   if (holds(kept, question)) setDraft(slot, without(kept, question), { immediate: true });
 }
 function unsaidFor(about, ...words) {
@@ -226,6 +294,22 @@ function pruneArchiveDrafts() {
     }
   }
   if (changed) writeDraftMap(map, { immediate: true });
+  const fMap = readFailedMap();
+  let fChanged = false;
+  for (const key of Object.keys(fMap)) {
+    const colon = key.indexOf(':');
+    if (colon < 0) { delete fMap[key]; fChanged = true; continue; }
+    const place = key.slice(0, colon), target = key.slice(colon + 1);
+    if (!target) { delete fMap[key]; fChanged = true; continue; }
+    if ((place === 'reader' || place === 'library') && /^w-/.test(target) && !A.get(target)) {
+      delete fMap[key]; fChanged = true;
+    } else if (place === 'studio' && /^ms-/.test(target) && !A.get(target)) {
+      delete fMap[key]; fChanged = true;
+    } else if (place === 'human-memory' && /^h-/.test(target) && !A.get(target)) {
+      delete fMap[key]; fChanged = true;
+    }
+  }
+  if (fChanged) writeFailedMap(fMap, { immediate: true });
 }
 let pruningNotes = false;
 async function pruneNoteDrafts() {
@@ -270,6 +354,23 @@ async function pruneNoteDrafts() {
       }
     }
     if (changed) writeDraftMap(map, { immediate: true });
+    const fMap = readFailedMap();
+    let fChanged = false;
+    if (existingPaths) {
+      for (const k of Object.keys(fMap)) {
+        if (k.startsWith('human-memory:note:') && !existingPaths.has(k.slice('human-memory:note:'.length)) && isTrashedNote(k.slice('human-memory:note:'.length))) {
+          delete fMap[k]; fChanged = true;
+        }
+      }
+    }
+    if (existingFolders) {
+      for (const k of Object.keys(fMap)) {
+        if (k.startsWith('human-memory:note-folder:') && !existingFolders.has(k.slice('human-memory:note-folder:'.length)) && isTrashedFolder(k.slice('human-memory:note-folder:'.length))) {
+          delete fMap[k]; fChanged = true;
+        }
+      }
+    }
+    if (fChanged) writeFailedMap(fMap, { immediate: true });
   } catch {} finally {
     pruningNotes = false;
   }
@@ -280,12 +381,8 @@ on('notes:changed', ({ words } = {}) => { if (words !== true) pruneNoteDrafts();
 // ---------- which agents are yours ----------
 export const NO_AGENT = 'No agent chosen.';
 const findAgents = (force = false) => fetchAgents({ force });
-/** Your taken agents that are installed on this computer. */
-export const agentsHere = async () => usableAgents(knownAgentList() || (await findAgents()));
-function usualAgent(have) {
-  const last = store.get('lastAgent', null);
-  return have.includes(last) ? last : have[0] || null;
-}
+/** Your taken agents that are installed and signed in on this computer. */
+export const agentsHere = async () => readyAgents(knownAgentList() || (await findAgents()));
 
 // ---------- what the question is about ----------
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
@@ -592,13 +689,15 @@ function pageBoundsOf(P, about, rect) {
   }
   const readerHost = P.col.closest('.reading-host');
   const footEl = readerHost?.querySelector('.read-foot');
-  const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
+  const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
   const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : innerHeight - 48;
+  const scrollerEl = readerHost?.querySelector(':scope > .page-run');
+  const sRect = scrollerEl?.getBoundingClientRect();
   return {
     left: Math.max(12, colRect.left - 24),
     right: Math.min(innerWidth - 12, colRect.right + 24),
-    top: Math.max(12, colRect.top),
-    bottom: Math.min(footBottom, colRect.bottom),
+    top: Math.max(12, sRect ? sRect.top + 8 : 12, colRect.top),
+    bottom: Math.min(footBottom, sRect ? sRect.bottom - 8 : innerHeight - 48, colRect.bottom),
   };
 }
 
@@ -778,23 +877,12 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
- *  read on while the answer comes: one you have left behind does not fetch you back. */
-function keepInView(o, grown) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader
+ *  the book's text never moves when Ask opens, grows, or closes: `rise` and internal scrolling keep Ask in sight. */
+function keepInView(o) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
-  if (grown && scroller.matches('.page-run')) {
-    if (r.bottom < s.top + 24 || r.top > s.bottom) return;
-    const anchorEl = o.mark || o.about?.block;
-    const ar = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
-    const room = ar ? Math.max(0, ar.top - s.top - 48) : Math.max(0, r.top - s.top - 24);
-    const foot = scroller.closest('.reading-host')?.querySelector('.read-foot');
-    const footTop = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect().top - 16 : s.bottom - 24;
-    const by = Math.min(r.bottom - footTop, room);
-    if (by > 1) scroller.scrollBy({ top: by, behavior: 'auto' });
-    return;
-  }
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
   if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
@@ -1064,6 +1152,22 @@ on('notes:renamed', ({ by }) => {
     }
   }
   if (moved) writeDraftMap(map, { immediate: true });
+  const fMap = readFailedMap();
+  let fMoved = false;
+  for (const key of Object.keys(fMap)) {
+    const prefix = key.startsWith('human-memory:note:') ? 'human-memory:note:'
+      : key.startsWith('human-memory:note-folder:') ? 'human-memory:note-folder:' : '';
+    if (!prefix) continue;
+    const to = by(key.slice(prefix.length));
+    if (!to) continue;
+    const nextKey = prefix + to;
+    if (nextKey !== key) {
+      fMap[nextKey] = fMap[key];
+      delete fMap[key];
+      fMoved = true;
+    }
+  }
+  if (fMoved) writeFailedMap(fMap, { immediate: true });
 });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
@@ -1105,12 +1209,35 @@ async function letIn(x, then) {
 function begin(about, { id = null, turns = [], crux = null, keptNote = null } = {}) {
   ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
-  const o = { about, id, turns, crux, keptNote, run: null, out: null, mark: null, extra: '', refusedDraft: '', hadDraft: false, skipDraft: false, hash: whereOf(about), from: cameFrom() };
+  const o = { about, id, turns, crux, keptNote, run: null, out: null, mark: null, extra: '', refusedDraft: '', failedDraft: null, hadDraft: false, skipDraft: false, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
     quick: about.place === 'reader' ? () => switchToQuick(o) : null,
     work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
+    retryFailed: () => {
+      const fail = o.failedDraft;
+      if (!fail || o.run) return;
+      o.failedDraft = null;
+      clearFailed(draftSlotOf(o.about), { immediate: true });
+      const words = fail.question;
+      if (holds(o.view.words, words)) o.view.words = without(o.view.words, words);
+      o.extra = without(o.extra, words);
+      saveBoxDraft(o, o.view.words, '', { immediate: true });
+      const have = usableAgents(knownAgentList() || []);
+      const named = addressee(words, have);
+      const say = withoutHandle(words, have) || words;
+      if (!named && Array.isArray(fail.agents) && fail.agents.length > 1) {
+        const both = fail.agents.filter(a => !have.length || have.includes(a));
+        if (both.length > 1) {
+          askTwo(o, say, both);
+          return;
+        }
+      }
+      const agent = named || (fail.agent && have.includes(fail.agent) ? fail.agent : o.view.agent);
+      if (agent) o.view.draw({ agent, notice: '' });
+      ask(o, { agent: agent || fail.agent, prompt: say });
+    },
     through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
@@ -1148,9 +1275,25 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
+    askAnyway: (id) => {
+      o.allowOnce = id;
+      o.signedOutAgent = null;
+      o.lacks = false;
+      const list = agentListNow() || [];
+      const have = readyAgents(list);
+      const agents = have.includes(id) ? have : [id, ...have];
+      o.view.draw({ agents, agent: id, agentList: list, notice: '', shut: null });
+      if (o.view.words.trim()) o.view.submit();
+      else o.view.focus();
+    },
     typed: () => {
+      if (o.failedDraft && !holds(o.view.words, o.failedDraft.question)) {
+        o.failedDraft = null;
+        clearFailed(draftSlotOf(o.about), { immediate: false });
+        draw(o);
+      }
       saveBoxDraft(o, o.view.words, '', { immediate: false });
-      if (!o.slip || heed(o)) draw(o, '');
+      if (heed(o)) draw(o, '');
     },
   });
   offerSkills(o.view.el.querySelector('.dl-line'), () => {
@@ -1195,6 +1338,24 @@ function isConversationKept(o) {
   }
   return count > 0;
 }
+function readingOf(about) {
+  if (!about) return { verb: 'is answering', target: '' };
+  if (about.place === 'reader') {
+    const ch = about.textId && A.get(about.textId);
+    const title = ch?.title || wholeOf(about)?.title || '';
+    return title ? { verb: 'reads', target: title } : { verb: 'reads this page', target: '' };
+  }
+  if (about.place === 'human-memory') {
+    const title = about.title || (about.ref?.startsWith('note:') ? shutName(about.ref) : '');
+    return title ? { verb: 'reads', target: title } : { verb: 'reads this note', target: '' };
+  }
+  if (about.place === 'studio') {
+    const ch = about.textId && A.get(about.textId);
+    return ch?.title ? { verb: 'reads', target: ch.title } : { verb: 'reads the draft', target: '' };
+  }
+  const title = about.title || (about.ref && A.get(about.ref) ? A.label(about.ref) : '');
+  return title ? { verb: 'reads', target: title } : { verb: 'is answering', target: '' };
+}
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) {
@@ -1208,7 +1369,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, reading: readingOf(about), agentList: agentListNow() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, failedDraft: o.failedDraft, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   syncKept(o);
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
@@ -1217,8 +1378,11 @@ function draw(o, notice, shut = null) {
 async function findWho(o, force = false) {
   let list = force ? null : knownAgentList();
   try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = usableAgents(list), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
+  const have = readyAgents(list), last = lastOf(o);
+  if (have.length && o.allowOnce && have.includes(o.allowOnce)) o.allowOnce = null;
+  const shown = !have.length && o.allowOnce && usableAgents(list).includes(o.allowOnce) ? [o.allowOnce] : have;
+  const chosen = (!have.length && o.allowOnce && shown.includes(o.allowOnce)) ? o.allowOnce : pickAgent(have, list, last?.by);
+  o.view.draw({ agents: shown, agent: chosen, agentList: list, notice: '', shut: null });
   if (o.view.words.trim()) heed(o);
   draw(o);
 }
@@ -1227,19 +1391,53 @@ on('agents:yours', () => {
   if (open) findWho(open);
 });
 
-// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+// You may have been away to install or sign in to one: re-probe on window focus even after the 15 s cache expires.
 addEventListener('focus', async () => {
   const o = open, list = knownAgentList();
-  if (!list || usableAgents(list).length) return;
+  if (list && readyAgents(list).length && !(o && (o.signedOutAgent || hasAnySignedOut(list)))) return;
   invalidateAgents(); // whoever asks next looks again
   if (!o) return;
+  const hadReady = list ? readyAgents(list).length > 0 : false;
   await findWho(o, true);
-  if (open === o && usableAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+  if (open === o && !hadReady && readyAgents(agentListNow() || []).length && o.view.attended) o.view.focus();
 });
 
-/** Whoever you name with @ goes, among your taken agents. After that the names under the question say who. */
+/** Whoever you name with @ goes, among your taken agents. A signed-out or unresolved named agent never routes elsewhere. */
 function heed(o) {
-  const have = usableAgents(knownAgentList() || []), named = addressee(o.view.words, have);
+  const list = agentListNow();
+  if (!list) {
+    if (/^\s*@[a-zA-Z]+/.test(o.view.words)) findWho(o);
+    return true;
+  }
+  const addressed = addressedAgent(o.view.words, list);
+  const { agent: named, signedOut } = addressed;
+  if (signedOut && named !== o.allowOnce) {
+    o.signedOutAgent = named;
+    Object.assign(o, { named, lacks: true });
+    o.view.draw({
+      notice: signedOutNotice(named, {
+        onLeave: () => closeAsk(),
+        onAskAnyway: (id) => {
+          o.allowOnce = id;
+          o.signedOutAgent = null;
+          o.lacks = false;
+          if (open === o) o.view.submit();
+        },
+      }),
+    });
+    return false;
+  }
+  if (addressed.unresolved) {
+    o.signedOutAgent = null;
+    Object.assign(o, { named: null, lacks: true });
+    o.view.draw({ notice: unresolvedHandleNotice(addressed) });
+    return false;
+  }
+  if (o.signedOutAgent || o.lacks) {
+    o.signedOutAgent = null;
+    o.lacks = false;
+    o.view.draw({ notice: '' });
+  }
   if (named === o.named && !o.lacks) return true;
   if (named) o.view.draw({ agent: named, notice: '' });
   Object.assign(o, { named, lacks: false });
@@ -1272,27 +1470,28 @@ async function errand(o, yes) {
     return;
   }
   const last = exchanges(o.turns).at(-1);
-  const have = usableAgents(knownAgentList() || []);
+  const list = agentListNow() || [];
+  const have = readyAgents(list);
   const by = last?.answers.findLast(t => t.status === 'done' && have.includes(t.by))?.by || have[0];
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
   if (o.view.words.trim()) return;
   o.beforeReading = o.view.agent;
   o.view.words = last.asked.text;
-  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(have) });
+  o.view.draw({ agents: have, agent: pickAgent(have, list, by) });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
   const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  s.focus();
+  s.focus({ preventScroll: true });
 }
 
 // Take the place before the writer moves into the field. The dialogue uses
 // the same read-only route as any other question.
 export function answerHere() {
   const here = passage();
-  return ({ words, agent, reads, about, quote }, resume) => {
+  return ({ words, agent, reads, about, quote, allowOnce = null }, resume) => {
     closeAsk();
     if (about?.path) {
       here.ref = 'note:' + about.path;
@@ -1313,6 +1512,7 @@ export function answerHere() {
     }
     const o = begin(here);
     o.skipDraft = true;
+    o.allowOnce = allowOnce || null;
     o.toWork = draft => resume({ ...draft, reads, about });
     o.view.words = words;
     o.view.draw({ agent });
@@ -1497,7 +1697,7 @@ export async function openQuickAsk(opts = {}) {
   const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
   let list = knownAgentList();
   if (!list) {
-    try { list = await findAgents(); } catch { list = []; }
+    try { list = await findAgents(); } catch { list = agentListNow() || []; }
   }
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaidFor(about, opts.words); toast('That did not open. Try again.'); return; }
   const renaming = pendingRename(about.refs || about.ref);
@@ -1535,9 +1735,11 @@ export async function openQuickAsk(opts = {}) {
     ? ''
     : joinDraft(opts?.words, opts?.words && holds(existingDraft, opts.words) ? without(existingDraft, opts.words) : existingDraft);
   if (carried) setDraft(slot, carried);
-  const have = usableAgents(list);
-  const named = addressee(carried, have);
-  const agent = pending?.agent || named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
+  const have = readyAgents(list);
+  const usable = usableAgents(list);
+  const addressed = addressedAgent(carried, list);
+  const oneShotAgent = opts?.askAnywayAgent && usable.includes(opts.askAnywayAgent) ? opts.askAnywayAgent : null;
+  const agent = pending?.agent || oneShotAgent || (addressed.agent && !addressed.signedOut ? addressed.agent : null) || pickAgent(have, list, opts?.agent);
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -1568,6 +1770,8 @@ export async function openQuickAsk(opts = {}) {
     }
     openQuickAsk({ resumeSession: session });
   };
+  const failSlot = !pending ? getFailed(slot) : null;
+  const failedDraft = failSlot && holds(carried, failSlot.question) ? failSlot : null;
   const started = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
@@ -1576,6 +1780,7 @@ export async function openQuickAsk(opts = {}) {
     preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
     initialWords: carried,
+    failedDraft,
     draftKept: slot.persist,
     chosen: Boolean(about.chosen),
     resumeSession: opts?.resumeSession || null,
@@ -1595,8 +1800,16 @@ export async function openQuickAsk(opts = {}) {
         setDraft(slot, holder.extra, { immediate: true });
       }
     },
-    onSaveDraft(words) {
+    onSaveDraft(words, failInfo = null) {
       if (String(words || '').trim()) unsaidFor(about, words);
+      if (failInfo?.question) setFailed(slot, failInfo, { immediate: true });
+    },
+    oneShotAgent,
+    onAskAnyway(id) {
+      openQuickAsk({ about, from, askAnywayAgent: id });
+    },
+    onReady(id) {
+      openQuickAsk({ about, from, agent: id });
     },
     book: bookId,
     anchorPayload: quickAnchor,
@@ -1679,25 +1892,98 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   for (const el of document.querySelectorAll('.dlg[data-ov-leaving], .ask-dock[data-ov-leaving]')) el.remove();
   quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
+  const loaded = loadDraftInto(o);
+  const fail = failedFor(o.about);
+  if (fail && holds(loaded, fail.question)) {
+    o.failedDraft = fail;
+    draw(o);
+  }
   findWho(o);
-  o.view.focus(loadDraftInto(o));
+  o.view.focus(loaded);
   if (o.view.words.trim()) heed(o);
   requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const have = usableAgents(knownAgentList() || []);
-  const named = addressee(words, have), agent = named || o.view.agent, say = withoutHandle(words, have);
+  const list = agentListNow();
+  if (!list) {
+    if (!o.waitingList) {
+      o.waitingList = true;
+      findWho(o).then(() => {
+        o.waitingList = false;
+        if (open !== o) return;
+        const fresh = agentListNow();
+        if (!fresh) {
+          const addr = addressedAgent(o.view.words, null);
+          if (addr.unresolved) draw(o, unresolvedHandleNotice(addr));
+          return;
+        }
+        if (o.view.words.trim() === words.trim()) o.view.submit();
+      });
+    }
+    return false;
+  }
+  const have = readyAgents(list);
+  const usable = usableAgents(list);
+  const allow = o.allowOnce || null;
+  const addressed = addressedAgent(words, list);
+  if (addressed.signedOut && addressed.agent !== allow) {
+    o.signedOutAgent = addressed.agent;
+    o.lacks = true;
+    o.view.draw({
+      notice: signedOutNotice(addressed.agent, {
+        onLeave: () => closeAsk(),
+        onAskAnyway: (id) => {
+          o.allowOnce = id;
+          o.signedOutAgent = null;
+          o.lacks = false;
+          if (open === o) o.view.submit();
+        },
+      }),
+    });
+    return false;
+  }
+  if (addressed.unresolved) {
+    o.signedOutAgent = null;
+    o.lacks = true;
+    draw(o, unresolvedHandleNotice(addressed));
+    return false;
+  }
+  const named = addressed.agent, agent = named || o.view.agent, say = addressed.text;
   if (!say) return false;
+  if (o.failedDraft) {
+    o.failedDraft = null;
+    clearFailed(draftSlotOf(o.about), { immediate: true });
+  }
   if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }
   if (!agent) { // sent before it was known who is here
     findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
     return false;
   }
-  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
-  store.set('lastAgent', agent);
-  o.view.draw({ agent, notice: '' });
+  const allowedByAnyway = Boolean(allow && agent === allow && usable.includes(agent));
+  if (!allowedByAnyway && have.length && !have.includes(agent)) {
+    if (isAgentSignedOut(agent, list)) {
+      o.signedOutAgent = agent;
+      o.view.draw({
+        notice: signedOutNotice(agent, {
+          onLeave: () => closeAsk(),
+          onAskAnyway: (id) => {
+            o.allowOnce = id;
+            o.signedOutAgent = null;
+            if (open === o) o.view.submit();
+          },
+        }),
+      });
+      return false;
+    }
+    draw(o, agentName(agent) + ' is not among your agents.');
+    return false;
+  }
+  if (!allowedByAnyway && !have.length && isAgentSignedOut(agent, list)) {
+    findWho(o);
+    return false;
+  }
   const renaming = pendingRename(o.about.refs || o.about.ref);
   if (renaming) {
     if (!o.waitingRename) {
@@ -1708,6 +1994,10 @@ function send(o, words) {
   }
   const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
   if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
+  o.allowOnce = null;
+  if (!isAgentSignedOut(agent, list)) store.set('lastAgent', agent);
+  const nextAgent = have.length && !have.includes(agent) ? pickAgent(have, list) : agent;
+  o.view.draw({ agents: have, agent: nextAgent || agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
@@ -1729,14 +2019,15 @@ function send(o, words) {
 }
 
 /** The question goes to two or three at once, and their answers have a page of their own. The words stay here until it is on its way. */
-async function askTwo(o, prompt) {
+async function askTwo(o, prompt, agents = o.view.two) {
   if (o.off) return;
+  const chosenAgents = Array.isArray(agents) && agents.length ? [...agents] : o.view.two;
   o.off = true;
   draw(o, '');
   try {
     const renaming = pendingRename(o.about.refs || o.about.ref);
     if (renaming) await renaming;
-    const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
+    const { conversation: c } = await api('POST', '/api/two', { agents: chosenAgents, prompt, anchor: anchorOf(o.about), place: o.about.place });
     if (open === o) closeSent(o);
     else {
       const slot = draftSlotOf(o.about);
@@ -1746,6 +2037,15 @@ async function askTwo(o, prompt) {
   } catch (e) {
     o.off = false;
     const shut = e.data?.private; // of one agent the refused answer says it; here there is none yet
+    if (!unloading && !o.skipDraft && prompt?.trim()) {
+      keepRefused(o, prompt.trim(), {
+        agent: chosenAgents?.[0] || null,
+        ...(chosenAgents?.length > 1 ? { agents: chosenAgents } : {}),
+        error: e.message || 'That could not be sent.',
+        shut: shut || null,
+        at: new Date().toISOString(),
+      });
+    }
     if (open === o) draw(o, shut ? shutName(shut) + ' is private.' : e.message || 'That could not be sent.', shut ? { shut } : null);
   }
 }
@@ -1886,11 +2186,11 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
     o.refusedDraft = question.unsent ? words : ''; // until the server has it
     saveBoxDraft(o, o.view.words, o.refusedDraft);
   }
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', startedAt: Date.now(), error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
-    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', unsent: true }));
+    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', startedAt: Date.now(), unsent: true }));
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const chosen = model !== undefined ? model : chosenModel(agent, about.place);
@@ -1902,7 +2202,13 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
 function follow(o, own = false) {
   const turn = o.turns.findLast(t => t.status === 'streaming');
-  if (turn) hear(o, { turn, name: o.id, url: '/api/answers/' + encodeURIComponent(o.id), follows: true, own });
+  if (turn) {
+    if (!turn.startedAt) {
+      const parsed = typeof turn.at === 'string' ? Date.parse(turn.at) : NaN;
+      turn.startedAt = Number.isFinite(parsed) ? parsed : Date.now();
+    }
+    hear(o, { turn, name: o.id, url: '/api/answers/' + encodeURIComponent(o.id), follows: true, own });
+  }
 }
 /** An answer comes, word by word. payload: what is asked; without it, it is only listened to. name: what it is stopped by. */
 function hear(o, { turn, question = null, before = '', name, url, payload = null, follows = false, own = true }) {
@@ -1944,15 +2250,23 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
-    const heardFrom = exchanges(o.turns).some(x => x.asked === question && x.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
+    const ex = exchanges(o.turns).find(x => x.asked === question);
+    const heardFrom = Boolean(ex?.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
     if (!unloading && !o.skipDraft && !heardFrom && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
-      keepRefused(o, question.text.trim());
+      const failedAgents = [...new Set((ex?.answers || [turn]).filter(t => t.status === 'failed' && !t.text?.trim() && t.by).map(t => t.by))];
+      keepRefused(
+        o,
+        question.text.trim(),
+        status === 'failed'
+          ? { agent: turn.by, ...(failedAgents.length > 1 ? { agents: failedAgents } : {}), error: turn.error || '', errorCode: turn.errorCode || null, shut: turn.shut || null, leftOut: turn.leftOut || null, at: turn.at || new Date().toISOString() }
+          : null,
+      );
     }
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) {
       if (status === 'failed' && o.id && turn.unsent) whole(o);
-      if (status === 'done' && !o.out && !inViewport(o.leaf ? o.leaf.el : o.view.el)) notifyDone();
+      if (status === 'done' && !o.out && (!inViewport(o.leaf ? o.leaf.el : o.view.el) || goneFrom(o))) notifyDone();
       return;
     } // an answer may be coming in another window
     if (o.at.P && o.at.P.col.isConnected) leave(o); else keepWords(o);
@@ -2059,8 +2373,13 @@ export function glossOf(s, onOpen = null) {
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
   const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), plainText = plainLine(text, { ellipsis: false }), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
+  const stateLabel = now ? 'Answering' : !off ? '' : t.status === 'stopped' ? 'Stopped' : !text ? 'No answer' : 'Broke off';
   const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }), foot: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null });
+  const el = agentGloss(by, { kind: stateLabel, asked: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null, text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }) });
+  if (stateLabel) {
+    el.dataset.state = stateLabel.toLowerCase();
+    el.append(h('span', { class: 'gloss-state label' }, stateLabel));
+  }
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
@@ -2154,8 +2473,11 @@ function glossOfTwo(s) {
   const at = s.parting;
   const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : h('div', { class: 'gx' }, h('span', { class: 'mk-asked' }, cleanPrompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
+    cleanPrompt ? h('div', { class: 'gq' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null,
+    names,
+    at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : null,
+    h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {
@@ -2421,6 +2743,19 @@ export async function showQuestion(id) {
     const atBlock = bookCh
       ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
       : null;
+    const chWork = bookCh ? (A.get(bookCh)?.workId || null) : null;
+    if (bookCh && state.route.surface === 'reader' && state.place?.jumpTo && state.place.work && chWork === state.place.work) {
+      const moved = await state.place.jumpTo({
+        textId: bookCh,
+        block: atBlock,
+        ...(Number.isInteger(saved.anchor?.start) ? { start: saved.anchor.start } : {}),
+      });
+      if (moved) {
+        if (saved.kind === 'explain' && state.place.explainSaved) state.place.explainSaved(saved);
+        else openThread(saved, null);
+        return;
+      }
+    }
     target = bookCh
       ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
       : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));

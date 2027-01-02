@@ -248,7 +248,7 @@ export function makeSources(given) {
   field.addEventListener('input', () => { turn++; chosen = null; draw(); });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (o.page && e.target === field && !field.value) field.blur(); else if (e.target === field && field.value) { field.value = ''; draw(); } else if (e.target !== field) field.focus({ preventScroll: true }); else close(); return; }
-    if (e.target !== field) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+    if (e.target !== field || e.ctrlKey || e.metaKey || e.altKey) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
     if (d) { e.preventDefault(); e.stopPropagation(); if (shown.length) select(Math.max(0, Math.min(shown.length - 1, on + d))); } else if (e.key === 'Enter' && shown[on]) { e.preventDefault(); e.stopPropagation(); shown[on].go(); }
   });
   const commit = (urgent = false) => entry?.commit(urgent);

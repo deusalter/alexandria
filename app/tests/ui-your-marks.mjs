@@ -45,6 +45,51 @@ await check('elsewhere in Notes, Find has your marks too, and leads to all of th
   await find(p, 'what tree'); await p.waitForFunction(() => document.querySelector('.nc-mark')?.textContent.includes('Ask what tree')); await p.click('.nc-mark'); await p.waitForFunction((b) => AX.state.page?.flow?.place()?.block === b, plato[2].target); await p.evaluate(() => history.back()); await p.waitForSelector('.nc-mark');
   await find(p, 'moby dick'); await p.waitForSelector('.nc-all'); equal([await p.locator('.nc-mark').evaluateAll((all) => all.map((a) => a.hash.split('=')[1])), await p.textContent('.nc-all')], [moby.slice(-8).map((a) => a.id).reverse(), 'All 13 marks'], 'the last eight, also of one day'); await p.click('.nc-all'); await many(p, 13); equal(await p.inputValue('.nc-find'), 'moby dick', 'and the words stay'); await p.close();
 });
+await check('your marks can be taken along as Markdown: of the book you look at, or of all, in the order of each book', async () => {
+  const p = await t.page('#human-memory/marks/' + MOBY, { ready: '.db-note' });
+  const take = async () => { const [got] = await Promise.all([p.waitForEvent('download'), p.click('.db-take')]); return { name: got.suggestedFilename(), text: fs.readFileSync(await got.path(), 'utf8') }; };
+  const title = await p.evaluate((id) => ALEXANDRIA.get(id).title, MOBY), one = await take();
+  ok(one.name.endsWith(' marks.md'), one.name); ok(one.text.startsWith('# ' + title + '\n'), 'the book is the heading'); ok(one.text.includes(await p.evaluate((id) => ALEXANDRIA.get(id).author, MOBY)), 'and its author');
+  const order = [...moby].sort((x, y) => Number(x.textId.split('-').at(-1)) - Number(y.textId.split('-').at(-1)) || x.quote.localeCompare(y.quote)), at = order.map((a) => one.text.indexOf('> ' + a.quote.split('\n').join('\n> ')));
+  ok(at.every((n) => n >= 0), 'every quotation'); for (const a of moby.filter((a) => a.note)) ok(one.text.includes('\n' + a.note + '\n'), 'your note'); ok(/2026/.test(one.text) && !one.text.includes('Snow would do'), 'dates, and this book only');
+  const chapters = moby.map((a) => [Number(a.textId.split('-').at(-1)), one.text.indexOf('> ' + a.quote.split('\n').join('\n> '))]).sort((x, y) => x[1] - y[1]).map((x) => x[0]); equal(chapters, [...chapters].sort((x, y) => x - y), 'in the order of the book, not of the days');
+  await p.click('.nc-day:text-is("Marks")'); await many(p, ALL); const all = await take();
+  equal(all.name, 'Marks.md'); ok(all.text.startsWith('# Marks\n') && all.text.includes('## ' + title) && all.text.includes('Snow would do as well as a river') && all.text.includes('Ask what tree it was'), 'both books, and a note that quotes nothing');
+  // Find with no matches hides Save as Markdown; Find with matches saves only what is found.
+  await find(p, 'nowhere at all'); await many(p, 0);
+  equal(await p.locator('.db-take').isVisible(), false, 'Save as Markdown hidden when Find matches nothing');
+  await find(p, 'albatross'); await many(p, 1);
+  equal(await p.locator('.db-take').isVisible(), true, 'Save as Markdown visible when Find matches');
+  const found = await take();
+  ok(found.text.includes('Snow, and the albatross') && !found.text.includes('He steers asleep') && !found.text.includes('Ask what tree it was'), 'saves only found marks');
+  await find(p, ''); await many(p, ALL);
+  // Pressing Save as Markdown twice quickly produces only one file.
+  let downloads = 0;
+  const onDl = () => { downloads++; };
+  p.on('download', onDl);
+  await p.evaluate(() => { const b = document.querySelector('.db-take'); b.click(); b.click(); });
+  await p.waitForFunction(() => !document.querySelector('.db-take')?.disabled);
+  await p.waitForTimeout(250);
+  equal(downloads, 1, 'rapid double-press saves only one file');
+  await p.evaluate(async () => {
+    const { saveMarks } = await import('/ui/js/mind/marks-file.js');
+    await Promise.all([saveMarks(), saveMarks()]);
+  });
+  await p.waitForTimeout(250);
+  p.off('download', onDl);
+  equal(downloads, 2, 'concurrent saveMarks calls save only one file');
+  // A book title of only dots produces no leading space in the filename.
+  const dotName = await p.evaluate(async (id) => {
+    const w = ALEXANDRIA.get(id), wasShort = w.short, wasTitle = w.title;
+    w.short = '...'; w.title = '...';
+    try {
+      const { marksFile } = await import('/ui/js/mind/marks-file.js');
+      return (await marksFile(id))?.name;
+    } finally { w.short = wasShort; w.title = wasTitle; }
+  }, MOBY);
+  equal(dotName, 'Marks.md', 'dots-only title has no leading space');
+  await p.close();
+});
 await check('one letter says nothing in the book’s Find, and not that the book has none', async () => {
   const p = await t.page('#reader/t-phaedrus-1'); await p.keyboard.press('f'); await p.waitForSelector('.pp-find'); await p.fill('.pp-find', 'zq'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book');
   await p.fill('.pp-find', 'z'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === ''); await p.evaluate(() => new Promise((r) => setTimeout(r, 300))); equal([await p.textContent('.pp-count'), await p.locator('.pp-list .pp-row').count()], ['', 0], 'no chapter has a z in its name'); await p.close();

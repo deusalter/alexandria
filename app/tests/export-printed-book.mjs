@@ -166,7 +166,7 @@ await check('the space never breaks what you set around a citation', async () =>
     '[^a]: *[@melville, 6]*', '[^b]: See **[@melville, 7]** there.', '[^c]: He wrote *"[@melville, 8]"* once.', '[^d]: As in ([@melville, 9]).', '[^e]: As *he says*[@melville, 10] and \u201Cso.\u201D**[@melville, 11]**', '[^f]: A *whale*[@melville, 12]*too* large.',
     '[^g]: "*left unfinished.*"[@melville, 13]', '[^h]: *"left undone."*[@melville, 14]', '[^i]: *a **bold***[@melville, 15]', '[^j]: "so."**[@melville, 16]**', '[^k]: The dogs\'[@melville, 17]', '[^l]: It\'s \'a single quote\'[@melville, 18]',
   ].join('\n\n') });
-  const text = new AdmZip((await exportManuscriptDocx(dir, m.id)).buffer).readAsText('word/footnotes.xml').replace(/<[^>]+>/g, '');
+  const text = new AdmZip((await exportManuscriptDocx(dir, m.id, { smartTypography: true })).buffer).readAsText('word/footnotes.xml').replace(/<[^>]+>/g, '');
   assert.doesNotMatch(text, /[*_]/, 'no mark of Markdown is printed');
   assert.doesNotMatch(text, /[(\u201C] (?:Herman|Melville|Ibid)/i, 'no space after what opens');
   assert.match(text, /he says \(ibid/i, 'a space after your italics');

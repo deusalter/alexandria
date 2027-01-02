@@ -119,20 +119,24 @@ export function buildApplicationMenuTemplate({
         label: 'Open Book (EPUB or PDF)…',
         click: call('openBookDialog'),
       },
-      {
-        label: 'Open Recent',
-        submenu: recentFileItems,
-      },
+      ...(!isMac || recentFiles.length
+        ? [{
+            label: 'Open Recent',
+            submenu: recentFileItems,
+          }]
+        : []),
       { type: 'separator' },
       {
         label: 'Switch Archive…',
         accelerator: 'CmdOrCtrl+Shift+O',
         click: call('openArchiveSwitcher'),
       },
-      {
-        label: 'Recent Archives',
-        submenu: recentArchiveItems,
-      },
+      ...(!isMac || recentArchives.length
+        ? [{
+            label: 'Recent Archives',
+            submenu: recentArchiveItems,
+          }]
+        : []),
       { type: 'separator' },
       {
         label: 'New Window',
@@ -178,7 +182,7 @@ export function buildApplicationMenuTemplate({
     label: 'View',
     submenu: [
       {
-        label: 'Focus Full Screen (Writing & Graph)',
+        label: 'Focus Mode',
         type: 'checkbox',
         checked: Boolean(focusMode),
         accelerator: 'CmdOrCtrl+Shift+F',
@@ -219,7 +223,7 @@ export function buildApplicationMenuTemplate({
       },
       { type: 'separator' },
       {
-        label: 'Go to…',
+        label: 'Search…',
         accelerator: 'CmdOrCtrl+K',
         click: call('openGoto'),
       },
