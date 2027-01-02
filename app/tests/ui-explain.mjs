@@ -983,8 +983,17 @@ try {
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived ×');
-    // 4. Library and Back
-    await nav.place(page, '#library');
+    // 4. Library and Back (float the left bar by hover rather than clicking #rail-edge, so Reader stays unpinned)
+    if (await nav.isLeft(page)) {
+      await page.mouse.move(4, 300);
+      await waitForCondition(async () => page.evaluate(() => {
+        const h = document.getElementById('head');
+        return document.documentElement.dataset.railPeek === 'true' && h && !h.inert && Math.abs(h.getBoundingClientRect().left) < 1;
+      }), 'Left bar floated from edge', 4000);
+      await page.locator('#places a[href="#library"]').first().click();
+    } else {
+      await nav.place(page, '#library');
+    }
     await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
     await nav.clickHead(page, '#back');
     await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });
