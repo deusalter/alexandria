@@ -156,14 +156,12 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
     title: rd.title,
   } : null);
 
-  // Studio: same source as places/studio.js (hidden while already editing that chapter)
+  // Studio: same source as places/studio.js (hidden while already editing that manuscript)
   const st = studioTarget();
   const ms = st?.ms || null;
-  const ch = st?.chapter || null;
   const writingThis = r.surface === 'studio'
     && !!document.querySelector('#main .writing-page:not(.blank-sheet)')
-    && ms && activeManuscriptForStudio()?.id === ms.id
-    && (!ch || !r.arg || String(r.arg).split('/')[1] === String(ch.n).padStart(2, '0'));
+    && ms && activeManuscriptForStudio()?.id === ms.id;
   setPlaceResume(bar, 'studio', st && !writingThis ? {
     href: st.href,
     label: st.label,
@@ -216,11 +214,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -1105,7 +1099,12 @@ function drawReaderRail(host, seq) {
     return;
   }
   const activeTextId = isChapter(state.route?.arg) ? state.route.arg : (store.get('last.' + work.id, null) || (work.anchorTexts || [])[0] || '');
-  const chapters = A.texts.filter(t => t.workId === work.id);
+  const rawChapters = A.texts.filter(t => t.workId === work.id);
+  const byOrder = (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean);
+  const seenChapters = new Set(byOrder.map(t => t.id));
+  const chapters = byOrder.length
+    ? [...byOrder, ...rawChapters.filter(t => !seenChapters.has(t.id))]
+    : rawChapters;
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
@@ -1115,10 +1114,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
