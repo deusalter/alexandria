@@ -21,7 +21,7 @@ export const places = {
     import('./studio.js'), import('../../studio/index.js'), import('../../vendor/codemirror/commands.js'),
   ]).then(([studio]) => studio)),
   'human-memory': whenOpened(() => import('./your-memory.js')),
-  graph: whenOpened(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js')]).then(([graph]) => graph)),
+  graph: opening(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js'), import('../mind/first-sight.js')]).then(([graph]) => graph)),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
   settings: { ...whenOpened(() => import('./settings.js')), themes: true }, // it shows every theme
   export: whenOpened(() => import('./export.js')),
