@@ -45,7 +45,6 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishAllRenames },
@@ -54,7 +53,6 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
-  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./manuscripts/draft.mjs'),
@@ -452,7 +450,6 @@ export async function startServer({
     recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
     finishAllRenames(resolvedArchiveDir).catch(() => {}),
     finishMove(resolvedArchiveDir).catch(() => {}),
-    noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes = null;
@@ -490,10 +487,10 @@ export async function startServer({
   let stopBackupFn = null;
   let checkStarted = false;
   let postListenTimer = null;
+  let warmRestTimer = null;
   const clearPostListen = () => {
-    if (!postListenTimer) return;
-    clearTimeout(postListenTimer);
-    postListenTimer = null;
+    if (postListenTimer) { clearTimeout(postListenTimer); postListenTimer = null; }
+    if (warmRestTimer) { clearTimeout(warmRestTimer); warmRestTimer = null; }
   };
   const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
@@ -548,23 +545,15 @@ export async function startServer({
   // first page and API requests answer without event-loop contention. When a cold index is
   // running, defer non-urgent route warm-up until it finishes so reads and saves stay fast.
   const postListenDelayMs = process.env.ALEXANDRIA_MEND_DELAY_MS !== undefined ? 0 : 150;
-  const runPostListen = async () => {
-    postListenTimer = null;
+  const warmRestDelayMs = process.env.ALEXANDRIA_MEND_DELAY_MS !== undefined ? 0 : 2500;
+  const runWarmRest = async () => {
+    warmRestTimer = null;
     if (releasedIndex) return;
-    resumeImportQueueIfFileExists(resolvedArchiveDir).catch(() => {});
     if (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
-      postListenTimer = setTimeout(runPostListen, 500);
-      if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
+      warmRestTimer = setTimeout(runWarmRest, 500);
+      if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
       return;
     }
-    try {
-      const mod = await loadCheckMod();
-      if (releasedIndex) return;
-      checkStarted = true;
-      await mod.startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-    } catch {}
-    await nextTurn();
-    if (releasedIndex) return;
     try {
       const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
       if (releasedIndex) return;
@@ -588,6 +577,30 @@ export async function startServer({
     await nextTurn();
     if (releasedIndex) return;
     if (routePlan) routePlan.loadRest().catch(() => {});
+  };
+  const runPostListen = async () => {
+    postListenTimer = null;
+    if (releasedIndex) return;
+    resumeImportQueueIfFileExists(resolvedArchiveDir).catch(() => {});
+    if (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
+      postListenTimer = setTimeout(runPostListen, 500);
+      if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
+      return;
+    }
+    try {
+      const mod = await loadCheckMod();
+      if (releasedIndex) return;
+      checkStarted = true;
+      await mod.startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+    } catch {}
+    if (releasedIndex) return;
+    if (warmRestDelayMs <= 0) {
+      await nextTurn();
+      await runWarmRest();
+    } else {
+      warmRestTimer = setTimeout(runWarmRest, warmRestDelayMs);
+      if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
+    }
   };
   postListenTimer = setTimeout(runPostListen, postListenDelayMs);
   if (typeof postListenTimer.unref === 'function') postListenTimer.unref();
