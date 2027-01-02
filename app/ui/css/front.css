@@ -156,6 +156,9 @@ body.hand-open .page.studio-front {
   min-width: 220px;
   max-width: min(360px, 80vw);
   padding: 6px 0;
+  box-sizing: border-box;
+  max-height: 70vh; /* set to the room there is as it opens */
+  color: var(--ink);
   background: var(--sf-sheet);
   border: 1px solid var(--sf-edge);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
@@ -163,6 +166,9 @@ body.hand-open .page.studio-front {
   flex-direction: column;
 }
 .page.studio-front .tb-switcher-menu[hidden] { display: none; }
+.page.studio-front .sh-works-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.page.studio-front .sh-works-acts { flex: none; display: flex; flex-direction: column; }
+.page.studio-front .sh-works-list + .sh-works-acts { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
 .page.studio-front .sh-works-item {
   display: block;
   width: 100%;
@@ -187,11 +193,6 @@ body.hand-open .page.studio-front {
   font-family: var(--f-label);
   font-size: 13px;
   color: var(--ink-soft);
-}
-.page.studio-front .sh-works-all {
-  margin-top: 4px;
-  padding-top: 10px;
-  border-top: 1px solid var(--rule);
 }
 
 /* ---- 2. Top Stage (Sheet + Letter, or Facing-Page Open Book) ---- */

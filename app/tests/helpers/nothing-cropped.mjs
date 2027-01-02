@@ -236,7 +236,7 @@ export async function auditPage(page, opts = {}) {
       if (finder && finder.checkVisibility()) return finder;
       return null;
     })();
-    const activePopup = [...document.querySelectorAll('.menu:not([hidden]), .sh-works-menu:not([hidden]), [popover]:popover-open, #toast:not([hidden]), .dl-dock, section.dlg, #hand:not([hidden]), .desk-panel:not([hidden]), .desk-beside:not([hidden]), .type-line:not([hidden])')]
+    const activePopup = [...document.querySelectorAll('.menu:not([hidden]), .sh-works-menu:not([hidden]), .tb-switcher-menu:not([hidden]), [popover]:popover-open, #toast:not([hidden]), .dl-dock, section.dlg, #hand:not([hidden]), .desk-panel:not([hidden]), .desk-beside:not([hidden]), .type-line:not([hidden])')]
       .filter((el) => el.checkVisibility());
     const textLayers = [...activePopup];
     const overHead = document.documentElement.getAttribute('data-rail') === 'over' && document.getElementById('head');

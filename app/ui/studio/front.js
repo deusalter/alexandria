@@ -455,6 +455,7 @@ export function mountFront(host, route, ctx) {
     surface: 'home',
     onGo: (href) => ctx.go(href),
     onStatus: (msg) => ctx.announce?.(msg),
+    getTrigger: () => headEl.querySelector('.sf-switch'),
   });
 
   root.append(headEl, switcher.thoughtHost, stageEl, gaitSection);
