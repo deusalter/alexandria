@@ -42,7 +42,7 @@ await check('in every theme a list opened and closed, words chosen and marked, a
         });
         window.__mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
       });
-      const rMargin = await styled(p, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } });
+      const rMargin = await styled(p, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } }, { inv: true });
       const diag = await p.evaluate(() => {
         window.__mo?.disconnect();
         const hit = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}.${String(e.className || '').trim().split(/\s+/).slice(0, 2).join('.')}` : 'none'; };
