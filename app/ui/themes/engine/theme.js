@@ -128,11 +128,32 @@ kit.registerTheme({
         const far = r => turned ? (along > 0 ? Math.abs(getComputedStyle(P.col).direction === 'rtl' ? col.right - r.right - P.col.scrollLeft : r.left - col.left + P.col.scrollLeft) / along : 0) : (r.top - body.top) / Math.max(1, body.height);
         const at = r => Math.max(0, Math.min(1, far(r))) * SPAN;
         let blocks = '', fifth = '';
-        P.col.querySelectorAll('.blk').forEach((b, i) => { const a = at(b.getClientRects()[0] || box(b)); if ((i + 1) % 5) blocks += cut(cuts - 2.5 * u, cuts - 7 * u, a); else fifth += cut(cuts - 2.5 * u, cuts - 11 * u, a); });
+        if (!turned && P._bands?.length) {
+          const allBlks = [...P.col.querySelectorAll('.blk')];
+          const bandRects = new Map();
+          const bandMeta = new Map();
+          for (const bd of P._bands) { bandRects.set(bd.el, box(bd.el)); bandMeta.set(bd.el, bd); }
+          allBlks.forEach((b, i) => {
+            const par = b.parentElement;
+            const br = par && bandRects.get(par);
+            let r;
+            if (br) {
+              const bd = bandMeta.get(par);
+              const frac = (i - bd.start) / Math.max(1, bd.end - bd.start);
+              r = { top: br.top + frac * br.height, left: br.left, right: br.right };
+            } else {
+              r = b.getClientRects()[0] || box(b);
+            }
+            const a = at(r);
+            if ((i + 1) % 5) blocks += cut(cuts - 2.5 * u, cuts - 7 * u, a); else fifth += cut(cuts - 2.5 * u, cuts - 11 * u, a);
+          });
+        } else {
+          P.col.querySelectorAll('.blk').forEach((b, i) => { const a = at(b.getClientRects()[0] || box(b)); if ((i + 1) % 5) blocks += cut(cuts - 2.5 * u, cuts - 7 * u, a); else fifth += cut(cuts - 2.5 * u, cuts - 11 * u, a); });
+        }
         turning.append(el('path', { class: 'w-hair', d: blocks }), el('path', { class: 'w-ln', d: fifth }));
         for (const side of ['left', 'right']) for (const it of P.items && P.items[side] || []) {
           if (side === 'right' && !it.el.matches('.note')) continue; // the book's own footnotes stand there too
-          const r = it.anchor?.getClientRects?.()[0]; if (!r) continue;
+          const r = (!turned && it._bandApprox) ? { top: body.top + (it._y || 0) } : it.anchor?.getClientRects?.()[0]; if (!r) continue;
           turning.append(el('path', { class: side === 'right' ? 'w-cut-you' : 'w-cut-ag', stroke: side === 'right' ? null : AGENT_VAR[it.agent] || AGENT_VAR.claude, d: cut(band, cuts - 11 * u, at(r)) }));
         }
         const turn = p => { turning.style.transform = `rotate(${f(-(p || 0) * SPAN)}deg)`; };

@@ -7,13 +7,6 @@ let cachedZoom = 0;
 let cachedInlineFontSize = null;
 const dropZoom = () => { cachedZoom = 0; };
 
-if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
-  new MutationObserver(dropZoom).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['style', 'class', 'data-theme', 'data-light'],
-  });
-  if (document.head) new MutationObserver(dropZoom).observe(document.head, { childList: true });
-}
 if (typeof addEventListener === 'function') addEventListener('resize', dropZoom, { passive: true });
 
 /** How much the user scaled their root text size (1 at 16 px, 2 at 200%). */

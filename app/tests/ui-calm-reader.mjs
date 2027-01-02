@@ -34,6 +34,7 @@ try {
     const { store } = await import('/ui/js/store.js');
     store.set('theme', 'proof');
     store.set('light', 'night');
+    store.set('type', { ...store.get('type', {}), turned: false });
   });
   await page.reload();
   await page.waitForSelector('.book .blk');

@@ -107,32 +107,80 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 
 /** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
-/** An agent's words in the left margin: { kind, title, text, fullText, foot, inferred }. */
+/** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred, expandable }. */
 export function agentGloss(agent, opts) {
-  const gx = h('div', { class: 'gx', html: md(opts.text) });
+  const full = opts.fullText || opts.text || '';
+  const shortHtml = opts.html ?? md(opts.text ?? full);
+  const fullHtml = opts.fullText && opts.fullText !== opts.text ? md(opts.fullText) : null;
+  const gx = h('div', { class: 'gx', html: shortHtml });
+  const expandable = Boolean(opts.expandable || fullHtml);
   let toggle = null;
-  if (opts.fullText && opts.fullText !== opts.text) {
-    let open = false;
+  let open = false;
+  const setOpen = (next) => {
+    open = next;
+    el.classList.toggle('is-expanded', open);
+    if (fullHtml) gx.innerHTML = open ? fullHtml : shortHtml;
+    if (toggle) {
+      toggle.textContent = open ? 'Show less' : 'Read the rest';
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) toggle.hidden = false;
+    }
+    const P = state.page;
+    if (P?.lay) P.lay();
+    else if (P) layoutMargins(P);
+    if (!open && el.isConnected) {
+      const m = el.parentElement;
+      const sc = m?.classList.contains('brim') ? m : !P?.page?.classList.contains('turned') ? el.closest('.scroller, .page-run') : null;
+      if (sc) {
+        const z = sc === m ? (m.currentCSSZoom || 1) : 1;
+        const sr = sc.getBoundingClientRect();
+        const er = el.getBoundingClientRect();
+        const pad = 24;
+        if (er.top < sr.top + pad || er.bottom > sr.bottom - pad) {
+          sc.scrollTop = Math.max(0, sc.scrollTop + (er.top - (sr.top + pad)) / z);
+        }
+      }
+    }
+  };
+  if (expandable) {
     toggle = h('button', {
       type: 'button',
       class: 'gloss-toggle',
       'aria-expanded': 'false',
-      onclick: () => {
-        open = !open;
-        gx.innerHTML = md(open ? opts.fullText : opts.text);
-        toggle.textContent = open ? 'Show less' : 'Read the rest';
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (state.page) layoutMargins(state.page);
+      hidden: !fullHtml,
+      onclick: (e) => {
+        e.stopPropagation();
+        setOpen(!open);
       },
     }, 'Read the rest');
+    toggle._expandable = true;
+    toggle._alwaysHasRest = Boolean(fullHtml);
   }
-  const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
+  const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : '') + (opts.asked ? ' has-q' : ''), 'data-agent': agent },
+    opts.asked ? h('div', { class: 'gq' }, opts.asked) : null,
     h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')),
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,
     gx,
     toggle,
     opts.foot ? h('div', { class: 'gf label' }, opts.foot) : null);
-  el.says = said(agent, opts.title, opts.fullText || opts.text);
+  if (expandable) {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button, a')) return;
+      if (!open && toggle?.hidden) return;
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
+      e.stopPropagation();
+      setOpen(!open);
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target !== el || !['Enter', ' '].includes(e.key)) return;
+      if (!open && toggle?.hidden) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(!open);
+    });
+  }
+  el.says = said(agent, opts.title, full);
   return el;
 }
 
@@ -140,5 +188,5 @@ export function agentGloss(agent, opts) {
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
   return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
-    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, el: glossOf(s) }));
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, ...(Number.isInteger(s.anchor?.start) ? { start: s.anchor.start } : {}), el: glossOf(s) }));
 }

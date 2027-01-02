@@ -31,6 +31,7 @@ import {
   activeRuns, filterPriorTurnsForPrivacy, getConversation, loadAnchorContextBlocks, makeGloss, nextThreadId,
   normalizeAnchorInput, normalizeSurface, runKey, saveThreadRecord,
 } from './threads.mjs';
+import { collectAnchorSources, collectFlatSources, mergeSources } from './turn-sources.mjs';
 
 const MOST = 3; // agents on one question
 const MAX_QUESTION_CHARS = 2_000;
@@ -330,98 +331,64 @@ const unreadBy = (turn, answers) => answers.filter((t) => t && t !== turn && t.s
 
 const runs = new Map(); // archive::id -> { controllers, done }
 
-const whyNot = (err) => (err?.aborted || err?.name === 'AbortError' ? { status: 'stopped' } : { status: 'failed', error: err?.message || 'That could not be answered.' });
+const whyNot = (err) => ({
+  ...(err?.aborted || err?.name === 'AbortError' ? { status: 'stopped' } : { status: 'failed', error: err?.message || 'That could not be answered.' }),
+  ...(err?.outboundId ? { outboundId: err.outboundId } : {}),
+  ...(Array.isArray(err?.sources) ? { sources: err.sources } : {}),
+  ...(err?.unknownSince ? { unknownSince: err.unknownSince } : {}),
+});
 
 const unlessStopped = (signal) => {
   if (signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
 };
 
-async function call(archiveDir, { agent, prompt, question, items, excluded, thread, purpose, signal }) {
+async function call(archiveDir, { agent, prompt, question, items, excluded, sources = null, unknownSince = null, thread, purpose, signal }) {
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of them.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const rules = await projectRules(archiveDir, agent, thread.anchor, prompt, question, lastRound(thread).question.skills || []);
-  const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items: [...items, ...rules.items], excluded, promptChars: prompt.length });
-  if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
-  unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, rules, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
-  unlessStopped(signal);
-  const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
-  if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
-  return { claims: parsed.value.claims, outboundId: sent.id };
+  const allItems = [...items, ...rules.items];
+  const finalSources = mergeSources(
+    Array.isArray(sources) ? sources : [],
+    collectFlatSources(archiveDir, { items: rules.items }).sources
+  );
+  const sent = await recordOutbound(archiveDir, {
+    agent,
+    purpose,
+    threadId: thread.id,
+    place: thread.place,
+    items: allItems,
+    excluded,
+    sources: finalSources,
+    ...(unknownSince ? { unknownSince } : {}),
+    promptChars: prompt.length,
+  });
+  try {
+    if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
+    unlessStopped(signal);
+    const raw = await streamAgentReply({ agent, prompt, rules, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
+    unlessStopped(signal);
+    const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
+    if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
+    return { claims: parsed.value.claims, outboundId: sent.id, sources: finalSources, ...(unknownSince ? { unknownSince } : {}) };
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.outboundId = sent.id;
+      err.sources = finalSources;
+      if (unknownSince) err.unknownSince = unknownSince;
+    }
+    throw err;
+  }
 }
 
 const itemsOf = (thread, question, passages) => [
-  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(thread.anchor).quote }] : []),
+  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, ...(thread.anchor.textId ? { textId: thread.anchor.textId } : {}), kind: 'anchor', title: 'The words it is asked about', text: pointedAt(thread.anchor).quote }] : []),
   { ref: `${thread.id}:${question.id}`, kind: 'conversation-question', title: 'Your question', text: question.text },
-  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
+  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, ...(p.textId ? { textId: p.textId } : {}), kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
 ];
 
 /** A conversation, with the words it is about as they may go now. */
 const asOfNow = async (archiveDir, id) => { const thread = await getConversation(archiveDir, id); return thread && { ...thread, anchor: await pointedAtNow(archiveDir, thread.anchor) }; };
-
-async function filterPriorTurnsForLeftOut(archiveDir, turns) {
-  if (!turns.length) return turns;
-  const allowForWork = makeAllowForWork(archiveDir);
-  const textWork = new Map();
-  const refAllowed = async (ref) => {
-    const clean = String(ref || '').trim();
-    if (!clean) return true;
-    if (clean.startsWith('note:')) {
-      const owner = await novelOfNote(archiveDir, clean.slice(5).trim()).then((r) => r?.novel || null).catch(() => null);
-      if (!owner?.id) return true;
-      const allow = await allowForWork(owner.id);
-      return !allow || allow.mayGo(clean, 'note');
-    }
-    const msMatch = /^(ms-[a-z0-9._-]+)/i.exec(clean);
-    if (msMatch) {
-      const allow = await allowForWork(msMatch[1]);
-      return !allow || allow.mayGo(clean, 'chapter');
-    }
-    const textId = clean.split(/[:#]/)[0];
-    if (!textId.startsWith('t-')) return true;
-    if (!textWork.has(textId)) {
-      const t = await getTextById(archiveDir, textId).catch(() => null);
-      textWork.set(textId, t?.workId || null);
-    }
-    const workId = textWork.get(textId);
-    if (!workId) return true;
-    const allow = await allowForWork(workId);
-    return !allow || (allow.mayGo(textId, 'chapter') && allow.mayGo(clean, 'chapter'));
-  };
-  const rounds = [];
-  let cur = null;
-  for (const t of turns) {
-    if (t.by === 'you') {
-      let passageLeftOut = false;
-      for (const p of t.passages || []) {
-        if (!(await refAllowed(p?.ref))) { passageLeftOut = true; break; }
-      }
-      cur = { human: t, passageLeftOut, answers: [], totalAnswers: 0 };
-      rounds.push(cur);
-      continue;
-    }
-    if (!cur) continue;
-    cur.totalAnswers += 1;
-    if (cur.passageLeftOut) continue;
-    let turnLeftOut = false;
-    for (const c of t.claims || []) {
-      const evs = [...(c.evidence || []), ...wordsOn(c).flatMap((w) => w.evidence || [])];
-      for (const ev of evs) {
-        if (!(await refAllowed(ev?.ref || ev?.textId))) { turnLeftOut = true; break; }
-      }
-      if (turnLeftOut) break;
-    }
-    if (!turnLeftOut) cur.answers.push(t);
-  }
-  const out = [];
-  for (const r of rounds) {
-    if (r.passageLeftOut) continue;
-    if (r.totalAnswers > 0 && r.answers.length === 0) continue;
-    out.push(r.human, ...r.answers);
-  }
-  return out;
-}
 
 /** One agent answers alone. */
 async function answer(archiveDir, id, agent, signal) {
@@ -432,33 +399,62 @@ async function answer(archiveDir, id, agent, signal) {
   if (!passages.length) throw new Error('Nothing in your books bears on this.');
   const prior = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns.slice(0, at + 1));
   if (prior.excludedIds.has(question.id)) throw new Error('That question draws on material marked never to be sent to agents.');
-  const before = await filterPriorTurnsForLeftOut(archiveDir, prior.allowed.filter((t) => t.id !== question.id));
-  const { claims, outboundId } = await call(archiveDir, {
+  const before = prior.allowed.filter((t) => t.id !== question.id);
+  const items = [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))];
+  const flat = collectFlatSources(archiveDir, {
+    items,
+    anchor: thread.anchor,
+    priorTurns: [question, ...before],
+    priorSourcesByTurnId: prior.sourcesByTurnId,
+  });
+  let unknownSince = flat.unknownSince || null;
+  for (const pt of [question, ...before]) {
+    const u = pt?.id ? prior.unknownSinceByTurnId?.get(pt.id) : null;
+    if (u && (!unknownSince || u < unknownSince)) unknownSince = u;
+  }
+  const { claims, outboundId, sources } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
     prompt: answerPrompt({ agent, of: thread.two.length, question: question.text, quote: oneLine(pointedAt(thread.anchor)?.quote, 600), passages, earlier: earlierOf(before, thread.two.length) }),
-    items: [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))],
+    items,
+    sources: flat.sources,
+    unknownSince,
   });
   const kept = claims.map((c) => ({ text: oneLine(c?.text, 600), evidence: evidenceIn(c?.evidence, passages) })).filter((c) => c.text).slice(0, MAX_CLAIMS)
     .map((c, i) => ({ id: `c${i + 1}`, ...c, state: 'open' }));
   if (!kept.length) throw new Error(`${AGENT_DISPLAY_NAME[agent]} gave no answer. Try again.`);
-  return { claims: kept, text: kept.map((c) => c.text).join('\n\n'), outboundId };
+  return { claims: kept, text: kept.map((c) => c.text).join('\n\n'), outboundId, sources, ...(unknownSince ? { unknownSince } : {}) };
 }
 
 const STANCES = new Map([['agree', 'agree'], ['disagree', 'disagree'], ['cannot say', 'cannot-say'], ['cannot-say', 'cannot-say'], ['cannot_say', 'cannot-say']]);
 
-/** One agent reads the others' claims. A claim it says nothing of has no word of it. → { said: Map of 'turn/claim' → word, of, outboundId } */
+/** One agent reads the others' claims. A claim it says nothing of has no word of it. → { said: Map of 'turn/claim' → word, of, outboundId, sources } */
 async function read(archiveDir, id, agent, signal) {
   const thread = await asOfNow(archiveDir, id);
   const { question, answers } = lastRound(thread), me = answers.find((t) => t.by === agent);
   const others = unreadBy(me, answers), claims_ = others.flatMap((t) => t.claims.map((c) => ({ at: `${t.id}/${c.id}`, text: c.text }))).map((c, i) => ({ ...c, id: `c${i + 1}` }));
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
-  const { excludedIds, excluded } = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns);
+  const prior = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns);
+  const { excludedIds, excluded } = prior;
   if ([question, ...others].some((t) => excludedIds.has(t.id))) throw new Error('The other answer draws on material marked never to be sent to agents.');
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
-  const { claims, outboundId } = await call(archiveDir, {
+  const items = [...itemsOf(thread, question, passages), ...others.map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[t.by]}`, text: t.text }))];
+  const flat = collectFlatSources(archiveDir, {
+    items,
+    anchor: thread.anchor,
+    priorTurns: [question, ...others],
+    priorSourcesByTurnId: prior.sourcesByTurnId,
+  });
+  let unknownSince = flat.unknownSince || null;
+  for (const pt of [question, ...others]) {
+    const u = pt?.id ? prior.unknownSinceByTurnId?.get(pt.id) : null;
+    if (u && (!unknownSince || u < unknownSince)) unknownSince = u;
+  }
+  const { claims, outboundId, sources } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded, purpose: 'conversation:read',
     prompt: readPrompt({ agent, of: others.length, question: question.text, quote: oneLine(pointedAt(thread.anchor)?.quote, 600), passages, claims: claims_ }),
-    items: [...itemsOf(thread, question, passages), ...others.map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[t.by]}`, text: t.text }))],
+    items,
+    sources: flat.sources,
+    unknownSince,
   });
   const said = new Map();
   for (const c of claims) {
@@ -468,7 +464,7 @@ async function read(archiveDir, id, agent, signal) {
     said.set(at, { by: agent, stance, why: oneLine(c.why, 600), evidence: evidenceIn(c.evidence, passages), state: 'open' });
   }
   if (!said.size) throw new Error(`${AGENT_DISPLAY_NAME[agent]} said nothing of the other answer${others.length > 1 ? 's' : ''}. Try again.`);
-  return { said, of: others.map((t) => t.by), outboundId };
+  return { said, of: others.map((t) => t.by), outboundId, sources, ...(unknownSince ? { unknownSince } : {}) };
 }
 
 /** All at the same moment, or one after the other where memory is short. */
@@ -502,13 +498,27 @@ async function run(archiveDir, id, controllers) {
     const got = await read(archiveDir, id, agent, controllers[agent].signal).catch(whyNot);
     await change(archiveDir, id, async (t) => {
       const mine = turnOf(t, agent), of = [...(mine.read?.of || []), ...(got.of || [])];
-      mine.read = { status: got.status || 'done', at: new Date().toISOString(), ...(t.two.length > 2 && of.length ? { of } : {}), ...(got.error ? { error: got.error } : {}), ...(got.outboundId ? { outboundId: got.outboundId } : {}) };
-      if (got.said) for (const turn of lastRound(t).answers) for (const c of turn.claims || []) {
-        const word = got.said.get(`${turn.id}/${c.id}`), was = wordsOn(c).some((w) => w.stance === 'disagree');
-        if (!word) continue;
-        putWord(c, word, t.two);
-        // Taken before this was read: the objection still goes to it.
-        if (c.proposalId && !was && word.stance === 'disagree') await disputeProposedNote(archiveDir, c.proposalId, { agent, note: word.why });
+      mine.read = {
+        status: got.status || 'done',
+        at: new Date().toISOString(),
+        ...(t.two.length > 2 && of.length ? { of } : {}),
+        ...(got.error ? { error: got.error } : {}),
+        ...(got.outboundId ? { outboundId: got.outboundId } : {}),
+        ...(Array.isArray(got.sources) ? { sources: got.sources } : {}),
+      };
+      if (got.said) for (const turn of lastRound(t).answers) {
+        let updatedTurn = false;
+        for (const c of turn.claims || []) {
+          const word = got.said.get(`${turn.id}/${c.id}`), was = wordsOn(c).some((w) => w.stance === 'disagree');
+          if (!word) continue;
+          putWord(c, word, t.two);
+          updatedTurn = true;
+          // Taken before this was read: the objection still goes to it.
+          if (c.proposalId && !was && word.stance === 'disagree') await disputeProposedNote(archiveDir, c.proposalId, { agent, note: word.why });
+        }
+        if (updatedTurn && Array.isArray(got.sources)) {
+          turn.sources = mergeSources(Array.isArray(turn.sources) ? turn.sources : [], got.sources);
+        }
       }
     });
   }));
@@ -577,13 +587,14 @@ export async function askTwo(archiveDir, body = {}) {
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
   const place = typeof body.place === 'string' && body.place.trim() ? body.place.trim() : 'reader';
   const named = await namedSkills(archiveDir, anchor, prompt);
+  const humanSources = collectAnchorSources(archiveDir, anchor);
   const thread = await withArchiveLock(archiveDir, 'summons', async () => {
     const at = new Date().toISOString();
     return saveThreadRecord(archiveDir, {
       id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
-      turns: [{ id: 'turn-1', by: 'you', text: prompt, ...named, at, status: 'done', passages: passages.map(placeOf) }, ...agents.map((agent, i) => waitingTurn(i + 2, agent))],
+      turns: [{ id: 'turn-1', by: 'you', text: prompt, sources: humanSources, ...named, at, status: 'done', passages: passages.map(placeOf) }, ...agents.map((agent, i) => waitingTurn(i + 2, agent))],
       crux: null, followups: [], residue: { gloss: '', crossrefs: [], memory: [] },
     });
   });
@@ -619,7 +630,8 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
         // What was cut off when the app ended stays cut off: nobody is writing it now.
         for (const turn of t.turns) for (const x of [turn, turn.read]) if (x?.status === 'streaming') x.status = 'stopped';
         const n = t.turns.length;
-        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, ...named, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, ...t.two.map((agent, i) => waitingTurn(n + 2 + i, agent)));
+        const humanSources = collectAnchorSources(archiveDir, t.anchor);
+        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, sources: humanSources, ...named, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, ...t.two.map((agent, i) => waitingTurn(n + 2 + i, agent)));
       } else {
         for (const turn of lastRound(t).answers) if (turn.status !== 'done') { Object.assign(turn, { status: 'streaming', text: '' }); delete turn.error; }
       }

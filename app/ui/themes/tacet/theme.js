@@ -32,28 +32,152 @@ const hash = s => {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0);
 };
-// Urtext score-edition bindings: classic music-publisher cloths (>= 6:1 ink contrast day & night)
+// Urtext score-edition bindings: matte music-publisher cloths framing pale engraved score-paper title plates
 const TC_DAY = [
-  { bg: '#2A4158', ink: '#EFF2F4', rule: 'rgba(239,242,244,.38)' }, // Henle slate-blue
-  { bg: '#E6E3D8', ink: '#121419', rule: 'rgba(18,20,25,.30)' },    // Bärenreiter ivory
-  { bg: '#C6CED2', ink: '#121419', rule: 'rgba(18,20,25,.32)' },    // Breitkopf silver-pewter
-  { bg: '#1F232B', ink: '#ECEAE2', rule: 'rgba(236,234,226,.34)' }, // engraving charcoal
-  { bg: '#D8CEB8', ink: '#121419', rule: 'rgba(18,20,25,.30)' },    // Peters buff-linen
-  { bg: '#2E463F', ink: '#EEF3F0', rule: 'rgba(238,243,240,.36)' }, // viridian score cloth
+  { bg: '#2A4158', ink: '#EFF2F4', rule: 'rgba(239,242,244,.36)' }, // Henle slate-blue
+  { bg: '#384654', ink: '#EFF2F4', rule: 'rgba(239,242,244,.34)' }, // Breitkopf pewter-slate
+  { bg: '#252B34', ink: '#ECEAE2', rule: 'rgba(236,234,226,.34)' }, // engraving charcoal
+  { bg: '#2E463F', ink: '#EEF3F0', rule: 'rgba(238,243,240,.34)' }, // viridian score cloth
+  { bg: '#57534A', ink: '#F2EFE6', rule: 'rgba(242,239,230,.34)' }, // Peters stone-linen
+  { bg: '#35485C', ink: '#EFF2F4', rule: 'rgba(239,242,244,.36)' }, // Schott Prussian linen
 ];
 const TC_NIGHT = [
-  { bg: '#213347', ink: '#E6EBF0', rule: 'rgba(230,235,240,.34)' },
-  { bg: '#32363F', ink: '#E8E4D8', rule: 'rgba(232,228,216,.30)' },
-  { bg: '#28313A', ink: '#E6EAEF', rule: 'rgba(230,234,239,.30)' },
-  { bg: '#1B1F27', ink: '#E8E4D8', rule: 'rgba(232,228,216,.30)' },
-  { bg: '#3B362E', ink: '#ECE6D7', rule: 'rgba(236,230,215,.30)' },
+  { bg: '#213347', ink: '#E6EBF0', rule: 'rgba(230,235,240,.32)' },
+  { bg: '#2A333E', ink: '#E6EAEF', rule: 'rgba(230,234,239,.30)' },
+  { bg: '#1D222B', ink: '#E8E4D8', rule: 'rgba(232,228,216,.30)' },
   { bg: '#203630', ink: '#E6F0EC', rule: 'rgba(230,240,236,.32)' },
+  { bg: '#393630', ink: '#ECE6D7', rule: 'rgba(236,230,215,.30)' },
+  { bg: '#25384B', ink: '#E6EBF0', rule: 'rgba(230,235,240,.32)' },
 ];
 const TC_MS = {
-  day:   { bg: '#8C2312', ink: '#FAF3EE', rule: 'rgba(250,243,238,.42)' },
-  night: { bg: '#6E1D0F', ink: '#F8ECE5', rule: 'rgba(248,236,229,.38)' },
+  day:   { bg: '#842012', ink: '#FAF3EE', rule: 'rgba(250,243,238,.36)' },
+  night: { bg: '#681B10', ink: '#F8ECE5', rule: 'rgba(248,236,229,.34)' },
 };
 const tcBind = (w, night) => (String(w.id || '').startsWith('ms-') ? TC_MS[night ? 'night' : 'day'] : (night ? TC_NIGHT : TC_DAY)[hash(w.kind || w.id) % TC_DAY.length]);
+
+/** Balanced 2-line split: returns the shortest achievable longest line for a title split across 2 lines. */
+function twoLineMax(words, px, measure) {
+  let best = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const w1 = measure(words.slice(0, k).join(' '), px);
+    const w2 = measure(words.slice(k).join(' '), px);
+    const m = Math.max(w1, w2);
+    if (m < best) best = m;
+  }
+  return best;
+}
+
+/** Fit a mounted score-paper title plate strictly inside the spine and clearly shorter than it.
+ *  Tries 1 line, then 2 balanced lines (stepping type down slightly if needed). If a title still
+ *  cannot fit inside the spine with visible cloth on all sides, leaves it unplated on the cloth. */
+function fitScorePlate(book, b, { u, small, measure }) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim();
+  if (!spine || !span || !text) return;
+  const padY = (small ? 1.6 : 2.6) * u;
+  const padX = (small ? 1.1 : 1.7) * u;
+  const bdr = 2;
+  const sideCloth = (small ? 2.0 : 2.6) * u;
+  const maxW = b.w - 2 * sideCloth;
+  const maxH = b.label ? b.h * 0.44 : b.h * 0.62;
+  if (maxW < 10 * u || maxH < 24 * u) return;
+  const minPx = (small ? 9.5 : 10.5) * u;
+  const words = text.split(/\s+/).filter(Boolean);
+  const scales = [1, 0.93];
+
+  // 1. Try a single compact line first
+  for (const sc of scales) {
+    const px = b.px * sc;
+    if (px < minPx) break;
+    const len = measure(text, px);
+    const plateH = Math.ceil(len * 1.04 + 2 * padY + bdr + 2);
+    const plateW = px * 1.18 + 2 * padX + bdr;
+    if (plateH <= maxH && plateW <= maxW) {
+      book.classList.add('t-plated');
+      if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+      spine.style.whiteSpace = 'nowrap';
+      span.style.height = '';
+      return;
+    }
+  }
+
+  // 2. Try two balanced lines with explicit tight inline-size so the plate never stretches to full spine height
+  if (words.length >= 2) {
+    for (const sc of scales) {
+      const px = b.px * sc;
+      if (px < minPx) break;
+      const lineLen = twoLineMax(words, px, measure);
+      const innerH = Math.ceil(lineLen * 1.10 + 3);
+      const plateH = innerH + Math.ceil(2 * padY + bdr);
+      const plateW = px * 1.18 * 2 + 2 * padX + bdr;
+      if (plateH <= maxH && plateW <= maxW) {
+        book.classList.add('t-plated');
+        if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+        spine.style.whiteSpace = '';
+        span.style.height = plateH + 'px';
+        return;
+      }
+    }
+  }
+}
+
+/** Engraved five-line musical staff shelf with left system brace, double barlines, and group measure bars. */
+function drawStaff(at, { u, floor, width, runs, small }) {
+  const W = Math.max(1, Math.round(width));
+  const sp = (small ? 2.9 : 4.2) * u;
+  const staffH = sp * 4;
+  const padT = 2;
+  const H = Math.ceil(staffH + padT + 4 * u);
+  const el = svg('svg', {
+    class: 't-shelf-staff' + (small ? ' is-case' : ''),
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    style: `top:${(floor - padT).toFixed(1)}px`,
+    'aria-hidden': 'true',
+  });
+  const y0 = padT, y4 = padT + staffH;
+  const f = (n) => +n.toFixed(2);
+  // Five horizontal staff lines with open engraved spacing
+  let linesD = '';
+  for (let i = 0; i < 5; i++) {
+    const y = f(y0 + i * sp);
+    linesD += `M0 ${y}H${W}`;
+  }
+  svg('path', { class: 't-staff-lines', d: linesD }, el);
+  // Engraved filled orchestral system brace (classic tapered waist & curled tips) in the left margin
+  const bx = f(-2.0 * u), bw = f((small ? 5.6 : 8.2) * u), mid = f((y0 + y4) / 2);
+  const ty = f(y0 - 0.8 * u), by = f(y4 + 0.8 * u), tipX = f(bx - bw);
+  const braceD = [
+    `M${bx} ${ty}`,
+    `C${f(bx - bw * .74)} ${f(y0 + staffH * .04)} ${f(bx - bw * .12)} ${f(mid - staffH * .10)} ${tipX} ${mid}`,
+    `C${f(bx - bw * .12)} ${f(mid + staffH * .10)} ${f(bx - bw * .74)} ${f(y4 - staffH * .04)} ${bx} ${by}`,
+    `C${f(bx - bw * .54)} ${f(y4 - staffH * .06)} ${f(bx - bw * .02)} ${f(mid + staffH * .08)} ${f(tipX + bw * .22)} ${mid}`,
+    `C${f(bx - bw * .02)} ${f(mid - staffH * .08)} ${f(bx - bw * .54)} ${f(y0 + staffH * .06)} ${bx} ${ty}Z`,
+  ].join('');
+  svg('path', { class: 't-staff-brace', d: braceD }, el);
+  let barsD = `M0.6 ${f(y0)}V${f(y4)}`;
+  if (!small) barsD += `M${f(3.4 * u)} ${f(y0)}V${f(y4)}`;
+  // Group dividing barlines between consecutive runs
+  if (runs && runs.length > 1) {
+    for (let i = 1; i < runs.length; i++) {
+      const gx = (runs[i - 1].end + runs[i].x) / 2;
+      if (gx > 6 * u && gx < W - 6 * u) {
+        if (small) {
+          barsD += `M${f(gx)} ${f(y0)}V${f(y4)}`;
+        } else {
+          barsD += `M${f(gx - 1.5 * u)} ${f(y0)}V${f(y4)}M${f(gx + 1.5 * u)} ${f(y0)}V${f(y4)}`;
+        }
+      }
+    }
+  }
+  // Right final double barline
+  barsD += `M${f(W - 3.8 * u)} ${f(y0)}V${f(y4)}`;
+  svg('path', { class: 't-staff-bars', d: barsD }, el);
+  svg('line', { class: 't-staff-end', x1: f(W - 0.9), y1: f(y0), x2: f(W - 0.9), y2: f(y4) }, el);
+  at.append(el);
+}
 
 // The days beside the page are staves with a note for each.
 drawn.push((main) => { if (main.querySelector('.nts.days > .nt-side')) import('./staves.js').then((m) => kit.state.theme === 'tacet' && m.score(main), () => {}); });
@@ -96,22 +220,29 @@ kit.registerTheme({
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
       kit.stand(el, ctx, {
         spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 500 "Bodoni Moda"' }, air: 60,
-        dress(book, w, b, { night }) {
+        dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = tcBind(w, night);
+          const pal = tcBind(w, look.night);
           book.style.setProperty('--tc-bg', pal.bg);
           book.style.setProperty('--tc-ink', pal.ink);
           book.style.setProperty('--tc-rule', pal.rule);
           if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
           const own = b.face && kit.hasPicture(w);
+          const mine = String(w.id || '').startsWith('ms-');
           if (!own) {
             book.prepend(h('i', { class: 't-stave-top', 'aria-hidden': 'true' }), h('i', { class: 't-stave-bot', 'aria-hidden': 'true' }));
-            if (b.face) book.prepend(h('i', { class: 't-score-frame', 'aria-hidden': 'true' }));
+            if (b.face) {
+              if (!mine) book.prepend(h('i', { class: 't-quarter', 'aria-hidden': 'true' }));
+              book.prepend(h('i', { class: 't-score-frame', 'aria-hidden': 'true' }));
+            } else if (!b.flat && !mine && !w.offered) {
+              fitScorePlate(book, b, look);
+            }
           }
+          if (mine && !w.offered && !b.flat && !ctx.plate) book.append(h('i', { class: 't-ms-tab', 'aria-hidden': 'true' }));
           if (far(w) > 0) book.append(h('i', { class: 't-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
           if (!w.offered && /reading/i.test(w.status || '') && far(w) < .97) book.append(h('i', { class: 't-now', 'aria-hidden': 'true' }));
         },
-        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 't-shelf-rule', style: { top: floor + 'px' } })); },
+        row: (at, look) => { if (!ctx.plate && !ctx.alone) drawStaff(at, look); },
       });
     },
 
@@ -147,7 +278,7 @@ kit.registerTheme({
       const marked = isStudio || P.page.closest('.turned') || P.page.querySelector('.turned') ? new Set() : new Set([...P.col.querySelectorAll('mark.hl')].map(m => m.closest('[data-block]'))), markFracs = [];
       if (blocks.length) {
         const r0 = blocks[0].getBoundingClientRect();
-        const rN = blocks[blocks.length - 1].getBoundingClientRect();
+        const rN = P._bands?.length ? colR : blocks[blocks.length - 1].getBoundingClientRect();
         firstBlockY = r0.top - pageR.top - 10 * z;
         lastBlockY = Math.max(rN.bottom - pageR.top + 20 * z, firstBlockY + 120 * z);
       }
@@ -169,7 +300,28 @@ kit.registerTheme({
       const bx0 = bx;
       // Turned pages: only what stands on the open page, and beside its own page. All are measured before anything is
       // drawn: one drawn and the next measured, in turn, would lay the whole book out again for every paragraph.
-      const seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
+      // On banded scrolled chapters, estimate off-screen band block positions from the band's outer box so skipped
+      // bands are never forced to lay out while keeping every bar number in place along the score.
+      let seen;
+      if (!P.page.classList.contains('turned') && P._bands?.length) {
+        const vh = window.innerHeight || 900;
+        const bandRects = new Map(), bandMeta = new Map();
+        for (const bd of P._bands) { bandRects.set(bd.el, bd.el.getBoundingClientRect()); bandMeta.set(bd.el, bd); }
+        seen = blocks.map((blk, idx) => {
+          const par = blk.parentElement;
+          const br = par && bandRects.get(par);
+          if (br && (br.bottom < -vh || br.top > vh * 2)) {
+            const bd = bandMeta.get(par);
+            const cnt = Math.max(1, bd.end - bd.start);
+            const h = br.height / cnt;
+            const top = br.top + (idx - bd.start) * h;
+            return { top, bottom: top + h, left: colR.left, right: colR.right, height: h, width: colR.width, pageLeft: colR.left };
+          }
+          return P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        });
+      } else {
+        seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
+      }
       blocks.forEach((blk, idx) => {
         const br = seen[idx];
         if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line

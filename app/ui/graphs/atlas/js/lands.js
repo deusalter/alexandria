@@ -104,14 +104,55 @@ export function closer(each, gap, wide = 1) {
   const list = each.map(l => ({ l, w: heavy(l) })).sort((a, b) => b.w - a.w);
   const all = list.reduce((s, o) => s + o.w, 0) || 1;
   const cx = list.reduce((s, o) => s + o.l.x * o.w, 0) / all, cy = list.reduce((s, o) => s + o.l.y * o.w, 0) / all;
-  const clear = (l, x, y) => each.every(o => o === l || l.discs.every(([ax, ay, ar]) => o.discs.every(([bx, by, br]) => (x + ax - o.x - bx) ** 2 + (y + ay - o.y - by) ** 2 >= (ar + br + gap) ** 2)));
+  // Precompute flat disc coordinates and local AABBs so distant land pairs reject in O(1) without O(D^2) scans.
+  const n = each.length;
+  const meta = new Array(n);
+  const metaOf = new Map();
+  for (let i = 0; i < n; i++) {
+    const l = each[i], ds = l.discs, m = ds.length;
+    const flat = new Float64Array(m * 3);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let j = 0; j < m; j++) {
+      const dx = ds[j][0], dy = ds[j][1], r = ds[j][2];
+      flat[j * 3] = dx; flat[j * 3 + 1] = dy; flat[j * 3 + 2] = r;
+      if (dx - r < minX) minX = dx - r;
+      if (dx + r > maxX) maxX = dx + r;
+      if (dy - r < minY) minY = dy - r;
+      if (dy + r > maxY) maxY = dy + r;
+    }
+    const rec = { l, flat, len: m * 3, minX, maxX, minY, maxY };
+    meta[i] = rec;
+    metaOf.set(l, rec);
+  }
+  const clear = (lm, x, y) => {
+    const lFlat = lm.flat, lLen = lm.len;
+    const lMinX = x + lm.minX - gap, lMaxX = x + lm.maxX + gap;
+    const lMinY = y + lm.minY - gap, lMaxY = y + lm.maxY + gap;
+    for (let oi = 0; oi < n; oi++) {
+      const om = meta[oi];
+      if (om === lm) continue;
+      const ox = om.l.x, oy = om.l.y;
+      if (lMaxX < ox + om.minX || lMinX > ox + om.maxX || lMaxY < oy + om.minY || lMinY > oy + om.maxY) continue;
+      const oFlat = om.flat, oLen = om.len;
+      for (let a = 0; a < lLen; a += 3) {
+        const ax = x + lFlat[a], ay = y + lFlat[a + 1], ar = lFlat[a + 2] + gap;
+        if (ax + ar < ox + om.minX || ax - ar > ox + om.maxX || ay + ar < oy + om.minY || ay - ar > oy + om.maxY) continue;
+        for (let b = 0; b < oLen; b += 3) {
+          const dx = ax - ox - oFlat[b], dy = ay - oy - oFlat[b + 1], need = ar + oFlat[b + 2];
+          if (dx * dx + dy * dy < need * need) return false;
+        }
+      }
+    }
+    return true;
+  };
   for (let round = 0; round < 4; round++)
-    for (const { l } of list) {
+    for (let li = 0; li < list.length; li++) {
+      const l = list[li].l, lm = metaOf.get(l);
       // first straight to the middle, then what is still left of the way across and of the way down
       for (const way of [[1, 1], [1, 0], [0, 1]])
         for (let part = 0.5; part > 0.01; part /= 2) {
           const x = l.x + (cx - l.x) * way[0] * part, y = l.y + (cy - l.y) * way[1] * part * wide;
-          if (clear(l, x, y)) (l.x = x), (l.y = y);
+          if (clear(lm, x, y)) (l.x = x), (l.y = y);
         }
     }
 }
@@ -125,7 +166,10 @@ export function layLands(nodes, lands, landOf, weight) {
   const place = new Float32Array(nodes.length * 2);
   for (let k = lands.length - 1; k >= 0; k--) {
     const l = lands[k];
-    const discs = l.kids.map(c => ({ r: lands[c].r, kid: c }));
+    const discs = l.kids
+      .slice()
+      .sort((a, b) => (lands[a].id < lands[b].id ? -1 : lands[a].id > lands[b].id ? 1 : a - b))
+      .map(c => ({ r: lands[c].r, kid: c }));
     // Its own notes lie together in one place of their own.
     let room = 0;
     for (const i of l.own) room += (1 + 0.9 * weight[i]) ** 2;
@@ -152,7 +196,10 @@ export function layLands(nodes, lands, landOf, weight) {
     l.ny += lift * 0.5 - l.em * 0.35;
     for (const d of discs) if (d.kid >= 0) lands[d.kid].hy += lift * 0.5;
   }
-  const top = lands.map((l, k) => k).filter(k => lands[k].parent < 0),
+  const top = lands
+      .map((l, k) => k)
+      .filter(k => lands[k].parent < 0)
+      .sort((a, b) => (lands[a].id < lands[b].id ? -1 : lands[a].id > lands[b].id ? 1 : a - b)),
     discs = top.map(k => ({ r: lands[k].r, k }));
   const reach = discs.length ? pack(discs, GAP[0], 1.5) : 0;
   for (const d of discs) (lands[d.k].hx = d.x), (lands[d.k].hy = d.y);

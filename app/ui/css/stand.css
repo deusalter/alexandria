@@ -2,6 +2,9 @@
 .shelf.stand { --side: var(--edge); --side-end: var(--side); } /* what a theme leaves at the left and right of the books; less at the right beside open details */
 .page.library .shelf.stand { overflow: hidden auto; padding: 0 var(--side-end) 0 var(--side); margin-top: 0; scrollbar-width: thin; }
 .stand[data-mode=row], .stand[data-mode=faces], .stand[data-scrolls=false] { overflow: hidden !important; }
+.shelf-pan { min-width: 0; }
+.page.library .shelf.stand[data-pan=true] { clip-path: none; }
+.page.library .shelf.stand[data-pan=true] > .shelf-pan { margin: 0 calc(-1 * var(--side-end)) 0 calc(-1 * var(--side)); padding: 0 var(--side-end) 0 var(--side); box-sizing: border-box; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .stand { clip-path: var(--pane, none); } .stand:focus-visible { clip-path: var(--pane-framed, none); } /* js/stand.js: a bent window, and the same with room for the frame of what has the keyboard */
 .st-frame { display: none; position: sticky; top: 0; float: left; width: 100%; margin-right: -100%; height: 100%; z-index: 99; pointer-events: none; } .stand:focus-visible > .st-frame { display: block; }
 .st-frame::before { content: ''; position: absolute; top: calc(3 * var(--u) - 2px); left: calc(3 * var(--u) - 2px - var(--side)); right: calc(-1 * var(--side-end)); height: calc(100% - 6 * var(--u) + 4px); box-sizing: border-box; border: solid var(--focus, var(--accent)); border-width: 2px 0 2px 2px; }
@@ -9,13 +12,133 @@
 .st-book { transform-origin: 50% 100%; position: absolute; left: 0; top: 0; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; }
 .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .stand.live .turned { animation: st-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }
 @keyframes st-turn { from { opacity: .2; } }
-.st-spine { position: absolute; inset: max(calc(13 * var(--u)), 4.6%) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; line-height: 1.12; text-wrap: balance; }
-.st-book.face { display: flex; flex-direction: column; padding: calc(34 * var(--u)) calc(24 * var(--u)) calc(30 * var(--u)); }
-.st-title { position: relative; line-height: 1.1; text-wrap: balance; } .st-author { position: relative; margin-top: auto; font-size: var(--t-2); line-height: var(--l-2); }
+.st-spine { position: absolute; inset: max(calc(13 * var(--u)), 4.6%) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; line-height: 1.12; text-wrap: balance; overflow-wrap: normal; }
+.st-book.face { display: flex; flex-direction: column; padding: calc(34 * var(--u)) calc(26 * var(--u)) calc(30 * var(--u)); }
+.cover-only .st-book.face:not(.st-has-pic) { padding: calc(14 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u)); }
+.st-title { position: relative; line-height: 1.1; text-wrap: balance; overflow-wrap: normal; } .st-author { position: relative; margin-top: auto; font-size: var(--t-2); line-height: var(--l-2); }
 .st-book.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.st-group { transform-origin: 0 0; position: absolute; white-space: nowrap; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); overflow-wrap: anywhere; hyphens: none; }
+/* Bound picture-cover volume (js/stand.js boundCover — shared across all ten themes).
+   Each theme supplies only its material tokens (--bk-spine, --bk-board, --bk-edge, --bk-edge-rule, --bk-hinge, --bk-rim, --bk-filter). */
+:is(.st-book, .m-book).face.st-has-pic { padding: 0; background: transparent !important; }
+.st-bound {
+  --bk-base: var(--bk-spine, var(--bk-book-spine, #3e3a35));
+  --bk-cloth: color-mix(in srgb, var(--bk-base) 82%, #1d1a16);
+  --bk-board-fill: var(--bk-board, color-mix(in srgb, var(--bk-base) 74%, var(--ground-2, #2a2622)));
+  --bk-hinge-dark: var(--bk-hinge, rgba(0, 0, 0, .52));
+  --bk-hinge-light: var(--bk-hinge-hi, rgba(255, 255, 255, .18));
+  --bk-page-paper: var(--bk-edge, #e8e1ce);
+  --bk-page-line: var(--bk-edge-rule, rgba(35, 28, 18, .22));
+  --bk-board-rim: var(--bk-rim, rgba(0, 0, 0, .34));
+  --bk-frame-line: var(--bk-plate-rule, rgba(0, 0, 0, .28));
+  --bk-contact: var(--bk-foot-shadow, rgba(0, 0, 0, .42));
+  position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none;
+  box-shadow: 0 2px 0 var(--bk-contact), 0 0 0 1px color-mix(in srgb, var(--bk-board-rim) 72%, transparent);
+}
+html[data-light=night] .st-bound {
+  --bk-cloth: color-mix(in srgb, var(--bk-base) 68%, #0e0d0c);
+  --bk-board-fill: var(--bk-board, color-mix(in srgb, var(--bk-base) 56%, #141210));
+  --bk-hinge-dark: var(--bk-hinge, rgba(0, 0, 0, .68));
+  --bk-hinge-light: var(--bk-hinge-hi, rgba(255, 248, 232, .12));
+  --bk-page-paper: var(--bk-edge, #7c7464);
+  --bk-page-line: var(--bk-edge-rule, rgba(16, 13, 10, .36));
+  --bk-board-rim: var(--bk-rim, rgba(0, 0, 0, .56));
+  --bk-frame-line: var(--bk-plate-rule, rgba(255, 248, 232, .14));
+  --bk-contact: var(--bk-foot-shadow, rgba(0, 0, 0, .64));
+}
+.st-bound-spine {
+  flex: 0 0 var(--bk-spine-w, 10px); position: relative; box-sizing: border-box;
+  background-color: var(--bk-cloth);
+  background-image: linear-gradient(90deg,
+    rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .04) 24%, rgba(0, 0, 0, .06) 62%,
+    var(--bk-hinge-dark) 82%, var(--bk-hinge-dark) 91%, var(--bk-hinge-light) 92%, rgba(0, 0, 0, .14) 100%);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .12), inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -1px 0 rgba(0, 0, 0, .32);
+}
+.st-bound-board {
+  flex: 1 1 auto; min-width: 0; position: relative; display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; padding: var(--bk-pad-y, 4px) var(--bk-pad-x, 5px);
+  background-color: var(--bk-board-fill); background-image: var(--bk-board-tex, none);
+  box-shadow: inset 1px 0 0 var(--bk-hinge-light), inset 0 1px 0 rgba(255, 255, 255, .14),
+    inset -1.5px 0 0 var(--bk-board-rim), inset 0 -1.5px 0 var(--bk-board-rim);
+}
+:is(.st-book, .m-book).face .st-bound-img {
+  position: static; inset: auto; display: block; width: auto; height: auto;
+  max-width: 100%; max-height: 100%; object-fit: contain; mix-blend-mode: normal;
+  box-shadow: 0 0 0 1px var(--bk-frame-line);
+  filter: var(--bk-filter, none);
+}
+html[data-light=night] :is(.st-book, .m-book).face .st-bound-img {
+  filter: var(--bk-night-filter, brightness(.77) contrast(.97));
+}
+.st-bound-pages {
+  flex: 0 0 var(--bk-block-w, 7px); align-self: stretch; margin: var(--bk-board-y, 3px) 0;
+  position: relative; box-sizing: border-box; background-color: var(--bk-page-paper);
+  background-image:
+    linear-gradient(90deg, rgba(0, 0, 0, .30) 0%, rgba(0, 0, 0, .06) 35%, transparent 72%, rgba(0, 0, 0, .14) 100%),
+    repeating-linear-gradient(90deg, transparent 0 1.4px, var(--bk-page-line) 1.4px 2.3px);
+  border-top: 1px solid var(--bk-board-rim); border-bottom: 1px solid var(--bk-board-rim);
+  border-right: 1.5px solid var(--bk-cloth);
+}
+.st-bound-pages::before, .st-bound-pages::after {
+  content: ''; position: absolute; left: 0; right: -1.5px; height: var(--bk-board-y, 3px);
+  background: var(--bk-cloth); box-shadow: inset -1px 0 0 var(--bk-board-rim);
+}
+.st-bound-pages::before { top: calc(-1 * var(--bk-board-y, 3px) - 1px); border-top: 1px solid rgba(255, 255, 255, .10); }
+.st-bound-pages::after { bottom: calc(-1 * var(--bk-board-y, 3px) - 1px); border-bottom: 1px solid var(--bk-board-rim); }
+/* Wrap-around publisher's paper bellyband (obi) on pictured covers: keeps title & author crisp and readable at any size
+   without cropping or tinting the cover art. */
+.st-bound-band {
+  position: absolute;
+  left: var(--bk-spine-w, 10px);
+  right: var(--bk-block-w, 7px);
+  bottom: clamp(6px, 7%, 18px);
+  max-height: 34%;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px 5px;
+  background: var(--leaf);
+  color: var(--ink);
+  border-top: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
+  box-shadow: inset 3px 0 4px -2px rgba(0, 0, 0, .24), 0 1px 2px rgba(0, 0, 0, .22);
+  pointer-events: none;
+  overflow: hidden;
+}
+html[data-light=night] .st-bound-band {
+  border-top-color: color-mix(in srgb, var(--ink) 26%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--ink) 26%, transparent);
+  box-shadow: inset 3px 0 4px -2px rgba(0, 0, 0, .48), 0 1px 3px rgba(0, 0, 0, .44);
+}
+.st-bound-title {
+  font-family: var(--f-display, var(--f-text));
+  font-style: var(--title-style, normal);
+  font-weight: 500;
+  line-height: 1.12;
+  color: var(--ink);
+  text-wrap: balance;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.st-bound-author {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.18;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-group { transform-origin: 0 0; position: absolute; white-space: nowrap; font-size: var(--t-2); line-height: var(--l-2); color: color-mix(in srgb, var(--ground-ink) 82%, var(--ground)); opacity: 1; font-style: var(--bar-style, normal); overflow-wrap: anywhere; hyphens: none; }
 .st-group.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .st-group.apart { width: 0; white-space: normal; overflow-wrap: normal; }
+.shelf-pin { position: sticky; top: 0; height: 0; overflow: visible; z-index: 5; pointer-events: none; }
+.shelf-pin[hidden] { display: none; }
+.shelf-pin-name { position: absolute; left: 0; top: calc(4 * var(--u)); max-width: 100%; padding: calc(1 * var(--u)) calc(14 * var(--u)) calc(2 * var(--u)) 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); background: linear-gradient(90deg, var(--ground) 0%, var(--ground) 84%, transparent 100%); }
 .st-book.dim { opacity: .35; }
 @media (prefers-reduced-motion: reduce) { .stand .st-stage > .st-book { transition: none; animation: none; } }
 /* On a book's own page it has the column at the left to itself. */

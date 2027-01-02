@@ -24,8 +24,8 @@ try {
     same(await page.evaluate(() => [...document.querySelectorAll('#main h1')].map((e) => e.textContent)), ['The Sounding Ledger'], 'the heading');
   });
   await runner.check('Contents says each chapter once, with its length, and what was undone', async () => {
-    once(await press('Alt+c'), /^Contents, complementary › Parts, chapters and scenes, listbox › 1 Benchmarks in Fog, \d+ words, option, chosen$/, 'Contents');
-    once(await press('ArrowDown'), /^2 Low Water, 5 words, option, chosen$/, 'down'); once(await press('Alt+ArrowUp'), /^1 Low Water, 5 words, option, chosen$/, 'moved up');
+    once(await press('Alt+c'), /^Contents, complementary › Parts, chapters and scenes, grid › 1 Benchmarks in Fog, \d+ words, row, chosen$/, 'Contents');
+    once(await press('ArrowDown'), /^2 Low Water, 5 words, row, chosen$/, 'down'); once(await press('Alt+ArrowUp'), /^1 Low Water, 5 words, row, chosen$/, 'moved up');
     const back = await press('Control+z'); ok(back.length === 2 && back.includes('¶ Undone.') && back.some((l) => l.startsWith('2 Low Water')), JSON.stringify(back)); once(await press('Escape'), /^The manuscript, textbox/, 'and back');
   });
   await runner.check('Find says a hit once and how many there are once', async () => {
@@ -60,8 +60,8 @@ try {
     await page.keyboard.press('Control+End'); await ear.said(); once(await press('Control+Enter'), /^¶ The name of Chapter 3$/, 'a new chapter'); await page.keyboard.type('Slack'); await page.keyboard.press('Enter'); await page.keyboard.type('At noon.'); same(await ear.said({ quiet: 400 }), [], 'while writing');
     same(await page.evaluate(() => [...document.querySelectorAll('.cm-content [role="heading"][aria-level="2"]')].map((e) => e.textContent).at(-1)), 'Slack', 'the heading');
     // A scene moved within its chapter is said where it stands now; moved into another chapter, that one is said too.
-    await page.keyboard.type('\n\n***\n\nAt dusk.'); await ear.said({ quiet: 400 }); await press('Alt+c'); await press('ArrowDown'); once(await press('ArrowDown'), /^Scene 2: At dusk\., option, chosen$/, 'the second scene');
-    once(await press('Alt+ArrowUp'), /^Scene 1: At dusk\., option, chosen$/, 'before the other'); const over = await press('Alt+ArrowUp'); ok(over.length === 2 && over.includes('¶ Low Water') && over.some((l) => /^Scene 2: At dusk\., option, chosen$/.test(l)), 'into the chapter before: ' + JSON.stringify(over)); await press('Escape');
+    await page.keyboard.type('\n\n***\n\nAt dusk.'); await ear.said({ quiet: 400 }); await press('Alt+c'); await press('ArrowDown'); once(await press('ArrowDown'), /^Scene 2: At dusk\., row, chosen$/, 'the second scene');
+    once(await press('Alt+ArrowUp'), /^Scene 1: At dusk\., row, chosen$/, 'before the other'); const over = await press('Alt+ArrowUp'); ok(over.length === 2 && over.includes('¶ Low Water') && over.some((l) => /^Scene 2: At dusk\., row, chosen$/.test(l)), 'into the chapter before: ' + JSON.stringify(over)); await press('Escape');
     await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(!heard.some((l) => /name/i.test(l)), 'you begin in the text: ' + JSON.stringify(heard)); once(await press('ArrowUp'), /^¶ Its name$/, 'the name of an essay');
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));

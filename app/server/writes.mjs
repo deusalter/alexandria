@@ -31,8 +31,10 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
+import { acknowledgeLocalFileChange } from './sync/identical-hold.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion, takenEntryIds } from './memory/privacy.mjs';
+import { withArchiveLock } from './memory/lock.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -401,7 +403,7 @@ export async function createAnnotation(archiveDir, body) {
     throw httpError(400, 'Invalid annotation kind.');
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => withArchiveLock(archiveDir, 'notes', () => untilKept(async () => {
     const made = madeKey && madeNotes.get(madeKey);
     const already = made ? await findAnnotationFile(archiveDir, made.id) : null;
     const existing = already?.items[already.index].obj;
@@ -465,13 +467,14 @@ export async function createAnnotation(archiveDir, body) {
     if (beside) do annotation.id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, annotation.id));
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(notesPath, raw) });
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workId}.jsonl`).catch(() => {});
     if (madeKey) {
       madeNotes.set(madeKey, { id: annotation.id, note: annotation.note });
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
     }
 
     return { annotation: { ...annotation, rev: annotationRevision(annotation) } };
-  }));
+  })));
 }
 
 export async function updateAnnotation(archiveDir, id, body) {
@@ -502,7 +505,7 @@ export async function updateAnnotation(archiveDir, id, body) {
     expectedRev = rawExpected.trim();
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => withArchiveLock(archiveDir, 'notes', () => untilKept(async () => {
     const found = await findAnnotationFile(archiveDir, id);
     if (!found) {
       throw httpError(404, 'Annotation not found.');
@@ -540,11 +543,12 @@ export async function updateAnnotation(archiveDir, id, body) {
       await safeUnlink(trashBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
     const made = madeNotes.get(madeKeyOf(archiveDir, body));
     if (made?.id === id) made.note = String(updated.note ?? '');
 
     return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
-  }));
+  })));
 }
 
 export async function deleteAnnotation(archiveDir, id, opts = {}) {
@@ -570,7 +574,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
     expectedRev = rawExpected.trim();
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => withArchiveLock(archiveDir, 'notes', () => untilKept(async () => {
     const found = await findAnnotationFile(archiveDir, id);
     if (!found) {
       throw httpError(404, 'Annotation not found.');
@@ -598,13 +602,14 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
       await safeUnlink(linePath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
 
     return {
       ok: true,
       trash: trashPath ? path.basename(trashPath) : null,
       workId: workKey,
     };
-  }));
+  })));
 }
 
 export async function restoreAnnotation(archiveDir, id, opts = {}) {
@@ -632,7 +637,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     }
   };
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => withArchiveLock(archiveDir, 'notes', () => untilKept(async () => {
     const prevId = restoredTrash.get(restoreKey);
     if (prevId) {
       const prev = await findAnnotationFile(archiveDir, prevId);
@@ -699,6 +704,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
       await safeUnlink(said);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
     rememberRestore(restoredObj.id);
 
     return {
@@ -708,7 +714,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
         rev: annotationRevision(restoredObj, workKey),
       },
     };
-  }));
+  })));
 }
 
 export async function createManuscript(archiveDir, body) {
@@ -1142,6 +1148,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       }
     }
 
+    await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
+
     const paragraphs = splitParagraphs(body.text);
     return {
       chapter: {
@@ -1273,6 +1281,7 @@ export async function createMemoryEntry(archiveDir, body) {
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
+    await acknowledgeLocalFileChange(archiveDir, `memory/yours/${filename}`).catch(() => {});
     if (cKey) rememberClientKey(archiveDir, 'memory', cKey, { id, date, title, kind, filename, filePath });
 
     const paragraphs = splitParagraphs(body.body);
@@ -1344,14 +1353,16 @@ async function waitForPendingStateWrite(archiveDir) {
 }
 
 async function readStateJson(statePath) {
+  const raw = await readTextIfExists(statePath);
+  if (raw === null) return { raw: null, data: {}, corrupt: false };
   try {
-    const data = await readJsonIfExists(statePath, {});
+    const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      return { data: {}, corrupt: true };
+      return { raw, data: {}, corrupt: true };
     }
-    return { data, corrupt: false };
+    return { raw, data, corrupt: false };
   } catch (err) {
-    if (err instanceof SyntaxError) return { data: {}, corrupt: true };
+    if (err instanceof SyntaxError) return { raw, data: {}, corrupt: true };
     throw err;
   }
 }
@@ -1407,9 +1418,9 @@ export async function putState(archiveDir, body) {
       }
       items.push({ key: entry.key, value: entry.value, clientSeq });
     }
-    return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    return enqueueWrite(archiveQueueKey(archiveDir, 'state'), () => withArchiveLock(archiveDir, 'state', () => untilKept(async () => {
       const statePath = safeResolve(archiveDir, 'state.json');
-      const { data: existing, corrupt } = await readStateJson(statePath);
+      const { raw, data: existing, corrupt } = await readStateJson(statePath);
       const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
       let changed = false;
       let runningMaxSeq = maxSeq;
@@ -1444,13 +1455,14 @@ export async function putState(archiveDir, body) {
       let corruptBackupPath = null;
       if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
       try {
-        await atomicWriteJson(statePath, diskState);
+        await atomicWriteJson(statePath, diskState, { beforeRename: () => stillHolds(statePath, raw) });
       } catch (writeErr) {
         await safeUnlink(corruptBackupPath);
         throw writeErr;
       }
+      await acknowledgeLocalFileChange(archiveDir, 'state.json').catch(() => {});
       return { state: plainState };
-    });
+    })));
   }
 
   if (typeof body.key !== 'string' || body.key.length === 0) {
@@ -1471,9 +1483,9 @@ export async function putState(archiveDir, body) {
     throw httpError(400, 'What was done to a list must be a list of { s, put } or { s, out }.');
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), () => withArchiveLock(archiveDir, 'state', () => untilKept(async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { raw, data: existing, corrupt } = await readStateJson(statePath);
     const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
 
     const prevEntry = rev[body.key] || null;
@@ -1526,14 +1538,15 @@ export async function putState(archiveDir, body) {
       corruptBackupPath = await copyToTrash(archiveDir, statePath);
     }
     try {
-      await atomicWriteJson(statePath, diskState);
+      await atomicWriteJson(statePath, diskState, { beforeRename: () => stillHolds(statePath, raw) });
     } catch (writeErr) {
       await safeUnlink(corruptBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, 'state.json').catch(() => {});
 
     return { state: plainState, ...(body.did && { seq: nextSeq }) };
-  });
+  })));
 }
 
 /** Atomically read-modify-write one key of `state.json` under the state write queue. No-op when `updater` returns the same reference. */
@@ -1541,9 +1554,9 @@ export async function updateStateKey(archiveDir, key, updater) {
   if (typeof key !== 'string' || key.length === 0 || FORBIDDEN_STATE_KEYS.has(key)) {
     throw httpError(400, 'Invalid state key.');
   }
-  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), () => withArchiveLock(archiveDir, 'state', () => untilKept(async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { raw, data: existing, corrupt } = await readStateJson(statePath);
     const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
     const prevVal = nextState[key];
     const nextVal = updater(prevVal);
@@ -1570,11 +1583,12 @@ export async function updateStateKey(archiveDir, key, updater) {
     let corruptBackupPath = null;
     if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
     try {
-      await atomicWriteJson(statePath, diskState);
+      await atomicWriteJson(statePath, diskState, { beforeRename: () => stillHolds(statePath, raw) });
     } catch (writeErr) {
       await safeUnlink(corruptBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, 'state.json').catch(() => {});
     return { changed: true, state: plainState };
-  });
+  })));
 }

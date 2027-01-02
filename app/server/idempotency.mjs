@@ -52,7 +52,7 @@ export function rekeyNotePath(archiveDir, fromRelPath, toRelPath) {
   const fromLower = fromRelPath.toLowerCase();
   const prefix = `${fromLower}/`;
   for (const [k, rec] of b.entries()) {
-    if (!k.startsWith('note:') || !rec?.path) continue;
+    if ((!k.startsWith('note:') && !k.startsWith('note-save:')) || !rec?.path) continue;
     const curLower = rec.path.toLowerCase();
     if (curLower === fromLower) {
       rec.path = toRelPath;

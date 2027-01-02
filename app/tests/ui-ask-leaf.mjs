@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test for the Ask shared leaf (facing pages):
-// - Outer margin >= 190 px (1920x1080): stands in the outer margin (left or right page), narrow and tall, covering zero words.
-// - Outer margin < 190 px (1280x800): stands over the page as tall as room allows, beside or below the passage, never over it.
+// - Outer margin >= 340 px (2560x1440 facing, 1920x1080 scrolled): stands in the outer margin at 340-420 px, covering zero words.
+// - Outer margin < 340 px (1920x1080 & 1280x800 facing): stands at 340-420 px on the facing page (or free space), never squeezed into a narrow strip and never over the passage.
 // - Long answer scrolls inside .dl-said, ends on a whole line with scroll-edge fade, keeping Reply, Send, and actions pinned.
 // - At most two footer actions show directly under Reply, with the rest tucked behind "More" (accessible by keyboard & Esc).
 // Uses mocked / stand-in agents only.
@@ -119,6 +119,7 @@ try {
     return {
       side: leaf.dataset.side,
       narrow: leaf.classList.contains('is-narrow'),
+      leafW: Math.round(lr.width),
       leafH: Math.round(lr.height),
       coversAny,
       coversAsked,
@@ -134,13 +135,16 @@ try {
     };
   });
 
-  await runner.check('1920x1080 Proof night: chosen passage on left page stands in outer margin covering zero words, tall, whole-line bottom with fade, <= 2 actions + More', async () => {
+  await runner.check('2560x1440 & 1920x1080 Proof night: wide outer margin at 2560 (>= 340px), facing page at 1920 (never squeezed to 216px), tall, whole-line bottom with fade, <= 2 actions + More', async () => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
-    if (!await page.locator('.book.turned').count()) {
-      await page.keyboard.press('p');
-      await page.waitForSelector('.book.turned .blk');
-    }
+    await page.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 18, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned .blk');
     await page.keyboard.press('j');
     await page.keyboard.press('a');
     await page.waitForSelector('.dl-leaf .dl-line');
@@ -149,7 +153,8 @@ try {
     await page.waitForSelector('.dl-leaf .dl-more');
 
     const before = await inspectLeaf();
-    assert.equal(before.side, 'margin', `1920 facing pages with >=190px outer margin must stand in margin: ${JSON.stringify(before)}`);
+    assert.equal(before.side, 'margin', `2560 facing pages with >=340px outer margin must stand in margin: ${JSON.stringify(before)}`);
+    assert.ok(before.leafW >= 340 && before.leafW <= 424, `2560 margin Ask leaf must have readable 340-420px width: ${JSON.stringify(before)}`);
     assert.equal(before.coversAny, false, `Margin Ask leaf must cover zero words or title: ${JSON.stringify(before)}`);
     assert.ok(before.leafH >= 700, `Margin Ask leaf with long answer should use full page height, got ${before.leafH}`);
     assert.ok(before.saidScrollable && before.saidAtTop, `Long answer starts at top and scrolls: ${JSON.stringify(before)}`);
@@ -217,7 +222,18 @@ try {
       return { overlapsHead, side, leafLeft: Math.round(lr.left), headRight: Math.round(hr.right), diag };
     });
     assert.equal(movedClear.overlapsHead, false, `Ask leaf must move clear when left bar comes out: ${JSON.stringify(movedClear)}`);
-    assert.equal(movedClear.side, 'margin', `With left bar open over left margin at 1920, leaf takes the other outer margin: ${JSON.stringify(movedClear)}`);
+    assert.equal(movedClear.side, 'margin', `With left bar open over left margin at 2560, leaf takes the other outer margin: ${JSON.stringify(movedClear)}`);
+
+    // At 1920x1080 facing pages (outer margin < 340px), Ask leaf never squeezes into the narrow margin:
+    // it stands at 340-420px on the facing page, tall, whole-line bottom, never covering the chosen passage.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(200);
+    const at1920 = await inspectLeaf();
+    assert.ok(['facing', 'clear'].includes(at1920.side), `1920 facing pages (<340px margin) must stand on facing page or free space: ${JSON.stringify(at1920)}`);
+    assert.ok(at1920.leafW >= 340 && at1920.leafW <= 424, `1920 facing Ask leaf must keep 340-420px readable width: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.narrow, false, `1920 facing Ask leaf must not be squeezed into is-narrow: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.coversAsked, false, `1920 facing Ask leaf must never cover the chosen passage: ${JSON.stringify(at1920)}`);
+    assert.equal(at1920.sliced, false, `1920 facing Ask leaf must end on a whole line: ${JSON.stringify(at1920)}`);
 
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
@@ -411,6 +427,334 @@ try {
     });
     await page.keyboard.press('Escape');
     await page.waitForSelector('.margin.left > .dlg', { state: 'detached' });
+  });
+
+  await runner.check('Short Ask leaf keeps 1 action + More and quieter knows receipt; resting margin Explain + Ask stay short (2-3 lines) and open on press', async () => {
+    await page.unroute('**/api/summon');
+    let shortN = 0;
+    await page.route('**/api/summon', async (r) => {
+      shortN++;
+      const b = r.request().postDataJSON?.() || {};
+      const id = `s-short-${shortN}`;
+      const isExplain = b.mode === 'explain' || b.kind === 'explain';
+      const text = isExplain
+        ? 'The harbour bell sounds twice at slack water before the ebb begins, warning coasters near the breakwater shoals to check their lines and watch the set of the tide along the outer wall.'
+        : 'Two strokes mark slack water before the ebb begins, a standard coastal signal along nineteenth-century stone breakwaters so vessels clear the channel in time.';
+      const knows = { workId: work.id, summary: 'this page, 1 earlier question, the story so far', items: [{ kind: 'chapter', label: 'Chapter One', href: `#reader/${textId}` }] };
+      const turn = {
+        id: `t-short-${shortN}`,
+        by: 'claude',
+        text,
+        status: 'done',
+        at: new Date().toISOString(),
+        route: { tier: 'quick', strongerModel: 'opus', strongerLabel: 'Opus' },
+        knows,
+      };
+      const turns = [
+        { id: `t-q-${shortN}`, by: 'you', text: b.prompt || 'Why twice?', status: 'done', at: new Date().toISOString() },
+        turn,
+      ];
+      const doc = {
+        id,
+        agent: 'claude',
+        ...(isExplain ? { kind: 'explain', explain: { depth: 'brief', wholePage: false } } : {}),
+        date: new Date().toLocaleDateString('sv'),
+        anchor: b.anchor || { workId: work.id, textId, block: `${textId}:0`, quote: 'The harbour bell' },
+        prompt: b.prompt || 'Why twice?',
+        response: [text],
+        turns,
+        followups: [],
+        residue: { gloss: '', crossrefs: [], memory: [] },
+      };
+      fs.writeFileSync(path.join(root, 'summons', `${id}.json`), JSON.stringify(doc, null, 2));
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: id, turnId: turn.id, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ thread: doc, turn, knows })}\n\n`,
+      ].join('');
+      return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (!await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host.turning .book .blk');
+    }
+    // Turn to a clean spread with no earlier cards.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+
+    // 1. Short answer in Ask leaf -> only 1 primary next action + More (Ask Opus & Open out folded in More), quiet knows label.
+    await page.keyboard.press('j');
+    await page.keyboard.press('a');
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'Why twice?');
+    await page.press('.dl-leaf .dl-line', 'Enter');
+    await page.waitForSelector('.dl-leaf .dl-knows-toggle');
+    const shortLeaf = await page.evaluate(() => {
+      const foot = document.querySelector('.dl-leaf .dl-foot');
+      const directBtns = [...foot.querySelectorAll(':scope > button:not([hidden])')].map((b) => b.textContent.trim());
+      const trayBtns = [...foot.querySelectorAll('.dl-more-tray button')].map((b) => b.textContent.trim());
+      const trayHidden = foot.querySelector('.dl-more-tray')?.hidden === true;
+      const knows = document.querySelector('.dl-leaf .dl-knows-toggle')?.textContent?.trim() || '';
+      return { directBtns, trayBtns, trayHidden, knows };
+    });
+    assert.ok(shortLeaf.directBtns.includes('More'), `Short Ask leaf must have More button: ${JSON.stringify(shortLeaf)}`);
+    const shortNonMore = shortLeaf.directBtns.filter((t) => t !== 'More');
+    assert.equal(shortNonMore.length, 1, `Short Ask leaf keeps 1 next action beside More (no Ask Opus / Open out clutter): ${JSON.stringify(shortLeaf)}`);
+    assert.equal(shortLeaf.trayHidden, true, `More tray starts closed: ${JSON.stringify(shortLeaf)}`);
+    assert.ok(shortLeaf.trayBtns.some((t) => /Opus/i.test(t)) && shortLeaf.trayBtns.includes('Open out'), `Ask Opus and Open out stay tucked inside More for short answers: ${JSON.stringify(shortLeaf)}`);
+    assert.equal(shortLeaf.knows, 'This page · 1 earlier · story so far', `Quiet receipt drops "knows:" and uses concise words: ${JSON.stringify(shortLeaf)}`);
+
+    // Close Ask so its resting card stands in the margin; then Explain the same spread and close it too.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+    await page.keyboard.press('e');
+    await page.waitForSelector('.ex-leaf .ex-turn');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ex-leaf', { state: 'detached' });
+
+    // Both resting cards in the Proof night 1920 margin stay short (<= 175px each, <= 340px combined) and open on a press.
+    await page.waitForFunction(() => [...document.querySelectorAll('.book .margin > .gloss')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 40 && r.height > 20 && r.left >= 0 && r.right <= innerWidth;
+    }).length >= 2);
+    const resting = await page.evaluate(() => {
+      const vis = [...document.querySelectorAll('.book .margin > .gloss')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 40 && r.height > 20 && r.left >= 0 && r.right <= innerWidth;
+      });
+      return vis.map((el) => ({
+        isExplain: el.classList.contains('ex-sign'),
+        h: Math.round(el.getBoundingClientRect().height),
+        gxClamp: getComputedStyle(el.querySelector('.gx') || el).webkitLineClamp,
+      }));
+    });
+    assert.ok(resting.length >= 2, `Expected both Explain and Ask resting cards in margin: ${JSON.stringify(resting)}`);
+    for (const card of resting) {
+      assert.ok(card.h <= 175, `Resting margin card must stay short (2-3 lines), got ${JSON.stringify(card)}`);
+    }
+    const combinedH = resting.reduce((sum, c) => sum + c.h, 0);
+    assert.ok(combinedH <= 340, `Explain + Ask resting cards together must stay calm beside the spread (<= 340px), got ${combinedH}: ${JSON.stringify(resting)}`);
+
+    // Clicking the resting Ask margin card opens its full conversation in the leaf.
+    await page.locator('.book .margin > .gloss:not(.ex-sign)').last().click();
+    await page.waitForSelector('.dl-leaf .dl-a .ans-body');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+  });
+
+  await runner.check('Clamped margin glosses decide Read the rest from real screen overflow across 20/34/35/40/80 words, 1280 & 1920, Mordant/Proof/Selvedge, and type size', async () => {
+    const wordsOf = (n, tag) => {
+      const pool = ['harbour', 'bell', 'lantern', 'breakwater', 'shoal', 'channel', 'tide', 'watch', 'keeper', 'sound', 'signal', 'drift', 'current', 'stone', 'ledger', 'fog'];
+      const out = [tag];
+      for (let i = 1; i < n; i++) out.push(pool[i % pool.length]);
+      return out.join(' ') + '.';
+    };
+
+    const propDir = path.join(root, 'proposals');
+    const sumDir = path.join(root, 'summons');
+    fs.mkdirSync(propDir, { recursive: true });
+    fs.mkdirSync(sumDir, { recursive: true });
+    // Clear summons from earlier checks so only this check's spaced glosses stand in the margin (no crowding-fold).
+    for (const f of fs.readdirSync(sumDir)) if (f.endsWith('.json')) fs.rmSync(path.join(sumDir, f), { force: true });
+
+    const blockIds = await page.evaluate(() => [...document.querySelectorAll('.book [data-block]')].map((b) => b.dataset.block));
+    assert.ok(blockIds.length >= 18, `Expected >= 18 blocks in chapter, got ${blockIds.length}`);
+
+    // Seed an untaken two-agent conversation and an Ask answer alongside taken notes of 20, 34, 35, 40, and 80 words
+    // plus a 35-word reading-report claim and a 35-word taken claim from two agents.
+    const twoId = 's-two-clamp-1';
+    fs.writeFileSync(path.join(sumDir, `${twoId}.json`), JSON.stringify({
+      id: twoId,
+      agent: 'claude',
+      two: ['claude', 'codex'],
+      date: '2026-01-02',
+      prompt: 'Do the two soundings agree?',
+      parting: { by: 'claude', against: 'codex', text: wordsOf(35, 'TwoAgent35') },
+      anchor: { workId: work.id, textId, block: blockIds[14], quote: '' },
+      turns: [],
+      response: [wordsOf(35, 'TwoAgent35')],
+    }, null, 2));
+
+    const askId = 's-ask-clamp-1';
+    fs.writeFileSync(path.join(sumDir, `${askId}.json`), JSON.stringify({
+      id: askId,
+      agent: 'claude',
+      date: '2026-01-02',
+      prompt: 'What marks the tide?',
+      anchor: { workId: work.id, textId, block: blockIds[16], quote: '' },
+      turns: [
+        { id: 'q-c1', by: 'you', text: 'What marks the tide?', status: 'done' },
+        { id: 'a-c1', by: 'claude', text: wordsOf(20, 'Ask20'), status: 'done' },
+      ],
+      response: [wordsOf(20, 'Ask20')],
+    }, null, 2));
+
+    const takenRows = [
+      { id: 'pn-20', block: blockIds[0], text: wordsOf(20, 'Taken20') },
+      { id: 'pn-34', block: blockIds[2], text: wordsOf(34, 'Taken34') },
+      { id: 'pn-35', block: blockIds[4], text: wordsOf(35, 'Taken35') },
+      { id: 'pn-40', block: blockIds[6], text: wordsOf(40, 'Taken40') },
+      { id: 'pn-80', block: blockIds[8], text: wordsOf(80, 'Taken80') },
+      { id: 'pn-300', block: blockIds[17], text: wordsOf(300, 'Taken300') },
+      { id: 'pn-report-35', block: blockIds[10], text: wordsOf(35, 'Report35'), reason: 'e-701: reading report claim' },
+      { id: 'pn-two-35', block: blockIds[12], text: wordsOf(35, 'FromTwo35'), reason: `${twoId}: from two agents` },
+    ];
+    fs.writeFileSync(
+      path.join(propDir, 'notes.jsonl'),
+      takenRows.map((r) => JSON.stringify({
+        id: r.id,
+        status: 'accepted',
+        by: 'claude',
+        agent: 'claude',
+        target: r.block,
+        note: r.text,
+        ...(r.reason ? { reason: r.reason } : {}),
+        date: '2026-01-02',
+      })).join('\n') + '\n',
+    );
+
+    const checkAllGlosses = async (label) => {
+      await page.waitForFunction(() => document.querySelectorAll('.book .margin > .gloss[data-taken]').length >= 7);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const rows = await page.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll('.book .margin > .gloss:not(.ex-sign)')) {
+          if (el.hidden || el.classList.contains('folded')) continue;
+          const gx = el.querySelector(':scope > .gx');
+          const gq = el.querySelector(':scope > .gq .mk-asked');
+          const toggle = el.querySelector(':scope > .gloss-toggle');
+          const gxCut = Boolean(gx && gx.clientHeight > 0 && gx.scrollHeight > gx.clientHeight + 2);
+          const gqCut = Boolean(gq && gq.clientHeight > 0 && gq.scrollHeight > gq.clientHeight + 2);
+          const toggleVisible = Boolean(toggle && !toggle.hidden && toggle.getBoundingClientRect().height > 0);
+          out.push({
+            taken: el.dataset.taken || null,
+            two: el.dataset.two || null,
+            expanded: el.classList.contains('is-expanded'),
+            cut: gxCut || gqCut,
+            gxScroll: gx ? gx.scrollHeight : 0,
+            gxClient: gx ? gx.clientHeight : 0,
+            toggleVisible,
+            toggleText: toggle ? toggle.textContent.trim() : '',
+          });
+        }
+        return out;
+      });
+      assert.ok(rows.length >= 9, `${label}: expected all seeded glosses in margin, got ${rows.length}`);
+      for (const r of rows) {
+        if (r.cut) {
+          assert.equal(r.toggleVisible, true, `${label}: cut gloss has no visible way to read the rest: ${JSON.stringify(r)}`);
+          if (r.taken) {
+            assert.equal(r.toggleText, 'Read the rest', `${label}: cut taken note must say Read the rest: ${JSON.stringify(r)}`);
+          } else if (!r.two) {
+            assert.equal(r.toggleText, 'Read the rest', `${label}: cut Ask gloss must say Read the rest: ${JSON.stringify(r)}`);
+          }
+        } else if (r.taken && !r.expanded) {
+          assert.equal(r.toggleVisible, false, `${label}: uncut taken note must not show Read the rest: ${JSON.stringify(r)}`);
+        }
+      }
+      return rows;
+    };
+
+    // Open scrolled reading in Mordant at 1280x800 first.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('about:blank');
+    await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host:not(.turning) .book .blk');
+    }
+
+    const mordant1280 = await checkAllGlosses('mordant 1280x800');
+    const note35 = mordant1280.find((r) => r.taken === 'pn-35');
+    assert.ok(note35 && note35.cut && note35.toggleVisible && note35.toggleText === 'Read the rest', `35-word taken note at 1280x800 must be cut with Read the rest: ${JSON.stringify(note35)}`);
+
+    // Expanding the 35-word taken note via its button shows every word; Show less folds it back.
+    const taken35 = page.locator('.book .margin > .gloss[data-taken="pn-35"]');
+    await taken35.scrollIntoViewIfNeeded();
+    await taken35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-35"]')?.classList.contains('is-expanded'));
+    const expanded35 = await taken35.evaluate((el) => {
+      const gx = el.querySelector(':scope > .gx');
+      const btn = el.querySelector(':scope > .gloss-toggle');
+      return {
+        cut: gx.scrollHeight > gx.clientHeight + 2,
+        btnText: btn.textContent.trim(),
+        expanded: btn.getAttribute('aria-expanded'),
+        text: gx.textContent.trim(),
+      };
+    });
+    assert.equal(expanded35.cut, false, `Expanded 35-word taken note must not be cut: ${JSON.stringify(expanded35)}`);
+    assert.equal(expanded35.btnText, 'Show less');
+    assert.equal(expanded35.expanded, 'true');
+    await taken35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-35"]')?.classList.contains('is-expanded'));
+
+    // Clicking the body text of the 35-word reading-report claim opens it too.
+    const report35 = page.locator('.book .margin > .gloss[data-taken="pn-report-35"]');
+    await report35.scrollIntoViewIfNeeded();
+    await report35.locator('.gx').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-report-35"]')?.classList.contains('is-expanded'));
+    await report35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-report-35"]')?.classList.contains('is-expanded'));
+
+    // Keyboard Enter on the 35-word two-agent claim's button opens it.
+    const fromTwo35 = page.locator('.book .margin > .gloss[data-taken="pn-two-35"]');
+    await fromTwo35.scrollIntoViewIfNeeded();
+    await fromTwo35.locator('.gloss-toggle').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-two-35"]')?.classList.contains('is-expanded'));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-two-35"]')?.classList.contains('is-expanded'));
+
+    // Resize to 1920x1080 and check Mordant, Proof, and Selvedge at both 1920x1080 and 1280x800, plus type size change.
+    for (const theme of ['mordant', 'proof', 'selvedge']) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme);
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(160);
+        await checkAllGlosses(`${theme} ${vp.width}x${vp.height}`);
+      }
+    }
+
+    // Expanding a very long (300-word) note, scrolling to its "Show less" button, and clicking "Show less"
+    // brings the collapsed card back into sight instead of leaving the reader looking well below it.
+    const taken300 = page.locator('.book .margin > .gloss[data-taken="pn-300"]');
+    await taken300.scrollIntoViewIfNeeded();
+    await taken300.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-300"]')?.classList.contains('is-expanded'));
+    await taken300.locator('.gloss-toggle').scrollIntoViewIfNeeded();
+    await taken300.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-300"]')?.classList.contains('is-expanded'));
+    const afterCollapse300 = await taken300.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const sr = el.closest('.scroller, .page-run')?.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), scTop: sr ? Math.round(sr.top) : 0, scBottom: sr ? Math.round(sr.bottom) : innerHeight };
+    });
+    assert.ok(afterCollapse300.top >= afterCollapse300.scTop && afterCollapse300.top < afterCollapse300.scBottom - 40, `Show less on a 300-word note must keep the collapsed card in sight: ${JSON.stringify(afterCollapse300)}`);
+
+    // Type size bump (largest 24 vs smallest 17 via the real Type dial) re-evaluates which glosses are cut.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.evaluate(() => window.AX.userSetTheme('mordant', { quiet: true }));
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant');
+    await page.locator('.read-foot button', { hasText: 'Type' }).click();
+    await page.waitForSelector('.type-line:not([hidden]) [data-k="size"]');
+    const dial = page.locator('.type-line [data-k="size"]');
+    await dial.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(160);
+    await checkAllGlosses('mordant 1920x1080 size=max');
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(160);
+    await checkAllGlosses('mordant 1920x1080 size=min');
+    await page.keyboard.press('Escape');
   });
 
   await runner.check('zero uncaught page errors', () => assert.equal(errors.length, 0, errors.join(' | ')));

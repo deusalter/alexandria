@@ -20,6 +20,7 @@ const ALLOWED = [
   /= list\([`'](i i'm|a an the) /,
   /^\s*'he her him his she ' \+$/,
   /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
+  /^const COMMON = new Set\(\('the a an and or but nor for so yet /, // words so common that their return says nothing, in readers/measure.mjs
   /^const LEADS = new Set\('a about above after /, // words that lead on to the next
   /^const SMALL = new Set\(\[\.\.\.COMMON, \.\.\..i me my we us our you your he him his she her /,
   /^\s*en: 'the and of to a in that is it was i he for /,
@@ -31,7 +32,7 @@ const ALLOWED = [
   /^const PRONOUN_RE = \/\\b\(\?:he\|him\|his\|himself\|she\|her\|hers\|herself\|/, // pronoun detection in book passages
   /^\s*'having he her here herself him himself his how /, // common English words excluded from proper-name search
   /^const DET = new Set\(`the a an this that these those my your his her /, // English determiners for dictionary POS context
-  /^const SUBJ_STRICT = new Set\(`i he she they thou`/, // English subject pronouns for dictionary POS context
+  /^const SUBJ_STRICT = new Set\(`i he she they thou\b/, // English subject pronouns for dictionary POS context
   /^const PRON = new Set\(`i me my mine you your yours he him his she her hers /, // English pronouns for dictionary POS context
   /^const TO_DET_OBJ = new Set\(`the a an my your his her /, // English infinitive objects for dictionary POS context
   /^const PERSON_OBJ = new Set\(`me him her /, // English person object pronouns for verb complement frames
@@ -49,6 +50,10 @@ const ALLOWED = [
   /^\s*if \(anchorText && \(promptNames\.size === 0 && .*\(\?:this\|that\|it\|he\|him\|/, // words a question points at the open paragraph with
   /^\s*mat\.push\(`Paragraph the person is on \("this" \/ /, // the same words, named to the agent
   /^const RECALL_RE = \/\\b\(\?:what did \(\?:we\|you\|i\)/, // questions about an earlier answer, in route-model.mjs
+  /^const PERSON_(?:POSSESSIVE|SUBJECT)_RE = \/\\b\(\?:(?:his\|her\|their|he\|she\|they)\)/, // character-note pronouns in loose-groups.js
+  /^\s*prevBase === 'he' \|\| prevBase === 'she' \|\| prevBase === 'it'$/, // English third-person singular pronouns for dictionary POS context
+  /^\s*if \(rawBefore && \/\\b\(\?:the\|a\|an\|this\|that\|these\|those\|my\|your\|his\|her\|/, // English determiner prefix check for compound nouns in dictionary POS context
+  /^\s*if \(target\.endsWith\('y'\) && \(bare === `\$\{target\.slice\(0, -1\)\}iness` \|\| bare === `\$\{target\.slice\(0, -1\)\}ily`\)\) return true;$/, // English -iness/-ily suffix derivation in dictionary example matching
 ];
 
 let failed = 0;

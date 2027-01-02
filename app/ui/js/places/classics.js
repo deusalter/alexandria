@@ -1,5 +1,6 @@
 /* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
+import { toBringBack } from '../../desk/backup.js';
 import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { bind } from '../library-leaf.js';
@@ -149,6 +150,8 @@ export function mountClassics(page, app, fitTitle) {
   const shelf = h('div', { class: 'shelf' });
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
+  // On a computer where nothing is yet, what you had elsewhere can be brought back.
+  const restore = () => h('a', { class: 'word lib-back', href: '#settings/backup', onclick: toBringBack }, 'Bring back a backup');
   const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
   const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open, { ten: true }));
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
@@ -181,7 +184,7 @@ export function mountClassics(page, app, fitTitle) {
     if (!same) strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
       h('div', { class: 'lib-go' }, h('button', { type: 'button', class: ((here(b) && !guide.includes(b)) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, 'aria-label': (here(b) || guide.includes(b) ? 'Read ' : busy ? 'Adding ' : 'Add ') + b.title, onclick: () => act(b.id) }, here(b) || guide.includes(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
-      ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
+      ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'), restore())]));
     fitTitle(strip);
     if (held && !same) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
     const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: shown(), works: shown() }; } // another list, so that a shelf draws its books again

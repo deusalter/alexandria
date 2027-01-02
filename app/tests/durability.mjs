@@ -747,7 +747,7 @@ async function runSuite() {
         (err) =>
           err &&
           err.statusCode === 403 &&
-          err.message === 'Archive folder cannot be written (permission denied or locked).'
+          err.message === 'chapter.md cannot be written right now (permission denied or locked by another program). Your changes were not saved; try again in a moment.'
       );
       assert.equal(eaccesAttempts, 4);
       assert.equal(await fs.readFile(target, 'utf8'), original);
@@ -765,7 +765,7 @@ async function runSuite() {
         (err) =>
           err &&
           err.statusCode === 403 &&
-          err.message === 'Archive folder cannot be written (permission denied or locked).'
+          err.message === 'chapter.md cannot be written right now (permission denied or locked by another program). Your changes were not saved; try again in a moment.'
       );
       assert.equal(await fs.readFile(target, 'utf8'), original);
       assert.deepEqual(await listTmpFiles(dir), []);

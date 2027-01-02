@@ -5,7 +5,7 @@
 // - One column holds Back, wordmark, Places (evenly spaced), contextual contents (#rail-here), and Search / Ask / Settings (aligned in every theme).
 // - Nothing twice: duplicate page controls hide while the column is open and return when folded (Library, Studio writing, Studio home on one line, Graph).
 // - Reading: facing pages auto-folds; edge hover waits ~250ms at rest with no button down (never opens while dragging/marking/turning) and peeks with 0px text shift.
-// - Studio with 60 chapters & long names: chapters scroll in their own pane while Project (People, Days, Versions, Sources, Questions, Export) and Projects stay in sight.
+// - Studio with 60 chapters & long names: chapters scroll in their own pane while the words below them (People, Notes, History, Export) stay in sight.
 // - Small windows (1280x800, 1024x720) overlay instead of pressing #main.
 // - Keyboard-only navigation across places in both Top and Left modes, Skip to the page, Ctrl+\, Escape.
 // - Agent layout.arrange (chrome: quiet) and Step back work cleanly.
@@ -352,6 +352,7 @@ try {
         .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
         .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
     );
+    await page.mouse.move(960, 540);
     await page.mouse.move(4, 540, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
     const footDuringPeek = await page.evaluate(() =>
@@ -561,9 +562,10 @@ try {
     });
     assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
-    for (const needed of ['People', 'Note folder', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
+    for (const needed of ['People', 'Notes', 'History', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
+    for (const gone of ['Days', 'Versions', 'All projects']) assert.equal(homeOpen.railItems.includes(gone), false, `Studio rail still says ${gone}`);
 
     // With no notes folder attached yet, clicking Notes in the bar opens the folder chooser leaf and attaches cleanly
     await page.waitForSelector('.page.studio-table .tb-way-notes', { state: 'attached', timeout: 8000 });
@@ -719,7 +721,7 @@ try {
     assert.equal(desk.chCount, 60, `expected 60 chapters in embedded drawer, got ${desk.chCount}`);
     assert.equal(desk.chScrolls, true, '60 chapters must scroll inside embedded drawer .pp-list');
     assert.equal(desk.pinnedInSight, true, 'Project and Projects must stay in sight below embedded drawer');
-    assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
+    assert.deepEqual(desk.projTexts, [], 'other projects stand at the title, not in the bar');
     assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.ok(desk.footBtns.includes('Beside') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
@@ -789,14 +791,14 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#main .thr-asking:not([hidden])'));
 
-    // Clicking People, Days, Versions in the column opens them in 1 click, beside the open bar
+    // People and History in the column open in 1 click, beside the open bar; Versions by its key
     await page.locator('#rail-here .rh-pinned button:has-text("People")').click();
     await assertBesideRail('#main .people-page:not([hidden])', 'Studio People');
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here .rh-pinned button:has-text("Days")').click();
-    await assertBesideRail('#main .desk-days:not([hidden])', 'Studio Days');
+    await page.locator('#rail-here .rh-pinned button:has-text("History")').click();
+    await assertBesideRail('#main .desk-days:not([hidden])', 'Studio History');
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here .rh-pinned button:has-text("Versions")').click();
+    await page.keyboard.press('Alt+v');
     await assertBesideRail('#main .ver-panel:not([hidden]), #main .desk-panel:not([hidden])', 'Studio Versions');
     await page.keyboard.press('Escape');
 

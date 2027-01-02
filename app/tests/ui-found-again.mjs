@@ -20,19 +20,19 @@ const place = (p) => p.evaluate(() => { const r = document.activeElement.getBoun
 try {
   await t.together([
   () => check('in a narrow window a new note is in sight at once', async () => {
-    const p = await t.page('#reader/t-keeper-1', { w: 800, h: 600 }), was = await p.evaluate(() => document.querySelector('.page-run').scrollTop);
+    const p = await t.page('#reader/t-keeper-1', { w: 800, h: 600, scroll: true }), was = await p.evaluate(() => document.querySelector('.page-run').scrollTop);
     await note(p); const low = await place(p); ok(low.seen, 'the new note is out of sight'); ok(low.at > was, 'its paragraph ended in sight: this shows nothing');
   }),
 
   () => check('a new note that is in sight moves nothing', async () => {
-    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 });
+    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300, scroll: true });
     // The chapter before may still come in above: what counts is where the first paragraph in sight stands.
     const stands = () => p.evaluate(() => { const top = document.querySelector('.page-run').getBoundingClientRect().top; window.mark ??= [...document.querySelectorAll('.blk')].find((x) => x.getBoundingClientRect().bottom > top).dataset.block; return Math.round(document.querySelector(`.blk[data-block="${window.mark}"]`).getBoundingClientRect().top); });
     const was = await stands(); await note(p); ok((await place(p)).seen, 'in sight'); equal(await stands(), was, 'where the page stands');
   }),
 
   () => check('a note taken out is brought back by Tab and Enter, which is said, and the keyboard stays in the text', async () => {
-    const p = await t.page('#reader/t-keeper-3', { init: listen }); await note(p, 'Count them'); await p.keyboard.press('Escape'); await p.waitForFunction(() => window.ALEXANDRIA.annotations.some((a) => a.note === 'Count them'));
+    const p = await t.page('#reader/t-keeper-3', { init: listen, scroll: true }); await note(p, 'Count them'); await p.keyboard.press('Escape'); await p.waitForFunction(() => window.ALEXANDRIA.annotations.some((a) => a.note === 'Count them'));
     await p.locator('.note', { hasText: 'Count them' }).getByRole('button', { name: 'Remove' }).press('Enter'); await p.locator('.read-status button', { hasText: 'Undo' }).waitFor();
     ok(await p.evaluate(() => document.activeElement.matches('.blk')), 'at the paragraph'); await p.keyboard.press('Tab'); equal(await p.evaluate(() => document.activeElement.textContent), 'Undo', 'one Tab away');
     await p.keyboard.press('Enter'); await said(p, 'The note is back.'); await p.locator('.note', { hasText: 'Count them' }).waitFor(); await p.waitForFunction(() => document.activeElement.matches('.blk'));

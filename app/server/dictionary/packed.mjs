@@ -1,12 +1,15 @@
 // The packed dictionary: sorted tables cut into small Brotli blocks, so a word costs one block, not the whole book.
 //   "ALXD1\n"  uint32 length of the index  index (Brotli JSON)  blocks
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 
 const MAGIC = 'ALXD1\n';
+const brotliDecompressAsync = promisify(zlib.brotliDecompress);
 const squeeze = (value) => zlib.brotliCompressSync(Buffer.from(JSON.stringify(value)), {
   params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_LGWIN]: 24 },
 });
 const open = (bytes) => JSON.parse(zlib.brotliDecompressSync(bytes).toString('utf8'));
+const openAsync = async (bytes) => JSON.parse((await brotliDecompressAsync(bytes)).toString('utf8'));
 
 /** tables: { name: { rows, size, keyed } }. A keyed table's rows are [key, value] sorted by key; the rest go by number. */
 export function pack(meta, tables) {
@@ -30,12 +33,7 @@ export function pack(meta, tables) {
   return Buffer.concat([Buffer.from(MAGIC), length, head, ...blocks]);
 }
 
-export function unpack(bytes, keep = 24) {
-  if (bytes.subarray(0, MAGIC.length).toString() !== MAGIC) throw new Error('The dictionary file is damaged.');
-  const length = bytes.readUInt32LE(MAGIC.length);
-  const start = MAGIC.length + 4;
-  const index = open(bytes.subarray(start, start + length));
-  const body = start + length;
+function buildUnpacked(bytes, index, body, keep = 24) {
   const warm = new Map(); // the blocks read last, newest at the end
 
   const block = (name, n) => {
@@ -74,4 +72,20 @@ export function unpack(bytes, keep = 24) {
       return block(name, Math.floor(number / size))[number % size];
     },
   };
+}
+
+export function unpack(bytes, keep = 24) {
+  if (bytes.subarray(0, MAGIC.length).toString() !== MAGIC) throw new Error('The dictionary file is damaged.');
+  const length = bytes.readUInt32LE(MAGIC.length);
+  const start = MAGIC.length + 4;
+  const index = open(bytes.subarray(start, start + length));
+  return buildUnpacked(bytes, index, start + length, keep);
+}
+
+export async function unpackAsync(bytes, keep = 24) {
+  if (bytes.subarray(0, MAGIC.length).toString() !== MAGIC) throw new Error('The dictionary file is damaged.');
+  const length = bytes.readUInt32LE(MAGIC.length);
+  const start = MAGIC.length + 4;
+  const index = await openAsync(bytes.subarray(start, start + length));
+  return buildUnpacked(bytes, index, start + length, keep);
 }

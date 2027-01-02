@@ -1356,6 +1356,7 @@ try {
     const schedArchive2 = path.join(rootTmp, 'sched-timer-archive');
     const schedBackup2 = path.join(rootTmp, 'sched-timer-backups');
     await writeFileEnsuringDir(path.join(schedArchive2, 'state.json'), '{}\n');
+    await writeFileEnsuringDir(path.join(schedArchive2, 'memory', 'notes', 'sample.md'), '# Sample\n');
     await updateBackupSettings(schedArchive2, { enabled: true, folder: schedBackup2 });
 
     let schedulerRan = null;
@@ -1383,6 +1384,7 @@ try {
   await check('a daily backup that cannot be made is kept as failed, and the folder is said to be gone', async () => {
     const archive = path.join(rootTmp, 'gone-archive'), disk = path.join(rootTmp, 'gone-disk'), folder = path.join(disk, 'kept');
     await writeFileEnsuringDir(path.join(archive, 'state.json'), '{}\n');
+    await writeFileEnsuringDir(path.join(archive, 'memory', 'notes', 'sample.md'), '# Sample\n');
     await fs.writeFile(disk, 'not a folder');
     await updateBackupSettings(archive, { enabled: true, folder });
     let handle;
@@ -1411,6 +1413,7 @@ try {
   await check('a backup folder that was renamed is not made anew, and what goes wrong is said plainly', async () => {
     const archive = path.join(rootTmp, 'renamed-archive'), folder = path.join(rootTmp, 'renamed-backups'), away = folder + ' of mine', tomorrow = new Date(Date.now() + 864e5);
     await writeFileEnsuringDir(path.join(archive, 'state.json'), '{}\n');
+    await writeFileEnsuringDir(path.join(archive, 'memory', 'notes', 'sample.md'), '# Sample\n');
     await updateBackupSettings(archive, { enabled: true, folder });
     assert.equal((await runScheduledBackupIfDue(archive)).ran, true, 'the first one makes its folder');
     await fs.rename(folder, away);

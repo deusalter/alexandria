@@ -66,9 +66,29 @@ export function rangeOf(block, start, end) {
 const BLANK = /[\s\u00ad]+/g;
 export function wordsIn(block, quote) {
   const text = block._text, [words, ...more] = String(quote || '').split(/\n\s*\n/), bare = words.replace(BLANK, ''); if (!text || !bare) return null;
-  const said = text.replace(BLANK, ''), from = more.length ? said.lastIndexOf(bare) : said.indexOf(bare); if (from <= 0) return null;
-  let at = 0; for (let n = 0; ; at++) if (text[at].search(BLANK) < 0 && n++ === from) break;
-  return rangeOf(block, at, at + 1);
+  const said = text.replace(BLANK, ''), from = more.length ? said.lastIndexOf(bare) : said.indexOf(bare);
+  if (from > 0) {
+    let at = 0; for (let n = 0; ; at++) if (text[at].search(BLANK) < 0 && n++ === from) break;
+    return rangeOf(block, at, at + 1);
+  }
+  if (from === 0 || !block.querySelector?.('.fnref[data-x]')) return null;
+  // A quote selected across a footnote mark may carry its mark ("word1 next"): match with footnote marks included.
+  let withMarks = '';
+  const map = [];
+  const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode, p = n.parentElement, fn = p?.closest('.fnref[data-x]');
+    if (!fn && p?.closest('[data-x]')) continue;
+    const fnAt = fn ? offsetAt(block, fn, 0) : -1;
+    for (let i = 0; i < n.data.length; i++) {
+      if (/[\s\u00ad]/.test(n.data[i])) continue;
+      withMarks += n.data[i];
+      map.push(fn ? fnAt : offsetAt(block, n, i));
+    }
+  }
+  const hit = more.length ? withMarks.lastIndexOf(bare) : withMarks.indexOf(bare);
+  if (hit <= 0) return null;
+  return rangeOf(block, map[hit], Math.min(text.length, map[hit] + 1));
 }
 
 // Where a range begins on the page. The hyphen drawn where a word is broken counts, for the browser, as part of the letter

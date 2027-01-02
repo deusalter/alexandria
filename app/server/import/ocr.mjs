@@ -1153,7 +1153,7 @@ async function applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, st
 export function startWorkOcr(
   archiveDir,
   workId,
-  { language = null, force = false, dpiScale = 2.0, _provider = null } = {}
+  { language = null, force = false, startPage = 1, dpiScale = 2.0, _provider = null } = {}
 ) {
   const key = jobKey(archiveDir, workId);
   const running = activeJobs.get(key);
@@ -1308,8 +1308,12 @@ export function startWorkOcr(
     job.donePromise = (async () => {
       const session = createOcrSession(caps.platform, _provider);
       job.session = session;
+      const firstPage = Number.isInteger(startPage) && startPage >= 1 && startPage <= totalPages ? startPage : 1;
+      const pageOrder = [];
+      for (let p = firstPage; p <= totalPages; p++) pageOrder.push(p);
+      for (let p = 1; p < firstPage; p++) pageOrder.push(p);
       try {
-        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+        for (const pageNum of pageOrder) {
           if (job.stopped) {
             job.status = 'paused';
             await writeStateIfBookExists(bookDir, statePath, job.snapshot());

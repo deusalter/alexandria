@@ -219,15 +219,18 @@ html[data-light=night] .lib-flap-cover {
 .lib-flap-by { margin: 0; font: var(--bar-style, normal) 400 var(--t-2)/var(--l-2) var(--f-label); color: var(--ground-soft); overflow-wrap: anywhere; }
 .lib-flap-title {
   margin: 0;
-  font: var(--title-style, normal) var(--title-weight, 400) clamp(calc(24 * var(--u)), 2.05vw, calc(36 * var(--u)))/1.12 var(--f-display);
+  font: var(--title-style, normal) var(--title-weight, 400) clamp(calc(22 * var(--u)), 1.75vw, calc(31 * var(--u)))/1.12 var(--f-display);
   letter-spacing: -.012em;
   color: var(--ground-ink);
   text-wrap: balance;
   overflow-wrap: break-word;
+  hyphens: none;
 }
-.lib-flap-title.long { font-size: clamp(calc(21 * var(--u)), 1.75vw, calc(30 * var(--u))); line-height: 1.15; }
-.lib-flap-title.longer { font-size: clamp(calc(19 * var(--u)), 1.45vw, calc(24 * var(--u))); line-height: 1.2; }
-.lib-flap-title.longest { font-size: clamp(calc(17 * var(--u)), 1.25vw, calc(20 * var(--u))); line-height: 1.25; }
+.lib-flap-title.long { font-size: clamp(calc(20 * var(--u)), 1.55vw, calc(26 * var(--u))); line-height: 1.15; }
+.lib-flap-title.longer { font-size: clamp(calc(18 * var(--u)), 1.35vw, calc(22 * var(--u))); line-height: 1.2; }
+.lib-flap-title.longest { font-size: clamp(calc(16 * var(--u)), 1.2vw, calc(19 * var(--u))); line-height: 1.25; }
+.bk-nowrap { white-space: nowrap; }
+.bk-nowrap.bk-nowrap-break { white-space: normal; }
 .lib-flap-name { color: inherit; text-decoration: none; }
 .lib-flap-name:hover, .lib-flap-name:focus-visible { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; }
 .lib-flap-facts { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(2 * var(--u)) calc(6 * var(--u)); font: var(--bar-style, normal) 400 var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
@@ -529,6 +532,7 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); border-inli
 .lib-hand.lib-start { grid-template-columns: minmax(0, auto) auto 1fr; justify-content: start; }
 .lib-start .lib-go { align-items: flex-start; padding-top: var(--s-5); }
 .lib-own { justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
+.lib-own:has(> .lib-back) { display: grid; grid-template-columns: auto auto; justify-content: end; justify-items: end; gap: var(--s-2) var(--s-4); } .lib-own:has(> .lib-back) > button { grid-column: 1 / -1; }
 .ten { display: flex; align-items: flex-end; gap: calc(12 * var(--u)); height: calc(100% - var(--s-5)); margin: 0 var(--edge); border-bottom: calc(2 * var(--u)) solid currentColor; }
 .ten button { position: relative; flex: 1; min-width: 0; height: calc(var(--tall) * min(92%, 400 * var(--u))); display: flex; flex-direction: column; justify-content: space-between; padding: var(--s-4) var(--s-1) var(--s-3) var(--s-2); text-align: left; border: 1px dashed currentColor; border-bottom: 0; color: var(--ground-soft); }
 .ten b { font: var(--title-style) var(--title-weight) var(--t-3)/1.2 var(--f-display); color: var(--ground-ink); } .ten span { font-size: var(--t-1); line-height: var(--l-1); }
@@ -574,10 +578,10 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); border-inli
 @media (max-width: 53.6875em) { .page.library[data-shelf=case] .lib-at { display: none; } } /* the name of the book comes before the name of its chapter */
 
 /* Each shelf keeps its own cloth, inks and paper. */
-.lib-find { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); width: 21%; min-width: 0; border-bottom: 1px solid var(--rule); }
+.lib-find { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); width: 21%; min-width: 0; border-bottom: 1px solid color-mix(in srgb, var(--ground-ink) 34%, var(--ground)); }
 .lib-find:focus-within { border-color: var(--focus, var(--accent)); }
 .lib-find input { background: none; border: 0; color: inherit; min-width: 0; width: 100%; padding: 0; font: var(--t-3)/1.7 var(--f-text); }
-.lib-find input::placeholder, .lib-find span { color: var(--ground-soft); }
+.lib-find input::placeholder, .lib-find span { color: color-mix(in srgb, var(--ground-ink) 80%, var(--ground)); opacity: 1; }
 .lib-find span { font-size: var(--t-2); white-space: nowrap; }
 .lib-find + .lib-do { margin-left: 0; }
 @media (max-width: 43em) { .lib-find { width: 16%; } .lib-find:focus-within { z-index: 2; background: var(--ground); position: absolute; inset-inline: var(--edge); width: auto; } }
@@ -669,14 +673,16 @@ html[data-theme=legenda] .library .lib-pocket .st-author { margin-inline: 0; }
 html[data-theme=legenda] .library .lib-flat { background: var(--leaf); }
 html[data-theme=legenda] .library [data-bound] .lg-wash { height: 100% !important; opacity: .13; }
 html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --ink-you: var(--ground-you); --leaf: var(--ground); background: var(--ground); }
-.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20.5% 0 27.5%; padding-block: calc(3 * var(--u)); box-sizing: border-box; justify-content: center; text-wrap: pretty; background: var(--wash-1); box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
+.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20.5% 0 27.5%; padding-inline: calc(5 * var(--u)); box-sizing: border-box; justify-content: center; text-wrap: pretty; background: var(--wash-1); box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
 .page.library .shelf[data-mode] .lib-label .m-spine { background: #26191730; }
 .library .lib-label[data-era=old] :is(.m-spine,.st-spine) { font-style: italic; }
 .library .m-book[data-bound=linen] { background-image: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px); }
 .library [data-board]::before { content: ""; pointer-events: none; position: absolute; inset: 0; }
 .library [data-board=marble]::before { background: repeating-radial-gradient(ellipse at 4% 76%, transparent 0 4%, #cfbb8755 4.2% 4.6%, #10090422 5% 6%, transparent 7% 9%), repeating-radial-gradient(ellipse at 100% 5%, transparent 0 8%, #ecd3974d 9% 9.6%, transparent 10% 13%); border-inline-start: solid calc(16 * var(--u)) #38251fc2; }
-.library [data-board=stamp]::before { inset: 6%; border: 4px double currentColor; opacity: .33; outline: 1px solid currentColor; outline-offset: 5px; }
-.library [data-board=series]::before { inset: 5%; border-block: 4px double currentColor; background: repeating-linear-gradient(45deg, transparent 0 8px, currentColor 8px 10px) center top / 45% 5% no-repeat; opacity: .5; }
+.library [data-board=stamp]::before { inset: min(5%, calc(14 * var(--u))); border: 3px double currentColor; opacity: .33; outline: 1px solid currentColor; outline-offset: calc(4 * var(--u)); }
+.library [data-board=series]::before { inset: min(5%, calc(14 * var(--u))); border-block: 3px double currentColor; background: repeating-linear-gradient(45deg, transparent 0 8px, currentColor 8px 10px) center top / 45% calc(5 * var(--u)) no-repeat; opacity: .45; }
+.library .face.lib-pocket[data-board=stamp]::before,
+.library .face.lib-pocket[data-board=series]::before { display: none; }
 .library .m-book[data-board=wrapper]::before { inset: 0 7% 0 5%; background: var(--leaf) var(--paper, none); }
 .library .m-book[data-board=wrapper] :is(.m-title,.m-author) { color: var(--ink); }
 .library .m-book:is([data-board=label],[data-board=marble]) .m-title { background: var(--leaf) var(--paper, none); box-shadow: 0 0 0 5px var(--leaf),0 0 0 6px var(--ink-soft); color: var(--ink); }

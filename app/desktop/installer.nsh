@@ -68,16 +68,228 @@ ManifestDPIAware true
   !endif
 !macroend
 
+; Write helper-guard script and UTF-16LE config into $PLUGINSDIR once (handles spaces, quotes, and Unicode paths).
+!macro ensureHelperGuardFiles
+  InitPluginsDir
+  ${IfNot} ${FileExists} "$PLUGINSDIR\guard-helpers.cfg"
+    System::Call 'kernel32::GetCurrentProcessId() i.r0'
+    StrCpy $pid $0
+    File "/oname=$PLUGINSDIR\guard-helpers.ps1" "${PROJECT_DIR}\desktop\guard-helpers.ps1"
+    FileOpen $0 "$PLUGINSDIR\guard-helpers.cfg" w
+    FileWriteUTF16LE /BOM $0 "$INSTDIR$\r$\n"
+    FileWriteUTF16LE $0 "$PLUGINSDIR\guard-helpers.run$\r$\n"
+    FileWriteUTF16LE $0 "$pid$\r$\n"
+    FileClose $0
+  ${EndIf}
+!macroend
+
+; Stop only agent helpers (Alexandria.exe running server\mcp\server.mjs) inside $INSTDIR.
+; Never touches an open Alexandria window or any other program.
+!macro stopHelpersInInstDir
+  ${If} $IsPowerShellAvailable == 0
+    !insertmacro ensureHelperGuardFiles
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\guard-helpers.ps1" -Cfg "$PLUGINSDIR\guard-helpers.cfg" -Once`
+    Pop $0
+  ${EndIf}
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+  Var exeUpdateFailed
+  !macro stopHelperGuard
+    ${If} ${FileExists} "$PLUGINSDIR\guard-helpers.run"
+      Delete "$PLUGINSDIR\guard-helpers.run"
+      Sleep 250
+    ${EndIf}
+    Delete "$INSTDIR\.alexandria-updating"
+  !macroend
+
+  !macro cleanParkedOldFiles
+    ${If} ${FileExists} "$INSTDIR\Alexandria.exe"
+      ${If} ${FileExists} "$INSTDIR\Alexandria.exe.old"
+        !insertmacro stopHelpersInInstDir
+        Sleep 150
+        Delete "$INSTDIR\Alexandria.exe.old"
+      ${EndIf}
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+      ${If} ${FileExists} "$INSTDIR\resources\app.asar.old"
+        Delete "$INSTDIR\resources\app.asar.old"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  !macro startHelperGuard
+    !insertmacro ensureHelperGuardFiles
+
+    ; Keep a run flag in $PLUGINSDIR (never touched by the old uninstaller) and a marker in $INSTDIR
+    ; so any new helper exits quietly at startup without locking Alexandria.exe.
+    FileOpen $0 "$PLUGINSDIR\guard-helpers.run" w
+    FileWrite $0 "$pid"
+    FileClose $0
+
+    ${If} ${FileExists} "$INSTDIR\*.*"
+      FileOpen $0 "$INSTDIR\.alexandria-updating" w
+      FileWrite $0 "$pid"
+      FileClose $0
+    ${EndIf}
+
+    ${If} $IsPowerShellAvailable == 0
+      Push $1
+      StrCpy $1 '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\guard-helpers.ps1" -Cfg "$PLUGINSDIR\guard-helpers.cfg"'
+      System::Call 'shell32::ShellExecuteW(p0, w "open", w "$PowerShellPath", w r1, w "$PLUGINSDIR", i 0)'
+      Pop $1
+    ${EndIf}
+  !macroend
+
+  ; Verify that Alexandria.exe on disk matches this setup's version. Never fails on an unrelated held file
+  ; (e.g. ffmpeg.dll or a locale .pak) when Alexandria.exe itself was updated, and never aborts before
+  ; electron-builder writes the uninstaller, Installed Apps entry, and Start menu shortcuts.
+  !macro verifyInstalledExe
+    Push $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    Push $R4
+
+    StrCpy $exeUpdateFailed "0"
+    ClearErrors
+    GetDllVersion "$EXEPATH" $R0 $R1
+    ClearErrors
+    GetDllVersion "$INSTDIR\Alexandria.exe" $R2 $R3
+    ${If} ${Errors}
+    ${OrIf} $R2 != $R0
+    ${OrIf} $R3 != $R1
+      StrCpy $exeUpdateFailed "1"
+    ${EndIf}
+
+    ${If} $exeUpdateFailed == "1"
+      ${IfNot} ${FileExists} "$PLUGINSDIR\7z-out\Alexandria.exe"
+        CreateDirectory "$PLUGINSDIR\7z-out"
+        SetOutPath "$PLUGINSDIR\7z-out"
+        Nsis7z::Extract "$PLUGINSDIR\app-$packageArch.7z"
+        SetOutPath "$INSTDIR"
+      ${EndIf}
+
+      StrCpy $R4 0
+      ${DoWhile} $R4 < 6
+        IntOp $R4 $R4 + 1
+        DetailPrint "Retrying Alexandria.exe update to ${VERSION} (attempt $R4)..."
+        !insertmacro stopHelpersInInstDir
+        Sleep 100
+        ClearErrors
+        CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" "$INSTDIR"
+        ClearErrors
+        GetDllVersion "$INSTDIR\Alexandria.exe" $R2 $R3
+        ${If} ${Errors}
+        ${OrIf} $R2 != $R0
+        ${OrIf} $R3 != $R1
+          ; If an unrelated file in 7z-out was held and aborted the directory CopyFiles, try Alexandria.exe directly.
+          ClearErrors
+          CopyFiles /SILENT "$PLUGINSDIR\7z-out\Alexandria.exe" "$INSTDIR\Alexandria.exe"
+          ClearErrors
+          GetDllVersion "$INSTDIR\Alexandria.exe" $R2 $R3
+        ${EndIf}
+        ${IfNot} ${Errors}
+        ${AndIf} $R2 == $R0
+        ${AndIf} $R3 == $R1
+          StrCpy $exeUpdateFailed "0"
+          ${ExitDo}
+        ${EndIf}
+      ${Loop}
+    ${EndIf}
+
+    ; If Alexandria.exe still could not be updated, restore any parked prior files so the previous version
+    ; remains whole and runnable; let setup still write the uninstaller, Installed Apps entry, and shortcuts,
+    ; then fail cleanly in customInstall with the true on-disk DisplayVersion.
+    ${If} $exeUpdateFailed == "1"
+      ${IfNot} ${FileExists} "$INSTDIR\Alexandria.exe"
+        ${If} ${FileExists} "$INSTDIR\Alexandria.exe.old"
+          Rename "$INSTDIR\Alexandria.exe.old" "$INSTDIR\Alexandria.exe"
+        ${EndIf}
+      ${EndIf}
+      ${If} ${FileExists} "$INSTDIR\resources\app.asar.old"
+        Delete "$INSTDIR\resources\app.asar"
+        Rename "$INSTDIR\resources\app.asar.old" "$INSTDIR\resources\app.asar"
+      ${EndIf}
+    ${EndIf}
+
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  !macroend
+
+  !macro customFiles_x64
+    !insertmacro verifyInstalledExe
+  !macroend
+  !macro customFiles_arm64
+    !insertmacro verifyInstalledExe
+  !macroend
+  !macro customFiles_ia32
+    !insertmacro verifyInstalledExe
+  !macroend
+
+  Function .onInstFailed
+    ${IfNot} ${FileExists} "$INSTDIR\Alexandria.exe"
+      ${If} ${FileExists} "$INSTDIR\Alexandria.exe.old"
+        Rename "$INSTDIR\Alexandria.exe.old" "$INSTDIR\Alexandria.exe"
+      ${EndIf}
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+      ${If} ${FileExists} "$INSTDIR\resources\app.asar.old"
+        Rename "$INSTDIR\resources\app.asar.old" "$INSTDIR\resources\app.asar"
+      ${EndIf}
+    ${EndIf}
+    !insertmacro stopHelperGuard
+    ${If} ${FileExists} "$INSTDIR\Alexandria.exe"
+      Delete "$INSTDIR\Alexandria.exe.old"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+      Delete "$INSTDIR\resources\app.asar.old"
+    ${EndIf}
+  FunctionEnd
+!endif
+
 ; An agent's helper (Alexandria.exe running server\mcp\server.mjs) has no window: nobody can close what they cannot see,
-; so it is ended without a question. The question stays for a window that is open.
+; so it is ended without a question and kept down while files are copied. The question stays for a window that is open.
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
   ${If} $IsPowerShellAvailable == 0
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase') -and $$_.CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs'} | % { Stop-Process -Id $$_.ProcessId -Force }"`
-    Pop $0
-    Sleep 500
+    !insertmacro stopHelpersInInstDir
   ${EndIf}
-  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    !insertmacro startHelperGuard
+  !endif
+  ; Only skip _CHECK_APP_RUNNING when -HasWindow exits 2 (confirmed no open GUI window in $INSTDIR).
+  ; Any other exit code (window found, policy blocked, WMI error, or no PowerShell) fails safe and asks.
+  Push $R9
+  StrCpy $R9 "1"
+  ${If} $IsPowerShellAvailable == 0
+    !insertmacro ensureHelperGuardFiles
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\guard-helpers.ps1" -Cfg "$PLUGINSDIR\guard-helpers.cfg" -HasWindow`
+    Pop $0
+    ${If} $0 == 2
+      StrCpy $R9 "0"
+    ${EndIf}
+  ${EndIf}
+  ${If} $R9 == "1"
+    !insertmacro _CHECK_APP_RUNNING
+  ${EndIf}
+  Pop $R9
+  ; No GUI window is open now. Move any prior Alexandria.exe and app.asar aside to .old so external agents
+  ; cannot spawn the old binary and re-lock it during copy, while keeping the prior files intact for recovery
+  ; until the new version is verified in customInstall.
+  !ifndef BUILD_UNINSTALLER
+    ${If} ${FileExists} "$INSTDIR\Alexandria.exe"
+      Delete "$INSTDIR\Alexandria.exe.old"
+      Rename "$INSTDIR\Alexandria.exe" "$INSTDIR\Alexandria.exe.old"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+      Delete "$INSTDIR\resources\app.asar.old"
+      Rename "$INSTDIR\resources\app.asar" "$INSTDIR\resources\app.asar.old"
+    ${EndIf}
+  !endif
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -208,6 +420,38 @@ ManifestDPIAware true
     WriteRegStr HKCU "Software\Classes\.epub\OpenWithProgids" "Alexandria.Book" ""
     WriteRegStr HKCU "Software\Classes\.pdf\OpenWithProgids" "Alexandria.Book" ""
   skip_assoc:
+  !insertmacro stopHelperGuard
+  !insertmacro cleanParkedOldFiles
+  ${If} $exeUpdateFailed == "1"
+    ; Keep the Installed Apps entry, uninstaller, and Start menu shortcut intact, but record the
+    ; actual version of Alexandria.exe on disk so Installed Apps never claims the new version.
+    Push $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    ClearErrors
+    GetDllVersion "$INSTDIR\Alexandria.exe" $R0 $R1
+    ${IfNot} ${Errors}
+      IntOp $R2 $R0 >> 16
+      IntOp $R2 $R2 & 0x0000FFFF
+      IntOp $R3 $R0 & 0x0000FFFF
+      IntOp $R4 $R1 >> 16
+      IntOp $R4 $R4 & 0x0000FFFF
+      WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "$R2.$R3.$R4"
+    ${EndIf}
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+    DetailPrint "Alexandria.exe could not be updated to version ${VERSION} because another program kept Alexandria.exe open."
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONSTOP "Alexandria could not update Alexandria.exe to version ${VERSION} because another program kept Alexandria.exe in use.$\r$\n$\r$\nClose any program holding Alexandria.exe and run setup again."
+    ${EndIf}
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
 !macroend
 
 !macro customUnInstall

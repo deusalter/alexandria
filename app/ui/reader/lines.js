@@ -141,17 +141,61 @@ export function makeLines() {
         if (missed) needRedo.push(idx);
       }
       if (want.size) {                                       // what is not known yet is measured in one go
+        const useShadow = Boolean(col.closest?.('.long-scroll') && document.body);
         const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
         for (const [key, { chain: [el, ...chain], all }] of want) {
           const list = [...all];
+          const chainStyles = useShadow && chain.length ? chain.map((e) => {
+            const ec = getComputedStyle(e);
+            return `white-space:pre;font-family:${ec.fontFamily};font-size:${ec.fontSize};font-weight:${ec.fontWeight};font-style:${ec.fontStyle};font-variant-caps:${ec.fontVariantCaps};letter-spacing:${ec.letterSpacing}`;
+          }) : null;
           for (let off = 0; off < list.length; off += CHUNK) {
             const slice = list.length > CHUNK ? list.slice(off, off + CHUNK) : list;
             const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:layout style size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
-            let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
+            let at = box; for (let ci = 0; ci < chain.length; ci++) { const c = chain[ci].cloneNode(false); if (chainStyles) c.style.cssText = chainStyles[ci]; else c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
           }
         }
         yield;
-        col.append(...boxes.map((b) => b[1]));
+        // On banded content-visibility:auto scrolled chapters, measure inside a ShadowRoot on document.body
+        // so measuring boxes never mutate the light DOM or trigger document-level :has() invalidations.
+        let target = col;
+        if (useShadow) {
+          let measureHost = document.body._lineMeasureHost;
+          if (!measureHost || !measureHost.isConnected) {
+            measureHost = document.createElement('div');
+            measureHost.className = 'line-measure';
+            measureHost.setAttribute('data-x', '');
+            measureHost.setAttribute('aria-hidden', 'true');
+            const sr = measureHost.attachShadow({ mode: 'open' });
+            const inner = document.createElement('div');
+            inner.style.cssText = 'position:relative;width:9999px;height:1px;';
+            sr.append(inner);
+            measureHost._inner = inner;
+            document.body.append(measureHost);
+            document.body._lineMeasureHost = measureHost;
+          }
+          if (measureHost._letters !== letters || measureHost._col !== col) {
+            const cs = getComputedStyle(col);
+            const st = measureHost._inner.style;
+            st.fontFamily = cs.fontFamily;
+            st.fontSize = cs.fontSize;
+            st.fontWeight = cs.fontWeight;
+            st.fontStyle = cs.fontStyle;
+            st.fontOpticalSizing = cs.fontOpticalSizing;
+            st.fontVariantNumeric = cs.fontVariantNumeric;
+            st.fontFeatureSettings = cs.fontFeatureSettings;
+            st.fontKerning = cs.fontKerning;
+            st.fontVariantLigatures = cs.fontVariantLigatures;
+            st.textRendering = cs.textRendering;
+            st.letterSpacing = cs.letterSpacing;
+            st.wordSpacing = cs.wordSpacing;
+            st.direction = cs.direction;
+            measureHost._letters = letters;
+            measureHost._col = col;
+          }
+          target = measureHost._inner;
+        }
+        target.append(...boxes.map((b) => b[1]));
         try {
           since = performance.now();
           for (const [key, box, text, list] of boxes) {

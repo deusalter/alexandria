@@ -8,12 +8,12 @@ const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/e
 const ready = new Map(), here = new Map();
 
 const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
-const letters = (w) => /\p{M}/u.test(w) ? w.normalize('NFC').length : w.length;   // an accent written apart is not one more
-const MIN_WORD = 6, MIN_START = 2, MIN_END = 3, LONG = 9, INSIDE = 4;
+const letters = (w) => { const s = /\p{M}/u.test(w) ? w.normalize('NFC') : w; let n = 0; for (const c of s) if (c !== "'" && c !== '’') n++; return n; };   // an accent written apart or an apostrophe is not one more letter
+const MIN_WORD = 6, MIN_START = 2, MIN_END = 4, LONG = 9, INSIDE = 4;
 
 // Liang's algorithm over a trie whose nodes are {letter: next}, a level index, or [next, level index].
 function breaksIn(word, [levels, trie, exceptions]) {
-  if (Object.hasOwn(exceptions, word)) return exceptions[word];
+  if (Object.hasOwn(exceptions, word)) return exceptions[word].filter((i) => i >= MIN_START && letters(word.slice(i)) >= MIN_END);
   const dotted = '.' + word + '.';
   const best = new Array(dotted.length + 1).fill(0);
   for (let from = 0; from < dotted.length; from++) {
@@ -29,7 +29,7 @@ function breaksIn(word, [levels, trie, exceptions]) {
     }
   }
   const out = [];
-  for (let i = MIN_START; i <= word.length - MIN_END; i++) if (best[i + 1] & 1) out.push(i);
+  for (let i = MIN_START; i <= word.length - MIN_END; i++) if ((best[i + 1] & 1) && letters(word.slice(i)) >= MIN_END) out.push(i);
   return out;
 }
 

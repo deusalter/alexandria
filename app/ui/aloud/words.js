@@ -71,7 +71,30 @@ export function tongueOf(text, lang) {
   if (many(/(?!\p{Script=Latin}|\p{Script=Common}|\p{Script=Inherited})\p{L}/gu) > roman) return KNOWN.has(told) ? 'und' : told || 'und'; return roman && NOT_ROMAN.has(told) ? 'roman' : told;
 }
 
+// macOS bundles sound-effect/novelty voices alphabetically ahead of natural voices (e.g. Albert before Samantha).
+const MAC_NOVELTY = new Set([
+  'albert', 'bad news', 'bahh', 'bells', 'boing', 'bubbles', 'cellos', 'good news',
+  'jester', 'organ', 'superstar', 'trinoids', 'whisper', 'wobble', 'zarvox',
+]);
+const MAC_ELOQUENCE = /^(?:eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
+
+/** Whether a voice name is one of macOS's novelty sound-effect voices. */
+export const isNoveltyVoice = (v) => MAC_NOVELTY.has(calledBy(String(v?.name || '')).toLowerCase());
+
+/** Preference rank for automatic default voice picking: natural / Premium / Enhanced first, Eloquence last. */
+export function voiceRank(v) {
+  const name = String(v?.name || '');
+  if (isNoveltyVoice(v)) return 0;
+  if (/\((?:Premium|Enhanced)\)/i.test(name) || /\bSiri\b/i.test(name)) return 4;
+  if (MAC_ELOQUENCE.test(calledBy(name))) return 1;
+  if (v?.default) return 3;
+  return 2;
+}
+
 /** Only voices that are on this computer: one that is not would send the words to somebody. And only those that speak the language: nobody is read in a wrong one. */
 export function voicesFor(all, lang) {
-  const own = all.filter((v) => v.localService === true), is = base(lang); return !is ? own : own.filter((v) => (is === 'roman' ? !NOT_ROMAN.has(base(v.lang)) : base(v.lang) === is));
+  const own = all.filter((v) => v.localService === true), is = base(lang);
+  const matching = !is ? own : own.filter((v) => (is === 'roman' ? !NOT_ROMAN.has(base(v.lang)) : base(v.lang) === is));
+  const plainVoices = matching.filter((v) => !isNoveltyVoice(v));
+  return plainVoices.length ? plainVoices : matching;
 }

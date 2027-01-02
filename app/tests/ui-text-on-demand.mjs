@@ -10,6 +10,7 @@ const chapter = (name, n) => ({ title: name, body: Array.from({ length: n }, (_,
 let srv = null, browser = null;
 try {
   srv = await startRealServer();
+  await fetch(srv.baseUrl + '/api/state', { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'type', value: { turned: false } }) });
   const book = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', chapters: [chapter('Benchmarks', 40), chapter('White Paper', 30), chapter('The Outer Skerries', 3), chapter('Fog', 3), chapter('Dusk', 3)] }), 'soundings.epub');
   const [one, two, , four] = book.texts;
   browser = await launchBrowser();

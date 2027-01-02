@@ -169,10 +169,10 @@ html[data-theme=mordant] .look-head > .opens {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
   mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
 }
-html[data-theme=tacet] .look-head { padding-top: calc(36 * var(--u)); }
-html[data-theme=glossa] .look-head { padding-top: calc(30 * var(--u)); }
-html[data-theme=engine] .look-head { padding-top: calc(46 * var(--u)); }
-html[data-theme=engine] .look-lectern > .look-try { top: calc(46 * var(--u)); }
+html[data-theme=tacet] .look-head { padding-top: max(var(--look-pad-t), calc(36 * var(--u))); }
+html[data-theme=glossa] .look-head { padding-top: max(var(--look-pad-t), calc(30 * var(--u))); }
+html[data-theme=engine] .look-head { padding-top: max(var(--look-pad-t), calc(46 * var(--u))); }
+html[data-theme=engine] .look-lectern > .look-try { top: max(var(--look-pad-t), calc(46 * var(--u))); }
 html[data-theme=zwischenraum] .look-head {
   background: #0c0c0b; color: #efe8d8;
   margin: 0 calc(-1 * var(--look-pad-x)) calc(10 * var(--u));
@@ -308,7 +308,14 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
 }
 @media (max-height: 700px) {
   .page.settings { padding-top: var(--s-2); }
-  .looks { height: calc(196 * var(--u)); }
+  .looks { height: calc(214 * var(--u)); }
+  .look-lectern { --look-pad-t: var(--s-3); --look-pad-b: calc(8 * var(--u)); }
+  .look-head { padding-bottom: calc(6 * var(--u)); }
+  .look-foot { margin-top: calc(4 * var(--u)); padding-top: calc(4 * var(--u)); }
+  html[data-theme=tacet] .look-head { padding-top: max(var(--look-pad-t), calc(26 * var(--u))); }
+  html[data-theme=glossa] .look-head { padding-top: max(var(--look-pad-t), calc(22 * var(--u))); }
+  html[data-theme=engine] .look-head { padding-top: max(var(--look-pad-t), calc(34 * var(--u))); }
+  html[data-theme=engine] .look-lectern > .look-try { top: var(--look-pad-t); }
   .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
   .sgp-art { min-height: calc(104 * var(--u)); }
   .sgp-foot { padding: calc(3 * var(--u)) var(--s-3) calc(4 * var(--u)); }
@@ -336,8 +343,9 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
   .set-graph-band { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
 }
 @container (max-width: 22rem) {
-  .look-lectern > .look-try { top: var(--s-3); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
-  .look-in { padding: calc(var(--s-4) + min(var(--t-3), 6.5cqi) * 1.6) var(--s-4) var(--s-4); }
+  .look-lectern > .look-try, html[data-theme=engine] .look-lectern > .look-try { top: var(--s-2); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
+  .look-in { --look-pad-t: calc(var(--s-2) + min(var(--t-3), 6.5cqi) * 1.65); padding: 0 var(--s-4) var(--look-pad-b); }
+  .look-head { padding-bottom: calc(6 * var(--u)); }
   .look-in b { padding-right: 0; font-size: min(var(--t-5), 11cqi); overflow-wrap: break-word; }
   .look-words { font-size: min(calc(var(--sample-size) * var(--u)), 7.5cqi); }
 }
@@ -498,3 +506,29 @@ body.in-trial .reading-host .read-foot .middle { visibility: hidden; }
 @media (forced-colors: active) { .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: Highlight; forced-color-adjust: none; } .set-nav svg { display: none; } }
 /* In a very narrow one the parts take two lines, and a name stands over what it names. */
 @media (max-width: 34.9375em) { .set-nav { flex-wrap: wrap; } .set-line { grid-template-columns: minmax(0, 1fr); padding-block: var(--s-2); } .set-line > .set-name { padding: 0; } .set-what, .set-path-line .set-what, .set-archive > .set-lines:not(.set-wrong) .set-path-line .set-what { flex-wrap: wrap; row-gap: 0; } }
+
+/* Settings, Look, under the case of looks: an index. Every line is a name, what is chosen of it at the far side, and a rule;
+   names and choices are one size. A theme brings only its inks and faces. */
+/* Its two columns are the ones the case of looks and the graph's plate stand in above it, at every width. */
+.set-look .set-lines:has(> .set-index) { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 56%); column-gap: calc(24 * var(--u)); row-gap: 0; align-content: start; }
+@media (max-width: 90em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 42%) minmax(0, 58%); column-gap: calc(18 * var(--u)); } }
+@media (max-width: 56.1875em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 34rem) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+/* One right edge: the last of each line's choices ends where its rule does. */
+.set-look .set-index .set-what :is(.choice button, .dial button):last-child { padding-inline-end: 0; }
+.set-look .set-index .set-what .choice button:last-child[aria-checked=true]::after { inset-inline-end: 0; }
+.set-look .set-index .set-what .dial button:last-child { min-width: 0; }
+.set-look .set-together.set-index { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; min-width: 0; }
+.set-look .set-index .set-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--s-3); row-gap: 0; min-height: calc(38 * var(--u)); padding-block: calc(2 * var(--u)); border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+.set-look .set-index .set-what { margin-inline-start: auto; justify-content: flex-end; flex-wrap: wrap; }
+.set-look .set-index :is(.set-name, .set-face, .dial, .choice) { font-size: var(--t-3); line-height: 1.4; }
+.set-look .set-index .set-name { padding: 0; }
+.set-look .set-index .choice { margin-inline: 0; }
+.set-look .set-index .set-face { min-height: var(--control-h); }
+@media (min-width: 90.0625em) { .set-look .set-index :is(.set-name, .set-face, .dial, .choice) { font-size: var(--t-4); } }
+@media (max-height: 56.25em) { .set-look .set-index .set-line { min-height: calc(34 * var(--u)); padding-block: 0; } }
+/* A short window holds the whole index: five lines of each column, the controls still large enough to press. */
+@media (max-height: 56.25em) {
+  .set-look .set-index .set-line { min-height: calc(31 * var(--u)); }
+  .set-look .set-index :is(.choice button, .set-face, .dial button) { min-height: calc(30 * var(--u)); }
+}

@@ -5,7 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { sendMissing, serveStatic } from './static.mjs';
-import { lastWritten } from './fs-atomic.mjs';
+import { lastWritten, translateWriteError } from './fs-atomic.mjs';
+import {
+  httpReadError,
+  isUnreadableFileError,
+  noteUnreadableFile,
+  setUnreadableReadyHandler,
+  stopUnreadableMonitor,
+} from './sync/unreadable.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex, syncNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
@@ -44,8 +51,8 @@ const [
     tellOfFiles,
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
-  { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { assertTestAppDataInTempDir, clearArchiveOpening, isTestSuiteProcess, noteArchiveOpening },
+  { invalidateSyncCache, notePeerActivity, startSyncMonitor, stopSyncMonitor },
+  { assertTestAppDataInTempDir, clearArchiveOpening, clearSettingsPendingCache, isTestSuiteProcess, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishSplit },
@@ -94,6 +101,7 @@ export const DEFERRED_ROUTE_HINTS = [
   ['/api/manuscripts', 'people.mjs'],
   ['/api/manuscripts', 'scholar.mjs'],
   ['/api/manuscripts', 'asked.mjs'],
+  ['/api/manuscripts', 'letters.mjs'],
   ['/api/studio/notes', 'asked.mjs'],
   ['/api/project-skills', 'asked.mjs'],
   ['/api/project-rules', 'asked.mjs'],
@@ -431,21 +439,40 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
         sendMissing(req, res);
       }
     })().catch((err) => {
+      let handledErr = err;
+      if (handledErr && !(typeof handledErr.statusCode === 'number' && handledErr.statusCode >= 400 && handledErr.statusCode < 600)) {
+        if (isUnreadableFileError(handledErr)) {
+          const rawPath = typeof handledErr.path === 'string' ? handledErr.path : '';
+          const relFromArchive = rawPath
+            ? path.relative(resolvedArchiveDir, path.resolve(rawPath)).split(path.sep).join('/')
+            : '';
+          const rel = relFromArchive && !relFromArchive.startsWith('..') && !path.isAbsolute(relFromArchive)
+            ? relFromArchive
+            : (rawPath ? path.basename(rawPath) : '');
+          if (rel && relFromArchive && !relFromArchive.startsWith('..')) {
+            noteUnreadableFile(resolvedArchiveDir, rel, handledErr);
+          }
+          handledErr = httpReadError(rel || 'this file', handledErr);
+        } else {
+          handledErr = translateWriteError(handledErr);
+        }
+      }
       const statusCode =
-        err && typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
-          ? err.statusCode
+        handledErr && typeof handledErr.statusCode === 'number' && handledErr.statusCode >= 400 && handledErr.statusCode < 600
+          ? handledErr.statusCode
           : 500;
       const message =
-        err && typeof err.message === 'string' && err.message.trim()
-          ? err.message.trim()
+        handledErr && typeof handledErr.message === 'string' && handledErr.message.trim()
+          ? handledErr.message.trim()
           : 'Internal server error.';
 
       if (!res.headersSent) {
         sendJson(res, statusCode, {
           error: message,
-          ...(err?.private ? { private: err.private } : {}),
-          ...(err?.code ? { code: err.code } : {}),
-          ...(err?.leftOut ? { leftOut: err.leftOut } : {}),
+          ...(handledErr?.private ? { private: handledErr.private } : {}),
+          ...(handledErr?.code ? { code: handledErr.code } : {}),
+          ...(handledErr?.leftOut ? { leftOut: handledErr.leftOut } : {}),
+          ...(handledErr?.unreadable ? { unreadable: true } : {}),
         }); // what can be opened to agents where you asked
       } else if (!res.writableEnded) {
         res.end();
@@ -507,24 +534,6 @@ export async function startServer({
     noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  let routes = null;
-  let routePlan = null;
-  try {
-    const [, loaded] = await Promise.all([
-      archiveIndex.warmStart({ watch: true }),
-      routesPromise,
-    ]);
-    if (useTwoTier) routePlan = loaded;
-    else routes = loaded;
-  } catch (err) {
-    releaseArchiveIndex(resolvedArchiveDir);
-    throw err;
-  }
-  attachArchiveEvents(resolvedArchiveDir);
-  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
-  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
-  const folder = new AbortController();
-  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -533,9 +542,42 @@ export async function startServer({
       }
     },
   });
-  if (syncMonitor && syncMonitor.readyPromise) {
-    await syncMonitor.readyPromise.catch(() => {});
+  let routes = null;
+  let routePlan = null;
+  try {
+    const [, loaded] = await Promise.all([
+      archiveIndex.warmStart({ watch: true }),
+      routesPromise,
+      syncMonitor && syncMonitor.readyPromise ? syncMonitor.readyPromise.catch(() => {}) : null,
+    ]);
+    if (useTwoTier) routePlan = loaded;
+    else routes = loaded;
+  } catch (err) {
+    await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+    releaseArchiveIndex(resolvedArchiveDir);
+    throw err;
   }
+  attachArchiveEvents(resolvedArchiveDir);
+  setUnreadableReadyHandler(resolvedArchiveDir, async (recoveredRelPaths) => {
+    if (archiveIndex.closed) return;
+    clearSettingsPendingCache(resolvedArchiveDir);
+    invalidateSyncCache(resolvedArchiveDir);
+    await archiveIndex.sync({ force: true }).catch(() => {});
+    if (recoveredRelPaths.some((r) => r.startsWith('memory/notes/'))) {
+      await syncNoteIndex(resolvedArchiveDir).catch(() => {});
+    }
+    broadcastArchiveChange(resolvedArchiveDir, [
+      { kind: 'sync', action: 'arrived', relPaths: recoveredRelPaths },
+      { kind: 'check', action: 'updated' },
+    ]);
+  });
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
+  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
+  const folder = new AbortController();
+  archiveIndex.startFolderList(
+    () => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }),
+    { signal: folder.signal }
+  );
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;
@@ -544,9 +586,12 @@ export async function startServer({
   let checkStarted = false;
   let postListenTimer = null;
   let warmRestTimer = null;
+  let warmAtlasTimer = null;
+  let warmAtlasStarted = false;
   const clearPostListen = () => {
     if (postListenTimer) { clearTimeout(postListenTimer); postListenTimer = null; }
     if (warmRestTimer) { clearTimeout(warmRestTimer); warmRestTimer = null; }
+    if (warmAtlasTimer) { clearTimeout(warmAtlasTimer); warmAtlasTimer = null; }
   };
   const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
@@ -559,6 +604,7 @@ export async function startServer({
     stopHistoryScheduler(resolvedArchiveDir);
     if (stopBackupFn) stopBackupFn(resolvedArchiveDir);
     if (checkStarted && checkMod) checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    stopUnreadableMonitor(resolvedArchiveDir);
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
@@ -652,7 +698,17 @@ export async function startServer({
       }
     }
     await nextTurn();
-    if (releasedIndex || archiveIndex.isColdIndexing()) return;
+    void runWarmAtlas();
+  };
+  const runWarmAtlas = async () => {
+    warmAtlasTimer = null;
+    if (releasedIndex || warmAtlasStarted) return;
+    if (archiveIndex.isColdIndexing()) {
+      warmAtlasTimer = setTimeout(runWarmAtlas, 250);
+      if (typeof warmAtlasTimer.unref === 'function') warmAtlasTimer.unref();
+      return;
+    }
+    warmAtlasStarted = true;
     try {
       const { warmAtlasGraphInBackground } = await import('./graph-cache.mjs');
       if (releasedIndex) return;

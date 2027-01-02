@@ -25,6 +25,27 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 /** Whether it can be kept: a note stands in the margin of a book. */
 const stays = x => x.evidence.some(e => e.textId);
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
+const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
+const sorryOrOpen = (e, retry, alive = () => true) => {
+  const shut = e?.data?.private;
+  if (!shut) return sorry(e);
+  let opening = false;
+  toast(`${shutName(shut)} is private.`, 12000, {
+    label: 'Agents may read it',
+    run: async () => {
+      if (opening) return;
+      opening = true;
+      try {
+        await (await import('./agents-see.js')).letRead(shut, shutName(shut));
+        if (alive()) retry();
+      } catch (err) {
+        sorry(err);
+      } finally {
+        opening = false;
+      }
+    },
+  });
+};
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
 const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
@@ -181,7 +202,7 @@ function one(page, id, chosenId, note, place = 1) {
     replace('#two/' + id);
     take(r);
   });
-  const again = () => goOn({}).catch(sorry);
+  const again = () => goOn({}).catch(e => sorryOrOpen(e, again, () => page.isConnected));
 
   // ---------- who they are, and what is missing ----------
   /** Why there is no answer, and what helps: when it is back, or how to sign in. To ask again there is a button. */
@@ -190,7 +211,11 @@ function one(page, id, chosenId, note, place = 1) {
     const mine = round.answers[i],
       unread = round.answers.some(t => t && t !== mine && t.status === 'done' && !hasRead(mine, t.by));
     if (!mine) return null;
-    if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) return h('span', { class: 'ans-pulse', role: 'img', 'aria-label': mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer' });
+    if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) {
+      const aria = mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer';
+      const words = mine.status === 'streaming' ? 'answering' : aria.toLowerCase();
+      return h('span', { class: 'ans-pulse du-wait', role: 'status', 'aria-label': aria }, words);
+    }
     const left = c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.';
     const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? left + (mine.read?.status === 'failed' && mine.read.error ? ' ' + whyNot(mine.read) : '') : null;
     return why && h('span', { class: 'du-none' + (mine.status !== 'done' ? ' empty' : '') }, h('span', null, why), round.last && !c.running ? [b('Ask again', again), calls(c.callsLeft)] : null);
@@ -260,7 +285,7 @@ function one(page, id, chosenId, note, place = 1) {
     if (!prompt) return line.focus();
     if (sending) return;
     sending = true;
-    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); if (!page.isConnected) return; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
+    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); if (!page.isConnected) return; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, e => sorryOrOpen(e, reply, () => page.isConnected)).finally(() => { sending = false; });
   }
 
   // ---------- the page ----------

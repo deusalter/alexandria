@@ -59,7 +59,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   }
 }
 
-const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['u', 'u', null, 3], ['strike', 's', null, 3], ['mark', 'mark', 'tx-mark', 4]];
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['u', 'u', null, 3], ['strike', 's', null, 3], ['mark', 'mark', 'tx-mark', 4], ['sup', 'sup', null, 3], ['sub', 'sub', null, 3]];
 
 function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
@@ -243,6 +243,7 @@ export function setBlock(b, o = {}) {
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
   turn(el, b, o.way);
+  if (b.breaks) el.classList.add('broken');   // its line breaks were typed, and stay
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
@@ -400,7 +401,7 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech'))) return;   // a scene that opens with a speech
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech, .pdf-page'))) return;   // a scene that opens with a speech, or a mid-book OCR page before earlier pages are read
   if (first.matches('.stanza') && first.querySelectorAll('.line').length > 5) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
@@ -413,11 +414,11 @@ export function markOpening(blocks) {
 export function setNote(f, o = {}) {
   const paras = f.paragraphs || [f.text || ''], as = (t, lang) => o.lang ? printed(t, lang || o.lang) : t, page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
   return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote', ...own },
-    paras.map((p, i) => { const el = h('p', { class: 'fpara', ...ways[i] });
+    paras.map((p, i) => { const el = h('p', { class: 'fpara' + (p.includes('\n') ? ' broken' : ''), ...ways[i] });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight'), sup: pick('sup'), sub: pick('sub') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 

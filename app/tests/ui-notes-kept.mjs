@@ -388,6 +388,10 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
       'the links are not those',
     );
     await page.locator('.sheet .wl').nth(1).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('#human-memory/new/Kitchen?name=Jam'));
+    await page.waitForSelector('.md-edit:focus');
+    must(!has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'an unwritten link must not create a file before typing');
+    await page.keyboard.type('Strawberry.');
     await open('Kitchen/Jam.md');
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });

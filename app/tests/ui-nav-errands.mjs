@@ -54,7 +54,7 @@ try {
     await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
     await moveAndClick(page, page.locator('.lib-flap .lib-flap-open'));
     await page.waitForSelector('.book .blk');
-    await page.keyboard.press('p');
+    if (!(await page.locator('.book.turned').count())) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.body.classList.contains('book-away') && document.documentElement.dataset.railFolded === 'true');
@@ -202,7 +202,7 @@ try {
     await waitStudioHome();
 
     // 2. Days via left rail -> open a day's leaf -> 1st Escape returns to Days (NOT dashboard), 2nd Escape returns to dashboard
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Days' }));
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'History' }));
     await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
     assert.equal(await page.evaluate(() => Boolean(document.documentElement.dataset.railPeek)), false, 'opening Days from Studio dashboard must not leave the bar peeking over it');
     await page.keyboard.press('Enter');
@@ -227,7 +227,7 @@ try {
     await waitStudioHome();
 
     // 3. Versions via left rail -> focus version diff (.desk-then) -> 1st Escape returns to Versions list, 2nd Escape returns to dashboard; x returns to dashboard
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.keyboard.press('Alt+v');
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     const thenPane = page.locator('.desk-then:not([hidden])');
     if (await thenPane.count()) {
@@ -238,13 +238,13 @@ try {
     }
     await page.keyboard.press('Escape');
     await waitStudioHome();
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.keyboard.press('Alt+v');
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
     await waitStudioHome();
 
     // 3a. Versions opened from dashboard -> pressing Find or chapter-step at the foot dismisses Versions and goes there, NOT back to dashboard
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.keyboard.press('Alt+v');
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Find' }));
     await page.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
@@ -254,7 +254,7 @@ try {
 
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
     await waitStudioHome();
-    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.keyboard.press('Alt+v');
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     const stepBtn = page.locator('.desk-host > .read-foot button.ch-next:not([disabled]), .desk-host > .read-foot button.ch-prev:not([disabled])').first();
     if (await stepBtn.count()) {

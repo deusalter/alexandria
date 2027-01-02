@@ -422,6 +422,66 @@ try {
     assert.equal(vis, 0, 'resume/fill elements must stay hidden in top-bar mode');
   });
 
+  await runner.check('fresh archive with unopened books does not name a book beside Reader until one is opened', async () => {
+    const freshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-left-fresh-'));
+    let freshSrv = null;
+    const freshCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      for (const [id, title, author] of [['w-divine-comedy', 'The Divine Comedy', 'Dante Alighieri'], ['w-walden', 'Walden', 'Henry David Thoreau']]) {
+        const bdir = path.join(freshDir, 'books', id);
+        const textId = `t-${id.slice(2)}-1`;
+        fs.mkdirSync(path.join(bdir, 'text'), { recursive: true });
+        fs.writeFileSync(path.join(bdir, 'meta.json'), JSON.stringify({
+          id, title, author, year: 1854, status: 'unread', progress: 0, timesRead: 0, lastOpened: null,
+          acquired: '2026-01-01', heightMm: 210, spineMm: 24, pages: 40, textIds: [textId],
+        }));
+        fs.writeFileSync(path.join(bdir, 'text', '001.json'), JSON.stringify({
+          id: textId, workId: id, n: 1, title: 'Chapter 1', short: 'Ch 1', label: 'Chapter 1', form: 'prose', words: 12,
+          blocks: [
+            { id: `${textId}:1`, kind: 'h', text: 'Chapter 1' },
+            { id: `${textId}:2`, kind: 'p', text: `Opening lines of ${title} along the quiet shore.` },
+          ],
+          footnotes: [],
+        }));
+      }
+      freshSrv = await startRealServer({ archiveDir: freshDir, keepArchive: true });
+      await authenticateContext(freshCtx, freshSrv);
+      const fp = await freshCtx.newPage();
+      fp.on('pageerror', e => errors.push('fresh pageerror: ' + e.message));
+
+      await fp.goto(`${freshSrv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nopharos=1&fresh#library`, { waitUntil: 'domcontentloaded' });
+      await fp.waitForSelector('.page.library .shelf [id^="book-"]', { timeout: 15000 });
+      await fp.waitForTimeout(300);
+
+      const beforeOpen = await fp.evaluate(() => {
+        const r = document.querySelector('#places .rail-resume[data-resume="reader"]');
+        return { hidden: r?.hidden, text: r?.textContent?.trim() || '' };
+      });
+      assert.equal(beforeOpen.hidden, true, `fresh archive must not name an unopened book beside Reader, got ${JSON.stringify(beforeOpen)}`);
+      assert.equal(beforeOpen.text, '', 'unopened Reader resume text must be empty');
+
+      // Morning rail must not offer an unopened book under Pick up either
+      await fp.goto(`${freshSrv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nopharos=1#morning`, { waitUntil: 'domcontentloaded' });
+      await fp.waitForSelector('#rail-here .rh-item[href="#your-reading"]', { timeout: 15000 });
+      const morningItems = await fp.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map(a => a.textContent.trim()));
+      assert.ok(!morningItems.includes('The Divine Comedy'), `fresh Morning rail must not name unopened book: ${JSON.stringify(morningItems)}`);
+
+      // Open Walden in Reader, then return to Library: Reader now names Walden
+      await fp.evaluate(() => window.AX.go('#reader/w-walden'));
+      await fp.waitForSelector('.book .blk', { timeout: 15000 });
+      await fp.evaluate(() => window.AX.go('#library'));
+      await fp.waitForSelector('.page.library .shelf', { timeout: 15000 });
+      await fp.waitForFunction(() => {
+        const r = document.querySelector('#places .rail-resume[data-resume="reader"]');
+        return Boolean(r && !r.hidden && r.textContent.trim() === 'Walden');
+      }, null, { timeout: 10000 });
+    } finally {
+      await freshCtx.close().catch(() => {});
+      await freshSrv?.stop(false).catch(() => {});
+      fs.rmSync(freshDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   await ctx.close();
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } finally {

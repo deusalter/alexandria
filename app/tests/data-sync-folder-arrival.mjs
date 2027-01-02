@@ -15,7 +15,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot, getMachineHistoryTag } from '../server/history/engine.mjs';
+import { wasRenamed } from '../server/history/renamed.mjs';
 import { startServer } from '../server/index.mjs';
 import {
   isFolderAllowedForAgents,
@@ -30,6 +33,7 @@ import {
   clearSettingsPendingCache,
   legacyLocalMarkerKey,
   localComputerKey,
+  localHistoryTag,
   settingsPending,
 } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
@@ -1450,6 +1454,143 @@ try {
       } finally {
         await srv2.close();
         closeNoteIndex(lib);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('restoring a single-computer backup elsewhere (or rebuilding .alexandria/) on the same computer stays single-computer; on a second computer or with an unknown history tag it stays careful', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataOne = path.join(root, 'RestoreAppOne');
+    const appDataTwo = path.join(root, 'RestoreAppTwo');
+    const origDir = path.join(root, 'RestoreOrig');
+    const restoredSameDir = path.join(root, 'RestoreElsewhereSamePC');
+    const restoredOtherDir = path.join(root, 'RestoreElsewhereOtherPC');
+    const legacyRestoredDir = path.join(root, 'RestoreLegacyTag');
+    const backupZip = path.join(root, 'single-backup.zip');
+    try {
+      await fs.mkdir(appDataOne, { recursive: true });
+      await fs.mkdir(appDataTwo, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataOne;
+
+      await ensureArchiveLayout(origDir);
+      await atomicWriteFile(path.join(origDir, 'memory', 'notes', 'Open', 'One.md'), '# One\n\nOpen note.\n', 'utf8');
+      await atomicWriteFile(path.join(origDir, 'memory', 'notes', 'Shut', 'Secret.md'), '# Secret\n\nClosed note.\n', 'utf8');
+      await setFolderAgentAccess(origDir, 'Shut', false);
+
+      // Ordinary single-computer history: a daily snapshot and a rename log on this computer.
+      const tagOne = await getMachineHistoryTag(origDir);
+      assert.equal(tagOne, localHistoryTag(), 'history tag derives from this computer id');
+      await captureArchiveSnapshot(origDir, { auto: true, day: '2026-12-30' });
+      await wasRenamed(origDir, tagOne, 'memory/notes/Open/Old.md', 'memory/notes/Open/One.md', { day: '2026-12-30' });
+
+      const srvOrig = await startServer({ archiveDir: origDir, port: 0 });
+      try {
+        await reconcileSyncArchive(origDir, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(origDir), false, 'original single-computer archive is not shared');
+        assert.equal(Boolean((await readPrivacyDoc(origDir)).sharedNotesClosedOnce), false);
+      } finally {
+        await srvOrig.close();
+        closeNoteIndex(origDir);
+      }
+
+      // Back up the archive (excludes .alexandria/, includes history/days/ and history/renamed/).
+      await createArchiveBackup(origDir, { destPath: backupZip, includeHistory: true });
+
+      // 1. Restore elsewhere on the SAME computer.
+      await ensureArchiveLayout(restoredSameDir);
+      await restoreArchiveBackup(restoredSameDir, backupZip);
+      assert.equal(await hasOtherComputerMark(restoredSameDir), false, 'restored archive stays single-computer before opening');
+      const tagAfter = await getMachineHistoryTag(restoredSameDir);
+      assert.equal(tagAfter, tagOne, 'restored archive on same computer keeps the same history tag');
+      await captureArchiveSnapshot(restoredSameDir, { auto: true, day: '2026-12-31' });
+
+      const srvSame = await startServer({ archiveDir: restoredSameDir, port: 0 });
+      try {
+        await reconcileSyncArchive(restoredSameDir, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(restoredSameDir), false, 'restored archive stays single-computer after new snapshot');
+        assert.equal(Boolean((await readPrivacyDoc(restoredSameDir)).sharedNotesClosedOnce), false, 'sharedNotesClosedOnce stays false on same-computer restore');
+        await atomicWriteFile(path.join(restoredSameDir, 'memory', 'notes', 'MadeOutside', 'Note.md'), '# Outside\n\nOpen.\n', 'utf8');
+        assert.equal(await isFolderAllowedForAgents(restoredSameDir, 'MadeOutside'), true, 'new external folder stays open after same-computer restore');
+        assert.equal(await isNoteAllowedForAgents(restoredSameDir, 'Shut/Secret.md'), false, 'closed folder stays closed after same-computer restore');
+      } finally {
+        await srvSame.close();
+        closeNoteIndex(restoredSameDir);
+      }
+
+      // Rebuilding .alexandria/ cache on the same computer also keeps it single-computer.
+      await fs.rm(path.join(restoredSameDir, '.alexandria'), { recursive: true, force: true });
+      assert.equal(await hasOtherComputerMark(restoredSameDir), false, 'rebuilding .alexandria/ stays single-computer');
+
+      // 2. Restore that same backup on a SECOND computer -> immediately treated as shared (fail-closed).
+      process.env.ALEXANDRIA_APP_DATA = appDataTwo;
+      await ensureArchiveLayout(restoredOtherDir);
+      await restoreArchiveBackup(restoredOtherDir, backupZip);
+      assert.equal(await hasOtherComputerMark(restoredOtherDir), true, 'backup restored on second computer sees first computer history mark');
+      const srvOther = await startServer({ archiveDir: restoredOtherDir, port: 0 });
+      try {
+        await reconcileSyncArchive(restoredOtherDir, { autoMerge: false, force: true });
+        assert.equal((await readPrivacyDoc(restoredOtherDir)).sharedNotesClosedOnce, true, 'second computer activates shared default');
+        await atomicWriteFile(path.join(restoredOtherDir, 'memory', 'notes', 'ExternalOnTwo', 'Note.md'), '# External\n\nHeld.\n', 'utf8');
+        assert.equal(await isFolderAllowedForAgents(restoredOtherDir, 'ExternalOnTwo'), false, 'new external folder starts closed on second computer');
+      } finally {
+        await srvOther.close();
+        closeNoteIndex(restoredOtherDir);
+      }
+
+      // 3. Restored archive with an unrecognisable legacy random history tag -> cannot be told, stays careful.
+      process.env.ALEXANDRIA_APP_DATA = appDataOne;
+      await ensureArchiveLayout(legacyRestoredDir);
+      await atomicWriteFile(path.join(legacyRestoredDir, 'memory', 'notes', 'Shut', 'Secret.md'), '# Secret\n\nClosed.\n', 'utf8');
+      await setFolderAgentAccess(legacyRestoredDir, 'Shut', false);
+      await captureArchiveSnapshot(legacyRestoredDir, { auto: true, day: '2026-12-20', machineTag: 'win32-0ld123' });
+      assert.equal(await hasOtherComputerMark(legacyRestoredDir), true, 'unknown legacy history tag stays careful when .alexandria/machine-id is absent');
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('upgrading from a legacy known-folders marker without settings-state and moving immediately stays single-computer', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataKf = path.join(root, 'LegacyKfApp');
+    const dirA = path.join(root, 'LegacyKfOrig');
+    const dirB = path.join(root, 'LegacyKfMoved');
+    try {
+      await fs.mkdir(appDataKf, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataKf;
+      await ensureArchiveLayout(dirA);
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Open', 'One.md'), '# One\n\nOpen.\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Shut', 'Secret.md'), '# Secret\n\nClosed.\n', 'utf8');
+      await setFolderAgentAccess(dirA, 'Shut', false);
+      const oldKey = legacyLocalMarkerKey(dirA);
+      await atomicWriteJson(path.join(dirA, '.alexandria', `known-folders-${oldKey}.json`), {
+        version: 1,
+        sharedSeen: false,
+        known: ['Open', 'Shut'],
+        arrived: {},
+        knownFiles: ['Open/One.md', 'Shut/Secret.md'],
+        arrivedFiles: {},
+      });
+
+      const srv1 = await startServer({ archiveDir: dirA, port: 0 });
+      try {
+        await reconcileSyncArchive(dirA, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(dirA), false);
+      } finally {
+        await srv1.close();
+        closeNoteIndex(dirA);
+      }
+
+      await fs.rename(dirA, dirB);
+      const srv2 = await startServer({ archiveDir: dirB, port: 0 });
+      try {
+        await reconcileSyncArchive(dirB, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(dirB), false, 'moved archive remembers migrated legacy known-folders key');
+        assert.equal(Boolean((await readPrivacyDoc(dirB)).sharedNotesClosedOnce), false);
+      } finally {
+        await srv2.close();
+        closeNoteIndex(dirB);
       }
     } finally {
       process.env.ALEXANDRIA_APP_DATA = savedAppData;

@@ -44,10 +44,17 @@ export function net(seed) {
   for (let i = 1; i < 13; i++) for (const side of [-1, 1]) { const t = i / 13.5, w = wide(t); for (const k of [.3, .55, .8]) { const x = LONG * t + 3 * pick(i * 3 + k * 9 + side), y = bend * Math.sin(Math.PI * t) + side * w * k; d += `M${n(x)} ${n(y)}l${n(2.6 + pick(i + k))} ${n(side * (2.2 + pick(i * 2 + k)))}l${n(2.4)} ${n(-side * 1.6)}`; } }
   return kit.shape('path', { class: 'm-net', d, fill: 'none', stroke: 'currentColor', 'stroke-width': .4, 'stroke-linejoin': 'round', opacity: .75 });
 }
-/** How many days ago a list says that something was: "25 December" is this year's, "March 2025" has no day. */
+/** How many days ago a row was written or trashed: prefers an ISO calendar date (`YYYY-MM-DD`), falling back to words. */
 export function daysAgo(said, now = new Date()) {
-  const [, day, month, year] = /^(?:(\d+) )?(\p{L}+)(?: (\d+))?$/u.exec(said.trim()) || [], m = month ? new Date(`${month} 1, 2000`).getMonth() : NaN; if (Number.isNaN(m)) return null;
-  return Math.max(0, Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) - new Date(year ? +year : now.getFullYear(), m, day ? +day : 15, 12)) / 864e5));
+  const raw = String(said || '').trim();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (iso) return Math.max(0, Math.round((today - new Date(+iso[1], +iso[2] - 1, +iso[3], 12)) / 864e5));
+  const [, day, month, year] = /^(?:(\d+) )?(\p{L}+)(?: (\d+))?$/u.exec(raw) || [], m = month ? new Date(`${month} 1, 2000`).getMonth() : NaN; if (Number.isNaN(m)) return null;
+  const y = year ? +year : now.getFullYear(), d = day ? +day : 15;
+  let then = new Date(y, m, d, 12);
+  if (!year && then - today > 864e5) then = new Date(y - 1, m, d, 12);
+  return Math.max(0, Math.round((today - then) / 864e5));
 }
 /** The same number for the same words. */
 export const numberOf = (s) => { let x = 7; for (const c of s) x = (x * 31 + c.codePointAt(0)) % 9973; return x; };

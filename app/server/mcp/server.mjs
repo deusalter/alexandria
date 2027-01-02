@@ -21,6 +21,7 @@ import {
   chaptersForRules,
   entriesForRules,
   footnotesBesideRules,
+  loadTrashedAnnotations,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -36,7 +37,7 @@ import {
 } from '../memory/linked-notes.mjs';
 import { enteredBy, evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
-import { replacedProgram } from './replaced.mjs';
+import { isUpdatingProgram, packagedInstallDir, replacedProgram } from './replaced.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { choices, ruleReader } from '../agents/project-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
@@ -401,9 +402,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
           });
         }
       }
+      const trashedAnnotationToWork = await loadTrashedAnnotations(resolvedArchiveDir, annotationToWork);
       const entries = await entriesForRules(resolvedArchiveDir, exclusions);
       const chapters = await chaptersForRules(resolvedArchiveDir, exclusions);
-      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerRefs(resolvedArchiveDir) };
+      archiveMap = { textToWork, annotationToWork, trashedAnnotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerRefs(resolvedArchiveDir) };
     }
     cachedPrivacy = { exMtime, exSize, archiveMap, hasFootnotes: needFootnotes, ts: now };
     return { exclusions, archiveMap };
@@ -1511,6 +1513,11 @@ function isDirectEntry() {
 }
 
 if (isDirectEntry()) {
+  const entryFile = fileURLToPath(import.meta.url);
+  if (isUpdatingProgram(entryFile)) {
+    process.exit(0);
+  }
+
   let parsed;
   try {
     parsed = parseCliArgs(process.argv.slice(2));
@@ -1519,10 +1526,20 @@ if (isDirectEntry()) {
     process.exit(1);
   }
 
-  const replaced = replacedProgram(fileURLToPath(import.meta.url));
+  const replaced = replacedProgram(entryFile);
   const dispatcher = createMcpDispatcher(parsed);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   let chain = Promise.resolve();
+  const updateWatch = packagedInstallDir(entryFile)
+    ? setInterval(() => {
+        if (isUpdatingProgram(entryFile)) {
+          clearInterval(updateWatch);
+          dispatcher.close();
+          process.exit(0);
+        }
+      }, 500)
+    : null;
+  updateWatch?.unref?.();
 
   const writeResponse = (obj) => {
     if (!obj) return;
@@ -1540,9 +1557,10 @@ if (isDirectEntry()) {
         writeResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         return;
       }
-      if (replaced()) { // it ends here, and the next start is the new one
+      if (replaced() || isUpdatingProgram(entryFile)) { // it ends here, and the next start is the new one
         const said = msg?.id === undefined ? '' : `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Alexandria was updated while this was running. Connect to it again, or start a new session.' } })}\n`;
         await new Promise((done) => process.stdout.write(said, done));
+        if (updateWatch) clearInterval(updateWatch);
         dispatcher.close();
         process.exit(0);
       }
@@ -1564,6 +1582,7 @@ if (isDirectEntry()) {
 
   rl.on('close', () => {
     chain.finally(() => {
+      if (updateWatch) clearInterval(updateWatch);
       dispatcher.close();
       process.exit(0);
     });

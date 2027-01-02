@@ -187,7 +187,7 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
   groups.forEach((g, i) => { for (const id of g.ids) groupById.set(id, i); });
   const groupAt = id => groupById.get(id) ?? -1;
   const activeId = () => ctx.selected || ctx.cursor || groups[0]?.ids[0] || null;
-  const jump = i => { const id = groups[(i + groups.length) % groups.length].ids[0]; ctx.first = true; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); ctx.first = false; };
+  const jump = i => { const id = groups[(i + groups.length) % groups.length].ids[0]; if (shelf.dataset.scrolls === 'true') ctx.unlockFlap?.(); ctx.first = true; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); ctx.first = false; };
   function showIndex(on) {
     index.hidden = !on;
     if (!on) return 0;
@@ -267,8 +267,8 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
   app.onKey(['ArrowUp'], keyNav(() => across(-1)));
   app.onKey(['PageDown'], keyNav(() => jump(groupAt(activeId()) + 1)));
   app.onKey(['PageUp'], keyNav(() => { const cur = activeId(), gi = groupAt(cur); jump(gi - (gi >= 0 && cur === groups[gi].ids[0] ? 1 : 0)); }));
-  app.onKey(['Home'], keyNav(() => move(order[0])));
-  app.onKey(['End'], keyNav(() => move(order.at(-1))));
+  app.onKey(['Home'], keyNav(() => { if (shelf.dataset.scrolls === 'true') ctx.unlockFlap?.(); move(order[0]); }));
+  app.onKey(['End'], keyNav(() => { if (shelf.dataset.scrolls === 'true') ctx.unlockFlap?.(); move(order.at(-1)); }));
   app.onKey(['Enter'], () => ctx.enter ? ctx.enter() : ctx.open(activeId()));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
@@ -311,6 +311,7 @@ let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (
 let keepFlapLockOnRedraw = null; // preserves flap column/row lock across background Library redraws
 let keepPreFlapOnRedraw = null; // preserves pre-flap scroll position across background Library redraws
 let keepStillPressOnRedraw = null; // preserves still-hand second press across background Library redraws
+let focusFlapOpenOnRedraw = false;
 
 on('library:choose', id => {
   keepChosenOnRedraw = id;
@@ -326,6 +327,7 @@ on('route', () => {
     keepFlapLockOnRedraw = null;
     keepPreFlapOnRedraw = null;
     keepStillPressOnRedraw = null;
+    focusFlapOpenOnRedraw = false;
   }
 });
 
@@ -354,7 +356,7 @@ export function mount(main, r, app) {
   if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = come.details.mountDetails(page, app, A.get(about));
+    const place = come.details.mountDetails(page, app, A.get(about), r);
     return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
@@ -473,23 +475,31 @@ export function mount(main, r, app) {
     stillPatch.style.top = Math.round(stillPress.y) + 'px';
     stillPatch.hidden = false;
   };
+  const panLeft = () => (shelf.querySelector('.shelf-pan')?.scrollLeft ?? shelf.scrollLeft) || 0;
+  const resetPan = () => { const pan = shelf.querySelector('.shelf-pan'); if (pan?.scrollLeft) pan.scrollLeft = 0; if (shelf.scrollLeft) shelf.scrollLeft = 0; };
   const armStillPress = (id, x, y) => {
-    stillPress = { id, x, y, scrollTop: shelf.scrollTop };
+    stillPress = { id, x, y, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
   };
   if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
-    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop };
+    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
   }
+  const hasWordGroups = groups.some(g => [...(g.name || '')].length > 2);
   const captureFlapOpen = id => {
     if (!shelf.isConnected) return;
+    const cs = getComputedStyle(shelf);
+    const idxEl = page.querySelector('.lib-index');
+    const idxW = hasWordGroups && idxEl && !idxEl.hidden ? idxEl.getBoundingClientRect().width : 0;
+    const preWidth = Math.max(0, shelf.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - idxW);
+    const preRoom = ctx.room();
     const rowsInfo = shelf._rows?.();
     const isGrid = shelf.classList.contains('cells');
     const firstBook = isGrid ? rowsInfo?.p?.rows?.[0]?.books?.[0] : null;
     const cols = isGrid ? (rowsInfo?.p?.rows?.[0]?.books?.length || 0) : 0;
-    const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : 0;
+    const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : (shelf._rowH?.() || 0);
     const cellW = firstBook?.w || 0;
     const cellH = firstBook?.h || 0;
-    preFlap = { id, scrollTop: shelf.scrollTop };
-    ctx.flapLock = { mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
+    preFlap = { id, scrollTop: shelf.scrollTop, scrollLeft: panLeft() };
+    ctx.flapLock = { width: preWidth >= 700 ? preWidth : 0, height: preRoom.case, rowHeight: preRoom.row, mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
     const bookEl = document.getElementById('book-' + id);
     if (bookEl) {
       ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
@@ -530,6 +540,10 @@ export function mount(main, r, app) {
         told(w.title || w.id, linesOf(w).by);
       }
     },
+    unlockFlap() {
+      ctx.flapLock = null;
+      preFlap = null;
+    },
     clear() {
       if (!ctx.selected) return;
       clearStillPress();
@@ -548,6 +562,7 @@ export function mount(main, r, app) {
       ctx.selected = null;
       body.classList.remove('has-flap');
       draw();
+      resetPan();
       ctx.restoreScrollTop = null;
       ctx.anchorY = null;
     },
@@ -619,9 +634,14 @@ export function mount(main, r, app) {
     }
   };
   const onLayoutShift = () => {
+    const hadLock = Boolean(ctx.flapLock);
     ctx.flapLock = null;
     preFlap = null;
     clearStillPress();
+    if (hadLock && shelf.isConnected) {
+      draw();
+      resetPan();
+    }
   };
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('keydown', clearStillPress, { capture: true });
@@ -630,9 +650,9 @@ export function mount(main, r, app) {
   const offRailShift = on('rail:layout', onLayoutShift);
   const onShelfScroll = () => {
     if (!stillPress) return;
-    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2) clearStillPress();
+    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2 || Math.abs(panLeft() - (stillPress.scrollLeft || 0)) > 2) clearStillPress();
   };
-  shelf.addEventListener('scroll', onShelfScroll, { passive: true });
+  shelf.addEventListener('scroll', onShelfScroll, { capture: true, passive: true });
   page.addEventListener('wheel', onStillWheel, { passive: true });
   page.addEventListener('click', e => {
     if (!stillPress || ctx.selected !== stillPress.id) return;
@@ -661,7 +681,11 @@ export function mount(main, r, app) {
     filterCollection: name => {
       if (shows.some(([id]) => id === 'in:' + name)) choose('libShow')('in:' + name);
     },
-    redraw: () => { keepChosenOnRedraw = ctx.selected; redraw(); },
+    redraw: ({ focusOpen = false } = {}) => {
+      keepChosenOnRedraw = ctx.selected;
+      focusFlapOpenOnRedraw = focusOpen;
+      redraw();
+    },
   };
   let flapInstance = come.flap ? come.flap.createBookFlap(flapEl, flapOpts) : null;
   let flapPending = null, flapDead = false;
@@ -687,6 +711,7 @@ export function mount(main, r, app) {
           ctx.anchorY = null;
           if (stillPress) {
             stillPress.scrollTop = shelf.scrollTop;
+            stillPress.scrollLeft = panLeft();
             syncStillPatch();
           }
         }
@@ -734,6 +759,11 @@ export function mount(main, r, app) {
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
   if (closed && closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
+  if (focusFlapOpenOnRedraw) {
+    focusFlapOpenOnRedraw = false;
+    const target = (!flapEl.hidden && flapEl.querySelector('.lib-flap-open, .lib-about')) || shelf;
+    target?.focus({ preventScroll: true });
+  }
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) { keepChosenOnRedraw = ctx.selected; redraw(); }
   });

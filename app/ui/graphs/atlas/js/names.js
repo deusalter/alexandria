@@ -20,11 +20,9 @@ export function createNames(canvas, init) {
   let look = null, inks = null, w = 1, h = 1, dpr = 1, unit = 1;
   // Precompute inter-land outgoing edges per top-level land so titles sit on the side with fewest lines.
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  const isAncOf = (anc, k) => {
-    for (let a = k; a >= 0; a = lands[a].parent) if (a === anc) return true;
-    return false;
-  };
-  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [];
+  let landTin = new Int32Array(0), landTout = new Int32Array(0);
+  const isAncOf = (anc, k) => anc >= 0 && k >= 0 && landTin[anc] <= landTin[k] && landTout[k] <= landTout[anc];
+  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [], noteOrder = [];
   let topIdx = new Int32Array(0), bookIdx = [];
   let worldGeom = null, worldGeomGen = -1, worldGeomAt = null;
   let layEdgeBuf = [], layBotBuf = [];
@@ -67,10 +65,23 @@ export function createNames(canvas, init) {
     if (oldLandShownById) lands.forEach((l, k) => { const v = oldLandShownById.get(l.id); if (v) landShown[k] = v; });
     said = lands.map(l => (oldSaidById?.get(l.id) ? { ...oldSaidById.get(l.id) } : { px: 0, dx: NaN, dy: NaN, side: null }));
     order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
+    noteOrder = [];
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'note') noteOrder.push(i);
+    noteOrder.sort((a, b) => rank[b] - rank[a] || a - b);
     topIdx = new Int32Array(lands.length);
     for (let k = 0; k < lands.length; k++) topIdx[k] = topOf(k);
+    landTin = new Int32Array(lands.length);
+    landTout = new Int32Array(lands.length);
+    let eulerClock = 1;
+    const visitEuler = k => {
+      landTin[k] = eulerClock++;
+      const kids = lands[k].kids;
+      for (let ki = 0; ki < kids.length; ki++) visitEuler(kids[ki]);
+      landTout[k] = eulerClock++;
+    };
+    for (let k = 0; k < lands.length; k++) if (lands[k].parent < 0) visitEuler(k);
     bookIdx = [];
-    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'work') bookIdx.push(i);
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].type === 'work' || nodes[i].type === 'manuscript' || nodes[i].type === 'scene') bookIdx.push(i);
     wantMark = new Uint8Array(nodes.length);
     wantStamp = 0;
     worldGeom = null; worldGeomGen = -1; worldGeomAt = null;
@@ -87,7 +98,13 @@ export function createNames(canvas, init) {
   const titleBoxes = new Map(); // node index -> [left, top, right, bottom]
   let taken = new Uint8Array(1), tw = 1, th = 1;
   const NCELL = 12;
-  let ntw = 1, nth = 1, noteGridTop = new Uint16Array(1), noteGridLand = new Uint16Array(1);
+  let ntw = 1, nth = 1, noteGridTop = new Uint16Array(1), noteGridLand = new Uint16Array(1), bookGrid = new Uint8Array(1);
+  let bookCellHead = new Int32Array(1);
+  const ECELL = 10;
+  let etw = 1, eth = 1, edgeGrid = new Uint16Array(1), edgeGridSig = '';
+  const DCELL = 24;
+  let dtw = 1, dth = 1, dotHead = new Int32Array(1), dotNext = new Int32Array(0);
+  let dotBox = new Float32Array(0); // 4 floats per node: l, t, r, b in screen px (NaN if off-screen)
   const block = (l, t, r, b) => {
     for (let y = Math.max(0, t / CELL | 0); y <= Math.min(th - 1, b / CELL | 0); y++) taken.fill(1, y * tw + Math.max(0, l / CELL | 0), y * tw + Math.min(tw - 1, r / CELL | 0) + 1);
   };
@@ -155,15 +172,33 @@ export function createNames(canvas, init) {
       }
       splits.sort((a, b) => a.mx - b.mx || a.bal - b.bal);
     }
+    const splits3 = [];
+    if (words.length >= 3) {
+      for (let s1 = 1; s1 < words.length - 1; s1++) {
+        const l1 = words.slice(0, s1).join(' ');
+        const w1 = pen.measureText(l1).width / 100;
+        for (let s2 = s1 + 1; s2 < words.length; s2++) {
+          const l2 = words.slice(s1, s2).join(' ');
+          const l3 = words.slice(s2).join(' ');
+          const w2 = pen.measureText(l2).width / 100;
+          const w3 = pen.measureText(l3).width / 100;
+          const mx = Math.max(w1, w2, w3);
+          const mn = Math.min(w1, w2, w3);
+          splits3.push({ lines: [l1, l2, l3], mx, bal: mx - mn });
+        }
+      }
+      splits3.sort((a, b) => a.mx - b.mx || a.bal - b.bal);
+    }
     pen.letterSpacing = '0px';
-    m = { full, words, wordW, space, ellip, splits };
+    m = { full, words, wordW, space, ellip, splits, splits3 };
     landMetricsCache.set(key, m);
     return m;
   };
   const renderLandSprite = (k, l, lines, wide, high, lineStep, usePx, on, col, zooming, freshLands) => {
     const qPx = Math.round(usePx * 2) / 2;
+    const small = usePx < SMALL;
     const textKey = lines.join('\n');
-    const key = `${l.id}|${textKey}|${qPx}|${on ? 1 : 0}|${col}`;
+    const key = `${l.id}|${textKey}|${qPx}|${small ? 1 : 0}|${on ? 1 : 0}|${col}`;
     let sp = landSprites.get(key);
     if (sp) {
       landSprites.delete(key);
@@ -174,14 +209,24 @@ export function createNames(canvas, init) {
     const prev = landSpriteByLand.get(k);
     // While wheeling/zooming (or past the per-frame sprite budget), reuse the last rasterized sprite scaled smoothly
     // so large strokeText glyphs never stall zoom frames; re-rasterize crisp once the wheel rests.
-    if (prev && prev.textKey === textKey && prev.on === on && prev.col === col
+    if (prev && prev.textKey === textKey && prev.on === on && prev.col === col && prev.small === small
         && prev.px >= usePx * 0.5 && prev.px <= usePx * 2.0
         && (zooming || freshLands.count >= freshLands.limit)) {
       return { sp: prev, stale: true };
     }
     freshLands.count++;
+    const font = landFont(l, qPx, small);
+    const ls = `${spaced(l) * qPx}px`;
+    pen.font = font;
+    pen.letterSpacing = ls;
+    let measuredWide = wide;
+    for (let li = 0; li < lines.length; li++) {
+      const lw = pen.measureText(lines[li]).width;
+      if (lw > measuredWide) measuredWide = lw;
+    }
+    pen.letterSpacing = '0px';
     const pad = Math.ceil(Math.max(10, qPx * 0.35));
-    const cw = Math.max(2, Math.ceil(wide + 2 * pad));
+    const cw = Math.max(2, Math.ceil(measuredWide + 2 * pad));
     const ch = Math.max(2, Math.ceil(high + 2 * pad));
     const c = document.createElement('canvas');
     c.width = Math.ceil(cw * dpr);
@@ -191,8 +236,8 @@ export function createNames(canvas, init) {
     p.textBaseline = 'middle';
     p.textAlign = 'center';
     p.lineJoin = 'round';
-    p.font = landFont(l, qPx);
-    p.letterSpacing = `${spaced(l) * qPx}px`;
+    p.font = font;
+    p.letterSpacing = ls;
     const cx = cw / 2 + (spaced(l) * qPx) / 2;
     const cy = ch / 2;
     const y0 = cy - ((lines.length - 1) * lineStep) / 2;
@@ -200,9 +245,9 @@ export function createNames(canvas, init) {
       const ly = y0 + li * lineStep;
       p.strokeStyle = inks.paper; p.lineWidth = Math.max(6, qPx * 0.28); p.strokeText(lines[li], cx, ly);
       p.fillStyle = p.strokeStyle = col; p.fillText(lines[li], cx, ly);
-      if (look.fine && qPx >= SMALL) { p.lineWidth = 0.35 + qPx * 0.009; p.strokeText(lines[li], cx, ly); }
+      if (look.fine && !small) { p.lineWidth = 0.35 + qPx * 0.009; p.strokeText(lines[li], cx, ly); }
     }
-    sp = { c, w: cw, h: ch, px: qPx, textKey, on, col };
+    sp = { c, w: cw, h: ch, px: qPx, small, textKey, on, col };
     landSprites.set(key, sp);
     if (landSprites.size > LAND_SPRITES_MAX) landSprites.delete(landSprites.keys().next().value);
     landSpriteByLand.set(k, sp);
@@ -266,6 +311,7 @@ export function createNames(canvas, init) {
   /** The names of the lands at this zoom, each right above what lies on its land: { px, x, y } in the world, y the middle of the
       line. A land's name stands above the names in it. */
   function lay(at, k, n0, posGen = null) {
+    if (!look) return null;
     if (!worldGeom || posGen == null || posGen !== worldGeomGen || at !== worldGeomAt) {
       worldGeom = computeWorldGeom(at, n0);
       worldGeomGen = posGen ?? -1;
@@ -285,7 +331,10 @@ export function createNames(canvas, init) {
         const c = all[l.kids[ki]];
         if (c.shown) put(c.x - c.w / 2, c.x + c.w / 2, c.y - (c.px * 0.62) / k);
       }
-      const w = (wide * px) / k;
+      const wRaw = (wide * px) / k;
+      const w = l.name && l.name.includes(' ') && wRaw > Math.max(span * 1.15, (px * 12) / k)
+        ? Math.min(wRaw, Math.max(span * 1.1, wRaw * 0.56))
+        : wRaw;
       let x = (left + right) / 2, top = Infinity, bot = -Infinity;
       for (let s = 0; s < n; s++) {
         if (left + (span * (s + 1)) / n >= x - w / 2 && left + (span * s) / n <= x + w / 2) {
@@ -301,18 +350,19 @@ export function createNames(canvas, init) {
       if (g.counts) {
         const cx = (left + right) / 2, cy = (topMin + botMax) / 2, counts = g.counts;
         const prev = said[i].side;
+        const sidePen = w > span * 1.15 ? 3.5 : 0.85;
         const sides = [
           { side: 'top', score: counts.top + (prev === 'top' ? -2.5 : 0), x: cx, y: top - shore - (px * 0.55) / k },
           { side: 'bottom', score: counts.bottom + 0.35 + (prev === 'bottom' ? -2.5 : 0), x: cx, y: bot + shore + (px * 0.55) / k },
-          { side: 'right', score: counts.right + 0.85 + (prev === 'right' ? -2.5 : 0), x: right + shore + w / 2, y: cy },
-          { side: 'left', score: counts.left + 0.85 + (prev === 'left' ? -2.5 : 0), x: left - shore - w / 2, y: cy },
+          { side: 'right', score: counts.right + sidePen + (prev === 'right' ? -2.5 : 0), x: right + shore + w / 2, y: cy },
+          { side: 'left', score: counts.left + sidePen + (prev === 'left' ? -2.5 : 0), x: left - shore - w / 2, y: cy },
         ];
         sides.sort((a, b) => a.score - b.score);
         said[i].side = sides[0].side;
         x = sides[0].x;
         y = sides[0].y;
       }
-      all[i] = { px, x, w, y, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
+      all[i] = { px, x, w, y, shore, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
     }
     return all;
   }
@@ -331,13 +381,19 @@ export function createNames(canvas, init) {
       tw = Math.ceil(W / CELL) + 1; th = Math.ceil(H / CELL) + 1; taken = new Uint8Array(tw * th);
       ntw = Math.ceil(W / NCELL) + 1; nth = Math.ceil(H / NCELL) + 1;
       noteGridTop = new Uint16Array(ntw * nth); noteGridLand = new Uint16Array(ntw * nth);
+      bookGrid = new Uint8Array(ntw * nth);
+      bookCellHead = new Int32Array(ntw * nth);
+      etw = Math.ceil(W / ECELL) + 1; eth = Math.ceil(H / ECELL) + 1;
+      edgeGrid = new Uint16Array(etw * eth); edgeGridSig = '';
+      dtw = Math.ceil(W / DCELL) + 1; dth = Math.ceil(H / DCELL) + 1;
+      dotHead = new Int32Array(dtw * dth);
       sprites.clear(); landSprites.clear(); landSpriteByLand.clear();
     },
     fontsCame() { sprites.clear(); clearLandCaches(); },
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [], reduced = false, posGen = null, zooming = false, hereLand = -1, wholeK = 0 }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [], reduced = false, posGen = null, zooming = false, hereLand = -1, wholeK = 0, straitBends = null, straitBendsGen = 0 }) {
       let moving = false;
       freshLimit = zooming ? 10 : 36;
       const freshLands = { count: 0, limit: zooming ? 6 : 16 };
@@ -639,15 +695,29 @@ export function createNames(canvas, init) {
       const visT = cam.y - (h / 2 + 40) * invK, visB = cam.y + (h / 2 + 40) * invK;
 
       // Screen-space note occupancy grid (so no land name lies over another group's notes)
-      // and exact screen bounding boxes of visible book marks (so no title lies over a book mark).
+      // and exact screen bounding boxes of every visible node mark (so no title lies over another note, manuscript or book icon).
       noteGridTop.fill(0);
       noteGridLand.fill(0);
+      if (dotNext.length < n0) dotNext = new Int32Array(n0);
+      if (dotBox.length < n0 * 4) dotBox = new Float32Array(n0 * 4);
+      dotHead.fill(-1);
       for (let i = 0; i < n0; i++) {
+        dotBox[4 * i] = NaN;
         if (seen[i] < 0.35) continue;
         const wx = at[2 * i], wy = at[2 * i + 1];
         if (wx < visL || wx > visR || wy < visT || wy > visB) continue;
         const sx = (wx - cam.x) * cam.k + w / 2, sy = (wy - cam.y) * cam.k + h / 2;
         if (sx < -20 || sx > end + 20 || sy < -20 || sy > h + 20) continue;
+        const tp = nodes[i].type;
+        const br = Math.max(size[i] * near, 0.95) * (i === focus ? 1.22 : 1);
+        const dhw = (tp === 'work' ? br * 0.74 : tp === 'manuscript' || tp === 'scene' ? br * 0.8 : br) + 3;
+        const dhh = br + 3;
+        dotBox[4 * i] = sx - dhw; dotBox[4 * i + 1] = sy - dhh; dotBox[4 * i + 2] = sx + dhw; dotBox[4 * i + 3] = sy + dhh;
+        const dcx = Math.max(0, Math.min(dtw - 1, (sx / DCELL) | 0));
+        const dcy = Math.max(0, Math.min(dth - 1, (sy / DCELL) | 0));
+        const dIdx = dcy * dtw + dcx;
+        dotNext[i] = dotHead[dIdx];
+        dotHead[dIdx] = i;
         const nr = Math.max(size[i] * near, 2.2) + 3;
         const nl = landOf ? landOf[i] : -1;
         const tl = nl >= 0 ? topIdx[nl] : -1;
@@ -668,7 +738,30 @@ export function createNames(canvas, init) {
           }
         }
       }
+      const hitsOtherDot = (l, t, r, b, selfIdx = -1) => {
+        const gx0 = Math.max(0, ((l - 22) / DCELL) | 0), gx1 = Math.min(dtw - 1, ((r + 22) / DCELL) | 0);
+        const gy0 = Math.max(0, ((t - 22) / DCELL) | 0), gy1 = Math.min(dth - 1, ((b + 22) / DCELL) | 0);
+        let solid = 0, passage = 0;
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * dtw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            for (let j = dotHead[row + gx]; j >= 0; j = dotNext[j]) {
+              if (j === selfIdx) continue;
+              const dl = dotBox[4 * j];
+              if (l < dotBox[4 * j + 2] && r > dl && t < dotBox[4 * j + 3] && b > dotBox[4 * j + 1]) {
+                if (nodes[j].type === 'passage') passage++;
+                else solid++;
+              }
+            }
+          }
+        }
+        return { solid, passage };
+      };
       const bookMarks = [];
+      bookGrid.fill(0);
+      bookCellHead.fill(-1);
+      const bookEntryMark = [];
+      const bookEntryNext = [];
       for (let bi = 0; bi < bookIdx.length; bi++) {
         const i = bookIdx[bi];
         if (seen[i] < 0.35) continue;
@@ -676,16 +769,115 @@ export function createNames(canvas, init) {
         if (wx < visL || wx > visR || wy < visT || wy > visB) continue;
         const bx = (wx - cam.x) * cam.k + w / 2, by = (wy - cam.y) * cam.k + h / 2;
         const br = Math.max(size[i] * near, 0.95) * (i === focus ? 1.22 : 1);
-        const hw = br * 0.74 + 3, hh = br + 3;
+        const hw = br * (nodes[i].type === 'work' ? 0.74 : 0.8) + 3.5, hh = br + 3.5;
         if (bx + hw < 0 || bx - hw > end || by + hh < 0 || by - hh > h) continue;
-        bookMarks.push([i, bx - hw, by - hh, bx + hw, by + hh]);
+        const ml = bx - hw, mt = by - hh, mr = bx + hw, mb = by + hh;
+        const mi = bookMarks.length;
+        bookMarks.push([i, ml, mt, mr, mb]);
+        const gx0 = Math.max(0, (ml / NCELL) | 0), gx1 = Math.min(ntw - 1, (mr / NCELL) | 0);
+        const gy0 = Math.max(0, (mt / NCELL) | 0), gy1 = Math.min(nth - 1, (mb / NCELL) | 0);
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * ntw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const cIdx = row + gx;
+            bookGrid[cIdx] = 1;
+            const eIdx = bookEntryMark.length;
+            bookEntryMark.push(mi);
+            bookEntryNext.push(bookCellHead[cIdx]);
+            bookCellHead[cIdx] = eIdx;
+          }
+        }
       }
-      const hitsBookMark = (l, t, r, b) => {
-        for (let bi = 0; bi < bookMarks.length; bi++) {
-          const m = bookMarks[bi];
-          if (l < m[3] && r > m[1] && t < m[4] && b > m[2]) return true;
+      const hitsBookMark = (l, t, r, b, selfIdx = -1) => {
+        if (!bookMarks.length) return false;
+        const gx0 = Math.max(0, (l / NCELL) | 0), gx1 = Math.min(ntw - 1, (r / NCELL) | 0);
+        const gy0 = Math.max(0, (t / NCELL) | 0), gy1 = Math.min(nth - 1, (b / NCELL) | 0);
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * ntw;
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const cIdx = row + gx;
+            if (!bookGrid[cIdx]) continue;
+            for (let eIdx = bookCellHead[cIdx]; eIdx >= 0; eIdx = bookEntryNext[eIdx]) {
+              const m = bookMarks[bookEntryMark[eIdx]];
+              if (m[0] === selfIdx) continue;
+              if (l < m[3] && r > m[1] && t < m[4] && b > m[2]) return true;
+            }
+          }
         }
         return false;
+      };
+      // Cached screen-space edge density grid (10 px cells) so names choose their quietest side away from crossing lines.
+      const eSig = `${posGen ?? -1}|${Math.round(cam.x * 2)}|${Math.round(cam.y * 2)}|${Math.round(cam.k * 200)}|${w}|${h}|${straitBendsGen}`;
+      if (eSig !== edgeGridSig && !zooming) {
+        edgeGridSig = eSig;
+        edgeGrid.fill(0);
+        const E = edges.length;
+        const stride = E > 480 ? Math.max(1, Math.floor(E / 480)) : 1;
+        for (let ei = 0; ei < E; ei += stride) {
+          const e = edges[ei];
+          if (e.source === e.target || seen[e.source] < 0.35 || seen[e.target] < 0.35) continue;
+          const ax = (at[2 * e.source] - cam.x) * cam.k + w / 2, ay = (at[2 * e.source + 1] - cam.y) * cam.k + h / 2;
+          const bx = (at[2 * e.target] - cam.x) * cam.k + w / 2, by = (at[2 * e.target + 1] - cam.y) * cam.k + h / 2;
+          if (Math.max(ax, bx) < -60 || Math.min(ax, bx) > end + 60 || Math.max(ay, by) < -60 || Math.min(ay, by) > h + 60) continue;
+          const ta = landOf ? topIdx[landOf[e.source]] ?? -1 : -1;
+          const tb = landOf ? topIdx[landOf[e.target]] ?? -1 : -1;
+          const far = ta >= 0 && tb >= 0 && ta !== tb;
+          const guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+          if (guessed && far && (!lands[ta]?.name || !lands[tb]?.name)) continue;
+          const wt = guessed ? 1 : far ? 6 : 3;
+          const spanPx = Math.hypot(bx - ax, by - ay);
+          if (far) {
+            const pairKey = ta < tb ? `${ta} ${tb}` : `${tb} ${ta}`;
+            const rawBend = straitBends?.get(pairKey) ?? 0.10;
+            const howX = ta < tb ? rawBend : -rawBend;
+            const laX = (at[2 * (n0 + ta)] - cam.x) * cam.k + w / 2, laY = (at[2 * (n0 + ta) + 1] - cam.y) * cam.k + h / 2;
+            const lbX = (at[2 * (n0 + tb)] - cam.x) * cam.k + w / 2, lbY = (at[2 * (n0 + tb) + 1] - cam.y) * cam.k + h / 2;
+            const gx = lbX - laX, gy = lbY - laY, gl = Math.max(Math.hypot(gx, gy), 0.001);
+            const sx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+            const sy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+            const samples = Math.max(12, Math.min(56, Math.ceil(spanPx / 8)));
+            for (let st = 1; st < samples; st++) {
+              const t = st / samples, u = 1 - t;
+              const spx = u * u * laX + 2 * u * t * sx + t * t * lbX;
+              const spy = u * u * laY + 2 * u * t * sy + t * t * lbY;
+              const wA = 1 - step(0, 0.42, t);
+              const wB = step(0.58, 1, t);
+              const px = spx + (ax - laX) * wA + (bx - lbX) * wB;
+              const py = spy + (ay - laY) * wA + (by - lbY) * wB;
+              if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
+              const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
+              const idx = gyi * etw + gxi;
+              if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;
+            }
+          } else {
+            const dx = bx - ax, dy = by - ay, len = Math.max(spanPx, 0.001);
+            const bend = 0.035 * (ei % 2 ? 1 : -1) * Math.min(len, 900);
+            const mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
+            const my = (ay + by) * 0.5 + (dx / len) * bend * 2;
+            const samples = Math.max(8, Math.min(40, Math.ceil(spanPx / 8)));
+            for (let st = 1; st < samples; st++) {
+              const t = st / samples, u = 1 - t;
+              const px = u * u * ax + 2 * u * t * mx + t * t * bx;
+              const py = u * u * ay + 2 * u * t * my + t * t * by;
+              if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
+              const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
+              const idx = gyi * etw + gxi;
+              if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;
+            }
+          }
+        }
+      }
+      const edgeScore = (l, t, r, b) => {
+        const gx0 = Math.max(0, (l / ECELL) | 0), gx1 = Math.min(etw - 1, (r / ECELL) | 0);
+        const gy0 = Math.max(0, (t / ECELL) | 0), gy1 = Math.min(eth - 1, (b / ECELL) | 0);
+        let sum = 0;
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const row = gy * etw;
+          for (let gx = gx0; gx <= gx1; gx++) sum += edgeGrid[row + gx];
+        }
+        return sum;
       };
       const otherNotesScore = (k, l, t, r, b) => {
         const gx0 = Math.max(0, (l / NCELL) | 0), gx1 = Math.min(ntw - 1, (r / NCELL) | 0);
@@ -758,11 +950,103 @@ export function createNames(canvas, init) {
       const subSignpostCap = Math.max(13, Math.min(16, Math.round(14 * unit)));
       let standingMaxPx = 0;
 
+      // Screen-space contour rectangles for every land (including shut islands) so a land's name
+      // never stands nearer to another land than to its own, nor floats detached in empty space.
+      const islandRectByLand = new Map();
+      for (let ii = 0; ii < islandBoxes.length; ii++) {
+        const ib = islandBoxes[ii];
+        islandRectByLand.set(ib[0], { l: ib[1], t: ib[2], r: ib[3], b: ib[4], w: Math.max(1, ib[3] - ib[1]), h: Math.max(1, ib[4] - ib[2]), shut: true });
+      }
+      const landBounds = new Array(lands.length);
+      const activeBounds = [];
+      const activeTopBounds = [];
+      for (let j = 0; j < lands.length; j++) {
+        const ib = islandRectByLand.get(j);
+        let rb = null;
+        if (ib) {
+          rb = ib;
+        } else if (lands[j].there >= 0.05) {
+          const g = laying[j];
+          const l = (g.left - cam.x) * cam.k + w / 2, r = (g.right - cam.x) * cam.k + w / 2;
+          const t = (g.topMin - cam.y) * cam.k + h / 2, b = (g.botMax - cam.y) * cam.k + h / 2;
+          rb = { l, t, r, b, w: Math.max(1, r - l), h: Math.max(1, b - t), shut: false };
+        }
+        if (rb) {
+          landBounds[j] = rb;
+          activeBounds.push(j);
+          if (lands[j].depth === 0 || rb.shut) activeTopBounds.push(j);
+        }
+      }
+      const ptToRectSq = (px, py, R) => {
+        const dx = px < R.l ? R.l - px : px > R.r ? px - R.r : 0;
+        const dy = py < R.t ? R.t - py : py > R.b ? py - R.b : 0;
+        return dx * dx + dy * dy;
+      };
+      const rectToRectSq = (bl, bt, br, bb, R) => {
+        const dx = br < R.l ? R.l - br : bl > R.r ? bl - R.r : 0;
+        const dy = bb < R.t ? R.t - bb : bt > R.b ? bt - R.b : 0;
+        return dx * dx + dy * dy;
+      };
+      const ownsSpot = (k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNb, isEdgeSignpost = false) => {
+        const ownR = landBounds[k];
+        if (!ownR) return true;
+        // Edge signposts for partially or wholly off-screen neighbours stand at the viewport edge pointing toward them;
+        // do not reject them for their off-screen distance or for standing beside the viewport-filling land you are inside.
+        if (isEdgeSignpost) {
+          const checkList = lands[k].depth === 0 ? activeTopBounds : activeBounds;
+          const kTin = landTin[k], kTout = landTout[k];
+          for (let ai = 0; ai < checkList.length; ai++) {
+            const j = checkList[ai];
+            if (j === k || j === standing || isAncOf(standing, j)) continue;
+            const jTin = landTin[j], jTout = landTout[j];
+            if ((kTin <= jTin && jTout <= kTout) || (jTin <= kTin && kTout <= jTout)) continue;
+            const otherR = landBounds[j];
+            // Only guard against sitting directly on top of another visible neighbour's contour.
+            if (rectToRectSq(bl, bt, br, bb, otherR) <= 4) return false;
+          }
+          return true;
+        }
+        const ownEdgeSq = rectToRectSq(bl, bt, br, bb, ownR);
+        // Never float detached in empty space away from own land.
+        if (ownEdgeSq > maxEdgeGap * maxEdgeGap) return false;
+        const ownCenterSq = ptToRectSq(cx, cy, ownR);
+        const maxCenterReach = isNb
+          ? Math.max(96, Math.max(ownR.w, ownR.h) * 0.65 + 48)
+          : Math.max(68, Math.max(ownR.w, ownR.h) * 0.52 + 30);
+        if (ownCenterSq > maxCenterReach * maxCenterReach) return false;
+        // Never drift diagonally off a corner of own land when not clamped for an off-screen neighbour.
+        if (!isNb && (cx < ownR.l - 18 || cx > ownR.r + 18) && (cy < ownR.t - 18 || cy > ownR.b + 18)) return false;
+        const ownCenterD = Math.sqrt(ownCenterSq);
+        const ownEdgeD = Math.sqrt(ownEdgeSq);
+        const cLim = ownCenterD + 4, cLimSq = cLim * cLim;
+        const eLim = Math.max(2, ownEdgeD + 2), eLimSq = eLim * eLim;
+        const checkList = lands[k].depth === 0 ? activeTopBounds : activeBounds;
+        const kTin = landTin[k], kTout = landTout[k];
+        for (let ai = 0; ai < checkList.length; ai++) {
+          const j = checkList[ai];
+          if (j === k) continue;
+          if (isNb && (j === standing || isAncOf(standing, j))) continue;
+          const jTin = landTin[j], jTout = landTout[j];
+          if ((kTin <= jTin && jTout <= kTout) || (jTin <= kTin && kTout <= jTout)) continue;
+          const otherR = landBounds[j];
+          // Quick axis reject before squared distance computation
+          const edx = br < otherR.l ? otherR.l - br : bl > otherR.r ? bl - otherR.r : 0;
+          if (edx > eLim) {
+            const cdx = cx < otherR.l ? otherR.l - cx : cx > otherR.r ? cx - otherR.r : 0;
+            if (cdx > cLim) continue;
+          }
+          const edy = bb < otherR.t ? otherR.t - bb : bt > otherR.b ? bt - otherR.b : 0;
+          if (edx * edx + edy * edy <= eLimSq) return false;
+          if (ptToRectSq(cx, cy, otherR) <= cLimSq) return false;
+        }
+        return true;
+      };
+
       for (let oi = 0; oi < landOrder.length; oi++) {
         const k = landOrder[oi];
         const l = lands[k];
         // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
-        const { px: size_, named, half, x: wx, y: wy, left: wl, right: wr, topMin: wt, botMax: wb } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
+        const { px: size_, named, half, x: wx, y: wy, shore: worldShore, side: prefSide, left: wl, right: wr, topMin: wt, botMax: wb } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
         if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
         s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
         const stillDrifting = (Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.35;
@@ -825,6 +1109,9 @@ export function createNames(canvas, init) {
         const visLandT = Math.max(6, landT), visLandB = Math.min(h - 6, landB);
         const visCx = visLandL <= visLandR ? (visLandL + visLandR) / 2 : Math.max(6, Math.min(end - 6, x));
         const visCy = visLandT <= visLandB ? (visLandT + visLandB) / 2 : Math.max(6, Math.min(h - 6, y));
+        const landCx = (landL + landR) / 2, landCy = (landT + landB) / 2;
+        const shoreScreen = Math.max(8, Math.min(26, (worldShore || (l.depth ? 10 : 24)) * cam.k));
+        const maxEdgeGap = l.depth ? 18 : Math.max(24, shoreScreen + 14);
         const groupWide = Math.min(localCap, Math.max(isNeighbour ? 120 : 160, isNeighbour ? Math.max(0, visLandR - visLandL) : landR - landL));
         const minPx = Math.max(10.5, (l.depth ? 10.5 : 12) * unit);
 
@@ -832,68 +1119,100 @@ export function createNames(canvas, init) {
           const stepY = pxTry * 1.15;
           return { px: pxTry, lines: lns, wide: wd, high: pxTry + (lns.length - 1) * stepY, lineStep: stepY };
         };
+        const isEdgeSignpost = isNeighbour && (!landVisible || landL < 0 || landR > end || landT < 0 || landB > h);
         const tryPlace = (m, strictNotes) => {
           if (m.wide > end - 12) return null;
           const inBounds = (cx, cy) => cx - m.wide / 2 >= 4 && cx + m.wide / 2 <= end - 4 && cy - m.high * 0.55 >= 4 && cy + m.high * 0.55 <= h - 4;
           const cands = [];
-          const padY = l.depth ? 8 : 14;
+          const padY = l.depth ? 8 : Math.max(10, Math.min(18, shoreScreen * 0.7));
+          const padX = l.depth ? 8 : Math.max(10, Math.min(18, shoreScreen * 0.7));
+          const clampX = v => Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, v));
+          const clampY = v => Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, v));
           if (isNeighbour) {
-            // Keep neighbour signposts anchored cleanly at their own visible edge, never pulled across the viewport.
-            const edgeX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, visCx));
-            const edgeY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, visCy));
-            if (Math.abs(x - visCx) <= Math.max(80, (visLandR - visLandL) * 0.5 + m.wide * 0.5)
-                && Math.abs(y - visCy) <= Math.max(80, (visLandB - visLandT) * 0.5 + m.high * 0.5)) {
-              cands.push([Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, x)), Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, y))]);
+            // Keep neighbour signposts anchored cleanly at their own visible edge or facing wall, never pulled across the viewport.
+            const edgeX = clampX(landVisible ? visCx : landCx);
+            const edgeY = clampY(landVisible ? visCy : landCy);
+            if (Math.abs(x - visCx) <= Math.max(80, Math.max(0, visLandR - visLandL) * 0.5 + m.wide * 0.5)
+                && Math.abs(y - visCy) <= Math.max(80, Math.max(0, visLandB - visLandT) * 0.5 + m.high * 0.5)) {
+              cands.push([clampX(x), clampY(y)]);
             }
-            if (landT > 6 + m.high + padY) cands.push([edgeX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)]);
-            if (landB < h - 6 - m.high - padY) cands.push([edgeX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)]);
+            if (landL >= end) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
+            if (landR <= 0) cands.push([6 + m.wide / 2 + 4, edgeY]);
+            if (landT >= h) cands.push([edgeX, h - 6 - m.high / 2 - 4]);
+            if (landB <= 0) cands.push([edgeX, 6 + m.high / 2 + 4]);
+            if (landT > 6 + m.high + padY && landT < h) cands.push([edgeX, landT - padY - m.high / 2]);
+            if (landB < h - 6 - m.high - padY && landB > 0) cands.push([edgeX, landB + padY + m.high / 2]);
             if (visCx < end / 2) {
               if (landL < 60) cands.push([6 + m.wide / 2 + 4, edgeY]);
-              if (landR < end - m.wide - 14) cands.push([landR + 10 + m.wide / 2, edgeY]);
+              if (landR < end - m.wide - 14 && landR > 0) cands.push([landR + padX + m.wide / 2, edgeY]);
             } else {
               if (landR > end - 60) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
-              if (landL > m.wide + 14) cands.push([landL - 10 - m.wide / 2, edgeY]);
+              if (landL > m.wide + 14 && landL < end) cands.push([landL - padX - m.wide / 2, edgeY]);
             }
             cands.push([edgeX, edgeY]);
           } else {
-            let pxX = x, pxY = y;
-            if (pxX - m.wide / 2 < 6 || pxX + m.wide / 2 > end - 6) {
-              const minX = Math.max(6 + m.wide / 2, landL + m.wide / 2 - 12);
-              const maxX = Math.min(end - 6 - m.wide / 2, landR - m.wide / 2 + 12);
-              if (minX <= maxX) pxX = Math.max(minX, Math.min(maxX, pxX));
-              else if (landVisible && m.wide <= end - 12) pxX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, pxX));
+            // Anchor every side directly to this land's own contour using this candidate's actual width/height.
+            const topCand = [clampX(landVisible ? visCx : landCx), landT - padY - m.high / 2];
+            const botCand = [clampX(landVisible ? visCx : landCx), landB + padY + m.high / 2];
+            const rightCand = [landR + padX + m.wide / 2, clampY(landVisible ? visCy : landCy)];
+            const leftCand = [landL - padX - m.wide / 2, clampY(landVisible ? visCy : landCy)];
+            const bySide = { top: topCand, bottom: botCand, right: rightCand, left: leftCand };
+            const sideOrder = [prefSide || 'top', 'top', 'bottom', 'right', 'left'];
+            const seenSide = new Set();
+            for (const sd of sideOrder) {
+              if (seenSide.has(sd) || !bySide[sd]) continue;
+              seenSide.add(sd);
+              cands.push(bySide[sd]);
             }
-            if (landVisible && (pxY - m.high / 2 < 6 || pxY + m.high / 2 > h - 6) && m.high <= h - 12) {
-              pxY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, pxY));
+            // When zoomed into this folder and its top contour is near/above the viewport edge, keep its title near the top edge rather than dropping onto subfolders.
+            if (isHere && landT - padY - m.high / 2 < 4) {
+              cands.push([clampX(visCx), clampY(landT - padY - m.high / 2)]);
             }
-            cands.push([pxX, pxY]);
-            cands.push([pxX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)]);
-            cands.push([pxX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)]);
-            cands.push([Math.min(end - 6 - m.wide / 2, landR + 12 + m.wide / 2), (landT + landB) / 2]);
-            cands.push([Math.max(6 + m.wide / 2, landL - 12 - m.wide / 2), (landT + landB) / 2]);
-            if (landVisible) cands.push([Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, visCx)), Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, visCy))]);
+            // Also try left/right-aligned along top & bottom edges (still hugging own land) if centered is blocked.
+            const topEdgeY = landT - padY - m.high / 2;
+            const botEdgeY = landB + padY + m.high / 2;
+            if (landR - landL > 20) {
+              cands.push([clampX(landL + m.wide / 2), topEdgeY]);
+              cands.push([clampX(landR - m.wide / 2), topEdgeY]);
+              cands.push([clampX(landL + m.wide / 2), botEdgeY]);
+              cands.push([clampX(landR - m.wide / 2), botEdgeY]);
+            }
+            if (landB - landT > 40) {
+              cands.push([landR + padX + m.wide / 2, clampY(landT + m.high / 2)]);
+              cands.push([landR + padX + m.wide / 2, clampY(landB - m.high / 2)]);
+              cands.push([landL - padX - m.wide / 2, clampY(landT + m.high / 2)]);
+              cands.push([landL - padX - m.wide / 2, clampY(landB - m.high / 2)]);
+            }
+            if (landVisible) cands.push([clampX(visCx), clampY(visCy)]);
           }
+          let bestClear = null, bestClearScore = Infinity;
           let bestFallback = null, bestScore = Infinity;
           for (let ci = 0; ci < cands.length; ci++) {
             const [cx, cy] = cands[ci];
             const bl = cx - m.wide / 2, bt = cy - m.high * 0.45, br = cx + m.wide / 2, bb = cy + m.high * 0.45;
             if (!inBounds(cx, cy) || !free(bl, bt, br, bb)) continue;
+            if (!ownsSpot(k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNeighbour, isEdgeSignpost)) continue;
             const bm = hitsBookMark(bl, bt, br, bb);
             const ns = otherNotesScore(k, bl, bt, br, bb);
-            if (!bm && ns === 0) return { x: cx, y: cy, ...m };
-            if (!strictNotes) {
-              const sc = ns + (bm ? 100 : 0);
+            const es = edgeScore(bl, bt, br, bb);
+            if (!bm && ns === 0) {
+              const sc = es * 15 + ci * 0.4;
+              if (sc < bestClearScore) { bestClearScore = sc; bestClear = { x: cx, y: cy, ...m }; }
+              if (es === 0 && ci === 0) return bestClear;
+            } else if (!strictNotes) {
+              const sc = ns * 4 + (bm ? 100 : 0) + es * 3 + ci * 0.2;
               if (sc < bestScore) { bestScore = sc; bestFallback = { x: cx, y: cy, ...m }; }
             }
           }
+          if (bestClear) return bestClear;
           return strictNotes ? null : bestFallback;
         };
 
-        // Never cut a land's name while it can be shown whole:
-        // (1) single line as wide as the group itself (up to localCap),
-        // (2) two whole balanced lines at natural size,
-        // (3) smaller letters down to minPx (single line or two whole lines, up to localCap),
-        // (4) only if it still cannot fit whole, cut at a word boundary with "…".
+        // Strict placement order:
+        // 1. Natural size: try all sides on 1 line, then 2 lines, then 3 lines.
+        // 2. Smaller sizes down to minPx: at each size try 1 line, then 2 lines, then 3 lines across all sides.
+        // 3. Only for names longer than ~30 characters that still could not wrap whole, allow a clean ellipsis cut.
+        // 4. Otherwise leave the name out until you come nearer (never place it nearer to another land).
         const tryWholeAt = (pxTry, maxW, strictNotes) => {
           const m = landMetrics(l, pxTry < SMALL);
           const singleW = m.full * pxTry;
@@ -902,10 +1221,21 @@ export function createNames(canvas, init) {
             if (p1) return p1;
           }
           if (m.splits.length) {
-            const sp = m.splits[0];
-            if (sp.mx * pxTry <= maxW) {
-              const p2 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
-              if (p2) return p2;
+            for (let si = 0; si < Math.min(2, m.splits.length); si++) {
+              const sp = m.splits[si];
+              if (sp.mx * pxTry <= maxW) {
+                const p2 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
+                if (p2) return p2;
+              }
+            }
+          }
+          if (m.splits3.length) {
+            for (let si = 0; si < Math.min(2, m.splits3.length); si++) {
+              const sp = m.splits3[si];
+              if (sp.mx * pxTry <= maxW) {
+                const p3 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
+                if (p3) return p3;
+              }
             }
           }
           return null;
@@ -918,26 +1248,25 @@ export function createNames(canvas, init) {
           if (p <= minPx + 0.4) break;
         }
         const searchLayout = (strictNotes) => {
-          let res = tryWholeAt(topPx, groupWide, strictNotes);
-          if (!res) {
-            for (let si = 1; si < sizes.length && !res; si++) {
-              res = tryWholeAt(sizes[si], groupWide, strictNotes);
-            }
+          // 1. At natural size: first try all sides on 1 line, then 2 lines, then 3 lines.
+          let res = tryWholeAt(topPx, localCap, strictNotes);
+          if (res) return res;
+          // 2. Step down to smaller sizes (trying 1, 2, then 3 lines across all sides at each size).
+          for (let si = 1; si < sizes.length; si++) {
+            res = tryWholeAt(sizes[si], localCap, strictNotes);
+            if (res) return res;
           }
-          if (!res && localCap > groupWide + 1) {
-            for (let si = 0; si < sizes.length && !res; si++) {
-              res = tryWholeAt(sizes[si], localCap, strictNotes);
-            }
-          }
-          if (!res) {
-            for (let si = sizes.length - 1; si >= 0 && !res; si--) {
+          // 3. Only if > 30 chars (e.g. unbreakable single token or very long heading) still could not fit whole:
+          if (l.name.length > 30) {
+            for (let si = sizes.length - 1; si >= 0; si--) {
               const p = sizes[si];
-              const cutRes = wrapLandNameCut(l, p, localCap);
+              const cutRes = wrapLandNameCut(l, p, Math.min(localCap, Math.max(groupWide, 180)));
               res = tryPlace(makeBox(p, cutRes.lines, cutRes.wide), strictNotes);
-              if (res) break;
+              if (res) return res;
             }
           }
-          return res;
+          // 4. Leave out until you come nearer.
+          return null;
         };
         // First pass always requires zero overlap with other groups' notes and book marks.
         // Neighbours never fall back onto another group's notes; current/whole-view lands only fall back with minimal overlap.
@@ -949,7 +1278,7 @@ export function createNames(canvas, init) {
         }
         const { px: usePx, lines, wide, high, lineStep } = chosenLayout;
         x = chosenLayout.x; y = chosenLayout.y;
-        if (goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
+        if (goal >= 0.02 && (stillDrifting || Math.abs(landShown[k] - goal) > 1e-3)) moving = true;
         if (landShown[k] < 0.02) continue;
         if (isInside && usePx > standingMaxPx) standingMaxPx = usePx;
         const on = hoverLand === k;
@@ -973,37 +1302,53 @@ export function createNames(canvas, init) {
       wantStamp = (wantStamp + 1) & 255;
       if (wantStamp === 0) { wantMark.fill(0); wantStamp = 1; }
       const nextActiveShown = [];
-      const place = (i, full, strong) => {
+      const place = (i, full, strong, trySides = false) => {
         const wx = at[2 * i], wy = at[2 * i + 1];
         if (wx < visL || wx > visR || wy < visT || wy > visB) return false;
         const x = (wx - cam.x) * cam.k + w / 2, y = (wy - cam.y) * cam.k + h / 2;
         const px = titlePx(i), s = sprite(i, full, px, strong), r = size[i] * near;
         if (!s) return (moving = true), false;
         const isBook = nodes[i].type === 'work';
+        const isMs = nodes[i].type === 'manuscript' || nodes[i].type === 'scene';
         let left = inside(x, s), top = y + r + (isBook ? 4 : 1);
-        if (isBook) {
-          // Place book titles cleanly around their book mark so no book title lies over any book's mark.
+        if (isBook || isMs || trySides || !zooming) {
+          // Pick the quietest mark-free, line-free side around the node so connections and neighbouring marks never cross letters.
+          const gapY = isBook || isMs ? 4 : 2;
+          const gapX = isBook ? r * 0.74 + 5 : isMs ? r * 0.8 + 5 : r + 4;
+          const sh = s.h - 4;
           const cands = [
-            [inside(x, s), y + r + 4],
-            [inside(x, s), y - r - 4 - (s.h - 4)],
-            [x + r * 0.74 + 5 - 2, y - (s.h - 4) / 2],
-            [x - r * 0.74 - 5 - (s.w - 2), y - (s.h - 4) / 2],
+            [inside(x, s), y + r + gapY, 0],
+            [x + gapX - 2, y - sh / 2, 0.3],
+            [x - gapX - (s.w - 2), y - sh / 2, 0.5],
+            [inside(x, s), y - r - gapY - sh, 0.7],
+            [x + gapX - 2, y + r * 0.55, 6],
+            [x - gapX - (s.w - 2), y + r * 0.55, 6.2],
+            [x + gapX - 2, y - r * 0.55 - sh, 6.4],
+            [x - gapX - (s.w - 2), y - r * 0.55 - sh, 6.6],
           ];
-          let picked = null;
+          let picked = null, bestSc = Infinity;
+          let strongFallback = null, strongBest = Infinity;
           for (let ci = 0; ci < cands.length; ci++) {
-            const [cl, ct] = cands[ci];
-            const bl = cl + 2, bt = ct, br = cl + s.w - 2, bb = ct + s.h - 4;
+            const [cl, ct, sidePen] = cands[ci];
+            const bl = cl + 2, bt = ct, br = cl + s.w - 2, bb = ct + sh;
             if (bl < 4 || br > end - 4 || bt < 4 || bb > h - 4) continue;
-            if (hitsBookMark(bl, bt, br, bb)) continue;
+            const dh = hitsOtherDot(bl, bt, br, bb, i);
+            const es = edgeScore(bl, bt, br, bb);
+            if (strong) {
+              const sc = dh.solid * 500 + es * 25 + dh.passage * 4 + sidePen;
+              if (sc < strongBest) { strongBest = sc; strongFallback = [cl, ct]; }
+            }
+            if (dh.solid > 0 || hitsBookMark(bl, bt, br, bb, i)) continue;
             if (!strong && !firsts.has(i) && !free(cl + 5, ct + 3, cl + s.w - 5, ct + s.h - 6)) continue;
-            picked = [cl, ct];
-            break;
+            const sc = es * 25 + dh.passage * 4 + sidePen;
+            if (sc < bestSc) { bestSc = sc; picked = [cl, ct]; }
+            if (sc <= 0.1) break;
           }
-          if (!picked && strong) picked = cands[0];
+          if (!picked && strong) picked = strongFallback || [cands[0][0], cands[0][1]];
           if (!picked) return false;
           left = picked[0]; top = picked[1];
         } else {
-          if (!strong && hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4)) return false;
+          if (!strong && (hitsOtherDot(left + 2, top, left + s.w - 2, top + s.h - 4, i).solid > 0 || hitsBookMark(left + 2, top, left + s.w - 2, top + s.h - 4, i))) return false;
           if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
         }
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
@@ -1021,6 +1366,25 @@ export function createNames(canvas, init) {
       };
       if (focus >= 0) place(focus, true, true);
       for (const i of firsts) if (wantMark[i] !== wantStamp) place(i, false, false);
+      // At rest, the biggest tied note on the map (and any peer standout hubs) always keeps its name readable where room allows.
+      if (dim <= 0.05 && noteOrder.length) {
+        let topNote = -1;
+        for (let oi = 0; oi < noteOrder.length; oi++) {
+          const i = noteOrder[oi];
+          if (seen[i] >= 0.4 && rank[i] > 0) { topNote = i; break; }
+        }
+        if (topNote >= 0) {
+          if (wantMark[topNote] !== wantStamp) place(topNote, false, false, true);
+          const bar = Math.max(4, rank[topNote] * 0.72);
+          let extra = 0;
+          for (let oi = 0; oi < noteOrder.length && extra < 2; oi++) {
+            const i = noteOrder[oi];
+            if (i === topNote) continue;
+            if (rank[i] < bar) break;
+            if (wantMark[i] !== wantStamp && seen[i] >= 0.4 && place(i, false, false, true)) extra++;
+          }
+        }
+      }
       const gate = 2.15 / Math.max(0.05, cam.k * 0.62 + cam.k ** 0.5 * 0.38);
       const useFullTitle = !zooming && cam.k > 5;
       // those that stand out first, then those that were there a moment ago, then the weightiest

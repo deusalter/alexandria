@@ -4,18 +4,37 @@ import { capitals, h, printed } from './set.js';
 import { displayHeadingTitle, headingWithPage } from '../js/found-headings.js';
 import { runs } from '../js/script.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
+import { plainLine } from '../js/plain-markdown.js';
 import { pattern } from './book.js';
 
 /** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
 export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+)$/.exec(block)?.[1] ?? Infinity) : -1);
 
+const PART_NUM_WORDS = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth';
+const PART_TITLE_RE = new RegExp(`^part\\s+(?:the\\s+)?(\\d+(?:st|nd|rd|th)?|${PART_NUM_WORDS}|[ivxlcdm]+)(?=$|[\\s:.\\u2026\\-\\u2014\\u2013(\\[,;])`, 'i');
+const PART_WORD_RE = new RegExp(`^(?:${PART_NUM_WORDS})$`, 'i');
+const PART_ROMAN_RE = /^(?:(?:XL|X{0,3})(?:IX|IV|V?I{0,3})|L)$/;
+function isPartTitle(title) {
+  const m = PART_TITLE_RE.exec(String(title || '').trim());
+  if (!m) return false;
+  const tok = m[1];
+  if (/^\d/.test(tok)) return true;
+  if (PART_WORD_RE.test(tok)) return true;
+  // Reject mixed-case words ("Civil", "Mix", "Mild", "Dim") and non-numeral words.
+  if (tok !== tok.toUpperCase() && !/^[ivx]+$/.test(tok)) return false;
+  const upper = tok.toUpperCase();
+  return Boolean(upper) && PART_ROMAN_RE.test(upper);
+}
+const isPartChapter = (c) => Boolean(c.partHeading || /^part\s/i.test(c.label || '') || isPartTitle(c.title));
+
 // o: { host, book, store, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
   let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
-  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
+  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false, redrawing = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
-  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
+  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), pageLink = o.page ? h('a', { href: o.page }, 'As a page') : null, foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, pageLink, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
+  let earlierKnown = null, earlierGen = 0;
   const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', questions: 'Questions', bookmarks: 'Bookmarks' };
@@ -38,7 +57,7 @@ export function makePanel(o) {
         h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text) }, printed(text, o.book.lang)),
         pageBadge(o.placePage?.({ textId: c.textId, block: c.blockId, frac: c.frac })));
     }
-    const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
+    const part = isPartChapter(c);
     const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
     return row({ textId: c.id }, part ? 'chapter pp-part' : 'chapter',
       c.label && !part ? h('span', { class: 'pp-n' }, short(c.label)) : null,
@@ -80,9 +99,11 @@ export function makePanel(o) {
     if (!cachedChapters || cachedChapters.length !== chs.length || cachedChapters._found) {
       cachedChapters = chs.map((c, i) => {
         const p = pageBadge(o.chapterPage?.(c.id));
-        const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
-          c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null,
-          h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)),
+        const part = isPartChapter(c);
+        const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
+        const r = h('div', { class: part ? 'pp-row chapter pp-part' : 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
+          c.label && !part ? h('span', { class: 'pp-n' }, short(c.label)) : null,
+          h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(text, o.book.lang)),
           p);
         r._place = { textId: c.id };
         r._badge = p; namePage(r);
@@ -107,23 +128,55 @@ export function makePanel(o) {
     const q = field.value.trim();
     if (q) lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
   };
-  list.addEventListener('scroll', () => { if (open && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
+  list.addEventListener('scroll', () => { if (open && !redrawing && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
   function draw(reopening = false) {
-    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
+    const q = field.value.trim();
+    const keepingSearch = !reopening && !restoringSearch && Boolean(q) && drawn === q && (on >= 0 || list.scrollTop > 0);
+    const keptOn = keepingSearch ? on : -1;
+    const keptTop = keepingSearch ? list.scrollTop : 0;
+    rows = []; on = -1; coming = ''; drawn = q; const here = o.here(); count.textContent = '';
     el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
-    tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
-    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
+    tabs.hidden = !!q || kinds.length < 2;
+    if (foot) {
+      const hasMarks = groups.notes.length > 0 || groups.marks.length > 0;
+      if (hasMarks) earlierKnown = null;
+      const onMarksTab = tab === 'notes' || tab === 'marks';
+      if (pageLink) pageLink.hidden = !onMarksTab;
+      if (q) foot.hidden = true;
+      else if (onMarksTab) foot.hidden = false;
+      else if (!hasMarks && tab === 'contents' && o.hasEarlier) {
+        foot.hidden = !earlierKnown;
+        if (reopening || earlierKnown === null) {
+          const gen = ++earlierGen;
+          o.hasEarlier().then((yes) => {
+            if (gen !== earlierGen || !el.isConnected) return;
+            earlierKnown = Boolean(yes);
+            if (!field.value.trim() && tab === 'contents' && !o.notes().length) foot.hidden = !earlierKnown;
+          });
+        }
+      } else foot.hidden = true;
+    }
+    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus({ preventScroll: true }); } }, NAMES[k])));
     if (q) {
-      list.replaceChildren(); find(q);
-      if (restoringSearch && !coming && lastSearch.query.trim() === q) {
-        const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
-        restoringSearch = false;
-        if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
-        list.scrollTop = savedTop;
-        lastSearch.scrollTop = list.scrollTop;
+      redrawing = true;
+      try {
+        list.replaceChildren(); find(q);
+        if (restoringSearch && !coming && lastSearch.query.trim() === q) {
+          const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
+          restoringSearch = false;
+          if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
+          list.scrollTop = savedTop;
+          lastSearch.scrollTop = list.scrollTop;
+        } else if (keepingSearch && !coming) {
+          if (keptOn >= 0 && keptOn < rows.length) select(keptOn, false);
+          list.scrollTop = keptTop;
+          lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
+        }
+      } finally {
+        redrawing = false;
       }
     }
     else if (tab === 'contents') {
@@ -149,7 +202,10 @@ export function makePanel(o) {
     }
     o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
-  const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  const noted = (x, painted = null) => {
+    const clean = x.note ? plainLine(x.note, { maxWords: 28, maxChars: 180 }) : '';
+    return [clean ? h('span', { class: 'pp-note', ...runs(clean) }, painted || [clean]) : null, x.quote || !clean ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  };
   const questioned = (x) => [h('span', { class: 'pp-q-ask', ...runs(x.question) }, x.question), x.answer ? h('span', { class: 'pp-q-ans', 'data-agent': x.agent, ...runs(x.answer) }, x.answer) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
   function nearest(here) {
@@ -159,7 +215,7 @@ export function makePanel(o) {
   // Your own words are found too: they stand first, with those of the book they are about.
   function inNotes(q) {
     const re = pattern(q, { parted: true }); if (!re) return [];
-    return o.notes().flatMap((x) => { const m = x.note && [...x.note.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [x.note.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, x.note.slice(at)] }]; });
+    return o.notes().flatMap((x) => { const clean = x.note ? plainLine(x.note, { ellipsis: false }) : ''; const m = clean && [...clean.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [clean.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, clean.slice(at)] }]; });
   }
   const head = (id) => {
     if (typeof id === 'number' && o.book.headings?.length) {
@@ -197,14 +253,7 @@ export function makePanel(o) {
     const hit = o.digitalPage?.(Number(clean));
     return hit ? [hit] : [];
   }
-  const plainText = (s) => String(s || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const plainText = (s) => plainLine(s, { ellipsis: false });
   const paintText = (text, re) => {
     const ms = text ? [...text.matchAll(re)].filter((m) => m[0]) : [];
     if (!ms.length) return null;
@@ -219,16 +268,15 @@ export function makePanel(o) {
     if (!first) return null;
     const lo = Math.max(0, first.index - 36);
     const hi = Math.min(clean.length, first.index + first[0].length + 90);
-    const raw = lo > 0 ? clean.slice(lo, hi).replace(/^\S*\s+/, '') : clean.slice(0, hi);
-    const cut = (lo > 0 ? '…' : '') + raw.trim() + (hi < clean.length ? '…' : '');
+    let raw = lo > 0 ? clean.slice(lo, hi).replace(/^\S*\s+/, '') : clean.slice(0, hi);
+    if (hi < clean.length) {
+      const sp = raw.lastIndexOf(' ');
+      if (sp > 0) raw = raw.slice(0, sp);
+    }
+    const cut = (lo > 0 ? '…' : '') + raw.replace(/[,;:\s–—-]+$/, '').trim() + (hi < clean.length ? '…' : '');
     return { text: cut, painted: paintText(cut, re) || [cut] };
   };
-  const leadWords = (text) => {
-    const clean = plainText(text);
-    if (!clean) return '';
-    const ws = clean.split(' ');
-    return ws.length > 20 ? ws.slice(0, 20).join(' ') + '…' : clean;
-  };
+  const leadWords = (text) => plainLine(text, { maxWords: 20, maxChars: 140 });
   // Your questions and their answers in this book are found too, listed after the hits in the text under one plain name.
   function inQuestions(q) {
     const re = pattern(q, { parted: true }); if (!re) return [];
@@ -293,11 +341,11 @@ export function makePanel(o) {
     clearTimeout(wait); wait = setTimeout(draw, 60);
   });
   el.addEventListener('keydown', (e) => {
-    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
+    const step = (!e.ctrlKey && !e.metaKey && !e.altKey) ? { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key] : 0;
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus(); } }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus({ preventScroll: true }); } }
     else return;
     e.stopPropagation();
   });
@@ -322,7 +370,7 @@ export function makePanel(o) {
     }
     const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true;
+    open = false; el.hidden = true; document.documentElement.classList.remove('contents-open');
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
@@ -339,7 +387,7 @@ export function makePanel(o) {
   function show(what, focus) {
     from = focus || document.activeElement;
     openedAs = what || 'contents';
-    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false;
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; document.documentElement.classList.add('contents-open');   // (rail.css)
     reg.open({ from, trigger: focus || null });
     if (what === 'search') {
       if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
@@ -362,5 +410,5 @@ export function makePanel(o) {
   }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); if (open) document.documentElement.classList.remove('contents-open'); } };
 }

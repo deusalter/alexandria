@@ -171,6 +171,8 @@ try {
       // Test narrow scrolled page at chapter start (960x800 guarantees scrolled .book.narrow)
       await page.setViewportSize({ width: 960, height: 800 });
       await page.goto(url(`#reader/${CH2}?from=start`), { waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
       await page.waitForSelector('.book.scrolled.narrow .blk');
       await page.waitForFunction(() => Boolean(document.querySelector('.book.narrow :is(mark.hl, .mark-sign)[data-no]')));
       await page.evaluate(() => {

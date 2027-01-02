@@ -147,10 +147,10 @@ try {
 
     await page.waitForSelector('.dlg .dl-knows-toggle');
     const summaryText = (await page.textContent('.dlg .dl-knows-toggle')).trim();
-    must(summaryText.startsWith('knows: '), `Expected "knows: ..." line, got: ${summaryText}`);
-    must(summaryText.includes('this chapter'), `Expected "this chapter" in: ${summaryText}`);
-    must(summaryText.includes('1 earlier question'), `Expected "1 earlier question" in: ${summaryText}`);
-    must(summaryText.includes('the story so far'), `Expected "the story so far" in: ${summaryText}`);
+    must(!/^knows:/i.test(summaryText), `Expected quieter receipt without "knows:" prefix, got: ${summaryText}`);
+    must(/this chapter/i.test(summaryText), `Expected "this chapter" in: ${summaryText}`);
+    must(/1 earlier\b/i.test(summaryText) && !/earlier question/i.test(summaryText), `Expected concise "1 earlier" in: ${summaryText}`);
+    must(/story so far/i.test(summaryText), `Expected "story so far" in: ${summaryText}`);
     must(summaryText.includes('1 note'), `Expected "1 note" in: ${summaryText}`);
     must(seenPrompts.at(-1).includes('UI_KNOWS_NOTE_MARKER_77'), 'First prompt included the open note');
 

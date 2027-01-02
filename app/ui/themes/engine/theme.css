@@ -248,7 +248,7 @@ html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scro
   display: flex;
   flex-direction: column;
 }
-html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] > .st-stage {
+html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] .st-stage {
   flex: none;
   margin-block: auto;
 }
@@ -258,14 +258,47 @@ html[data-theme=engine] .st-book::before, html[data-theme=engine] .st-book::afte
 html[data-theme=engine] .st-book.face::before { inset: calc(9 * var(--u)); height: auto; border-width: .8px; } html[data-theme=engine] .st-book.face::after { inset: calc(12 * var(--u)); height: auto; border-width: .5px; } html[data-theme=engine] .st-book:has(img)::before, html[data-theme=engine] .st-book:has(img)::after { display: none; }
 html[data-theme=engine] .st-spine { inset: max(calc(12 * var(--u)), 4.6%) 0; font-family: var(--f-text); } html[data-theme=engine] .st-spine > span { padding: calc(4 * var(--u)) 0; background: color-mix(in srgb, var(--ink) 4%, var(--wash)); }
 html[data-theme=engine] .st-title { font-family: var(--f-display); font-style: italic; } html[data-theme=engine] .st-author { font-family: var(--f-text); }
-html[data-theme=engine] .st-book img { filter: grayscale(1) sepia(.35) contrast(1.12); } html[data-theme=engine][data-light=night] .st-book img { filter: grayscale(1) sepia(.3) brightness(.78); }
+html[data-theme=engine] .st-book img:not(.st-bound-img) { filter: grayscale(1) sepia(.35) contrast(1.12); } html[data-theme=engine][data-light=night] .st-book img:not(.st-bound-img) { filter: grayscale(1) sepia(.3) brightness(.78); }
+html[data-theme=engine] .st-bound { --bk-spine: color-mix(in srgb, var(--cloth, #4e4a40) 54%, var(--ground-2)); --bk-board: color-mix(in srgb, var(--cloth, #4e4a40) 34%, var(--leaf)); --bk-edge: #e8e3d4; --bk-edge-rule: rgba(26, 25, 22, .26); --bk-filter: grayscale(1) sepia(.35) contrast(1.12); }
+html[data-theme=engine][data-light=night] .st-bound { --bk-spine: color-mix(in srgb, var(--cloth, #4e4a40) 48%, #1d1c19); --bk-board: color-mix(in srgb, var(--cloth, #4e4a40) 30%, #171614); --bk-edge: #6d685c; --bk-edge-rule: rgba(12, 11, 10, .42); --bk-night-filter: grayscale(1) sepia(.3) brightness(.76); }
 .pe-ruled { position: absolute; inset: auto 0 0; background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--ink) 40%, transparent), transparent 1.2px 2.8px, color-mix(in srgb, var(--ink) 40%, transparent) 4px); } html[data-theme=engine] .st-book:has(img) .pe-ruled { display: none; }
 .pe-ray { position: absolute; left: 50%; bottom: calc(100% + 3 * var(--u)); width: 1.4px; background: var(--accent); }
 .pe-rule { position: absolute; left: 0; top: 0; overflow: visible; fill: none; stroke: var(--ink); }
 html[data-theme=engine] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 html[data-theme=engine] .st-book:hover { translate: 0 calc(-5 * var(--u)); }
 html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
-html[data-theme=engine] .st-book.yours { border-color: var(--p-you); } html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--p-you); }
+html[data-theme=engine] .st-book.yours {
+  --wash: color-mix(in oklab, var(--p-you) 12%, var(--leaf));
+  border-color: var(--p-you);
+  background:
+    repeating-linear-gradient(90deg, transparent, color-mix(in srgb, var(--p-you) 20%, transparent) 1px, transparent 2px 3.5px),
+    var(--wash);
+  color: var(--ink-you);
+}
+html[data-theme=engine] .st-book.yours::before,
+html[data-theme=engine] .st-book.yours::after {
+  border-color: var(--p-you);
+  opacity: .72;
+}
+html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--ink-you); }
+html[data-theme=engine] .st-book.yours .st-spine > span { background: color-mix(in oklab, var(--wash) 86%, var(--leaf)); }
+html[data-theme=engine][data-light=night] .st-book.yours {
+  --wash: color-mix(in oklab, var(--p-you) 26%, #241d19);
+  border-color: color-mix(in srgb, var(--p-you) 90%, var(--ink));
+  background:
+    repeating-linear-gradient(90deg, transparent, color-mix(in srgb, var(--p-you) 28%, transparent) 1px, transparent 2px 3.5px),
+    repeating-linear-gradient(0deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px 6px),
+    var(--wash);
+  color: #F6E6DC;
+}
+html[data-theme=engine][data-light=night] .st-book.yours::before,
+html[data-theme=engine][data-light=night] .st-book.yours::after {
+  border-color: color-mix(in srgb, var(--p-you) 82%, var(--ink));
+  opacity: .88;
+}
+html[data-theme=engine][data-light=night] .st-book.yours .st-spine,
+html[data-theme=engine][data-light=night] .st-book.yours .st-title { color: #F6E6DC; }
+html[data-theme=engine][data-light=night] .st-book.yours .st-spine > span { background: color-mix(in oklab, var(--wash) 88%, #100c0a); }
 html[data-theme=engine] .st-book.offered:not([aria-selected=true], :hover) { --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 9%, var(--leaf)); border-color: color-mix(in srgb, var(--ink) 45%, transparent); } html[data-theme=engine] .st-book.unknown { --wash: transparent !important; border-style: dashed; background: none; }
 
 /* ---------- Reading Page: The Leaf (Reader) & Fair Sheet (Studio) ---------- */
@@ -946,6 +979,8 @@ html[data-theme=engine] { --title-face: .525; --title-most: calc(140 * var(--u, 
 html[data-theme=engine] .book p.drop { --initial: 5; }
 html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }
 html[data-theme=engine] .book .text-head .chap { margin-bottom: var(--s-4); }
+html[data-theme=engine] .writing-page .cm-content .ch-plan-slot:not(:first-child) { padding-top: calc(var(--line) * .75); }
+html[data-theme=engine] .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * 3.4); }
 
 /* Left navigation bar face (bar.js): engraved vernier graduation scale, wheel arc & gules pointer. */
 html[data-nav="left"][data-theme=engine] #head {

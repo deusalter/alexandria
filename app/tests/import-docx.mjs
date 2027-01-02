@@ -20,7 +20,7 @@ async function check(name, fn) {
   }
 }
 
-function makeDocxBuffer({ documentBodyXml, numberingXml = '', stylesXml = '' }) {
+function makeDocxBuffer({ documentBodyXml, numberingXml = '', stylesXml = '', footnotesXml = '' }) {
   const zip = new AdmZip();
   zip.addFile(
     '[Content_Types].xml',
@@ -60,6 +60,9 @@ function makeDocxBuffer({ documentBodyXml, numberingXml = '', stylesXml = '' }) 
   }
   if (stylesXml) {
     zip.addFile('word/styles.xml', Buffer.from(stylesXml, 'utf8'));
+  }
+  if (footnotesXml) {
+    zip.addFile('word/footnotes.xml', Buffer.from(footnotesXml, 'utf8'));
   }
   return zip.toBuffer();
 }
@@ -248,6 +251,118 @@ try {
     assert.ok(allJson.includes('root(5, y)'), `Higher root must render as root(5, y): ${allJson}`);
     assert.ok(allJson.includes('sin((a+b)/2)'), `Function of fraction must wrap whole argument: ${allJson}`);
     assert.ok(allJson.includes('ln((x+1)(x\u22121))'), `Function of product of parens must wrap whole argument: ${allJson}`);
+  });
+
+  await check('line breaks inside a paragraph, underline, strike-through, superscript and subscript are kept, each on its own letters', async () => {
+    const run = (t, rPr = '') => `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${t}</w:t></w:r>`;
+    const body = `<w:p>${run('Sign here, ')}${run('Ada Marsh', '<w:u w:val="single"/>')}${run(', keeper of the long quay and of the lamps that stand along it through the winter,')}<w:r><w:br/></w:r>${run('and not ')}${run('Owen Reed', '<w:strike/>')}${run(' or anybody else. H')}${run('2', '<w:vertAlign w:val="subscript"/>')}${run('O and x')}${run('2', '<w:vertAlign w:val="superscript"/>')}</w:p>`;
+    const { work } = await importDocxBuffer(tmpDir, makeDocxBuffer({ documentBodyXml: body }), 'signing.docx');
+    const dir = path.join(tmpDir, 'books', work.id, 'text'), blocks = [];
+    for (const f of (await fs.readdir(dir)).sort()) blocks.push(...JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')).blocks);
+    const b = blocks.find((x) => x.text.startsWith('Sign here'));
+    assert.equal(b.text, 'Sign here, Ada Marsh, keeper of the long quay and of the lamps that stand along it through the winter,\nand not Owen Reed or anybody else. H2O and x2');
+    assert.equal(b.breaks, true);
+    assert.deepEqual([b.sub, b.sup].map((r) => r.map(([a, z]) => [b.text.slice(a - 1, a), b.text.slice(a, z)])), [[['H', '2']], [['x', '2']]]);
+    assert.deepEqual([b.u.map(([a, z]) => b.text.slice(a, z)), b.strike.map(([a, z]) => b.text.slice(a, z))], [['Ada Marsh'], ['Owen Reed']]);
+  });
+
+  await check('strike-off inside struck styles, Google Docs & localized links, character-style sup/sub, and breaks in quotes, footnotes & double breaks', async () => {
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="StruckPara">
+    <w:name w:val="Struck Para"/>
+    <w:rPr><w:strike/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="UnstruckChild">
+    <w:name w:val="Unstruck Child"/>
+    <w:basedOn w:val="StruckPara"/>
+    <w:rPr><w:strike w:val="0"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="DoubleStruck">
+    <w:name w:val="Double Struck"/>
+    <w:rPr><w:dstrike/></w:rPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="Lienhypertexte">
+    <w:name w:val="Hyperlink"/>
+    <w:rPr><w:u w:val="single"/></w:rPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="SupStyle">
+    <w:name w:val="Sup Style"/>
+    <w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="SubStyle">
+    <w:name w:val="Sub Style"/>
+    <w:rPr><w:vertAlign w:val="subscript"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Quote">
+    <w:name w:val="Quote"/>
+  </w:style>
+</w:styles>`;
+
+    const footnotesXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1">
+    <w:p>
+      <w:r><w:t>First note line</w:t><w:br/><w:t>second note line.</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Before gap</w:t><w:br/><w:br/><w:t>after gap.</w:t></w:r>
+    </w:p>
+  </w:footnote>
+</w:footnotes>`;
+
+    const run = (t, rPr = '') => `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${t}</w:t></w:r>`;
+    const body = `
+      <w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr>${run('Old ')}${run('kept', '<w:strike w:val="0"/>')}${run(' end')}</w:p>
+      <w:p><w:pPr><w:pStyle w:val="UnstruckChild"/></w:pPr>${run('Child cleared')}</w:p>
+      <w:p><w:pPr><w:pStyle w:val="DoubleStruck"/></w:pPr>${run('Cross ')}${run('plain', '<w:dstrike w:val="false"/>')}</w:p>
+      <w:p>
+        <w:hyperlink r:id="rId9">${run('Google link', '<w:u w:val="single"/>')}</w:hyperlink>
+        ${run(' and ')}
+        ${run('French link', '<w:rStyle w:val="Lienhypertexte"/>')}
+        ${run(' and ')}
+        ${run('real underline', '<w:u w:val="single"/>')}
+      </w:p>
+      <w:p>
+        ${run('H')}${run('2', '<w:rStyle w:val="SubStyle"/>')}${run('O and E=mc')}${run('2', '<w:rStyle w:val="SupStyle"/>')}${run('x', '<w:rStyle w:val="SupStyle"/><w:vertAlign w:val="baseline"/>')}
+      </w:p>
+      <w:p>
+        ${run('Alpha')}<w:r><w:br/><w:br/></w:r>${run('Beta', '<w:b/>')}<w:r><w:footnoteReference w:id="1"/></w:r>
+      </w:p>
+      <w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr>
+        ${run('Quote line one')}<w:r><w:br/></w:r>${run('quote line two')}<w:r><w:br/><w:br/></w:r>${run('quote line four')}
+      </w:p>
+    `;
+
+    const buf = makeDocxBuffer({ documentBodyXml: body, stylesXml, footnotesXml });
+    const { work } = await importDocxBuffer(tmpDir, buf, 'review-leftovers.docx');
+    const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', work.id, 'text', '001.json'), 'utf8'));
+    const byStart = (prefix) => ch.blocks.find((b) => b.text.startsWith(prefix));
+
+    const struck = byStart('Old kept');
+    assert.deepEqual((struck.strike || []).map(([a, z]) => struck.text.slice(a, z)), ['Old', ' end'], 'run strike="0" must clear inherited strike');
+    assert.equal(byStart('Child cleared').strike, undefined, 'child style strike="0" must clear parent strike');
+    const dbl = byStart('Cross plain');
+    assert.deepEqual((dbl.strike || []).map(([a, z]) => dbl.text.slice(a, z)), ['Cross'], 'run dstrike="false" must clear inherited dstrike');
+
+    const links = byStart('Google link');
+    assert.deepEqual((links.u || []).map(([a, z]) => links.text.slice(a, z)), ['real underline'], 'Google Docs and localized Hyperlink styles must not underline');
+
+    const chem = byStart('H2O');
+    assert.deepEqual((chem.sub || []).map(([a, z]) => chem.text.slice(a, z)), ['2'], 'character style subscript');
+    assert.deepEqual((chem.sup || []).map(([a, z]) => chem.text.slice(a, z)), ['2'], 'character style superscript (with baseline override)');
+
+    const para = byStart('Alpha');
+    assert.equal(para.text, 'Alpha\n\nBeta', 'consecutive <w:br/> must stay two breaks');
+    assert.equal(para.breaks, true);
+    assert.deepEqual((para.strong || []).map(([a, z]) => para.text.slice(a, z)), ['Beta'], 'bold offset stays aligned after double break');
+
+    const quote = ch.blocks.find((b) => b.kind === 'quote');
+    assert.equal(quote.text, 'Quote line one\nquote line two\n\nquote line four', 'quotation keeps single and double line breaks');
+    assert.equal(quote.breaks, true);
+
+    assert.equal(ch.footnotes.length, 1);
+    assert.deepEqual(ch.footnotes[0].paragraphs, ['First note line\nsecond note line.', 'Before gap\n\nafter gap.'], 'footnote keeps single and double line breaks');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

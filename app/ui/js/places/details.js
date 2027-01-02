@@ -6,11 +6,13 @@ import { A, agentName, api, coverOf, nameless, newCover, refresh } from '../arch
 import { marksGo } from '../adding.js';
 import { askOpen, showQuestion } from '../ask.js';
 import { bookQuestions, questionHref } from '../book-questions.js';
-import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadReadingSessions, renderDescription } from '../book-summary.js';
+import { bookSummary, cachedReadingSessions, cleanChapterLabel, fitBalancedTitle, fmtDate, loadReadingSessions, renderDescription, setTitleContent } from '../book-summary.js';
 import { emit, on } from '../bus.js';
 import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { iso as localIso } from '../mind/dates.js';
+import { toNote } from '../mind/folders.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
@@ -129,7 +131,7 @@ function makeBookNames(w, box, cls) {
   takesBack(box, () => given);
   const held = h('div', { class: cls }, names);
   box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
-  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault(); });
   return { el: held, sync: () => names.sync() };
 }
 
@@ -178,8 +180,8 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
       box.value = line(box.value); box.setSelectionRange(at, at);
     };
     box.addEventListener('focus', () => { was = kept; });
-    box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); wait = setTimeout(keep, 900); });
-    box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
+    box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); if (id !== 'collections') wait = setTimeout(keep, 900); });
+    box.addEventListener('change', () => { if (!document.hasFocus() && document.activeElement === box) return; if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
     const tpl = id === 'note' ? makeBookNames(w, box, 'det-names') : null;
     rows.push({
@@ -232,8 +234,12 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   const dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; };
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
   const addedRow = row('Added later');
+  let sheetAddedSig = null;
   function sayAdded() {
     const cameLater = (A.get(w.id) || w).addedLater?.texts || [];
+    const sig = cameLater.map(t => `${t.id}:${t.title}`).join('|');
+    if (sig === sheetAddedSig) return;
+    sheetAddedSig = sig;
     addedRow.hidden = !cameLater.length;
     addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' },
       cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
@@ -242,8 +248,11 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   sayAdded();
 
   const movedRow = row('Marks');
+  let sheetMovedSig = null;
   function sayMoved() {
     const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    if (moved === sheetMovedSig) return;
+    sheetMovedSig = moved;
     movedRow.hidden = !moved;
     movedRow.replaceChildren(movedRow.firstChild, h('div', { class: 'det-cover' },
       h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`),
@@ -326,14 +335,17 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   };
 }
 
-export function mountDetails(page, app, w) {
+export function mountDetails(page, app, w, route = null) {
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   let dead = false;
   let pageModel = createBookPageModel(w);
   let sessions = [];
   let overallPace = cachedReadingSessions()?.overallPace || null;
   let excerpt = { kind: '', textId: '', title: '', lines: [], loaded: false };
-  let activeSlipIndex = -1;
-  let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
+  let activeSlipIndex = typeof rs?.slip === 'number' ? rs.slip : -1;
+  let activeTab = typeof rs?.tab === 'string' ? rs.tab : 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
+  let pendingListScroll = typeof rs?.scroll === 'number' && rs.scroll > 0 ? rs.scroll : null;
   let hoverPage = null; // { frac, page, chapter, label } | null
   let hoverBand = null; // { id, label, band } | null
   let userListScrollAt = 0;
@@ -576,7 +588,7 @@ export function mountDetails(page, app, w) {
     } else {
       activeSlipIndex = -1;
       if (pageModel.scanOnly) activeTab = 'chapters';
-      else activeTab = progress > 0 ? 'chapters' : 'opening';
+      else if (activeTab !== 'chapters') activeTab = progress > 0 ? 'chapters' : 'opening';
     }
     model.revision = ++revision;
   }
@@ -771,8 +783,12 @@ export function mountDetails(page, app, w) {
       target?.focus({ preventScroll: true });
     }
   }
+  let pageAddedSig = null;
   function sayPageAdded() {
     const cameLater = (A.get(w.id) || w).addedLater?.texts || [];
+    const sig = cameLater.map(t => `${t.id}:${t.title}`).join('|');
+    if (sig === pageAddedSig) return;
+    pageAddedSig = sig;
     addedRow.hidden = !cameLater.length;
     if (!cameLater.length) { addedRow.replaceChildren(); return; }
     addedRow.replaceChildren(
@@ -781,8 +797,11 @@ export function mountDetails(page, app, w) {
         cameLater.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)),
         h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
   }
+  let pageMovedSig = null;
   function sayPageMoved() {
     const moved = (A.annotations || []).filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+    if (moved === pageMovedSig) return;
+    pageMovedSig = moved;
     movedRow.hidden = !moved;
     if (!moved) { movedRow.replaceChildren(); return; }
     movedRow.replaceChildren(
@@ -793,11 +812,15 @@ export function mountDetails(page, app, w) {
   }
 
   const mendedRow = h('div', { class: 'bs-action-row bs-mended', hidden: true });
+  let pageMendedSig = null;
   function sayPageMended() {
     const m = (A.get(w.id) || w).scanMended;
-    mendedRow.hidden = !(m && m.count > 0);
-    if (!m || !(m.count > 0)) { mendedRow.replaceChildren(); return; }
-    const bw = Number.isInteger(m.brokenWords) ? m.brokenWords : m.count;
+    const bw = m && Number.isInteger(m.brokenWords) ? m.brokenWords : (m?.count || 0);
+    const sig = m && m.count > 0 ? `${m.count}:${bw}` : '';
+    if (sig === pageMendedSig) return;
+    pageMendedSig = sig;
+    mendedRow.hidden = !sig;
+    if (!sig) { mendedRow.replaceChildren(); return; }
     const label = bw > 0 ? `Alexandria mended ${count(bw, 'broken word')}` : 'Alexandria tidied the scan';
     mendedRow.replaceChildren(
       h('span', { class: 'bs-action-label' }, 'Text'),
@@ -829,8 +852,45 @@ export function mountDetails(page, app, w) {
 
   const descSlot = h('div', { class: 'bs-desc-slot', hidden: true });
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
-  const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, descSlot, noteWrap, addedRow, movedRow, mendedRow, metaLine);
+  const linkedRow = h('div', { class: 'bs-action-row bs-linked-row', hidden: true });
+  async function loadBookBacklinks() {
+    try {
+      const res = await api('GET', `/api/works/${encodeURIComponent(w.id)}/backlinks`);
+      if (dead || !linkedRow.isConnected) return;
+      const seen = new Set();
+      const notes = (res?.backlinks || []).filter(b => b?.path && !seen.has(b.path) && seen.add(b.path));
+      linkedRow.hidden = !notes.length;
+      if (!notes.length) return;
+      linkedRow.replaceChildren(
+        h('span', { class: 'bs-action-label' }, 'Linked from'),
+        h('span', { class: 'bs-action-items' },
+          ...notes.slice(0, 8).map(b => h('a', { class: 'word', href: toNote(b.path) }, b.title || b.path)),
+          notes.length > 8 ? h('span', { class: 'bs-action-val' }, `+${notes.length - 8} more`) : null),
+      );
+    } catch {}
+  }
+  loadBookBacklinks();
+  const ocrMetaRow = h('p', { class: 'bs-meta-row bs-ocr', hidden: true });
+  const shelfMetaRow = h('p', { class: 'bs-meta-row', hidden: true });
+  const footMetaSpan = h('span', { hidden: true });
+  const footMetaRow = h('p', { class: 'bs-meta-row bs-meta-foot' }, footMetaSpan, editBtn);
+  const metaLine = h('div', { class: 'bs-meta-line' }, ocrMetaRow, shelfMetaRow, footMetaRow);
+  const underEl = h('div', { class: 'bs-under' }, descSlot, noteWrap, addedRow, movedRow, mendedRow, linkedRow, metaLine);
+
+  // Persistent Still reading control inside factsEl so late redraws never detach it.
+  const stillSep = h('span', { class: 'sep', 'aria-hidden': 'true' }, '·');
+  const stillBtn = h('button', {
+    type: 'button',
+    class: 'word still-reading',
+    onclick() {
+      stillReading(w);
+      rebuildData();
+      renderAll();
+      openBtn.focus({ preventScroll: true });
+    },
+  }, 'Still reading');
+  let lastFactsKey = null;
+  let lastShowStill = false;
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -854,12 +914,18 @@ export function mountDetails(page, app, w) {
 
   // ---- Header & Left Under-Table Rendering ----
   let renderedDesc = null;
+  let renderedTitle = null;
   function renderHeader() {
     const by = (w.author || '') + (w.translator ? ` · translated by ${w.translator}` : '');
     byEl.textContent = by;
     byEl.hidden = !by;
-    titleEl.textContent = w.title || w.id;
-    Object.assign(titleEl.dataset, capitals(w.title || w.id).dataset || {});
+    const titleStr = w.title || w.id;
+    if (titleStr !== renderedTitle) {
+      renderedTitle = titleStr;
+      setTitleContent(titleEl, titleStr);
+      Object.assign(titleEl.dataset, capitals(titleStr).dataset || {});
+      requestAnimationFrame(() => { if (!dead && titleEl.isConnected) fitBalancedTitle(titleEl); });
+    }
 
     const sum = bookSummary(w, { sessions, overallPace, pageModel });
     const progress = model.progress;
@@ -875,15 +941,34 @@ export function mountDetails(page, app, w) {
       isFresh && w.acquired ? (w.acquired === localIso() ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
-    factsEl.hidden = !facts.length;
-    factsEl.replaceChildren(...facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)])));
-
-    if (lastLineChoice(w) === 'read') factsEl.append(h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
-      h('button', { type: 'button', class: 'word still-reading', onclick() {
-        stillReading(w); rebuildData(); renderAll(); openBtn.focus({ preventScroll: true });
-      } }, 'Still reading'));
+    const showStill = lastLineChoice(w) === 'read';
+    const factsKey = facts.map(String).join('\0');
+    factsEl.hidden = !facts.length && !showStill;
+    if (factsKey !== lastFactsKey || showStill !== lastShowStill) {
+      if (factsKey !== lastFactsKey) {
+        while (factsEl.firstChild && factsEl.firstChild !== stillSep && factsEl.firstChild !== stillBtn) {
+          factsEl.firstChild.remove();
+        }
+        const before = stillSep.parentElement === factsEl ? stillSep : (stillBtn.parentElement === factsEl ? stillBtn : null);
+        const nodes = facts.flatMap((f, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', null, f)] : [h('span', null, f)]));
+        for (const n of nodes) factsEl.insertBefore(n, before);
+        lastFactsKey = factsKey;
+      }
+      if (showStill) {
+        if (facts.length) {
+          if (stillSep.parentElement !== factsEl) factsEl.insertBefore(stillSep, stillBtn.parentElement === factsEl ? stillBtn : null);
+        } else {
+          stillSep.remove();
+        }
+        if (stillBtn.parentElement !== factsEl) factsEl.append(stillBtn);
+      } else {
+        stillSep.remove();
+        stillBtn.remove();
+      }
+      lastShowStill = showStill;
+    }
     const label = sum.openWord;
-    openBtn.textContent = label;
+    if (openBtn.textContent !== label) openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
 
     const rawDesc = typeof w.description === 'string' ? w.description.trim() : '';
@@ -915,13 +1000,15 @@ export function mountDetails(page, app, w) {
     if (w.lastOpened) footParts.push(`Last opened ${fmtDate(w.lastOpened)}`);
     else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
 
-    const rowsMeta = [];
-    if (w.machineReading) rowsMeta.push(h('p', { class: 'bs-meta-row bs-ocr' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language)));
-    if (shelfParts.length) rowsMeta.push(h('p', { class: 'bs-meta-row' }, shelfParts.join(' · ')));
-    rowsMeta.push(h('p', { class: 'bs-meta-row bs-meta-foot' },
-      footParts.length ? h('span', null, footParts.join(' · ')) : null,
-      editBtn));
-    metaLine.replaceChildren(...rowsMeta);
+    const ocrText = w.machineReading ? 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language) : '';
+    ocrMetaRow.hidden = !ocrText;
+    if (ocrMetaRow.textContent !== ocrText) ocrMetaRow.textContent = ocrText;
+    const shelfText = shelfParts.join(' · ');
+    shelfMetaRow.hidden = !shelfText;
+    if (shelfMetaRow.textContent !== shelfText) shelfMetaRow.textContent = shelfText;
+    const footText = footParts.join(' · ');
+    footMetaSpan.hidden = !footText;
+    if (footMetaSpan.textContent !== footText) footMetaSpan.textContent = footText;
   }
 
   // ---- Open a slip (mark/note -> Reader at mark; question -> Reader at exact line with answer open) ----
@@ -978,72 +1065,148 @@ export function mountDetails(page, app, w) {
     }
 
     tabsEl.hidden = !items.length;
+    const existingTabs = [...tabsEl.querySelectorAll('.bs-tab')];
+    const sameTabIds = existingTabs.length === items.length && existingTabs.every((btn, i) => btn.dataset.tab === items[i][0]);
+    if (sameTabIds) {
+      items.forEach(([id, label], i) => {
+        const btn = existingTabs[i];
+        btn.classList.toggle('on', activeTab === id);
+        btn.setAttribute('aria-selected', String(activeTab === id));
+        if (btn.textContent !== label) btn.textContent = label;
+      });
+      return;
+    }
+    const focusedTab = tabsEl.contains(document.activeElement) ? document.activeElement?.dataset?.tab || null : null;
     tabsEl.replaceChildren(...items.map(([id, label]) =>
       h('button', {
         type: 'button',
         role: 'tab',
+        'data-tab': id,
         class: 'bs-tab' + (activeTab === id ? ' on' : ''),
         'aria-selected': String(activeTab === id),
         onclick: () => { activeTab = id; syncActiveSlipForTab(id); renderRight(); drawBook(); },
       }, label)));
+    if (focusedTab) {
+      (tabsEl.querySelector(`.bs-tab[data-tab="${CSS.escape(focusedTab)}"]`) || tabsEl.querySelector('.bs-tab.on'))?.focus({ preventScroll: true });
+    }
   }
 
   // ---- Right-hand Focused Passage (the passage ITSELF is the clickable link — no "Open at this note" button!) ----
+  let lastFocusSig = '';
+  let currentFocusSlip = null;
+  function patchFocusLink(key, { cls, href, onclick, children }) {
+    const prev = focusEl.firstElementChild;
+    if (prev && prev.tagName === 'A' && prev.dataset.focusKey === key) {
+      prev.className = cls;
+      if (prev.getAttribute('href') !== href) prev.setAttribute('href', href);
+      prev.onclick = onclick || null;
+      prev.replaceChildren(...children.filter(Boolean));
+      return;
+    }
+    const hadFocus = focusEl.contains(document.activeElement);
+    const link = h('a', {
+      class: cls,
+      'data-focus-key': key,
+      href,
+      ...(onclick ? { onclick } : {}),
+    }, ...children.filter(Boolean));
+    focusEl.replaceChildren(link);
+    if (hadFocus) link.focus({ preventScroll: true });
+  }
+
   function renderFocus() {
-    focusEl.hidden = false;
     const slips = model.slips;
 
     if ((activeTab === 'marks' || activeTab === 'notes' || activeTab === 'questions') && slips.length && activeSlipIndex >= 0) {
       const a = slips[activeSlipIndex];
       const targetHref = slipHref(a);
       const where = [a.chapLabel, `p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      focusEl.hidden = false;
+      currentFocusSlip = a;
       if (a.isQuestion) {
         const whoDate = [a.two ? a.agents.map(agentName).join(' · ') : agentName(a.agent), a.date ? fmtDate(a.date) : ''].filter(Boolean).join(' · ');
-        const link = h('a', {
-          class: 'bs-focus-link',
+        const sig = `q|${a.id}|${targetHref}|${where}|${whoDate}|${a.question || ''}|${a.answer || ''}|${a.agent || ''}`;
+        if (sig === lastFocusSig && focusEl.firstElementChild) return;
+        lastFocusSig = sig;
+        patchFocusLink('q:' + a.id, {
+          cls: 'bs-focus-link',
           href: targetHref,
-          onclick: e => { e.preventDefault(); openSlip(a); },
-        },
-        h('span', { class: 'bs-focus-where' },
-          h('span', null, where),
-          whoDate ? h('span', null, whoDate) : null),
-        h('p', { class: 'bs-focus-q', dir: 'auto' }, a.question),
-        a.answer ? h('p', { class: 'bs-focus-ans', 'data-agent': a.agent, dir: 'auto' }, a.answer) : null);
-        focusEl.replaceChildren(link);
+          onclick: e => { e.preventDefault(); openSlip(currentFocusSlip); },
+          children: [
+            h('span', { class: 'bs-focus-where' },
+              h('span', null, where),
+              whoDate ? h('span', null, whoDate) : null),
+            h('p', { class: 'bs-focus-q', dir: 'auto' }, a.question),
+            a.answer ? h('p', { class: 'bs-focus-ans', 'data-agent': a.agent, dir: 'auto' }, a.answer) : null,
+          ],
+        });
         return;
       }
-      const link = h('a', { class: 'bs-focus-link', href: targetHref },
-        h('span', { class: 'bs-focus-where' },
-          h('span', null, where),
-          a.date ? h('span', null, fmtDate(a.date)) : null),
-        a.quote ? h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, wrapQuote(a.quote)) : null,
-        a.hasNote ? h('p', { class: 'bs-focus-note', dir: 'auto' }, a.note) : null);
-      focusEl.replaceChildren(link);
+      const dateStr = a.date ? fmtDate(a.date) : '';
+      const noteHtml = a.hasNote ? inlineMarkdownHtml(a.note, { ellipsis: false }) : '';
+      const sig = `m|${a.id}|${targetHref}|${where}|${dateStr}|${a.quote || ''}|${noteHtml}`;
+      if (sig === lastFocusSig && focusEl.firstElementChild) return;
+      lastFocusSig = sig;
+      patchFocusLink('m:' + a.id, {
+        cls: 'bs-focus-link',
+        href: targetHref,
+        children: [
+          h('span', { class: 'bs-focus-where' },
+            h('span', null, where),
+            dateStr ? h('span', null, dateStr) : null),
+          a.quote ? h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, wrapQuote(a.quote)) : null,
+          a.hasNote ? h('p', { class: 'bs-focus-note', dir: 'auto', html: noteHtml }) : null,
+        ],
+      });
       return;
     }
 
     if (pageModel.scanOnly) {
-      focusEl.replaceChildren(
-        h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
+      focusEl.hidden = false;
+      const href = openTarget(w.id);
+      const sig = `scan|${href}|${pageModel.total}`;
+      if (sig === lastFocusSig && focusEl.firstElementChild) return;
+      lastFocusSig = sig;
+      patchFocusLink('scan', {
+        cls: 'bs-focus-link',
+        href,
+        children: [
           h('span', { class: 'bs-focus-where' }, h('span', null, `Pictures only · ${count(pageModel.total, 'page')}`)),
-          h('p', { class: 'bs-opening-scene' }, 'Scanned pages without text.')));
+          h('p', { class: 'bs-opening-scene' }, 'Scanned pages without text.'),
+        ],
+      });
       return;
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
+      focusEl.hidden = false;
       const pausedPlace = store.get('place.' + w.id, null);
       const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
       const where = through(w) ? exLabel : ['Where you paused', exLabel, `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
-      focusEl.replaceChildren(
-        h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
+      const href = openTarget(w.id);
+      const openedStr = w.lastOpened ? fmtDate(w.lastOpened) : '';
+      const sig = `paused|${href}|${where}|${openedStr}|${excerpt.lines[0]}`;
+      if (sig === lastFocusSig && focusEl.firstElementChild) return;
+      lastFocusSig = sig;
+      patchFocusLink('paused', {
+        cls: 'bs-focus-link',
+        href,
+        children: [
           h('span', { class: 'bs-focus-where' },
             h('span', null, where),
-            w.lastOpened ? h('span', null, fmtDate(w.lastOpened)) : null),
-          h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, excerpt.lines[0])));
+            openedStr ? h('span', null, openedStr) : null),
+          h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, excerpt.lines[0]),
+        ],
+      });
       return;
     }
 
     if (activeTab === 'opening' && excerpt.lines.length) {
+      focusEl.hidden = false;
+      const href = openTarget(w.id);
+      const sig = `opening|${href}|${excerpt.lines.join('\n')}`;
+      if (sig === lastFocusSig && focusEl.firstElementChild) return;
+      lastFocusSig = sig;
       const body = excerpt.lines.map(line => {
         const scene = /^SCENE:\s*(.*)$/i.exec(line);
         if (scene) return h('p', { class: 'bs-opening-scene', dir: 'auto' }, scene[1]);
@@ -1051,24 +1214,84 @@ export function mountDetails(page, app, w) {
         if (sp) return h('p', { class: 'bs-opening-p', dir: 'auto' }, h('span', { class: 'bs-speaker' }, sp[1]), sp[2]);
         return h('p', { class: 'bs-opening-p', dir: 'auto' }, line);
       });
-      focusEl.replaceChildren(h('a', { class: 'bs-focus-link bs-opening-link', href: openTarget(w.id) }, ...body));
+      patchFocusLink('opening', { cls: 'bs-focus-link bs-opening-link', href, children: body });
       return;
     }
 
+    lastFocusSig = '';
     focusEl.hidden = true;
     focusEl.replaceChildren();
   }
 
-  // ---- Virtualized / Fast List Renderer (handles 2,000 marks effortlessly + keeps place on hover!) ----
+  // ---- Virtualized / Fast List Renderer (handles 2,000 marks effortlessly + keeps place, focus & presses!) ----
   const ROW_H_EST = 54;
   let virtState = null;
 
+  function patchSlipRow(row, { a, idx }) {
+    row._slip = a;
+    row._slipIdx = idx;
+    const isAct = idx === activeSlipIndex;
+    const isVirt = row.classList.contains('bs-virt-row');
+    row.className = 'bs-item' + (isAct ? ' active' : '') + (a.isQuestion ? ' is-question' : '') + (isVirt ? ' bs-virt-row' : '');
+    const href = slipHref(a);
+    if (row.getAttribute('href') !== href) row.setAttribute('href', href);
+    row.dataset.slipIdx = String(idx);
+    row.dataset.slipId = String(a.id || '');
+    const pg = row.querySelector('.bs-pg');
+    const pgText = `p.\u00a0${pageModel.formatPage(a.page)}`;
+    if (pg && pg.textContent !== pgText) pg.textContent = pgText;
+    const dot = row.querySelector('.bs-dot');
+    if (dot) {
+      dot.className = 'bs-dot' + (a.isQuestion ? ' is-question' : a.hasNote ? ' is-note' : '');
+      if (a.isQuestion && a.agent) dot.dataset.agent = a.agent;
+      else delete dot.dataset.agent;
+    }
+    const snip = row.querySelector('.bs-snip');
+    if (snip) {
+      const notePreview = a.hasNote ? plainLine(a.note, { maxWords: 24, maxChars: 140 }) : '';
+      const wantQ = a.isQuestion ? (a.question || '') : (a.quote || '');
+      const wantSub = a.isQuestion ? (a.answer || '') : notePreview;
+      const qEl = snip.querySelector('.bs-snip-q');
+      const subSel = a.isQuestion ? '.bs-snip-ans' : '.bs-snip-n';
+      const subEl = snip.querySelector(subSel);
+      if ((qEl?.textContent || '') !== wantQ || (subEl?.textContent || '') !== wantSub || Boolean(qEl) !== Boolean(wantQ) || Boolean(subEl) !== Boolean(wantSub)) {
+        snip.replaceChildren(...(a.isQuestion
+          ? [h('span', { class: 'bs-snip-q', dir: 'auto' }, a.question), a.answer ? h('span', { class: 'bs-snip-ans', dir: 'auto' }, a.answer) : null]
+          : [a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null, a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, notePreview) : null]).filter(Boolean));
+      }
+    }
+  }
+
   function renderList() {
-    listWrap.replaceChildren();
-    virtState = null;
+    const prevTab = virtState?.tab || null;
+    const prevScrollTop = virtState?.scroller?.scrollTop ?? 0;
+    const prevActive = listWrap.contains(document.activeElement) ? document.activeElement : null;
+    const prevFocusSlipId = prevActive?.closest?.('.bs-item')?.dataset?.slipId || null;
+    const prevFocusChId = prevActive?.closest?.('.bs-chap')?.dataset?.chId || null;
 
     if (activeTab === 'marks' || activeTab === 'notes' || activeTab === 'questions') {
       const items = visibleSlips();
+
+      // Patch plain list in place when the item identities have not changed (e.g. late page numbers or sittings).
+      if (items.length <= 240 && virtState?.kind === 'plain' && virtState.tab === activeTab) {
+        const rows = [...virtState.scroller.querySelectorAll('.bs-item')];
+        if (rows.length === items.length && rows.every((r, i) => r.dataset.slipId === String(items[i].a.id || ''))) {
+          for (let i = 0; i < items.length; i++) patchSlipRow(rows[i], items[i]);
+          virtState.items = items;
+          fitWholeRows(virtState.scroller, '.bs-item');
+          return;
+        }
+      }
+
+      // Patch virtualized list in place when staying on the same tab.
+      if (items.length > 240 && virtState?.kind === 'virt' && virtState.tab === activeTab) {
+        virtState.updateItems(items);
+        return;
+      }
+
+      listWrap.replaceChildren();
+      virtState = null;
+
       const scroller = h('div', { class: 'bs-list', role: 'list' });
       scroller.addEventListener('pointerenter', () => { pointerInList = true; });
       scroller.addEventListener('pointerleave', () => { pointerInList = false; });
@@ -1082,9 +1305,10 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           href: slipHref(a),
           'data-slip-idx': String(idx),
-          onclick: a.isQuestion ? (e => { e.preventDefault(); openSlip(a); }) : undefined,
-          onpointerenter: () => setActiveSlip(idx, { fromList: true }),
-          onfocus: () => setActiveSlip(idx, { fromList: true }),
+          'data-slip-id': String(a.id || ''),
+          onclick: e => { if (row._slip?.isQuestion) { e.preventDefault(); openSlip(row._slip); } },
+          onpointerenter: () => setActiveSlip(row._slipIdx, { fromList: true }),
+          onfocus: () => setActiveSlip(row._slipIdx, { fromList: true }),
         },
         h('span', { class: 'bs-dot' + (a.isQuestion ? ' is-question' : a.hasNote ? ' is-note' : ''), 'data-agent': a.isQuestion ? a.agent : null, 'aria-hidden': 'true' }),
         h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(a.page)}`),
@@ -1094,7 +1318,9 @@ export function mountDetails(page, app, w) {
             a.answer ? h('span', { class: 'bs-snip-ans', dir: 'auto' }, a.answer) : null)
           : h('span', { class: 'bs-snip' },
             a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
-            a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, a.note) : null));
+            a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, plainLine(a.note, { maxWords: 24, maxChars: 140 })) : null));
+        row._slip = a;
+        row._slipIdx = idx;
         return row;
       };
 
@@ -1102,11 +1328,20 @@ export function mountDetails(page, app, w) {
         scroller.append(...items.map(buildRow));
         listWrap.append(scroller);
         scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-item'), { passive: true });
-        virtState = { kind: 'plain', scroller, items, selector: '.bs-item' };
+        virtState = { kind: 'plain', tab: activeTab, scroller, items, selector: '.bs-item' };
+        if (prevTab === activeTab && prevScrollTop > 0) scroller.scrollTop = prevScrollTop;
+        if (prevFocusSlipId) {
+          scroller.querySelector(`.bs-item[data-slip-id="${CSS.escape(prevFocusSlipId)}"]`)?.focus({ preventScroll: true });
+        }
         requestAnimationFrame(() => {
           if (dead || !scroller.isConnected) return;
           fitWholeRows(scroller, '.bs-item');
-          syncActiveRow({ reveal: true });
+          if (pendingListScroll != null) {
+            scroller.scrollTop = pendingListScroll;
+            pendingListScroll = null;
+          } else if (prevTab !== activeTab) {
+            syncActiveRow({ reveal: true });
+          }
           fitWholeRows(scroller, '.bs-item');
         });
       } else {
@@ -1116,12 +1351,13 @@ export function mountDetails(page, app, w) {
         scroller.append(spacer);
         listWrap.append(scroller);
 
+        let curItems = items;
         const mounted = new Map(); // listPos -> DOM element (reused in place so keyboard focus is never torn out!)
         const paintWindow = () => {
           const top = scroller.scrollTop;
           const viewH = scroller.clientHeight || 500;
           const start = Math.max(0, Math.floor(top / rowH) - 8);
-          const end = Math.min(items.length, Math.ceil((top + viewH) / rowH) + 8);
+          const end = Math.min(curItems.length, Math.ceil((top + viewH) / rowH) + 8);
           const keep = new Set();
           for (let i = start; i < end; i++) keep.add(i);
           // Always keep a focused row mounted even while scrolling
@@ -1133,28 +1369,68 @@ export function mountDetails(page, app, w) {
           for (let i = end - 1; i >= start; i--) {
             let el = mounted.get(i);
             if (!el) {
-              el = buildRow(items[i]);
+              el = buildRow(curItems[i]);
               el.classList.add('bs-virt-row');
               el.style.top = (i * rowH) + 'px';
               el.style.height = rowH + 'px';
               mounted.set(i, el);
               spacer.insertBefore(el, anchor);
             } else {
-              el.classList.toggle('active', items[i].idx === activeSlipIndex);
+              patchSlipRow(el, curItems[i]);
+              el.style.top = (i * rowH) + 'px';
             }
             anchor = el;
           }
+        };
+        const updateItems = (nextItems) => {
+          curItems = nextItems;
+          virtState.items = nextItems;
+          spacer.style.height = (curItems.length * rowH) + 'px';
+          const byId = new Map();
+          for (const el of mounted.values()) {
+            if (el.dataset.slipId) byId.set(el.dataset.slipId, el);
+          }
+          mounted.clear();
+          const top = scroller.scrollTop;
+          const viewH = scroller.clientHeight || 500;
+          const start = Math.max(0, Math.floor(top / rowH) - 8);
+          const end = Math.min(curItems.length, Math.ceil((top + viewH) / rowH) + 8);
+          const used = new Set();
+          for (let i = start; i < end; i++) {
+            const id = String(curItems[i].a.id || '');
+            const reuse = byId.get(id);
+            if (reuse) {
+              patchSlipRow(reuse, curItems[i]);
+              reuse.style.top = (i * rowH) + 'px';
+              mounted.set(i, reuse);
+              used.add(reuse);
+            }
+          }
+          const focused = document.activeElement?.closest?.('.bs-virt-row');
+          for (const el of byId.values()) {
+            if (!used.has(el) && el !== focused) el.remove();
+          }
+          paintWindow();
+          fitWholeRows(scroller, null, rowH);
         };
         scroller.addEventListener('scroll', () => {
           if (pointerInList) userListScrollAt = Date.now();
           paintWindow();
           syncListFade(scroller, null, rowH);
         }, { passive: true });
+        if (prevTab === activeTab && prevScrollTop > 0) scroller.scrollTop = prevScrollTop;
         paintWindow();
-        virtState = { kind: 'virt', scroller, items, rowH, paintWindow };
+        virtState = { kind: 'virt', tab: activeTab, scroller, items: curItems, rowH, paintWindow, updateItems };
+        if (prevFocusSlipId) {
+          scroller.querySelector(`.bs-item[data-slip-id="${CSS.escape(prevFocusSlipId)}"]`)?.focus({ preventScroll: true });
+        }
         requestAnimationFrame(() => {
           if (dead || !scroller.isConnected) return;
           fitWholeRows(scroller, null, rowH);
+          if (pendingListScroll != null) {
+            scroller.scrollTop = pendingListScroll;
+            pendingListScroll = null;
+          }
           paintWindow();
         });
       }
@@ -1162,12 +1438,48 @@ export function mountDetails(page, app, w) {
     }
 
     // Chapters / sections list (unnamed texts still count for pages, but have no row in the list)
-    const scroller = h('div', { class: 'bs-chaps', role: 'list' });
     const pausedPlace = store.get('place.' + w.id, null);
     const currentId = store.get('last.' + w.id, null) || pausedPlace?.textId;
     const fChaps = foundChapters();
     const chaps = fChaps.length ? fChaps : pageModel.chapters.filter(c => c.label);
     const activeHeadingIdx = fChaps.length ? headingIndexAt(w, pausedPlace || (currentId ? { textId: currentId } : null)) : -1;
+
+    // Patch existing chapter rows in place when the row keys match (e.g. headings or sessions arrived).
+    if (chaps.length && virtState?.kind === 'chapters' && virtState.tab === activeTab) {
+      const existingRows = [...virtState.scroller.querySelectorAll('.bs-chap')];
+      const keysMatch = existingRows.length === chaps.length
+        && existingRows.every((r, i) => r.dataset.chId === (chaps[i].found ? chaps[i].key : chaps[i].id));
+      if (keysMatch) {
+        for (let i = 0; i < chaps.length; i++) {
+          const c = chaps[i];
+          const row = existingRows[i];
+          const clean = c.found ? c.label : cleanChapterLabel(c.label);
+          const rowKey = c.found ? c.key : c.id;
+          const isHere = c.found
+            ? (model.progress > 0 && (activeHeadingIdx >= 0 ? c.headingIdx === activeHeadingIdx : (model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages)))
+            : (c.id === currentId || (model.progress > 0 && model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages));
+          const isRead = model.progress > 0 && c.f0 < model.progress && !isHere;
+          const isHover = (c.found ? hoverPage?.chapter?.key === rowKey : hoverPage?.chapter?.id === c.id);
+          row.className = `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`;
+          const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : `#reader/${c.id}`;
+          if (row.getAttribute('href') !== href) row.setAttribute('href', href);
+          row._chap = c;
+          row._clean = clean;
+          const nameEl = row.querySelector('.bs-chap-name');
+          if (nameEl && nameEl.textContent !== clean) nameEl.textContent = clean;
+          const pgEl = row.querySelector('.bs-pg');
+          const pgText = `p.\u00a0${pageModel.formatPage(c.startPage)}`;
+          if (pgEl && pgEl.textContent !== pgText) pgEl.textContent = pgText;
+        }
+        fitWholeRows(virtState.scroller, '.bs-chap');
+        return;
+      }
+    }
+
+    listWrap.replaceChildren();
+    virtState = null;
+
+    const scroller = h('div', { class: 'bs-chaps', role: 'list' });
     if (!chaps.length) {
       if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
@@ -1202,40 +1514,60 @@ export function mountDetails(page, app, w) {
         const incipit = isDup ? chapterIncipit(c.id, c.blockId) : '';
         const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
         const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : `#reader/${c.id}`;
-        scroller.append(h('a', {
+        const row = h('a', {
           class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
           role: 'listitem',
           'data-ch-id': rowKey,
           ...(c.found && c.blockId ? { 'data-text-id': c.id, 'data-block-id': c.blockId } : {}),
           href,
-          onclick: c.found && c.blockId
-            ? (e => {
-                if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-                e.preventDefault();
-                app.go(`#reader/${c.id}`, { state: { block: c.blockId, at: 0 } });
-              })
-            : undefined,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: !c.found && pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onclick: e => {
+            const cur = row._chap;
+            if (!cur?.found || !cur.blockId) return;
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            e.preventDefault();
+            app.go(`#reader/${cur.id}`, { state: { block: cur.blockId, at: 0 } });
+          },
+          onpointerenter: () => {
+            const cur = row._chap, lbl = row._clean;
+            if (!cur) return;
+            hoverPage = { frac: cur.f0, page: cur.startPage, chapter: cur, label: !cur.found && pageRange(cur.label) ? `p.\u00a0${pageModel.formatPage(cur.startPage)}` : `${lbl} · p.\u00a0${pageModel.formatPage(cur.startPage)}` };
+            drawBook();
+          },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
         h('span', { class: 'bs-chap-title' },
           h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
           incipitEl),
-        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`)));
+        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`));
+        row._chap = c;
+        row._clean = clean;
+        scroller.append(row);
       }
       if (dupIds.size) loadDuplicateIncipits([...dupIds], scroller);
     }
     listWrap.append(scroller);
     scroller.addEventListener('scroll', () => syncListFade(scroller, '.bs-chap'), { passive: true });
-    virtState = { kind: 'chapters', scroller, selector: '.bs-chap' };
+    virtState = { kind: 'chapters', tab: activeTab, scroller, selector: '.bs-chap' };
+    if (prevTab === activeTab && prevScrollTop > 0) scroller.scrollTop = prevScrollTop;
+    if (prevFocusChId) {
+      scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(prevFocusChId)}"]`)?.focus({ preventScroll: true });
+    }
     requestAnimationFrame(() => {
       if (dead || !scroller.isConnected) return;
       fitWholeRows(scroller, '.bs-chap');
-      const here = scroller.querySelector('.bs-chap.here');
-      if (here && here.offsetTop > scroller.clientHeight * 0.7) {
-        snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
+      if (pendingListScroll != null) {
+        scroller.scrollTop = pendingListScroll;
+        pendingListScroll = null;
         fitWholeRows(scroller, '.bs-chap');
+        return;
+      }
+      if (prevTab !== activeTab) {
+        const here = scroller.querySelector('.bs-chap.here');
+        if (here && here.offsetTop > scroller.clientHeight * 0.7) {
+          snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
+          fitWholeRows(scroller, '.bs-chap');
+        }
       }
     });
   }
@@ -1753,7 +2085,9 @@ export function mountDetails(page, app, w) {
     sessions = nextSessions;
     overallPace = nextPace;
     rebuildData();
-    renderAll();
+    // Sessions and pace only affect header facts, foot sittings summary, and canvas bands.
+    renderHeader();
+    drawBook();
   });
 
   if (!model.slips.length && !pageModel.scanOnly && pageModel.chapters.length) {
@@ -1796,11 +2130,12 @@ export function mountDetails(page, app, w) {
   }
 
   // ---- Resize, theme change, and keyboard shortcuts ----
-  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); });
+  const ro = new ResizeObserver(() => { renderer.invalidate(); drawBook(); fitVisibleList(); fitBalancedTitle(titleEl); });
   ro.observe(bookHit);
   ro.observe(listWrap);
-  document.fonts?.ready?.then(() => { if (!dead) fitVisibleList(); });
-  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); if (editSheet.isOpen()) editSheet.refresh(); });
+  ro.observe(head);
+  document.fonts?.ready?.then(() => { if (!dead) { fitVisibleList(); fitBalancedTitle(titleEl); } });
+  const offTheme = on('theme', () => { renderer.invalidate(); drawBook(); fitVisibleList(); fitBalancedTitle(titleEl); if (editSheet.isOpen()) editSheet.refresh(); });
   const offChanged = on('archive:changed', () => { rebuildData(); renderAll(); editSheet.refresh(); });
 
   const leaving = (urgent) => { keepNote({ keepalive: true, urgent }); editSheet.keepAll({ keepalive: true, urgent }); };
@@ -1821,6 +2156,7 @@ export function mountDetails(page, app, w) {
 
   return {
     follow: () => {},
+    snapshot: () => ({ state: { tab: activeTab, slip: activeSlipIndex, scroll: virtState?.scroller?.scrollTop || 0 } }),
     destroy: () => {
       dead = true;
       ro.disconnect();

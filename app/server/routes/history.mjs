@@ -116,6 +116,7 @@ export const routes = [
       // Marks and notes in a book: in turn with whatever else writes them, so that a note you are just writing is either
       // there before, and nothing is brought back over it, or comes after.
       const marks = async () => {
+        if (page.versionId === 'absent') return restore({ noted: false });
         const was = await getPageVersionDetail(archiveDir, page);
         const goes = body?.expectedCurrentRev === undefined || body.expectedCurrentRev === was.currentRev;
         if (goes && was.domain === 'annotations') await keepPrivateBack(archiveDir, was.currentText, was.text);

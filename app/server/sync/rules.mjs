@@ -38,6 +38,7 @@ import {
   unionPresses,
   withoutHiddenRules,
 } from './rules-presses.mjs';
+import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -56,14 +57,16 @@ const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
 function oneLegacyRule(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, closedAt: _c, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
+  const closedAt = [a.closedAt, b.closedAt].filter((d) => typeof d === 'string' && d).sort().at(-1);
   const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
   const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
   return {
     ...rest,
     label: first.label || second.label || '',
     ...(added ? { added } : {}),
+    ...(closedAt ? { closedAt } : {}),
     ...(files?.length ? { files } : {}),
     ...(fromRename ? { fromRename } : {}),
     ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}),
@@ -322,9 +325,14 @@ async function readAll(archiveDir) {
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return null;
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, RULES_REL, err);
+      throw httpReadError(RULES_REL, err);
+    }
     throw err;
   });
   if (text !== null) {
+    clearUnreadableFile(archiveDir, RULES_REL);
     const st = await fs.stat(file).catch(() => null);
     mainMtime = st ? Math.round(st.mtimeMs) : 0;
     try {
@@ -354,6 +362,7 @@ async function readAll(archiveDir) {
     try {
       const copyText = await fs.readFile(copyPath, 'utf8');
       const other = parsed(copyText);
+      clearUnreadableFile(archiveDir, `privacy/${name}`);
       if (!isObject(other)) {
         hasUnreadableCopy = true;
         continue;
@@ -362,7 +371,8 @@ async function readAll(archiveDir) {
       copyDocs.push(other);
       copyMtimes.push(st ? Math.round(st.mtimeMs) : 0);
       copies.push(copyPath);
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) noteUnreadableFile(archiveDir, `privacy/${name}`, err);
       hasUnreadableCopy = true;
     }
   }
@@ -748,7 +758,7 @@ export async function settleRules(archiveDir, { deferTrash = false } = {}) {
   }
 
   if ((didChange || trashedAny) && before?.ready) {
-    await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+    await noteOwnRulesWrite(archiveDir, before.sig, before.maxUpdatedMs).catch(() => {});
   }
   return didChange || trashedAny;
 }
@@ -760,7 +770,7 @@ export const withRules = (archiveDir, work) =>
     const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     const result = await work();
     if (before?.ready) {
-      await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+      await noteOwnRulesWrite(archiveDir, before.sig, before.maxUpdatedMs).catch(() => {});
     }
     return result;
   });

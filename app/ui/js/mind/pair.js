@@ -85,16 +85,18 @@ export function attachPair(P, initialPath = null) {
     place.replaceChildren();
   }
 
-  function openNote(path, { at = null, focus = true, remember = true } = {}) {
+  function openNote(path, { at = null, folder = '', called = '', focus = true, remember = true } = {}) {
     unmountLeaf();
     shown = true;
-    besidePath = path;
+    besidePath = path || null;
     pane.hidden = false;
     P.page.classList.add('has-beside');
     const mine = seq;
-    const top = at ? 0 : savedScroll(P.path, path);
+    const top = path && !at ? savedScroll(P.path, path) : 0;
     leaf = openBesideNote(place, {
-      path,
+      path: path || null,
+      folder,
+      called,
       at,
       top,
       named(newPath) {
@@ -189,6 +191,7 @@ export function attachPair(P, initialPath = null) {
 
     input.addEventListener('input', () => { void refreshList(); });
     input.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'ArrowDown' && items.length) {
         e.preventDefault();
         active = (active + 1) % items.length;
@@ -225,7 +228,7 @@ export function attachPair(P, initialPath = null) {
   }
 
   P.openBeside = (path = null, opts = {}) => {
-    if (path) openNote(path, opts);
+    if (path || opts?.called != null || opts?.folder != null) openNote(path || null, opts);
     else openChooser();
   };
   P.closeBeside = close;
