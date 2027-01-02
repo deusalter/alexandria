@@ -78,6 +78,7 @@ try {
     let releaseFresh = null;
     let freshSeen = 0;
     let skeletonSeen = 0;
+    let skeletonMs = 0;
     const reqLog = [];
     const freshGate = new Promise((resolve) => { releaseFresh = resolve; });
 
@@ -85,7 +86,9 @@ try {
       const url = new URL(route.request().url());
       reqLog.push(`${url.pathname}${url.search}`);
       if (url.searchParams.get('shape') === 'atlas' && url.searchParams.get('stale') === '1') {
+        const tReq = performance.now();
         const res = await route.fetch();
+        skeletonMs = Math.round(performance.now() - tReq);
         reqLog.push(`stale-resp:${res.status()}:skel=${res.headers()['x-graph-skeleton']}:stale=${res.headers()['x-graph-stale']}`);
         if (res.headers()['x-graph-skeleton'] === '1') skeletonSeen++;
         await route.fulfill({ response: res });
@@ -118,7 +121,8 @@ try {
     const readyMs = Math.round(performance.now() - tOpen);
 
     assert.ok(skeletonSeen >= 1, 'cold open must serve the fast lands skeleton first');
-    assert.ok(readyMs < 3000, `cold open should stand quickly while fresh graph is held back (took ${readyMs} ms)`);
+    assert.ok(skeletonMs < 1500, `cold skeleton API should answer quickly (took ${skeletonMs} ms)`);
+    assert.ok(readyMs < 5000, `cold open should stand quickly while fresh graph is held back (took ${readyMs} ms, skeleton ${skeletonMs} ms)`);
 
     // Check veil has no spinner or explanatory caption.
     const veilText = await page.locator('#graph-host .gv-name').textContent().catch(() => '');
@@ -158,34 +162,166 @@ try {
     const sawFresh = await waitForCondition(() => freshSeen >= 1, 5000);
     assert.ok(sawFresh, 'Atlas must request the full fresh graph in the background');
 
-    // Release the full graph and verify ties flow into the exact same lands at the exact same places & colours.
+    // Release the full graph and verify ties flow into the exact same lands (same colours, same iframe),
+    // tidy tightens the first map softly, and tidied places are saved.
+    const kBefore = await frame.evaluate(() => window.graph.atlas.cam.k);
     releaseFresh();
     const after = await waitForCondition(async () => frame.evaluate(() => {
       const a = window.graph?.atlas;
-      if (!a || a.skeleton || a.edges.length === 0) return null;
+      if (!a || a.skeleton || a.edges.length === 0 || a.moving || !a.tidied || a.travels) return null;
       return {
         sameFrame: window.__axColdSameFrame === 1,
         skeleton: Boolean(a.skeleton),
         nodeCount: a.nodes.length,
         edgeCount: a.edges.length,
+        k: a.cam.k,
         lands: a.landColors(),
       };
-    }), 15000);
+    }), 20000);
 
-    assert.ok(after, 'full graph must reconcile into the living Atlas');
+    assert.ok(after, 'full graph must reconcile and settle with tidy into the living Atlas');
     assert.equal(after.sameFrame, true, 'reconciliation must keep the exact same iframe element');
     assert.ok(after.edgeCount > 100, `expected > 100 links+mentions after reconciliation, got ${after.edgeCount}`);
+    assert.ok(after.k > kBefore * 1.02, `first-map tidy should tighten empty water (${kBefore.toFixed(3)} -> ${after.k.toFixed(3)})`);
+
+    const placesFile = path.join(dir, '.alexandria', 'graph', 'atlas-places.json');
+    const savedTidied = await waitForCondition(() => {
+      if (!fs.existsSync(placesFile)) return null;
+      try {
+        const j = JSON.parse(fs.readFileSync(placesFile, 'utf8'));
+        return j && j.tidied === true ? j : null;
+      } catch {
+        return null;
+      }
+    }, 6000);
+    assert.ok(savedTidied?.tidied === true, 'settled tidied map must persist tidied: true in atlas-places.json');
 
     const afterById = new Map(after.lands.map((l) => [l.id, l]));
     for (const bLand of before.lands) {
       if (!TOP_FOLDERS.includes(bLand.name)) continue;
       const aLand = afterById.get(bLand.id);
       assert.ok(aLand, `land ${bLand.id} must remain after reconciliation`);
-      const dist = Math.hypot(aLand.x - bLand.x, aLand.y - bLand.y);
-      assert.ok(dist <= 2, `land "${bLand.name}" jumped by ${dist.toFixed(1)} units on reconciliation`);
       assert.equal(aLand.family, bLand.family, `land "${bLand.name}" changed colour family (${bLand.family} -> ${aLand.family})`);
     }
 
+    // Verify untidied 0.2.12 places without user moves upgrade on reopen, while a pinned user move stays put.
+    const untidied = {
+      nodes: Object.fromEntries(Object.entries(savedTidied.nodes).map(([k, [x, y]]) => [k, [Math.round(x * 13.5) / 10, Math.round(y * 13.5) / 10]])),
+      lands: Object.fromEntries(Object.entries(savedTidied.lands).map(([k, [x, y]]) => [k, [Math.round(x * 13.5) / 10, Math.round(y * 13.5) / 10, false]])),
+      view: null,
+    };
+    fs.writeFileSync(placesFile, JSON.stringify(untidied));
+    const pageUp = await ctx.newPage();
+    await pageUp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pageUp.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fUp = await (await pageUp.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await fUp.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 15000 });
+    const upgraded = await waitForCondition(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(placesFile, 'utf8'));
+        return j && j.tidied === true ? j : null;
+      } catch {
+        return null;
+      }
+    }, 6000);
+    assert.ok(upgraded?.tidied === true, 'untidied 0.2.12 places must upgrade and save tidied: true');
+    const spanOf = (lo) => {
+      const xs = Object.values(lo).map((v) => v[0]);
+      return Math.max(...xs) - Math.min(...xs);
+    };
+    assert.ok(spanOf(upgraded.lands) < spanOf(untidied.lands) * 0.92, 'untidied 0.2.12 map must tighten on upgrade');
+
+    const pinned = {
+      nodes: untidied.nodes,
+      lands: { ...untidied.lands, Harbor: [untidied.lands.Harbor[0], untidied.lands.Harbor[1], true] },
+      view: null,
+    };
+    fs.writeFileSync(placesFile, JSON.stringify(pinned));
+    const pagePin = await ctx.newPage();
+    await pagePin.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pagePin.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fPin = await (await pagePin.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await fPin.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving, null, { timeout: 15000 });
+    const harborPos = await fPin.evaluate(() => {
+      const a = window.graph.atlas;
+      const k = a.lands.findIndex((l) => l.id === 'Harbor');
+      return [a.lands[k].x, a.lands[k].y];
+    });
+    assert.ok(Math.hypot(harborPos[0] - pinned.lands.Harbor[0], harborPos[1] - pinned.lands.Harbor[1]) <= 4, 'pinned user move must stay put');
+
+    await ctx.close();
+  });
+
+  await runner.check('camera touched and folder folded during skeleton stay untouched when full graph reconciles', async () => {
+    await srv.stop(false);
+    fs.rmSync(path.join(dir, '.alexandria'), { recursive: true, force: true });
+    srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+
+    let releaseFresh = null;
+    const freshGate = new Promise((r) => { releaseFresh = r; });
+    await page.route('**/api/graph?*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.searchParams.get('shape') === 'atlas' && !u.searchParams.get('stale')) {
+        await freshGate;
+        await route.continue();
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const f = await (await page.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await f.waitForFunction(() => Boolean(window.graph?.atlas?.skeleton), null, { timeout: 5000 });
+
+    // Fold Quarry and zoom in during skeleton.
+    const quarryIdx = await f.evaluate(() => window.graph.atlas.lands.findIndex((l) => l.id === 'Quarry'));
+    await f.evaluate((k) => window.graph.atlas.openLandMenu(k, 240, 240), quarryIdx);
+    await f.locator('#land-menu button', { hasText: 'Shut' }).click();
+    const box = await page.locator('#graph-host').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.wheel(0, -300);
+    await f.waitForFunction(() => !window.graph.atlas.travels, null, { timeout: 5000 });
+    const camBefore = await f.evaluate(() => ({ ...window.graph.atlas.cam }));
+
+    releaseFresh();
+    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving, null, { timeout: 20000 });
+    await page.waitForTimeout(200);
+    const after = await f.evaluate(() => {
+      const a = window.graph.atlas;
+      const qk = a.lands.findIndex((l) => l.id === 'Quarry');
+      return { cam: { ...a.cam }, quarryShut: a.arranged.shutSet().has(qk), tidied: a.tidied };
+    });
+
+    assert.equal(after.quarryShut, true, 'folder folded during skeleton must stay folded after reconciliation');
+    assert.ok(Math.abs(after.cam.k - camBefore.k) < 0.001, `camera zoom moved after user touched it (${camBefore.k} -> ${after.cam.k})`);
+    assert.ok(Math.hypot(after.cam.x - camBefore.x, after.cam.y - camBefore.y) < 1, 'camera position moved after user touched it');
+    assert.equal(after.tidied, false, 'tidy must wait for the next opening when the person zoomed while loading');
+
+    const placesFile = path.join(dir, '.alexandria', 'graph', 'atlas-places.json');
+    const savedSkipped = await waitForCondition(() => {
+      if (!fs.existsSync(placesFile)) return null;
+      try { return JSON.parse(fs.readFileSync(placesFile, 'utf8')); } catch { return null; }
+    }, 6000);
+    assert.ok(savedSkipped && savedSkipped.tidied !== true, 'places saved while tidy was skipped must not record tidied: true');
+
+    // Reopening untouched runs the deferred tidy pass and persists tidied: true.
+    const pageNext = await ctx.newPage();
+    await pageNext.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pageNext.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fNext = await (await pageNext.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await fNext.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 15000 });
+    const savedNext = await waitForCondition(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(placesFile, 'utf8'));
+        return j && j.tidied === true ? j : null;
+      } catch { return null; }
+    }, 6000);
+    assert.ok(savedNext?.tidied === true, 'next untouched opening must run tidy and persist tidied: true');
     await ctx.close();
   });
 

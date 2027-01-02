@@ -146,6 +146,12 @@ async function begin() {
     for (const c of x.kids) shiftLandInFirst(c, dx, dy);
   };
   let anyPinned = false;
+  let userMovedAny = Object.keys(savedMoved).length > 0;
+  if (kept?.lands && typeof kept.lands === 'object') {
+    for (const v of Object.values(kept.lands)) {
+      if (Array.isArray(v) && v[2]) { anyPinned = true; userMovedAny = true; break; }
+    }
+  }
   lands.forEach((l, idx) => {
     const mv = savedMoved[l.id];
     if (!Array.isArray(mv) || mv.length < 2 || !Number.isFinite(mv[0]) || !Number.isFinite(mv[1])) return;
@@ -155,7 +161,10 @@ async function begin() {
     l.hy = l.y - (p ? p.y : 0);
     l.pinned = true;
     anyPinned = true;
+    userMovedAny = true;
   });
+  let didTidy = Boolean(stays >= 0.5 && kept?.tidied === true);
+  let needsUntidiedUpgrade = Boolean(stays >= 0.5 && kept && kept.tidied !== true && !userMovedAny);
   // When places cache is gone and a hand-placed land overlaps another, push unpinned lands apart once; pinned lands stay.
   if (!stays && anyPinned) {
     for (let pass = 0; pass < 24; pass++) {
@@ -214,7 +223,7 @@ async function begin() {
   let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
   let shutEasing = false, onlyEasing = false, colourT = 1, growing = false, fading = [];
   let stalePending = Boolean(graphRes?.stale);
-  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false;
+  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false, deferredFresh = null;
   let liveGen = 0;
 
   // ---------- the scheduler, the view ----------
@@ -410,7 +419,7 @@ async function begin() {
       return;
     }
     if (liveUpdating) {
-      staleReaskAfterLive = true;
+      deferredFresh = { freshGraph, startedGen };
       return;
     }
     if (liveGen > startedGen) {
@@ -474,13 +483,21 @@ async function begin() {
     moving = true;
     if (goal) worker.postMessage({ op: 'back', places: goal }, [goal.buffer]);
     goal = data.places;
-    if (tidy.length && data.alpha < tidy[0]) { tidy.shift(); together(goal); }
+    if (tidy.length && data.alpha < tidy[0]) {
+      if (userMovedAny || (!follows && followLand < 0)) {
+        tidy.length = 0;
+      } else {
+        tidy.shift();
+        together(goal);
+        if (tidy.length === 0) didTidy = true;
+      }
+    }
     if (follows && !drag && chosen < 0 && !still.matches) slow = 1;
     sched.nudge();
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = stays || isSkeleton ? [] : [0.42, 0.16];
+  const tidy = isSkeleton ? [] : (!stays ? [0.42, 0.16] : needsUntidiedUpgrade ? [0.16] : []);
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -558,15 +575,20 @@ async function begin() {
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
     clearTimeout(keeping);
-    if (moving || drag || !N || isSkeleton) return;
+    if (moving || drag || !N || isSkeleton || tidy.length > 0) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
-    if (far < 1) return;
+    if (far < 1 && !(needsUntidiedUpgrade && didTidy)) return;
     const keep = () => {
       const from = goal || at, r = v => Math.round(v * 10) / 10;
       keptAt = from.slice(0, 2 * N);
+      if (didTidy) needsUntidiedUpgrade = false;
       publishLayout(from);
-      const body = JSON.stringify({ nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])), lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])) });
+      const body = JSON.stringify({
+        nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
+        lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
+        ...(didTidy ? { tidied: true } : {}),
+      });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
     now ? keep() : (keeping = setTimeout(keep, 900));
@@ -934,8 +956,17 @@ async function begin() {
     mine();
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
-    if (drag.i >= 0) worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+    if (drag.i >= 0) {
+      userMovedAny = true;
+      needsUntidiedUpgrade = false;
+      tidy.length = 0;
+      worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+    }
     else if (drag.k >= 0) {
+      userMovedAny = true;
+      needsUntidiedUpgrade = false;
+      tidy.length = 0;
+      if (lands[drag.k]) lands[drag.k].pinned = true;
       drag.landAt = [wx - drag.off[0], wy - drag.off[1]];
       worker.postMessage({ op: 'land', k: drag.k, x: drag.landAt[0], y: drag.landAt[1] });
     }
@@ -958,8 +989,12 @@ async function begin() {
       return;
     }
     if (d.went) {
-      if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
+      if (d.i >= 0) {
+        userMovedAny = true;
+        worker.postMessage({ op: 'drop', i: d.i });
+      }
       else if (d.k >= 0) {
+        userMovedAny = true;
         worker.postMessage({ op: 'landDrop', k: d.k });
         const l = lands[d.k];
         if (l) {
@@ -1382,8 +1417,8 @@ async function begin() {
   }
   sched.loop(renderFrame);
   jump(whole_());
-  if (stays >= 0.5) publishLayout(at);
-  start(isSkeleton ? 0 : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
+  if (stays >= 0.5 && !needsUntidiedUpgrade) publishLayout(at);
+  start(isSkeleton ? 0 : needsUntidiedUpgrade ? (still.matches ? 0.14 : 0.26) : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
@@ -1554,6 +1589,9 @@ async function begin() {
             .then(r => (r.ok ? r.json() : null))
             .catch(() => null);
       if (!nextGraph || !Array.isArray(nextGraph.nodes)) return false;
+      if (!fromStale && !isSkeleton && !nextGraph.skeleton && atlasSig(nextGraph) === atlasSig(graph)) {
+        return true;
+      }
       const tStart = performance.now();
 
       const cur = goal || at;
@@ -1597,6 +1635,8 @@ async function begin() {
       const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
       const oldHoverId = hover >= 0 ? nodes[hover]?.id || null : null;
       const oldHoverLandId = hoverLand >= 0 ? lands[hoverLand]?.id || null : null;
+      const oldFollowLandId = followLand >= 0 ? lands[followLand]?.id || null : null;
+      const oldEnteredLandId = enteredLand >= 0 ? lands[enteredLand]?.id || null : null;
       const oldLitIds = litSet ? new Set([...litSet].map(i => nodes[i]?.id).filter(Boolean)) : null;
 
       const nextNodes = nextGraph.nodes;
@@ -1870,7 +1910,8 @@ async function begin() {
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
-      followLand = -1;
+      followLand = oldFollowLandId && newLandById.has(oldFollowLandId) ? newLandById.get(oldFollowLandId) : -1;
+      enteredLand = oldEnteredLandId && newLandById.has(oldEnteredLandId) ? newLandById.get(oldEnteredLandId) : -1;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
         const nextSet = new Set();
@@ -1907,8 +1948,20 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : wasSkeleton && !nextSkeleton ? (still.matches ? 0.02 : 0.035) : structuralChange ? 0.035 : 0;
+      const shouldTidyNow = wasSkeleton && !nextSkeleton && (!stays || needsUntidiedUpgrade) && !userMovedAny && (follows || followLand >= 0);
+      if (shouldTidyNow) {
+        tidy.length = 0;
+        tidy.push(...(stays ? [0.16] : [0.42, 0.16]));
+      }
+      const gentleAlpha = prevN === 0 && N > 0
+        ? (still.matches ? 0.35 : 0.65)
+        : shouldTidyNow
+          ? (stays ? (still.matches ? 0.18 : 0.3) : (still.matches ? 0.4 : 0.9))
+          : wasSkeleton && !nextSkeleton
+            ? (still.matches ? 0.02 : 0.035)
+            : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
+      if (wasSkeleton && !nextSkeleton && follows && !drag && chosen < 0 && !still.matches) slow = 1;
       worker.postMessage({
         op: 'update',
         places: at.slice(0, 2 * N),
@@ -1939,6 +1992,10 @@ async function begin() {
         const nextHint = queuedLiveChanges;
         queuedLiveChanges = null;
         void applyLiveUpdate(nextHint);
+      } else if (deferredFresh) {
+        const df = deferredFresh;
+        deferredFresh = null;
+        void settleFresh(df.freshGraph, df.startedGen);
       } else if (staleReaskAfterLive && stalePending) {
         staleReaskAfterLive = false;
         retryStaleNow();
@@ -1965,11 +2022,12 @@ async function begin() {
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
       get skeleton() { return isSkeleton; },
+      get tidied() { return didTidy && !isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
       X, Y, near, noteAt, landAt,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },

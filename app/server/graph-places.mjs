@@ -95,7 +95,9 @@ export function normalizePlaces(body) {
     }
   }
 
-  return { nodes, lands, view };
+  const out = { nodes, lands, view };
+  if (body.tidied !== undefined) out.tidied = Boolean(body.tidied);
+  return out;
 }
 
 async function loadLiveIds(archiveDir) {
@@ -233,7 +235,7 @@ export async function getPlaces(archiveDir, graph) {
     else dropped = true;
   }
 
-  const out = { nodes, lands, view: parsed.view };
+  const out = { nodes, lands, view: parsed.view, ...(parsed.tidied !== undefined ? { tidied: parsed.tidied } : {}) };
   if (dropped) {
     // Keep the on-disk cache tidy without blocking or failing the GET.
     enqueueWrite(archiveQueueKey(archiveDir, `graph-places:${graph}`), async () => {
