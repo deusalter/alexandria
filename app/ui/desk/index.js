@@ -22,7 +22,7 @@ export function makeDesk(room) {
   const quoting = makeQuoting({ ...room, taken: () => citing.again() });
   const pictures = makePictures(room);
   const sources = makeSources({
-    host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: room.closed,
+    host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: (from, opts) => room.closed(from, 'sources', opts),
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId, opts) => room.readAt(workId, null, opts), arrived: room.arrived, changed: citing.again,
   });

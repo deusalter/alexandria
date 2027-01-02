@@ -1491,7 +1491,7 @@ function drawReaderRail(host, seq) {
     h('div', { class: 'rh-title', title: work.title }, work.short || work.title),
     h('div', { class: 'rh-links' },
       h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
-      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'Details') : null,
+      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'About') : null,
     ),
   );
 
@@ -1669,14 +1669,19 @@ function drawStudioRail(host, seq) {
   }
 
   const openStudioPanel = (which) => {
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
     if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
       emit('studio:panel', which);
     } else {
       const ch = lastChapterOf(ms) || chapters[0];
       const chN = ch?.n || 1;
-      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}`);
+      const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
+      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
-    if (peeking) leaveAfterPlace();
   };
 
   // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
@@ -2876,7 +2881,9 @@ export function initRail() {
     if (isLeft()) syncPlaceResumes({ forceNotes: true });
   });
   on('notes:place', () => {
-    if (isLeft()) syncPlaceResumes();
+    if (!isLeft()) return;
+    syncPlaceResumes();
+    if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   on('state:changed', () => {
     invalidateLastNote();
