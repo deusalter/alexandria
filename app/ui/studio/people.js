@@ -133,7 +133,29 @@ export function makePeople(o) {
     if (r.run === 'threads') { r.el.append(naming('Another thread', 'threads')); }
     if (!items.length) r.el.style.paddingLeft = geo.left + 'px'; r.high = Math.max(high, 1); list.append(r.el);
   }
-  const naming = (word, kind) => { const f = h('input', { type: 'text', class: 'pl-new', 'aria-label': word, placeholder: word, autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key === 'Enter' && f.value.trim()) { e.preventDefault(); e.stopPropagation(); take(f.value.trim(), kind); } } }); return f; };
+  const DRAFT_KEY = 'people.draft.' + o.id;
+  const readDraft = () => { const d = o.store?.get(DRAFT_KEY, null); return d && typeof d === 'object' ? d : {}; };
+  const writeDraft = (patch) => {
+    const next = { ...readDraft(), ...patch };
+    for (const k of Object.keys(next)) if (!next[k]) delete next[k];
+    o.store?.set(DRAFT_KEY, Object.keys(next).length ? next : null);
+  };
+  const naming = (word, kind) => {
+    const saved = readDraft().newText || '';
+    const f = h('input', {
+      type: 'text', class: 'pl-new', 'aria-label': word, placeholder: word, autocomplete: 'off', maxlength: '120',
+      oninput: () => writeDraft({ newText: f.value }),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && f.value.trim()) {
+          e.preventDefault(); e.stopPropagation();
+          writeDraft({ newText: '' });
+          take(f.value.trim(), kind);
+        }
+      },
+    });
+    if (saved) f.value = saved;
+    return f;
+  };
   // Something that is no line yet becomes a thread, or somebody, because you say so.
   function take(name, kind = 'threads') { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } making = name; tell((said) => isA(said, { name, also: [], kind }, kind), '', name); list.focus({ preventScroll: true }); }
 
@@ -166,7 +188,18 @@ export function makePeople(o) {
     const index = h('div', { class: 'pl-index' }, ...(geo.chapters.length > 1 ? runsOf(r).flatMap(([a, b], i, all) => { const comma = i < all.length - 1 ? ',' : ''; return b > a + 1 ? [h('span', null, num(a), '–', num(b), comma), ' '] : b > a ? [h('span', null, num(a), ','), ' ', h('span', null, num(b), comma), ' '] : [h('span', null, num(a), comma), ' ']; }) : [])); const inside = runsOf(r).some(([a, b]) => k > a && k < b); if (inside) index.append(' ', h('span', { class: 'here' }, `(${k})`));
     for (const s of hung) if (s.p) { const title = o.nameOf(s.p.s); s.el = h('button', { type: 'button', class: 'pl-passage', title: s === hung[0] ? 'Go there (Enter)' : 'Go there', onclick: () => leave(s.p) }, h('span', { class: 'pl-where' }, o.essay || title === 'Chapter ' + s.k ? title : s.k + '  ' + title), h('span', { class: 'pl-words', dir: 'auto' })); }
     const kinds = h('div', { class: 'pl-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, ...KINDS.map((kind) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === l.kind), onclick: () => { if (kind !== l.kind) { on = l.name; drawn.add(on); tell((said) => isA(said, l, kind), `${l.name}: a ${ONE[kind].toLowerCase()}.`); } } }, ONE[kind])));
-    const add = h('input', { type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key !== 'Enter' || !add.value.trim()) return; e.preventDefault(); e.stopPropagation(); joined(l, add.value.trim()); } });
+    const draftAdd = readDraft();
+    const add = h('input', {
+      type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120',
+      oninput: () => writeDraft(add.value ? { addFor: l.name, addText: add.value } : { addFor: '', addText: '' }),
+      onkeydown: (e) => {
+        if (e.key !== 'Enter' || !add.value.trim()) return;
+        e.preventDefault(); e.stopPropagation();
+        writeDraft({ addFor: '', addText: '' });
+        joined(l, add.value.trim());
+      },
+    });
+    if (draftAdd.addFor === l.name && draftAdd.addText) add.value = draftAdd.addText;
     const maybe = data.perhaps.filter((x) => x.includes(l.name)).map((x) => x.find((n) => n !== l.name)), also = h('div', { class: 'pl-also' }, ...l.also.map((n) => h('span', { class: 'pl-other' }, n, h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), ...maybe.map((n) => h('span', { class: 'pl-other maybe' }, h('button', { type: 'button', class: 'yes', 'aria-label': `${n} is ${l.name}`, title: 'The same', onclick: () => joined(l, n) }, n + '?'), h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), add);
     const never = h('button', { type: 'button', class: 'pl-never', onclick: () => { on = null; tell((said) => noName(said, l), `${l.name} is left out.`); list.focus({ preventScroll: true }); } }, 'Not a name'), acts = h('div', { class: 'pl-acts' }, also, !known && o.newNote && l.kind !== 'threads' ? h('button', { type: 'button', onclick: () => o.newNote(l.name, l.kind) }, 'New note') : null, kinds, never), ask = pair ? signed(pair, l) : asks(r) ? asking(l) : null;
     const plate = known ? h('a', { class: 'pl-face', href: toNote(known), 'aria-label': `${l.name}, your note` }, face(known.title || l.name, known.picture)) : null;
@@ -220,43 +253,21 @@ export function makePeople(o) {
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
-  // Flush any typed alias or new name/thread synchronously with keepalive when the window closes or hides.
-  let flushedSig = null;
-  function flushTyped() {
-    if (!open || !data) return;
-    let nextSaid = data.said;
-    let dirty = false;
+  // Keep unfinished names/aliases as local drafts on hide or unload; never commit them until Enter.
+  function saveDraftFields() {
+    if (!open) return;
     const addEl = more.querySelector('.pl-add');
-    const addVal = addEl?.value.trim();
-    if (addVal && on) {
-      const l = data.lines.find((x) => x.name === on);
-      if (l) {
-        const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, addVal)));
-        nextSaid = other ? areOne(nextSaid, l, other) : alsoCalled(nextSaid, l, addVal);
-        dirty = true;
-      }
-    }
     const newEl = list.querySelector('.pl-new');
-    const newVal = newEl?.value.trim();
-    if (newVal) {
-      const kind = newEl.placeholder === 'Name' ? 'people' : 'threads';
-      const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, newVal)));
-      if (!there) {
-        nextSaid = isA(nextSaid, { name: newVal, also: [], kind }, kind);
-        dirty = true;
-      }
+    const patch = {};
+    if (newEl) patch.newText = newEl.value || '';
+    if (addEl && on) {
+      patch.addFor = addEl.value ? on : '';
+      patch.addText = addEl.value || '';
     }
-    if (!dirty) return;
-    const payload = { rev: data.rev, said: nextSaid };
-    const sig = JSON.stringify(payload);
-    if (sig === flushedSig || sig.length >= 60000) return;
-    flushedSig = sig;
-    o.api('PUT', url, payload, { keepalive: true }).then((r) => {
-      if (r && data) data = { ...data, rev: r.rev, said: r.said };
-    }).catch(() => {});
+    if (Object.keys(patch).length) writeDraft(patch);
   }
-  const onPageHide = () => flushTyped();
-  const onVis = () => { if (document.visibilityState === 'hidden') flushTyped(); };
+  const onPageHide = () => saveDraftFields();
+  const onVis = () => { if (document.visibilityState === 'hidden') saveDraftFields(); };
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
 
