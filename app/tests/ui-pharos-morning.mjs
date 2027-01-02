@@ -77,6 +77,7 @@ try {
         isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
         moreLookText: moreLook?.textContent?.trim() || '', moreLookHref: moreLook?.getAttribute('href') || '',
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
+        openBottom: Math.round(r.bottom),
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || (check1280.isLeft ? check1280.headW < 200 || check1280.headH < 700 : check1280.headH > 70) || check1280.brandW < 40) {
@@ -95,7 +96,7 @@ try {
     ) {
       throw new Error('Who may help must show only installed agents plus one quiet line to Settings for missing ones: ' + JSON.stringify(check1280));
     }
-    if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
+    if (!check1280.openInView || check1280.openBottom < 720) throw new Error('Open your library must fit near the foot of 1280x800 without scrolling or leaving a large bottom void: ' + JSON.stringify({ openInView: check1280.openInView, openBottom: check1280.openBottom }));
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
     if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
