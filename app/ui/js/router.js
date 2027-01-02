@@ -584,7 +584,11 @@ export function readerTarget(arg = null) {
   const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
   if (!id) return null;
   const obj = known(id);
-  const work = obj ? ((obj.workId && A.get(obj.workId)) || obj) : (isChapter(id) ? A.get(A.texts.find(x => x.id === id)?.workId) : null);
+  const work = obj
+    ? ((obj.workId && A.get(obj.workId)) || obj)
+    : (isChapter(id)
+      ? (A.get(A.texts.find(x => x.id === id)?.workId) || (A.works || []).find(w => w.anchorTexts?.includes(id)) || null)
+      : null);
   if (!work || work.id.startsWith('ms-')) return null;
   return {
     id,

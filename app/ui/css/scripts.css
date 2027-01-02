@@ -25,5 +25,6 @@ html .book :is(.text-title, .book-title):is(:lang(ja), :lang(zh), :lang(ko)) { f
 /* A paragraph begins one character in, in Chinese two. */
 .book p.blk:not(.speech):lang(ja) { text-indent: 1em; } .book p.blk:not(.speech):lang(zh) { text-indent: 2em; }
 /* Right-to-left shelf headers and index letters: upright in a face that has their script, and right-aligned on covers. */
-:is(.lib-index button, .st-group, .m-name):is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi)) { font-family: var(--f-text); font-style: normal; font-size: calc(var(--t-2) * 1.15); }
+:is(.lib-index button, .st-group, .m-name):is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi)) { font-family: var(--f-text); font-style: normal; }
+.lib-index button:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi)) { font-size: calc(var(--t-2) * 1.15); }
 :is(.st-title, .st-author, .m-title, .m-author)[dir=rtl] { text-align: right; }

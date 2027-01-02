@@ -209,7 +209,7 @@ const context = (shell, { trial = false } = {}) => ({
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
 const readable = readableId;
-const toOpen = arg => readerTarget(arg)?.id || null;
+const toOpen = arg => readerTarget(arg)?.id || (readable(arg) ? arg : null);
 /** A book that is here, but without a word in it. No other book is opened in its place. */
 const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */

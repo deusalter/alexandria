@@ -77,14 +77,22 @@ function drawHead({ light = false } = {}) {
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', {
-    href: '#' + p.id,
-    class: 'place' + (p.id === FOUND ? ' apart' : ''),
-    ...keyed(p.key, p.name),
-    onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
-  }, p.name)));
+  if (!bar.firstElementChild) bar.append(
+    h('a', {
+      href: '#morning',
+      class: 'rail-morning',
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
+    }, 'Morning'),
+    ...PLACES.map(p => h('a', {
+      href: '#' + p.id,
+      class: 'place' + (p.id === FOUND ? ' apart' : ''),
+      ...keyed(p.key, p.name),
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
+    }, p.name)),
+  );
   const placeLinks = bar.querySelectorAll('.place');
   PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
+  here(bar.querySelector('.rail-morning'), owned === 'morning');
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
