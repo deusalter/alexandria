@@ -1,5 +1,6 @@
 // Shared helpers for ui-reader-bar-first-press.mjs and ui-reader-bar-first-press-b.mjs.
 import { equal, ok, keepsNothing } from './reader.mjs';
+import { within } from '../ui-harness.mjs';
 
 export const CONTROLS = [
   {
@@ -30,8 +31,11 @@ export const CONTROLS = [
 ];
 
 export async function prepareReader(p, { pages, barState, sel }) {
-  await p.evaluate(() => AX.go('#library'));
-  await p.waitForSelector('.page.library');
+  const onLibrary = await p.evaluate(() => location.hash === '#library' && Boolean(document.querySelector('.page.library')));
+  if (!onLibrary) {
+    await p.evaluate(() => AX.go('#library'));
+    await p.waitForSelector('.page.library');
+  }
   await p.evaluate(() => AX.go('#reader/t-moby-dick-42'));
   await p.waitForSelector('.book .blk');
   await p.waitForFunction(() => !document.querySelector('#back')?.disabled);
@@ -61,7 +65,7 @@ export async function prepareReader(p, { pages, barState, sel }) {
       const sc = document.querySelector('.page-run');
       if (sc) sc.scrollTop = 320;
     });
-    await p.waitForTimeout(80);
+    await within(p, 80, () => document.body.classList.contains('quiet'));
   }
 
   if (barState === 'standing') {

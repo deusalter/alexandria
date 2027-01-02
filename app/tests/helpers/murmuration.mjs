@@ -26,9 +26,9 @@ const few = temporary();
 
 let browser = null;
 const servers = [];
-async function open(archiveDir) {
-  const srv = await startRealServer({ archiveDir });
-  servers.push(srv);
+async function open(archiveDir, existingSrv = null) {
+  const srv = existingSrv || await startRealServer({ archiveDir });
+  if (!existingSrv) servers.push(srv);
   const context = await browser.newContext({ viewport: SIZE, reducedMotion: 'reduce' });
   await authenticateContext(context, srv);
   const page = await context.newPage();
@@ -85,8 +85,10 @@ async function open(archiveDir) {
 /** checks(t) does the checks. page: the six books; open(dir): another archive. */
 export async function murmurationSuite(checks) {
   try {
-    browser = await launchBrowser();
-    const page = await open(few);
+    const [b, firstSrv] = await Promise.all([launchBrowser(), startRealServer({ archiveDir: few })]);
+    browser = b;
+    servers.push(firstSrv);
+    const page = await open(few, firstSrv);
     await checks({ check: runner.check, page, open });
     must(!page.errors.length, page.errors.join(' | '));
   } catch (e) {

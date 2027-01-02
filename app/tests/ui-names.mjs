@@ -64,6 +64,18 @@ try {
     assert.equal((await of('say-three')).title, 'Only this one');
   });
 
+  await runner.check('names: at the foot of the window it stands above the whole sign, wherever the pointer is on it', async () => {
+    await put(); await away();
+    await page.evaluate(() => Object.assign(document.getElementById('probe').style, { top: 'auto', bottom: '4px', padding: '0 20px' }));
+    const sign = await page.locator('#say-two').boundingBox();
+    await page.mouse.move(sign.x + sign.width / 2, sign.y + sign.height - 2, { steps: 4 });
+    await shows('A second one');
+    const label = await page.locator('.name-said').boundingBox();
+    assert.ok(label.y + label.height <= sign.y, `the label ends above the sign and not on what is beside it: ${JSON.stringify({ label, sign })}`);
+    await away();
+    await unshown();
+  });
+
   await runner.check('names: gone on a press and a key, and the newest title is the one given back', async () => {
     for (const how of ['press', 'key']) {
       await put(); await away();

@@ -17,17 +17,16 @@ import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
-import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
+import { discoverUnlistedChapters, fileNameKey, fileOwners, formatChapterId, numberInName } from './manuscripts/paths.mjs';
 import { parsePlan } from './manuscripts/plans.mjs';
 import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -4543,8 +4542,7 @@ export class ArchiveIndex extends EventEmitter {
       const ch = declaredChapters[i];
       if (!ch || typeof ch !== 'object') continue;
       const n = ch.n != null && !Number.isNaN(Number(ch.n)) ? Number(ch.n) : i + 1;
-      const padded = String(n).padStart(2, '0');
-      const chId = typeof ch.id === 'string' && ch.id ? ch.id : `${msId}/${padded}`;
+      const chId = typeof ch.id === 'string' && ch.id ? ch.id : formatChapterId(msId, n);
 
       let rawMarkdown = '';
       let matchedFile = null;
@@ -4703,7 +4701,7 @@ export class ArchiveIndex extends EventEmitter {
       const tied = Boolean(ch) && !declaredMissingFileNs.has(n) && planNumbering === msNumbering;
       planDocs.push({
         nn,
-        chId: tied ? (ch.id || `${msMetaObj.id}/${nn}`) : `${msMetaObj.id}/${nn}@uncertain`,
+        chId: tied ? (ch.id || formatChapterId(msMetaObj.id, n)) : `${formatChapterId(msMetaObj.id, n)}@uncertain`,
         chTitle: ch?.title || `Chapter ${n}`,
         lastEdited: ch?.lastEdited || msStarted,
         text: planText,

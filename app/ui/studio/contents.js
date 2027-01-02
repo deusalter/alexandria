@@ -6,7 +6,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { inSight, putBack } from '../js/in-sight.js';
 import { lay, mark as only } from './rows.js';
-import { beginIn, writeIn } from './blank.js';
+import { beginIn, closeChapterForTemplate, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
 import { dayField } from '../js/day.js';
@@ -60,8 +60,20 @@ export function makeContents(o) {
       names = offer('chapter', {
         empty: (n) => { const s = chapter(n); return !!s && !bodyOf(st(), s).trim(); },
         vars: () => ({ chapter: OPEN.chapter, manuscript: o.meta().title }),
-        give: (text, at, own, n) => {
-          const s = chapter(n); if (!s) return;
+        give: async (text, at, own, n, template, startClosed = false) => {
+          let s = chapter(n); if (!s) return;
+          if (startClosed) {
+            const msId = o.msId || o.meta?.()?.id;
+            if (!msId) return;
+            try {
+              await closeChapterForTemplate(o.api, msId, s);
+            } catch {
+              o.say?.('That chapter could not be kept private.');
+              return;
+            }
+            s = chapter(n);
+            if (!s || bodyOf(st(), s).trim() || !view.dom.isConnected) return;
+          }
           const { head } = st().selection.main; writeIn(view, s, text, at, { here: !own || (head >= s.body && head <= s.end) }); // at its name you stay there, and Enter goes on
           draw(rows[on]?.key); if (!own) list.focus({ preventScroll: true });
         },
@@ -107,10 +119,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -263,25 +271,23 @@ export function makeContents(o) {
   function send(t, r) {
     const oldState = st(), at = was ? was.sel.main.head : -1;
     const oldPlacePos = was?.place ? (() => { const ps = sectionOf(oldState, was.place.kind, was.place.n); return ps ? Math.min(ps.end, ps.pos + was.place.at) : -1; })() : -1;
-    // A scene or a heading that comes to stand in another chapter takes along what stands in it. A chapter keeps its number, and so its places.
-    const one = t.goes ? null : r.heading != null ? headings(oldState, section(oldState, r.i))[r.heading] : r.scene != null ? scenes(oldState, section(oldState, r.i))[r.scene] : null;
+    // A scene or a heading takes along what stands in it, into another chapter too; what stands elsewhere keeps its words. A chapter keeps its number, and so its places.
+    const one = r.heading != null ? headings(oldState, section(oldState, r.i))[r.heading] : r.scene != null ? scenes(oldState, section(oldState, r.i))[r.scene] : null;
     mark(r.key);
-    view.dispatch({ ...t, scrollIntoView: false });
-    const goes = t.goes || (one && ((pos) => (pos >= one.from && pos <= one.to ? st().selection.main.head + pos - one.from : null)));
-    if (was && goes) {
-      const now = at >= 0 ? goes(at) : null;
-      if (now != null) {
-        const clamped = Math.min(now, st().doc.length), ns = section(st(), indexAt(st(), clamped));
-        was.sel = EditorSelection.single(clamped);
-        if (ns) was.selRef = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos) };
-      }
-      const nextPlace = oldPlacePos >= 0 ? goes(oldPlacePos) : null;
-      if (nextPlace != null) {
-        const clamped = Math.min(nextPlace, st().doc.length), ns = section(st(), indexAt(st(), clamped));
-        if (ns) was.place = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos), off: was.place.off };
-      }
-      // The caret went along and the lines that stood round it did not: Esc leads to the caret.
-      if (now != null && now !== at && (nextPlace == null || nextPlace - now !== oldPlacePos - at)) was.place = null;
+    const tr = oldState.update({ ...t, scrollIntoView: false });
+    view.dispatch(tr);
+    if (was && (one || t.goes)) {
+      const stays = (pos) => {   // what comes in after the last words of the chapter comes after you, also when its footnotes stand below them
+        const s = section(oldState, indexAt(oldState, pos)), last = scenes(oldState, s).at(-1)?.to ?? s?.end;
+        if (last == null || pos < last || oldState.sliceDoc(last, pos).trim()) return tr.changes.mapPos(pos, 1);
+        const words = tr.changes.mapPos(last, -1), now = tr.changes.mapPos(pos, -1); return now - words === pos - last ? now : words;
+      };
+      const goes = (pos) => t.goes?.(pos) ?? (one && !t.goes && pos >= one.from && pos <= one.to ? st().selection.main.head + pos - one.from : stays(pos));
+      const spot = (pos) => { const at = Math.min(pos, st().doc.length), s = section(st(), indexAt(st(), at)); return s && { kind: s.kind, n: s.n, at: Math.max(0, at - s.pos) }; };
+      const now = at < 0 ? null : goes(at), nextPlace = oldPlacePos < 0 ? null : goes(oldPlacePos);
+      if (now != null) { was.sel = EditorSelection.single(Math.min(now, st().doc.length)); was.selRef = spot(now) || was.selRef; }
+      // Where the caret and the lines that stood round it are no longer together, Esc leads to the caret.
+      if (nextPlace != null) was.place = now != null && nextPlace - now !== oldPlacePos - at ? null : { ...was.place, ...spot(nextPlace) };
     }
     mark();
   }
