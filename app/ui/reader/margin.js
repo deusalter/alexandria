@@ -89,7 +89,7 @@ export const fold = (it, yes) => {
 
 // Two that belong to one line of your page stand in the order of their words: a number is raised, and not every one as high as the next.
 function inRow(list, near) {
-  for (let i = 0, j; i < list.length; i = j) { for (j = i + 1; j < list.length && list[j]._y - list[i]._y < near;) j++; const row = list.slice(i, j); if (j - i > 1 && row.every((x) => x.from != null)) list.splice(i, j - i, ...row.sort((a, b) => a.from - b.from)); }
+  for (let i = 0, j; i < list.length; i = j) { for (j = i + 1; j < list.length && list[j]._anchorY - list[i]._anchorY < near;) j++; const row = list.slice(i, j); if (j - i > 1 && row.every((x) => x.from != null)) list.splice(i, j - i, ...row.sort((a, b) => a.from - b.from)); }
   return list;
 }
 // Labels standing in the gutter beside the text (printed page numbers, and paragraph numbers when shown).
@@ -207,7 +207,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
     it._ar = r;
     it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
-    if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
+    if (r && it.rise) it.el.hidden = false; it._anchorY = r ? r.top - body.top : 0; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     it._riseMax = !view && it.open && it.riseMax ? it.riseMax() - body.top : null;
     it._riseMin = !view && it.open && it.riseMin ? it.riseMin() - body.top : null;
     const dest = !it._shown
@@ -233,7 +233,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     if (!P[side]._hoverActs) bindHoverActs(P[side]);
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
-    const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
+    const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._anchorY - b._anchorY || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
     // Ask stands over the left margin without pushing suggestions apart; any suggestion directly beneath it waits quietly.
     const floating = side === 'left' && allShown.some((it) => it.over) ? allShown.filter((it) => it.over || it.under) : [];
     const shown = floating.length ? allShown.filter((it) => !it.over && !it.under) : allShown;
@@ -271,7 +271,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // number: there it may stand anywhere, so that you can read all of it.
     // On banded scrolled chapters, do not let far off-screen approximated items trigger full-margin folding.
     const crowdPool = bandRectCache ? shown.filter((it) => !it._bandApprox) : shown;
-    const pastFoot = () => !view && crowdPool.some((it) => it._riseMax != null && it._top + it._h > it._riseMax && it._y + it._h <= it._riseMax + 1);
+    const pastFoot = () => !view && crowdPool.some((it) => it._riseMax != null && it._top + it._h > it._riseMax && it._y + it._h <= it._riseMax + 4);
     const crowded = () => (view && crowdPool.length && crowdPool[0]._top < Math.min(off, crowdPool[0]._y))
       || crowdPool.some((it) => !(view && it.kind === 'book') && Math.abs(it._top - it._y) > FAR * z)
       || pastFoot();
@@ -286,7 +286,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     if (!view) {
       for (let i = shown.length - 1; i >= 0; i--) {
         const it = shown[i];
-        if (it._riseMax == null || it._top + it._h <= it._riseMax || it._y + it._h > it._riseMax + 1) continue;
+        if (it._riseMax == null || it._top + it._h <= it._riseMax || it._y + it._h > it._riseMax + 4) continue;
         const floorMin = it._riseMin != null ? it._riseMin : off;
         const target = Math.max(floorMin, it._riseMax - it._h);
         if (target < it._top) {
@@ -369,13 +369,14 @@ export function settleNearMargins(P) {
       if (!r) continue;
       it._ar = r;
       it._shown = true;
+      it._anchorY = r.top - bodyTop;
       it._y = (it.rise ? it.rise(r.top) : r.top) - bodyTop;
       touched.push(it);
     }
     if (!touched.length) continue;
     syncGlossRest(touched, P.page.classList.contains('narrow'));
     for (const it of touched) it._h = tall(it);
-    touched.sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
+    touched.sort((a, b) => a._anchorY - b._anchorY || (a.order || 0) - (b.order || 0));
     let floor = -Infinity;
     for (const it of touched) {
       it._top = Math.max(it._y, floor);

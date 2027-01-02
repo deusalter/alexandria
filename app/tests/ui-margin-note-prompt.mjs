@@ -589,4 +589,107 @@ await notesSuite(({ check, open, kept }) => [
       await pf.close();
     }
   }),
+
+  () => check('scrolled 1920: typing a long note near the foot keeps earlier notes above it in mark order and scrolls inside itself', async () => {
+    const p = await open(15, { w: 1920, h: 1080, theme: 'mordant', light: 'day' });
+    const book = '.book[data-text="t-moby-dick-15"]';
+    await p.waitForSelector(book + ' p.blk');
+
+    // Find 4 distinct paragraphs and seed resting notes on the first 3.
+    const paras = await p.evaluate((sel) => [...document.querySelectorAll(sel + ' p.blk')].filter((el) => (el._text || '').length > 40).slice(0, 5).map((el) => el.dataset.block), book);
+    ok(paras.length >= 4, 'need at least 4 paragraphs');
+    for (let i = 0; i < 3; i++) {
+      await p.evaluate(async ([bid, idx]) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const el = document.querySelector(`[data-block="${bid}"]`);
+        const r = rangeOf(el, 0, 20);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        document.dispatchEvent(new Event('selectionchange'));
+      }, [paras[i], i]);
+      await p.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+      await p.locator('.selbar button', { hasText: /^Note$/ }).click();
+      await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+      await p.keyboard.type(`Earlier note ${i + 1} on paragraph ${i + 1}.`);
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+    }
+
+    // Position the 4th paragraph near the foot of the window and begin a long note there.
+    const footPara = paras[3];
+    const scrollBefore = await p.evaluate(async (bid) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const sc = document.querySelector('.page-run');
+      const el = document.querySelector(`[data-block="${bid}"]`);
+      const er = el.getBoundingClientRect();
+      sc.scrollTop = Math.max(0, sc.scrollTop + er.top - (innerHeight - 200));
+      const r = rangeOf(el, 0, 20);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+      return sc.scrollTop;
+    }, footPara);
+    await p.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+    await p.locator('.selbar button', { hasText: /^Note$/ }).click();
+    await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+
+    // Type 38 lines so the note exceeds window height and must scroll inside itself.
+    const lines = Array.from({ length: 38 }, (_, i) => `Foot line ${i + 1}: steady water along the margin keeps earlier notes above it.`).join('\n');
+    await p.evaluate((txt) => {
+      const nt = document.activeElement;
+      nt.textContent = txt;
+      nt.dispatchEvent(new Event('input', { bubbles: true }));
+      const r = document.createRange();
+      r.selectNodeContents(nt);
+      r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }, lines);
+    await p.keyboard.type('\nFoot line 39: last line typed.');
+    await p.waitForTimeout(100);
+
+    const state = await p.evaluate((sel) => {
+      const sc = document.querySelector('.page-run');
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const footTop = foot && foot.height > 0 ? Math.min(innerHeight, foot.top) : innerHeight;
+      const notes = [...document.querySelectorAll(sel + ' .margin .note')].filter((el) => !el.hidden);
+      const active = document.activeElement?.closest('.note');
+      const nt = active?.querySelector('.nt');
+      const selObj = getSelection();
+      const cr = selObj?.rangeCount ? selObj.getRangeAt(0).getBoundingClientRect() : null;
+      const rects = notes.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.querySelector('.nt')?.innerText.slice(0, 20), isActive: el === active, top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) };
+      });
+      return {
+        scrollAfter: sc.scrollTop,
+        footTop: Math.round(footTop),
+        activeIndex: rects.findIndex((x) => x.isActive),
+        activeTop: rects.find((x) => x.isActive)?.top ?? null,
+        activeBottom: rects.find((x) => x.isActive)?.bottom ?? null,
+        caretTop: cr ? Math.round(cr.top) : null,
+        caretBottom: cr ? Math.round(cr.bottom) : null,
+        ntScrollHeight: nt?.scrollHeight || 0,
+        ntClientHeight: nt?.clientHeight || 0,
+        rects,
+      };
+    }, book);
+
+    ok(Math.abs(state.scrollAfter - scrollBefore) <= 1, `typing long note near foot moved prose ${scrollBefore} -> ${state.scrollAfter}`);
+    equal(state.activeIndex, 3, `active note must stay last in mark order (index 3): ${JSON.stringify(state.rects)}`);
+    for (let i = 0; i < state.rects.length - 1; i++) {
+      ok(state.rects[i].bottom <= state.rects[i + 1].top + 1, `earlier note ${i} must stay above note ${i + 1} without overlap: ${JSON.stringify(state.rects)}`);
+    }
+    ok(state.activeTop >= 0 && state.activeBottom <= state.footTop + 2, `active note stays inside window [${0}, ${state.footTop}]: ${JSON.stringify(state)}`);
+    ok(state.caretTop >= state.activeTop - 2 && state.caretBottom <= state.activeBottom + 2, `caret stays visible inside capped note: ${JSON.stringify(state)}`);
+    ok(state.ntScrollHeight > state.ntClientHeight + 10, `long note scrolls inside itself: scrollHeight=${state.ntScrollHeight} clientHeight=${state.ntClientHeight}`);
+
+    // Closing the note returns earlier notes to their marks.
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+    await p.waitForTimeout(80);
+    const closed = await p.evaluate((sel) => {
+      const notes = [...document.querySelectorAll(sel + ' .margin .note')].filter((el) => !el.hidden);
+      return notes.map((el) => ({ isOpen: el.classList.contains('is-open'), top: Math.round(el.getBoundingClientRect().top) }));
+    }, book);
+    ok(closed.every((x) => !x.isOpen), `closed notes clear is-open: ${JSON.stringify(closed)}`);
+    await p.close();
+  }),
 ]);

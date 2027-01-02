@@ -52,9 +52,50 @@ await notesSuite(({ t, check, open, kept }) => [
     const at = async (p, nt) => { await p.click(nt); await p.keyboard.press('Control+End'); };
     { const { p, nt, release, done } = await conflict(50, true); await at(p, nt); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.type(' added'); await p.keyboard.press('Escape'); await done(['Mine added', 'Theirs'], 'writing on goes into yours'); }
     { const { p, nt, release, done } = await conflict(51, false); await at(p, nt); await p.keyboard.type(' and more'); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.press('Escape'); await done(['', 'Mine and more'], 'beside an emptied one, once'); }
-    { const { p, nt, release, done } = await conflict(52, false); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-52"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await done(['Mine and more'], 'removed meanwhile, and your words stay'); }
+    { const { p, nt, release, done } = await conflict(52, false); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-52"] mark >> nth=0'); ok(await p.isHidden('.selbar'), 'unsaved words open the note rather than the bar'); equal(await p.innerText(nt), 'Mine and more', 'unsaved words stay visible'); await words(p, 52); await p.click('.selbar >> text=Unmark'); release(); await done(['Mine and more'], 'removed meanwhile, and your words stay'); }
     { const { p, nt, release, done, refuse } = await conflict(53, true), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await words(p, 53); await p.click('.selbar >> text=Unmark'); release(); await until(() => no.asked, 'asked to remove'); await done(['Mine and more', 'Theirs'], 'unmarked meanwhile and refused'); }
-    { const { p, nt, release, done, refuse } = await conflict(54, false), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-54"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await until(() => no.asked, 'asked to remove'); await done(['', 'Mine and more'], 'removed meanwhile and refused'); }
+    { const { p, nt, release, done, refuse } = await conflict(54, false), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-54"] mark >> nth=0'); ok(await p.isHidden('.selbar'), 'unsaved words open the note rather than the bar'); equal(await p.innerText(nt), 'Mine and more', 'unsaved words stay visible'); await words(p, 54); await p.click('.selbar >> text=Unmark'); release(); await until(() => no.asked, 'asked to remove'); await done(['', 'Mine and more'], 'removed meanwhile and refused'); }
+  }),
+  () => check('pressing a highlight with unsaved words opens the note and removes via its own Remove; an emptied unsaved note offers the bar', async () => {
+    // 1. Highlight with unsaved words (archive offline): pressing the highlight opens the note, words stay, note's own Remove deletes it cleanly.
+    const p1 = await open(56), nt1 = '.book[data-text="t-moby-dick-56"] .nt';
+    let shut1 = true;
+    await p1.route('**/api/annotations**', (r) => shut1 ? r.abort() : r.continue());
+    await words(p1, 56); await p1.keyboard.press('n'); await p1.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    await p1.keyboard.type('Unsaved note here');
+    await p1.keyboard.press('Escape');
+    await p1.waitForSelector('.saying .read-status >> text=could not be saved');
+    await p1.click('.book[data-text="t-moby-dick-56"] mark >> nth=0');
+    ok(await p1.isHidden('.selbar'), 'unsaved words open the note, not the bar');
+    equal(await p1.innerText(nt1), 'Unsaved note here', 'unsaved words are still there');
+    shut1 = false;
+    await p1.click(nt1);
+    await p1.click('.book[data-text="t-moby-dick-56"] .note-acts >> text=Remove');
+    await p1.waitForSelector('.saying .read-status >> text=Note removed');
+    await p1.evaluate(() => dispatchEvent(new Event('online')));
+    await p1.waitForTimeout(300);
+    equal([await p1.locator('.book[data-text="t-moby-dick-56"] mark').count(), kept(56).length], [0, 0], 'removed and nothing comes back');
+    await p1.close();
+
+    // 2. Highlight whose saved note was emptied while offline (no letters left): pressing the highlight offers the bar with Remove.
+    const p2 = await open(57), nt2 = '.book[data-text="t-moby-dick-57"] .nt';
+    await words(p2, 57); await p2.keyboard.press('n'); await p2.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    await p2.keyboard.type('Will be emptied');
+    await until(() => kept(57)[0]?.note === 'Will be emptied', 'initial note saved');
+    await p2.keyboard.press('Escape');
+    let shut2 = true;
+    await p2.route('**/api/annotations/*', (r) => shut2 ? r.abort() : r.continue());
+    await p2.click(nt2); await p2.keyboard.press('Control+a'); await p2.keyboard.press('Backspace'); await p2.keyboard.press('Escape');
+    await p2.waitForSelector('.saying .read-status >> text=could not be saved');
+    await p2.click('.book[data-text="t-moby-dick-57"] mark >> nth=0');
+    await p2.waitForSelector('.selbar:not([hidden]) >> text=Remove');
+    shut2 = false;
+    await p2.click('.selbar >> text=Remove');
+    await until(() => kept(57).length === 0, 'emptied unsaved note removed via bar');
+    await p2.evaluate(() => dispatchEvent(new Event('online')));
+    await p2.waitForTimeout(300);
+    equal([await p2.locator('.book[data-text="t-moby-dick-57"] mark').count(), kept(57).length], [0, 0], 'nothing comes back after removal');
+    await p2.close();
   }),
   () => check('a note left behind is sent from the Studio too, unless a book is open beside the draft', async () => {
     const p = await open(26), write = async (text) => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type(text); await p.waitForSelector('.saying .read-status >> text=could not be saved'); await p.keyboard.press('Escape'); }, saysSo = () => p.waitForFunction(() => !document.getElementById('unsent').hidden, null, { timeout: patient(9000) }), online = () => p.evaluate(() => dispatchEvent(new Event('online')));

@@ -60,13 +60,27 @@ export function makeNotes(o) {
         maxBot: Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16,
       };
     };
+    const syncCap = () => {
+      if (!it.open || flow().type.turned || el.classList.contains('under') || it.leaf) {
+        el.classList.remove('is-open');
+        if (el.style.getPropertyValue('--note-max')) el.style.removeProperty('--note-max');
+        return;
+      }
+      const { minTop, maxBot } = noteBounds();
+      const z = el.currentCSSZoom || 1;
+      const avail = Math.max(120, Math.floor((maxBot - minTop - 2) / z));
+      el.classList.add('is-open');
+      const val = avail + 'px';
+      if (el.style.getPropertyValue('--note-max') !== val) el.style.setProperty('--note-max', val);
+    };
     const noteRise = (top) => {
-      if (!it.open || flow().type.turned || el.classList.contains('under')) return top;
+      if (!it.open || flow().type.turned || el.classList.contains('under') || it.leaf) return top;
+      syncCap();
       const { minTop, maxBot } = noteBounds();
       const hNow = Math.max(el.getBoundingClientRect().height || 0, 56);
-      // While editing or clicking inside a note taller than the viewport that already spans into view,
+      // While editing or clicking inside a note spanning into view above minTop,
       // keep it where it currently stands so typing never teleports the caret or jumps the page.
-      if (document.activeElement === words && hNow > maxBot - minTop) {
+      if (document.activeElement === words && hNow >= maxBot - minTop - 16) {
         const er = el.getBoundingClientRect();
         if (er.top < minTop && er.bottom > minTop + 40) return er.top;
       }
@@ -79,6 +93,8 @@ export function makeNotes(o) {
       it.rise = yes ? noteRise : undefined;
       it.riseMax = yes ? () => noteBounds().maxBot : undefined;
       it.riseMin = yes ? () => noteBounds().minTop : undefined;
+      syncCap();
+      if (!yes) words.scrollTop = 0;
     };
     it._setOpen = setOpen;
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
@@ -488,6 +504,7 @@ export function makeNotes(o) {
       else toSight(page, it.el);
     }
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    if (m._words.scrollHeight > m._words.clientHeight) m._words.scrollTop = m._words.scrollHeight;
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
   function explain(sel = current()) { if (sel) { hide(); o.explain?.(sel); } }
@@ -791,8 +808,8 @@ export function makeNotes(o) {
   on(host, 'click', (e) => {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a], .mark-sign[data-sign]'); if (!el || e.target.closest('.fnref')) return;
-    const page = pageOf(el), ids = (el.dataset.a || el.dataset.sign || '').split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note || m._words?.innerText.trim());
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (leaf.show(page, it, el, true, { allowUnder: true })) return; it._opening = false; it._setOpen?.(true); it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    const page = pageOf(el), ids = (el.dataset.a || el.dataset.sign || '').split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m._words ? Boolean(m._words.innerText.trim() || (m.conflict && m.note)) : Boolean(m.note && !isEmptied(page, m)));
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (leaf.show(page, it, el, true, { allowUnder: true })) return; it._opening = false; for (const other of page.items.right) if (other !== it && other.open && !other.el.contains(document.activeElement)) other._setOpen?.(false); it._setOpen?.(true); it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m; shownKey = null;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
