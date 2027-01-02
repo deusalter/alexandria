@@ -2,7 +2,7 @@
 // them can be left out, and one undo takes all of them back.
 import { StateEffect, StateField, RangeSetBuilder } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
-import { keyLabel } from '../js/commands.js';
+import { isMac, keyLabel } from '../js/commands.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
@@ -80,7 +80,7 @@ export function makeFind(o) {
   const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with', { 'aria-controls': 'find-list' }), count = h('span', { role: 'status' }), where = h('span', { 'aria-hidden': 'true' });   // a row is read as you come to it, so its number is only for the eye
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
   const mine = flip('Notes', 'Only your notes in the margin', () => notes, (v) => { notes = v; });
-  const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), mine, h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
+  const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), mine, h('button', { type: 'button', class: 'pp-swap', title: keyLabel(isMac ? 'Ctrl Alt R' : 'Ctrl H'), onclick: () => swap() }, 'Replace'));
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), far = h('button', { type: 'button', class: 'pp-far', hidden: true, onclick: () => { const q = field.value.trim(); if (was) o.back(was); was = null; close(true); o.everywhere(q); } }, 'Search everywhere'), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
   const closeBtn = closeButton(() => { was = null; close(true); }, { label: 'Close' });
   const el = calm(h('aside', { class: 'page-panel even desk-panel pp-searching', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act, closeBtn), { from: 'left' }); o.host.append(el);

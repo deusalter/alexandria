@@ -270,6 +270,18 @@ export function planToCardText(plan) {
   return parts.join('\n\n');
 }
 
+/** Plain prose for read-only plan slips and cards: omits the editor's "Stage: …" line. */
+export function planPreviewText(plan) {
+  if (!plan) return '';
+  const parts = [];
+  const summary = String(plan.plan || plan.summary || '').trim();
+  if (summary) parts.push(summary);
+  for (const s of plan.scenes || []) { if (String(s || '').trim()) parts.push(String(s).trim()); }
+  for (const t of plan.lines || plan.threads || []) { if (String(t || '').trim()) parts.push(String(t).trim()); }
+  for (const q of plan.questions || []) { if (String(q || '').trim()) parts.push(String(q).trim()); }
+  return parts.join('\n\n');
+}
+
 export function hasPlanCardContent(plan) {
   if (!plan) return false;
   return Boolean(

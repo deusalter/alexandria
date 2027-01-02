@@ -17,6 +17,7 @@ import {
   cleanExcerpt,
   hasPlanCardContent,
   openingProseRaw,
+  planPreviewText,
   planToCardText,
   reconcileOrderForUndo,
   renderFormattedInline,
@@ -622,7 +623,8 @@ export function mountTable(host, route, ctx) {
     const openForm = cardFormOf(openCh, openPlan);
     const openPartObj = openCh.part != null ? parts().find((p) => Number(p.n) === Number(openCh.part)) : null;
     const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 2600, maxParas: 7 }) : null;
-    const planPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 520) : '';
+    const openPlanPreview = openForm === 'plan' ? planPreviewText(openPlan) : '';
+    const planPreview = openPlanPreview ? cleanExcerpt(openPlanPreview, 520) : '';
 
     const openBodyEl = tail?.paragraphs?.length
       ? h('div', { class: 'tb-open-prose' }, ...tail.paragraphs.map((blk, i) => h(
@@ -632,7 +634,7 @@ export function mountTable(host, route, ctx) {
           i === tail.paragraphs.length - 1 ? h('span', { class: 'tb-caret', 'aria-hidden': 'true' }) : null
         )))
       : planPreview
-        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(planToCardText(openPlan), { maxChars: 520, open: true })))
+        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(openPlanPreview, { maxChars: 520, open: true })))
         : h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }));
 
     const focalEditing = editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
@@ -840,7 +842,8 @@ export function mountTable(host, route, ctx) {
         const isHere = n === openN, hasPlan = hasPlanCardContent(plan), title = chapterLabel(ch, idx, essay);
         const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: compact || roomy ? 3 : 2 }) : '';
         const cardChars = compact || roomy ? 200 : 145;
-        const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), cardChars) : '';
+        const planPreviewRaw = hasPlan ? planPreviewText(plan) : '';
+        const planText = form === 'plan' ? cleanExcerpt(planPreviewRaw, cardChars) : '';
         const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
         const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
           ? h(
@@ -852,7 +855,7 @@ export function mountTable(host, route, ctx) {
           : null;
 
         const slipEl = !inlinePlanEdit && form === 'draft' && hasPlan
-          ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planToCardText(plan), 58)))
+          ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planPreviewRaw, 58)))
           : null;
 
         const canAddPlan = form === 'draft' && !hasPlan;
@@ -879,6 +882,7 @@ export function mountTable(host, route, ctx) {
               {
                 type: 'button',
                 class: 'tb-sheet-open',
+                title,
                 'aria-label': form === 'empty' ? `${idx + 1}. ${title}` : `Write ${idx + 1}. ${title}`,
                 onclick: () => {
                   if (form === 'empty') { emptyChoiceN = emptyChoiceN === n ? null : n; renderManuscript(); return; }
@@ -891,7 +895,7 @@ export function mountTable(host, route, ctx) {
               },
               h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
-              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planToCardText(plan), { maxChars: cardChars, open: true })) : null
+              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: cardChars, open: true })) : null
             ),
             canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
