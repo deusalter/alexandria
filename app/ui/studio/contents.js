@@ -11,6 +11,7 @@ import { carryScene } from './carry.js';
 import { dayField } from '../js/day.js';
 import { chevron, makeDrawerNotes } from './drawer-notes.js';
 import { shownName, spoken, unnoted } from './setting.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 
 // o: { host, view, draft, msId, api, essay, home, embedded, embedHost, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onLayout(), onClose(from), projects(), openProject(id), newProject(), openNote(path), newNote(called), openTool(kind), bringDraft, bringNotes }
 export function makeContents(o) {
@@ -34,7 +35,8 @@ export function makeContents(o) {
   const notesTabCount = h('span', { class: 'pp-tab-n', hidden: true });
   const notesTabBtn = h('button', { type: 'button', role: 'tab', class: 'pp-tab', 'aria-selected': 'false', onclick: () => setTab('notes', true) }, 'Notes', notesTabCount);
   const tabsBar = h('div', { class: 'pp-tabs', role: 'tablist', 'aria-label': 'Book drawer', onkeydown: (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const next = tab === 'chapters' ? 'notes' : 'chapters'; setTab(next, false); (next === 'notes' ? notesTabBtn : chaptersTabBtn).focus({ preventScroll: true }); } }, chaptersTabBtn, notesTabBtn);
-  const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, switchBtn, bookEditBtn), goalLine, switcher, bookEdit, tabsBar);
+  const closeBtn = closeButton(() => close(false, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
+  const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, switchBtn, bookEditBtn, closeBtn), goalLine, switcher, bookEdit, tabsBar);
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const editingRow = () => (editingKey ? rows.find((x) => x.key === editingKey) || null : null);
   const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = editingRow(); if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
@@ -73,11 +75,15 @@ export function makeContents(o) {
   };
   const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
-  const el = h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, notes.el, drawerFoot, card); o.host.append(el); list.append(endBar, gap);
+  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el); list.append(endBar, gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
-  const commit = () => { const all = [...written]; written.clear(); for (const x of all) x.dispatchEvent(new Event('change')); };
+  const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
+  const onPageHide = () => commit();
+  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -261,7 +267,7 @@ export function makeContents(o) {
   }
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
-    if (k === 'Escape') { done(); if (drag) return drop(false); if (switching) { setSwitching(false); switchBtn.focus({ preventScroll: true }); return; } if (editingBook && bookEdit.contains(e.target)) { setBookEdit(false); list.focus({ preventScroll: true }); return; } if (editingKey && card.contains(e.target)) { closeEdit(true); return; } if (tab === 'notes' && notes.clearQuery()) return; if (embedded) { view.focus(); return; } if (was) o.back(was); was = null; return close(); }
+    if (k === 'Escape') { done(); if (drag) return drop(false); if (switching) { setSwitching(false); switchBtn.focus({ preventScroll: true }); return; } if (editingBook && bookEdit.contains(e.target)) { setBookEdit(false); list.focus({ preventScroll: true }); return; } if (editingKey && card.contains(e.target)) { closeEdit(true); return; } if (tab === 'notes' && notes.clearQuery()) return; if (embedded) { view.focus(); return; } if (was) o.back(was); was = null; return close(false, { reason: 'escape', restoreFocus: true }); }
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); const on2 = k.toLowerCase() === 'y' || e.shiftKey; if ((on2 ? o.redo : o.undo)()) o.announce?.(on2 ? 'Done again.' : 'Undone.'); const key = wound(); if (key) beIn(key); draw(key || rows[on]?.key); return; }
     if (k === 'Enter' && e.target.matches('input') && e.target !== notes.search) { done(); e.target.blur(); if (e.target === name) { was = null; editingKey = null; const r = rows[on], f = origin(); if (!embedded) close(true); else { placeCard(); openedAt = null; } o.go(into(r), { jumpFrom: f }); } else if (bookEdit.contains(e.target)) { list.focus({ preventScroll: true }); } else closeEdit(true); return; }
     if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') { if (embedded && openedAt == null) openedAt = st().selection.main.head; was ||= o.spot(); }
@@ -306,27 +312,58 @@ export function makeContents(o) {
   list.addEventListener('focus', () => { gap.hidden = true; });
   list.addEventListener('blur', () => { if (embedded) openedAt = null; });
 
-  let openedAt = null;
+  let openedAt = null, pendingQuiet = false;
   const origin = () => (openedAt ?? st().selection.main.head);
+  function shut({ reason = 'program', restoreFocus = true } = {}) {
+    const quiet = pendingQuiet;
+    pendingQuiet = false;
+    if (!open) return;
+    if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur();
+    commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard();
+    if (embedded) return;
+    open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.();
+    const target = quiet || reason === 'outside-page' ? null : from;
+    o.onClose(target, { reason, restoreFocus });
+  }
+  const reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(t?.closest?.('.day-leaf, .menu-list') || o.triggers?.().some((b) => b?.contains?.(t))),
+    handleFocus: false,
+    isOpen: () => open && !embedded,
+    onClose: (info) => shut(info),
+  });
   function resize() { if (open && !embedded) el.style.width = o.width() + 'px'; }
   function placeIn(target) {
     if (dead) return;
     if (target) {
-      embedded = true; openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
+      embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
+      openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
       rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
     } else if (embedded) {
-      embedded = false; openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
+      embedded = false; closeBtn.hidden = false; calm(el, { from: 'left' });
+      openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
   }
   function show(by, at) {
     from = by || null; was = o.spot(); openedAt = st().selection.main.head; trail = []; editingKey = null; setSwitching(at === 'projects'); setBookEdit(at === 'title');
-    open = true; el.hidden = false; resize(); o.onLayout?.(); rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
+    open = true; el.hidden = false; if (!embedded) reg.open({ from, trigger: o.triggers?.()?.[0] || by || null }); resize(); o.onLayout?.(); rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
     if (at === 'notes') setTab('notes', false); else { setTab('chapters', false); rows[on]?.el.scrollIntoView({ block: 'center' }); }
     (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
   }
-  function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard(); if (embedded) return; open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.(); if (!quiet) o.onClose(from); else o.onClose(null); }
+  function close(quiet, { reason = 'program', restoreFocus } = {}) {
+    if (!open) return;
+    if (embedded) {
+      if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur();
+      commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard();
+      return;
+    }
+    pendingQuiet = Boolean(quiet);
+    if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
+  }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); names.fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; clearTimeout(wait); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; reg.destroy(); clearTimeout(wait); notes.destroy(); el.remove(); } };
 }

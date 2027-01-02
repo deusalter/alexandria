@@ -78,6 +78,10 @@ html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !import
 `;
 
 const MAC_CHROME_CSS = `
+html.desktop-mac,
+html.desktop-mac body {
+  overscroll-behavior-x: none;
+}
 html.desktop-mac:not([data-nav="left"]) #head {
   -webkit-app-region: drag;
   padding-left: max(var(--edge), 84px);
@@ -90,6 +94,7 @@ html.desktop-mac[data-nav="left"] #win-drag {
   pointer-events: auto;
   -webkit-app-region: drag;
   left: 84px;
+  height: max(20px, calc(var(--bar-h) - 4px));
 }
 html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
   padding-top: var(--s-4);
@@ -97,16 +102,30 @@ html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
 html.desktop-mac:not([data-nav="left"]) #skip {
   left: max(var(--edge), 84px);
 }
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #skip:focus {
+  top: calc(var(--s-4) + 28px);
+}
 html.desktop-mac #head a,
 html.desktop-mac #head button,
 html.desktop-mac #head input,
+html.desktop-mac #head select,
+html.desktop-mac #head textarea,
 html.desktop-mac #head [role="button"],
+html.desktop-mac #head [role="option"],
+html.desktop-mac #head [role="tab"],
 html.desktop-mac #head [tabindex],
-html.desktop-mac[data-nav="left"] #rail-here {
+html.desktop-mac[data-nav="left"] #rail-here,
+html.desktop-mac #stamp.stamp-floating {
   -webkit-app-region: no-drag;
 }
+html.desktop-mac:not([data-nav="left"]) :is(body.quiet, body.chrome-quiet) #head:not(:hover),
 html.desktop-mac body.graph-wide #head,
 html.desktop-mac.desktop-focus-mode #head {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac[data-nav="left"]:is(.desktop-fullscreen, .desktop-focus-mode) #win-drag,
+html.desktop-mac[data-nav="left"] body.graph-wide #win-drag {
+  pointer-events: none;
   -webkit-app-region: no-drag;
 }
 html.desktop-mac #finder,
@@ -119,9 +138,11 @@ html.desktop-mac #finder .fi-field {
 }
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
+}
+html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #head {
   padding-left: var(--edge);
 }
-html.desktop-mac.desktop-fullscreen #skip {
+html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #skip {
   left: var(--edge);
 }
 html.desktop-mac.desktop-fullscreen #finder .fi-field {

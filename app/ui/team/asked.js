@@ -53,9 +53,9 @@ export function makeAsked(room) {
   }
   const name = (r) => whoDid(r, room.agentName);
   const beside = (r) => { if (r.changes.some((c) => c.suggestion)) room.waiting(); };      // what waits stands in the text as every suggestion does
-  function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) room.say(`${name(r)}: ${r.problem}`); return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
+  function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) { const who = name(r); room.say(r.problem.startsWith(who) ? r.problem : `${who}: ${r.problem}`); } return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
   const inSight = (el) => { const a = el.getBoundingClientRect(), b = room.root.getBoundingClientRect(); return el.isConnected && !el.hidden && a.height > 0 && a.top < b.bottom - 60 && a.bottom > b.top; };
-  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); }
+  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); if (room.narrow()) room.sides()?.tell?.(id); }
   const all = (r) => { top = whole = r.id; draw(); };
 
   // ---- beside the text ----
@@ -100,7 +100,7 @@ export function makeAsked(room) {
       top = whole = asked.id; mine.add(asked.id); await load();
     } catch (e) { room.say(e.message); } finally { mending.delete(r.id); }
   }
-  const body = makeBack({ correct, pointPair, agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by && { by }), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
+  const body = makeBack({ correct, pointPair, agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by ? { by, ...(r.state === 'stopped' && r.ask ? { words: r.ask } : {}) } : null), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
   function number(n) { return sections(room.view().state).filter((s) => s.kind === 'chapter').findIndex((s) => s.n === n) + 1 || n; }
   /** Where words it saw stand in the draft. */
   function spot(s) { const { state } = room.view(), own = s.n && sectionOf(state, 'chapter', s.n), i = own ? near(state.doc.sliceString(own.body, own.end), s, s.words) : -1; return i < 0 ? own?.name ?? null : own.body + i; }
@@ -179,7 +179,15 @@ export function makeAsked(room) {
     const at = Math.max(0, Math.min(text.length, sel.head - s.body)), p = text.lastIndexOf('\n\n', Math.max(0, at - 1)), q = text.indexOf('\n\n', at); return { about: { n: s.n }, near: text.slice(p < 0 ? 0 : p, q < 0 ? text.length : q), from: Math.max(s.body, sel.head) };
   }
   /** The line you began stands far from here: to it, with what you wrote. */
-  function back(it) { room.to(it.item.from); const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); }); there(20); }
+  function back(it) {
+    room.see(it.item.from);
+    it.item.el.hidden = false;
+    room.sides()?.place();
+    if (!it.item.el.hidden) { it.form.focus(); return; }
+    if (room.view()?.hasFocus) room.view().contentDOM.blur();
+    const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); });
+    there(20);
+  }
   /** What you have just called for stands before you: the page comes to it as far as it must, and no further. */
   function show(it) {
     const { el } = it.item, page = room.view().scrollDOM, a = el.getBoundingClientRect(), b = page.getBoundingClientRect(), over = a.top - b.top - 34, by = room.narrow() ? 0 : over < 0 ? over : Math.max(0, Math.min(over, a.bottom - b.bottom + 26));
@@ -187,7 +195,8 @@ export function makeAsked(room) {
   }
   /** first: what you want mended, { about, reads, by, words, mends }, as the beginning of your line. */
   function begin(after = null, first = null, at = null, selectionOnly = false, draft = null) {
-    const view = room.view(), sides = room.sides(); if (!view || !sides) return; if (asking) { if (!after && !first && !draft && !asking.form.busy) { asking.item.el.hidden = false; sides.place(); const { el } = asking.item; if (asking.form.typed || (!el.hidden && (room.narrow() || inSight(el)))) return show(asking); } close(); } const p = after ? { about: after.about, from: stands(after) ?? view.state.selection.main.head } : draft?.point || (first ? marked(first, spot(at)) : pointed()), it = asking = { after, words: !!p.words };
+    const view = room.view(), sides = room.sides(); if (!view || !sides) return; if (asking) { if (!after && !first && !draft && !asking.form.busy) { asking.item.el.hidden = false; sides.place(); const { el } = asking.item; if (asking.form.typed || (!el.hidden && (room.narrow() || inSight(el)))) { room.onAskOpen?.(); return show(asking); } } close(); } const p = after ? { about: after.about, from: stands(after) ?? view.state.selection.main.head } : draft?.point || (first ? marked(first, spot(at)) : pointed()), it = asking = { after, words: !!p.words };
+    room.onAskOpen?.();
     if (selectionOnly && p.about.part) p.about.selectionOnly = true;
     const answer = room.answer?.();
     it.form = makeAsking({ place: 'studio', draft, answer: answer && !first && !draft && (request => {
@@ -215,5 +224,5 @@ export function makeAsked(room) {
   const next = (by) => { const l = [...new Map(marks().map((x) => [x.id, x])).values()]; if (!l.length) return false; const view = room.view(), at = view.state.selection.main.head, cur = here(view.state), i = l.findIndex((x) => x.id === cur), j = i >= 0 ? i + by : by > 0 ? Math.max(0, l.findIndex((x) => x.from > at)) : l.findLastIndex((x) => x.from < at); room.to(l[(j + l.length) % l.length].from); return true; };
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'n' && next(e.shiftKey ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); } }; room.root.addEventListener('keydown', onKey);
   const onScroll = () => { if (marks().length) { clearTimeout(timer); timer = setTimeout(been, LOOKED); } }; room.root.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  return { extensions: [field, watch, press], start, load, begin, showId: (id) => { close(); see(id); }, draft: d => begin(null, null, null, false, d), beginSelection() { close(); begin(null, null, null, true); }, close, meet, kept, get open() { return !!asking; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; leave(room.id, list); clearTimeout(timer); clearTimeout(later); room.root.removeEventListener('keydown', onKey); room.root.removeEventListener('scroll', onScroll, { capture: true }); asking?.form.destroy(); asking = null; } };
+  return { extensions: [field, watch, press], start, load, begin, showId: (id) => { close(); see(id); }, draft: d => begin(null, null, null, false, d), beginSelection() { close(); begin(null, null, null, true); }, close, meet, kept, get open() { return !!asking; }, get el() { return asking?.form.el || null; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; leave(room.id, list); clearTimeout(timer); clearTimeout(later); room.root.removeEventListener('keydown', onKey); room.root.removeEventListener('scroll', onScroll, { capture: true }); asking?.form.destroy(); asking = null; } };
 }

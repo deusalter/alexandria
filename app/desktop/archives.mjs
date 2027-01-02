@@ -8,6 +8,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { syncedPart } from '../server/check/files.mjs';
 import { importEpubFile } from '../server/epub.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { noteArchiveOpeningSync } from '../server/sync/archive-meta.mjs';
 import { normalizeDesktopConfig } from './config.mjs';
 
 const MAX_RECENT_ARCHIVES = 10;
@@ -342,6 +343,7 @@ export async function inspectArchiveFolder(dirPath, where = {}) {
 export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = {}) {
   const base = path.resolve(archiveDir);
   await ensureArchiveLayout(base);
+  noteArchiveOpeningSync(base);
 
   const unfinished = await startersLeft(base);
   const existingBooks = await countSubdirs(path.join(base, 'books'));

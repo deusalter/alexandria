@@ -4,7 +4,7 @@ import { choose, chosenFace, families, family, names, own, titleOf, voices } fro
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
-export function faceList({ store, voice, book, words, size, host, preview, done, picked }) {
+export function faceList({ store, voice, book, words, size, host, before, preview, done, picked }) {
   const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
   let one = book && store.get('face.book.' + book, null) != null, closed = false, local = false, busy = false;
@@ -16,9 +16,9 @@ export function faceList({ store, voice, book, words, size, host, preview, done,
   const head = h('div', { class: 'faces-head' }, h('strong', null, heading));
   const el = h('section', { class: 'faces even', 'aria-label': heading + ' face' }, head, rule, rows, foot, error, file);
   el.dataset.voice = voice;
-  host.append(el);
+  if (before) before.before(el); else host.append(el);
   if (size) el.style.setProperty('--sample', size + 'px');
-  const sample = (words?.trim() || classic).replace(/\s+/g, ' ').slice(0, 240);
+  const sample = (words?.trim() || classic).replace(/\s+/g, ' ').slice(0, 120);
   let last;
   function tryFace(id, face) {
     if (closed || last === (face || id)) return;
@@ -54,7 +54,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done,
       class: 'face-option', 'aria-pressed': String(yes), onpointerenter: look, onfocus: look,
       style: { '--cut': face?.family || family(id) || 'var(--original)' },
     });
-    if (marker) handMark(marker, 19);
+    if (marker) requestAnimationFrame(() => { if (!closed && marker.isConnected) handMark(marker, 19); });
     return option;
   }
   function focus() { (rows.querySelector('[aria-pressed=true]') || rows.firstChild)?.focus({ preventScroll: true }); }
@@ -70,7 +70,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done,
       choices.push(button(label, () => { one = value; back(); }, { 'aria-pressed': String(!!one === value) }));
     }
     head.replaceChildren(head.firstChild, ...choices);
-    styled.then(() => { if (!closed) handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') }); });
+    styled.then(() => { if (!closed) requestAnimationFrame(() => { if (!closed && rule.isConnected) handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') }); }); });
   }
   async function computer() {
     local = true;
