@@ -19,6 +19,7 @@ function start(places, held) {
   for (const [place, pid] of Object.entries(held)) fs.writeFileSync(path.join(dir, place), String(pid));
   const env = { ...process.env, TMP: tmp, TEMP: tmp, TMPDIR: tmp, ALEX_TEST_PLACES: String(places), ALEX_TEST_PART: '' };
   delete env.CI;
+  delete env.ALEXANDRIA_APP_DATA; // the one of this run lies outside the folder the other run takes for the temporary one
   const child = spawn(process.execPath, [RUN, 'router'], { env });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
