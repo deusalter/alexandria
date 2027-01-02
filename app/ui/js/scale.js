@@ -38,3 +38,6 @@ export function fitScale() {
   fitLow();
 }
 fitScale();
+if (typeof ResizeObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+  new ResizeObserver(fitScale).observe(document.documentElement);
+}

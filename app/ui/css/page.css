@@ -666,6 +666,9 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
 @media (min-width: 62em) {
   .reading-host:not(.turning,.beside,.desk-beside *):has(> .type-sheet:not([hidden])) > .page-run { width: min(59%, 100% - 450px); }
+  .reading-host:not(.turning,.beside,.desk-beside *):has(> .type-sheet:not([hidden])) > .page-run .book.scrolled:not(.narrow) .reading-body {
+    grid-template-columns: minmax(0, var(--margin-w)) minmax(0, min(var(--measure), calc(100% - 2 * var(--gutter)))) minmax(0, var(--margin-w));
+  }
 }
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
 
