@@ -652,6 +652,12 @@ html[data-theme=habitus] .th-answer.mk-agent,
 html[data-theme=habitus] .turn.mk-agent {
   padding: 20px 16px 13px 24px;
 }
+html[data-theme=habitus] .book.turned .margin > :is(.gloss.mk-agent, .summon.mk-agent) {
+  padding: 16px 10px 11px 14px;
+}
+html[data-theme=habitus] .book.turned .margin > .mk-agent.mk-inferred :is(.gx, .ans-body) {
+  padding-left: 6px;
+}
 html[data-theme=habitus] .node blockquote.mk-agent {
   padding: 12px 14px 12px 20px;
 }

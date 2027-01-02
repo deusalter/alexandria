@@ -251,7 +251,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-more { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: var(--s-2); }
 :is(.nc-more, .nc-row-act) > .more-dots { width: calc(14 * var(--u)); height: calc(14 * var(--u)); display: block; flex: none; }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
-.nc-name { display: block; width: calc(100% - var(--s-3)); margin-left: var(--s-3); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
+.nc-name { display: block; box-sizing: border-box; width: calc(100% - var(--s-3) + .52em); margin: 0 -.26em var(--s-2) calc(var(--s-3) - .26em); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) .26em; }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-2) 0; margin-inline: calc(-1 * var(--s-3)); border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
@@ -743,6 +743,7 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; overflow-wrap: anywhere; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.2 var(--f-display); font-style: var(--title-style); }
+.mind :is(textarea, input).ns-title { box-sizing: border-box; width: auto; padding-inline: .26em; margin-inline: -.26em; }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
 .mind :is(.ns-title, .md-edit, .md-prop-edit, .db-write, .nc-find, .nc-name):focus-visible, #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
 .nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
@@ -1052,7 +1053,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind .sh-title { grid-area: title; margin: 0; font: var(--title-weight, 400) var(--t-6)/var(--l-6) var(--f-display); font-style: var(--title-style); font-size-adjust: none; color: var(--ground-ink); text-wrap: balance; }
 .mind .sh-title[data-long] { font-size: var(--t-5); line-height: var(--l-5); }
 .mind .sh-title[data-long=very] { font-size: var(--t-4); line-height: var(--l-4); }
-input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
+.mind input.sh-title { width: calc(100% + .52em); box-sizing: border-box; padding: 0 .26em; margin-inline: -.26em; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
 input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .sh-title[hidden] { display: none; }
@@ -1242,7 +1243,7 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
 .dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
-.dl-line { resize: none; overflow: hidden; border: 0; background: none; padding: var(--s-1) 0; min-height: var(--control-h); box-sizing: border-box; }
+.dl-line { resize: none; overflow: hidden; border: 0; background: none; padding: var(--s-1) .26em; margin-inline: -.26em; width: calc(100% + .52em); min-height: var(--control-h); box-sizing: border-box; }
 html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .dl-line::placeholder { color: var(--ink-soft); opacity: 1; }
 .dl-send { color: var(--ink-soft); }

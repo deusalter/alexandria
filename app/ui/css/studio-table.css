@@ -50,7 +50,7 @@ html[data-light=night] .page.studio-table {
 .tb-quick-thought { padding: 6px 0; border-bottom: 1px solid var(--rule); }
 .tb-card-readonly { text-align: left; width: 100%; }
 .tb-plan-edit-wrap { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
-.tb-slip-editor { width: 100%; min-height: 156px; max-height: min(44vh, 380px); field-sizing: content; flex: 1 1 auto; resize: vertical; background: transparent; border: 0; padding: 0; font-family: var(--f-you); font-style: italic; font-size: clamp(14px, calc(15 * var(--u, 1px)), 16px); line-height: 1.54; color: var(--ink); }
+.tb-slip-editor { width: calc(100% + .52em); box-sizing: border-box; min-height: 156px; max-height: min(44vh, 380px); field-sizing: content; flex: 1 1 auto; resize: vertical; background: transparent; border: 0; padding: 0 .26em; margin-inline: -.26em; font-family: var(--f-you); font-style: italic; font-size: clamp(14px, calc(15 * var(--u, 1px)), 16px); line-height: 1.54; color: var(--ink); }
 .tb-plan-edit-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent); }
 .tb-plan-done { font-family: var(--f-label); font-size: max(12.5px, var(--t-1)); color: var(--tb-here-ink); padding: 2px 4px; border-bottom: 1px solid transparent; }
 .tb-plan-done:hover, .tb-plan-done:focus-visible { border-bottom-color: currentColor; }
