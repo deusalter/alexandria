@@ -1347,15 +1347,15 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .dl-leaf .dl-close { display: none; }
 .at-leaf.dl-leaf > .lf-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .at-leaf.dl-leaf.lf-untitled > .lf-body { padding-inline-end: 0; }
-.at-leaf.dl-leaf.lf-untitled:has(.dl-said:not(:empty)) > .lf-head { position: static; padding: var(--s-1) var(--s-2) 0 var(--s-4); justify-content: flex-end; min-height: 0; }
-.at-leaf.dl-leaf.lf-untitled:has(.dl-said:not(:empty)) > .lf-body > .dlg { padding-top: var(--s-1); }
+.at-leaf.dl-leaf.lf-untitled.has-said > .lf-head { position: static; padding: var(--s-1) var(--s-2) 0 var(--s-4); justify-content: flex-end; min-height: 0; }
+.at-leaf.dl-leaf.lf-untitled.has-said > .lf-body > .dlg { padding-top: var(--s-1); }
 .dl-leaf .dlg { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 0; background: none; box-shadow: none; width: auto; max-width: none; }
-.dl-leaf.lf-untitled .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-form { margin-inline-end: calc(var(--control-h, 36px) + var(--s-1)); }
+.dl-leaf.lf-untitled .dlg.is-bare > .dl-form { margin-inline-end: calc(var(--control-h, 36px) + var(--s-1)); }
 .dl-leaf .dlg > .dl-said { flex: 1 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: thin; padding-inline-end: var(--s-1); scroll-padding: var(--s-4) 0 var(--s-5); }
 .dl-leaf .dlg > .dl-beside { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
 .dl-leaf .dlg > :not(.dl-said, .dl-beside) { flex: none; }
 .dl-leaf .dlg > .dl-form { padding-top: var(--s-1); }
-.dl-leaf .dlg:not(:has(> .dl-said:empty)) > .dl-form { border-top: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--rule) 70%, transparent); padding-top: var(--s-2); }
+.dl-leaf .dlg.has-said > .dl-form { border-top: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--rule) 70%, transparent); padding-top: var(--s-2); }
 .dl-leaf .dlg > .dl-foot { margin-top: 0; align-items: baseline; gap: var(--s-1) var(--s-4); }
 .dl-leaf .dlg > .dl-foot :is(.dl-open, .dl-errand) { opacity: 1; }
 .dl-leaf .dlg > .dl-foot .dl-open { margin-left: 0; }
@@ -1367,31 +1367,31 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 /* Narrow margin form (from ~190 px): full-width typing line, Answer and × on one row, agents underneath, growing downwards. */
 .at-leaf.dl-leaf.is-narrow > .lf-body { padding: 0; min-height: 0; }
 .at-leaf.dl-leaf.is-narrow .dlg { gap: var(--s-2); padding: var(--s-2) var(--s-3); }
-.at-leaf.dl-leaf.is-narrow.lf-untitled:has(.dl-said:not(:empty)) > .lf-head { padding: var(--s-1) var(--s-1) 0 var(--s-3); }
-.at-leaf.dl-leaf.is-narrow.lf-untitled:has(.dl-said:not(:empty)) > .lf-body > .dlg { padding-top: 0; }
+.at-leaf.dl-leaf.is-narrow.lf-untitled.has-said > .lf-head { padding: var(--s-1) var(--s-1) 0 var(--s-3); }
+.at-leaf.dl-leaf.is-narrow.lf-untitled.has-said > .lf-body > .dlg { padding-top: 0; }
 .at-leaf.dl-leaf.is-narrow :is(.dl-q, .dl-line, .ans-body) { font-size: var(--t-2); line-height: 1.45; }
 .at-leaf.dl-leaf.is-narrow .dl-who { column-gap: var(--s-2); row-gap: 0; margin-top: 0; }
 .at-leaf.dl-leaf.is-narrow .dl-who button { font-size: var(--t-1); height: calc(28 * var(--u)); }
-.at-leaf.dl-leaf.is-narrow:has(.dl-said:empty):has(.dl-title[hidden]) > .lf-head { display: none; }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) {
+.at-leaf.dl-leaf.is-narrow.is-bare > .lf-head { display: none; }
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: var(--s-1); column-gap: var(--s-2);
 }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-form { display: contents; margin-inline-end: 0; }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) .dl-line {
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare > .dl-form { display: contents; margin-inline-end: 0; }
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-line {
   grid-column: 1 / -1; grid-row: 1; width: 100%; min-height: calc(30 * var(--u)); padding: var(--s-1) 0;
   border-bottom: 1px solid var(--ink);
 }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) .dl-line:focus {
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-line:focus {
   border-bottom-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent));
 }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) .dl-send {
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-send {
   grid-column: 1; grid-row: 2; justify-self: start; padding: 0; min-height: calc(28 * var(--u)); font-size: var(--t-2);
 }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-close {
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare > .dl-close {
   display: inline-grid; place-items: center; position: static; grid-column: 2; grid-row: 2;
   opacity: 1; width: calc(28 * var(--u)); height: calc(28 * var(--u)); margin-right: calc(-4 * var(--u));
 }
-.at-leaf.dl-leaf.is-narrow .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > :not(.dl-form, .dl-close) { grid-column: 1 / -1; }
+.at-leaf.dl-leaf.is-narrow .dlg.is-bare > :not(.dl-form, .dl-close) { grid-column: 1 / -1; }
 .at-leaf.dl-leaf.is-narrow .dl-foot { gap: 0 var(--s-2); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .mbt { font-size: var(--t-1); height: calc(28 * var(--u)); min-height: calc(28 * var(--u)); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more-tray { gap: 0 var(--s-2); }
