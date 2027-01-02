@@ -94,9 +94,9 @@ try {
     await p.waitForSelector('.page.library');
     await p.evaluate(() => { location.hash = '#your-reading'; });
     await p.waitForSelector('.cd-book-info.is-laid');
-    await p.waitForFunction(() => (document.querySelector('.cd-laid-ch')?.textContent || '').includes('JONAS'));
+    await p.waitForFunction(() => (document.querySelector('.cd-laid-ch')?.textContent || '').includes('Jonas'));
     const headedSub = await p.locator('.cd-laid-ch').textContent();
-    assert.ok(headedSub.includes('JONAS') && !/Pages?\s*1/i.test(headedSub), 'laid table shows discovered real heading JONAS: ' + headedSub);
+    assert.ok(headedSub.includes('Jonas') && !/Pages?\s*1/i.test(headedSub), 'laid table shows discovered real heading Jonas: ' + headedSub);
     await p.context().close();
   });
 
@@ -160,9 +160,9 @@ try {
       location.hash = '#your-reading';
     }, headedTextId);
     await p.waitForSelector('.cd-hit');
-    await p.waitForFunction(() => /CLARA/.test(document.querySelector('.cd-note-today')?.innerText || ''));
+    await p.waitForFunction(() => /Clara/.test(document.querySelector('.cd-note-today')?.innerText || ''));
     const note = await p.innerText('.cd-note-today');
-    assert.ok(note.includes('CLARA') && !/Pages?\s*1/i.test(note), 'evening caption shows discovered heading CLARA: ' + note);
+    assert.ok(note.includes('Clara') && !/Pages?\s*1/i.test(note), 'evening caption shows discovered heading Clara: ' + note);
 
     assert.equal(await p.locator('.cd-book-hit').getAttribute('aria-label'), 'Read Voices on the River again', 'candle-table hit aria-label says Read again');
     const stillBtn = p.locator('.cd-book-info .still-reading');

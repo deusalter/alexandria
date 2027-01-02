@@ -7,6 +7,7 @@ import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { given } from '../ui/desk/withheld.js';
+import { displayHeadingTitle, isPageRangeTitle } from './book-headings.mjs';
 
 // A read-only worker ranks against the snapshot it is given. It should
 // never open the server's archive registry or start its dependencies.
@@ -885,16 +886,25 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache =
       info = null;
     } else {
       const textRows = idx.db
-        .prepare('SELECT id FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
+        .prepare('SELECT id, title, short FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
         .all(workId);
-      info = { headings, textOrder: new Map(textRows.map((r, i) => [r.id, i])) };
+      const textOrder = new Map(textRows.map((r, i) => [r.id, i]));
+      let lastHti = -1;
+      for (const hd of headings) {
+        const hti = textOrder.get(hd.textId);
+        if (hti != null && hti > lastHti) lastHti = hti;
+      }
+      info = { headings, textRows, textOrder, lastHti };
     }
     cache?.set(workId, info);
   }
   if (!info) return null;
-  const { headings, textOrder } = info;
+  const { headings, textRows, textOrder, lastHti } = info;
   const ti = textOrder.get(textId);
   if (ti == null) return null;
+  const curText = textRows[ti];
+  const storedTitle = String(curText?.title || curText?.short || '').trim();
+  if (lastHti >= 0 && ti > lastHti && storedTitle && !isPageRangeTitle(storedTitle)) return null;
   let bi = -1;
   let frac = null;
   if (Array.isArray(blocks) && blocks.length) {
@@ -1062,8 +1072,9 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null, h
     const chBody = chapterMap.get(row.text_id);
     const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null, headingCache);
     if (resolved) {
-      hit.subtitle = resolved.heading.title;
-      hit.foundHeading = resolved.heading.title;
+      const disp = displayHeadingTitle(resolved.heading.title);
+      hit.subtitle = disp;
+      hit.foundHeading = disp;
       if (resolved.frac != null) hit.frac = resolved.frac;
       if (resolved.heading.pageLabel) hit.pageLabel = resolved.heading.pageLabel;
     }
@@ -1205,7 +1216,8 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           const ranges = findMatchRangesInText(txt, parsed);
           if (!ranges.length) continue;
           const resolved = foundHeadingForHit(idx, wRow.id, ch.id, b.id, body.blocks, headingCache);
-          const sub = resolved ? resolved.heading.title : ch.title;
+          const foundDisp = resolved ? displayHeadingTitle(resolved.heading.title) : '';
+          const sub = foundDisp || ch.title;
           for (const r of ranges) {
             const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
             allHits.push({
@@ -1216,7 +1228,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
               block: b.id,
               blockId: b.id,
               author: wRow.author,
-              title: `${wRow.short} · ${resolved ? resolved.heading.title : ch.short}`,
+              title: `${wRow.short} · ${foundDisp || ch.short}`,
               subtitle: sub,
               ...(resolved ? { foundHeading: resolved.heading.title, ...(resolved.frac != null ? { frac: resolved.frac } : {}), ...(resolved.heading.pageLabel ? { pageLabel: resolved.heading.pageLabel } : {}) } : {}),
               start: r.start,
@@ -1233,7 +1245,8 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           const ranges = findMatchRangesInText(txt, parsed);
           if (!ranges.length) continue;
           const resolved = foundHeadingForHit(idx, wRow.id, ch.id, fn.block, body.blocks, headingCache);
-          const sub = resolved ? resolved.heading.title : ch.title;
+          const foundDisp = resolved ? displayHeadingTitle(resolved.heading.title) : '';
+          const sub = foundDisp || ch.title;
           for (const r of ranges) {
             const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
             allHits.push({
@@ -1244,7 +1257,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
               block: fn.id,
               blockId: fn.id,
               author: wRow.author,
-              title: `${wRow.short} · ${resolved ? resolved.heading.title : ch.short}`,
+              title: `${wRow.short} · ${foundDisp || ch.short}`,
               subtitle: sub,
               ...(resolved ? { foundHeading: resolved.heading.title, ...(resolved.frac != null ? { frac: resolved.frac } : {}), ...(resolved.heading.pageLabel ? { pageLabel: resolved.heading.pageLabel } : {}) } : {}),
               start: r.start,
