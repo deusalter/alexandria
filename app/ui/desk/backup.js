@@ -7,7 +7,12 @@ const time = (d) => d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-dig
 const at = (iso, now = new Date()) => { const d = new Date(iso); return `${day(d, now)}, ${time(d)}`; };
 /** "Today, 14:20" */
 export const saidOf = (iso, now) => { const s = at(iso, now).replace(/^on /, ''); return s[0].toUpperCase() + s.slice(1); };
-const holds = (c) => [['works', 'book'], ['manuscripts', 'manuscript'], ['annotations', 'mark'], ['memories', 'note']].map(([k, one]) => c[k] ? `${c[k].toLocaleString('en')} ${one}${c[k] === 1 ? '' : 's'}` : '').filter(Boolean).join(', ') || (c.files ? `${c.files.toLocaleString('en')} file${c.files === 1 ? '' : 's'}` : '');
+const holds = (c) => {
+  const vals = { ...c, notes: (c.memories ?? c.memory ?? 0) + (c.notes || 0) };
+  return [['works', 'book'], ['manuscripts', 'manuscript'], ['annotations', 'mark'], ['notes', 'note']]
+    .map(([k, one]) => vals[k] ? `${vals[k].toLocaleString('en')} ${one}${vals[k] === 1 ? '' : 's'}` : '')
+    .filter(Boolean).join(', ') || (c.files ? `${c.files.toLocaleString('en')} file${c.files === 1 ? '' : 's'}` : '');
+};
 export const sizeOf = (n) => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB' : (n / 1e9).toFixed(1) + ' GB';
 
 let brought = null; // said once, after the page has been read again
@@ -75,6 +80,6 @@ export function backup(host, o) {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.back-row')) return; e.preventDefault(); const rows = [...kept.querySelectorAll('.back-row')], to = rows[rows.indexOf(e.target) + by]; if (to) { rows.forEach((r) => { r.tabIndex = r === to ? 0 : -1; }); to.focus(); }
   });
   if (brought) { const { words, before } = brought; brought = null; say.append(words, before ? h('button', { type: 'button', class: 'word', onclick: () => { const b = list.find((x) => x.filename === before); if (b) bring(b); } }, 'Undo') : ''); }
-  (async () => { let failed; try { const x = await o.api('GET', '/api/backup/settings'); set = x.settings; failed = x.failed; o.api('GET', '/api/health').then((y) => { here = holds({ ...y.counts, memories: y.counts.memory }); }, () => {}); broken = !!x.interruptedRestore; } catch (e) { if (!dead) { root.hidden = false; say.textContent = e.message; } return; } try { await read(); why(failed); } catch (e) { say.textContent = 'The folder could not be read. ' + e.message; } if (!dead) draw(); })();
+  (async () => { let failed; try { const x = await o.api('GET', '/api/backup/settings'); set = x.settings; failed = x.failed; o.api('GET', '/api/health').then((y) => { here = holds(y.counts || {}); }, () => {}); broken = !!x.interruptedRestore; } catch (e) { if (!dead) { root.hidden = false; say.textContent = e.message; } return; } try { await read(); why(failed); } catch (e) { say.textContent = 'The folder could not be read. ' + e.message; } if (!dead) draw(); })();
   return () => { dead = true; };
 }

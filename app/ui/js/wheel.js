@@ -5,27 +5,35 @@
 export function makeWheelKind() {
   let lastAt = -1e4;
   let lastTrackpadAt = -1e4;
-  let lastAbsY = 0;
+  let lastAbs = 0;
   let trackpad = false;
+
+  const sameOrMultiple = (a, b) => {
+    if (!b) return true;
+    if (Math.abs(a - b) <= 0.5) return true;
+    const hi = Math.max(a, b), lo = Math.min(a, b);
+    if (lo < 20) return false;
+    const q = hi / lo;
+    return q <= 4 && Math.abs(q - Math.round(q)) <= 0.05;
+  };
 
   return function wheelKind(e, now = performance.now()) {
     if (e.ctrlKey) return 'pinch';
     const gap = now - lastAt;
     if (gap >= 360) {
       trackpad = false;
-      lastAbsY = 0;
+      lastAbs = 0;
     }
 
     if (e.deltaMode !== 0) {
       lastAt = now;
-      lastAbsY = Math.abs(e.deltaY || 0);
+      lastAbs = Math.abs(e.deltaY || e.deltaX || 0);
       trackpad = false;
       return 'wheel';
     }
 
     const dx = e.deltaX || 0;
     const dy = e.deltaY || 0;
-    const absY = Math.abs(dy);
     const wdx = typeof e.wheelDeltaX === 'number' ? e.wheelDeltaX : 0;
     const wdy = typeof e.wheelDeltaY === 'number' ? e.wheelDeltaY : 0;
 
@@ -34,42 +42,60 @@ export function makeWheelKind() {
     const hasWdy = dy !== 0 && wdy !== 0 && wdy * dy < 0;
     const hasWdx = dx !== 0 && wdx !== 0 && wdx * dx < 0;
 
-    if (dx !== 0) {
-      const horizNotch = dy === 0 && hasWdx && Math.abs(wdx) % 120 === 0 && Math.abs(wdx + 3 * dx) > 3;
+    // Simultaneous X and Y motion is always a two-finger trackpad gesture.
+    if (dx !== 0 && dy !== 0) {
       lastAt = now;
-      lastAbsY = absY;
-      if (horizNotch) {
-        trackpad = false;
-        return 'wheel';
-      }
+      lastAbs = Math.max(Math.abs(dx), Math.abs(dy));
+      trackpad = true;
+      lastTrackpadAt = now;
+      return 'trackpad';
+    }
+
+    // Horizontal-only wheel: Shift+wheel on Windows/Linux converts vertical mouse notches to deltaX,
+    // and tilt-wheels emit 120-unit wheelDeltaX notches. Plain two-finger horizontal swipes stay trackpad.
+    const horiz = dx !== 0 && dy === 0;
+    const delta = horiz ? dx : dy;
+    const wd = horiz ? wdx : wdy;
+    const hasWd = horiz ? hasWdx : hasWdy;
+    const abs = Math.abs(delta);
+
+    if (horiz && !e.shiftKey && !(hasWd && Math.abs(wd) % 120 === 0)) {
+      lastAt = now;
+      lastAbs = abs;
       trackpad = true;
       lastTrackpadAt = now;
       return 'trackpad';
     }
 
     let kind;
-    if (hasWdy) {
-      const notch120 = Math.abs(wdy) % 120 === 0;
-      const padRatio = Math.abs(wdy + 3 * dy) <= 3;
+    if (hasWd) {
+      const awd = Math.abs(wd);
+      const notch120 = awd % 120 === 0;
+      const padRatio = Math.abs(wd + 3 * delta) <= 3;
+      const hiresNotch = !notch120 && !padRatio && awd >= 15 && awd % 15 === 0 && !trackpad;
       if (notch120 && !padRatio) {
         kind = 'wheel';
       } else if (padRatio && !notch120) {
         kind = 'trackpad';
       } else if (notch120 && padRatio) {
-        // Exact overlap (deltaY = 40/80/120 with wheelDeltaY = -120/-240/-360): timing and delta stability decide.
-        kind = (trackpad && gap < 220) || gap < 120 || (lastAbsY > 0 && absY !== lastAbsY) ? 'trackpad' : 'wheel';
+        // Exact overlap (delta = 40/80/120 with wheelDelta = -120/-240/-360):
+        // trackpad gestures stay in a trackpad stream, arrive at display frame rate (<= 20 ms),
+        // or vary by non-multiple deltas. Mouse notches repeat one step (or 2x/3x coalesced).
+        kind = (trackpad && gap < 220) || gap <= 20 || !sameOrMultiple(abs, lastAbs) ? 'trackpad' : 'wheel';
+      } else if (hiresNotch) {
+        kind = 'wheel';
       } else {
-        kind = (trackpad && gap < 220) || gap < 120 || absY < 40 ? 'trackpad' : 'wheel';
+        kind = (trackpad && gap < 220) || gap <= 20 || abs < 40 || !sameOrMultiple(abs, lastAbs) ? 'trackpad' : 'wheel';
       }
     } else {
       const recentPad = trackpad && (now - lastTrackpadAt < 260);
-      kind = (recentPad || gap < 120 || absY < 40 || !Number.isInteger(dy) || (lastAbsY > 0 && absY !== lastAbsY))
+      kind = (recentPad || gap <= 20 || abs < 40 || !Number.isInteger(delta) || !sameOrMultiple(abs, lastAbs))
         ? 'trackpad'
         : 'wheel';
     }
 
     lastAt = now;
-    lastAbsY = absY;
+    lastAbs = abs;
     if (kind === 'trackpad') {
       trackpad = true;
       lastTrackpadAt = now;
@@ -87,6 +113,7 @@ export function makeWheelKind() {
 export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page = 600 } = {}) {
   const kindOf = makeWheelKind();
   let rolled = 0;
+  let hiresAcc = 0;
   let turnedAt = -1e4;
   let turnedDir = 0;
   let turnedByWheel = false;
@@ -97,6 +124,7 @@ export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page 
   return {
     reset() {
       rolled = 0;
+      hiresAcc = 0;
       padLocked = false;
       turnedByWheel = false;
       lastDelta = 0;
@@ -118,12 +146,37 @@ export function makePageWheel({ threshold = 50, cooldown = 180, line = 32, page 
         lastDelta = delta;
         rolled = 0;
         padLocked = false;
+        // Sub-120 high-resolution Windows free-spinning wheel ticks accumulate to one full 120-unit notch per page.
+        if (e.deltaMode === 0) {
+          const rawDx = e.deltaX || 0, rawDy = e.deltaY || 0;
+          const horiz = Math.abs(rawDx) > Math.abs(rawDy);
+          const rawD = horiz ? rawDx : rawDy;
+          const rawW = horiz
+            ? (typeof e.wheelDeltaX === 'number' ? e.wheelDeltaX : 0)
+            : (typeof e.wheelDeltaY === 'number' ? e.wheelDeltaY : 0);
+          const awd = rawD !== 0 && rawW !== 0 && rawW * rawD < 0 ? Math.abs(rawW) : 0;
+          if (awd > 0 && awd < 120) {
+            if (reversed || gap >= 260) hiresAcc = 0;
+            hiresAcc += dir * awd;
+            if (Math.abs(hiresAcc) >= 120) {
+              const out = hiresAcc > 0 ? 1 : -1;
+              hiresAcc -= out * 120;
+              turnedAt = now;
+              turnedDir = out;
+              turnedByWheel = true;
+              return out;
+            }
+            return 0;
+          }
+        }
+        hiresAcc = 0;
         turnedAt = now;
         turnedDir = dir;
         turnedByWheel = true;
         return dir;
       }
 
+      hiresAcc = 0;
       // If a fast flick's first frame looked like a single wheel step within the same gesture, lock its tail first.
       if (turnedByWheel && !padLocked && !reversed && dir === turnedDir && now - turnedAt < 360) {
         padLocked = true;
