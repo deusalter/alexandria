@@ -567,14 +567,16 @@ export function mount(main, _route, ctx) {
     // 2. Plain-word callouts: words follow the candle you point at; nothing repeated at the foot!
     calloutsLayer.replaceChildren();
 
-    // Geometry obstacles in .cd-stage coordinates (y = 0 sits cleanly below .cd-head title & month).
+    // Geometry obstacles in .cd-stage coordinates (account for folded .cd-head extending into the top margin).
+    const headEl = stage.previousElementSibling;
+    const headOver = headEl ? Math.max(0, headEl.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) : 0;
     const flameW = Math.round((table.mode === 'single' ? 30 : 21) * scale);
     const flameH = Math.round(flameW * 34 / 24);
     // Clears the flame SVG plus the largest theme aura/rays/stars/glow above wickY (up to Lucubration's 52u halo & Habitus stipples).
     const flameClearTop = Math.max(flameH + 28 * scale, (table.mode === 'single' ? 76 : 68) * scale);
     // Clears Tacet's ±46u acoustic hairpins & Lucubration's ±52u glow horizontally.
     const flameHalfW = Math.max(flameW / 2 + 24 * scale, 52 * scale);
-    const minTop = Math.round(8 * scale);
+    const minTop = Math.round(headOver + 8 * scale);
     const maxBottom = Math.round(layout.tableY - 12 * scale);
 
     const flameBoxes = layout.candles.filter(c => c.slot.burning).map(c => ({

@@ -715,8 +715,13 @@ function stripTempCodeRanges(builtTexts) {
  * Mend repeating running heads, repeating standalone page numbers, cut paragraphs, ligatures,
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
-function makeScanFaultsRunner(workMeta, builtTexts, options = {}) {
+export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
   const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null, keepCodeRanges = false } = options || {};
+  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
+    if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
+    return { changed: false, count: 0 };
+  }
+
   const chapters = builtTexts.map((t) => t.data);
   const confirmedHeads = detectRunningHeadCores(workMeta, chapters);
   const hasConfirmedHeads = confirmedHeads.list.length > 0;
@@ -735,10 +740,10 @@ function makeScanFaultsRunner(workMeta, builtTexts, options = {}) {
   let totalMends = 0;
   const changedChars = new Map();
 
-  function runChapter(ch) {
-    if (ch.form === 'verse') return;
+  for (const ch of chapters) {
+    if (ch.form === 'verse') continue;
     const blocks = ch.blocks || [];
-    if (!blocks.length) return;
+    if (!blocks.length) continue;
 
     let chapChanged = false;
     let structureChanged = false;
@@ -862,33 +867,47 @@ function makeScanFaultsRunner(workMeta, builtTexts, options = {}) {
       }
     }
 
-    // Also normalize ligatures / unambiguous OCR faults inside footnote paragraphs.
+    // Also normalize ligatures / unambiguous OCR faults inside footnote paragraphs (recording exact edits for Step back).
     for (const fn of ch.footnotes || []) {
       if (!Array.isArray(fn.paragraphs)) continue;
+      const fnEdits = [];
+      let origParaOffset = 0;
       for (let pi = 0; pi < fn.paragraphs.length; pi++) {
         const p = fn.paragraphs[pi];
-        const hasLig = LIGATURE_RE.test(p);
+        const origLen = typeof p === 'string' ? p.length : 0;
+        const hasLig = p ? LIGATURE_RE.test(p) : false;
         LIGATURE_RE.lastIndex = 0;
-        const hasCaret = p.includes('^');
-        const hasOne = p.includes('1');
-        const hasOcr = UNAMBIGUOUS_OCR_RE.test(p);
+        const hasCaret = p ? p.includes('^') : false;
+        const hasOne = p ? p.includes('1') : false;
+        const hasOcr = p ? UNAMBIGUOUS_OCR_RE.test(p) : false;
         UNAMBIGUOUS_OCR_RE.lastIndex = 0;
-        if (!(hasLig || hasCaret || hasOne || hasOcr)) continue;
-        if (!hasLig && !hasCaret && chapExplicitEn === false) continue;
-        if (hasCaret || chapExplicitEn === null) ensureVocab();
-        const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
-        const res = mendInlineScanFaults(p, {
-          isEnglish,
-          bookWords: vocab ? vocab.words : null,
-          isDictWord,
-          protectedRanges: fn._code?.[pi],
-        });
-        if (res.count > 0) {
-          fn.paragraphs[pi] = res.text;
-          remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
-          totalMends += res.count;
-          chapChanged = true;
+        if ((hasLig || hasCaret || hasOne || hasOcr) && (hasLig || hasCaret || chapExplicitEn !== false)) {
+          if (hasCaret || chapExplicitEn === null) ensureVocab();
+          const isEnglish = chapExplicitEn !== null ? chapExplicitEn : vocab.detectedEn;
+          const res = mendInlineScanFaults(p, {
+            isEnglish,
+            bookWords: vocab ? vocab.words : null,
+            isDictWord,
+            protectedRanges: fn._code?.[pi],
+          });
+          if (res.count > 0) {
+            fn.paragraphs[pi] = res.text;
+            remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
+            for (const ed of res.edits || []) {
+              fnEdits.push({ start: origParaOffset + ed.start, end: origParaOffset + ed.end, replace: ed.replace });
+            }
+            totalMends += res.count;
+            chapChanged = true;
+          }
         }
+        origParaOffset += origLen + 1; // +1 for '\n' joining fn.paragraphs
+      }
+      if (fnEdits.length && report && fn.id) {
+        if (!report.fnOpsByChapter) report.fnOpsByChapter = new Map();
+        let chMap = report.fnOpsByChapter.get(ch.id);
+        if (!chMap) { chMap = Object.create(null); report.fnOpsByChapter.set(ch.id, chMap); }
+        if (!chMap[fn.id]) chMap[fn.id] = [];
+        chMap[fn.id].push(fnEdits);
       }
     }
 
@@ -920,40 +939,9 @@ function makeScanFaultsRunner(workMeta, builtTexts, options = {}) {
     }
   }
 
-  return {
-    chapters,
-    runChapter,
-    finish() {
-      if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
-        updateTocChars(workMeta.toc, changedChars);
-      }
-      if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
-      return { changed: totalMends > 0, count: totalMends };
-    },
-  };
-}
-
-export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
-  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
-    if (!options?.keepCodeRanges) stripTempCodeRanges(builtTexts);
-    return { changed: false, count: 0 };
+  if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
+    updateTocChars(workMeta.toc, changedChars);
   }
-  const runner = makeScanFaultsRunner(workMeta, builtTexts, options);
-  for (const ch of runner.chapters) runner.runChapter(ch);
-  return runner.finish();
-}
-
-/** Yielding version of `mendScanFaultsInBook` for background mending so the event loop stays responsive. */
-export async function mendScanFaultsInBookAsync(workMeta, builtTexts, options = {}) {
-  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
-    if (!options?.keepCodeRanges) stripTempCodeRanges(builtTexts);
-    return { changed: false, count: 0 };
-  }
-  const yieldTurn = options.yieldTurn || (() => new Promise((r) => setImmediate(r)));
-  const runner = makeScanFaultsRunner(workMeta, builtTexts, options);
-  for (let i = 0; i < runner.chapters.length; i++) {
-    runner.runChapter(runner.chapters[i]);
-    if (i + 1 < runner.chapters.length) await yieldTurn();
-  }
-  return runner.finish();
+  if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
+  return { changed: totalMends > 0, count: totalMends };
 }

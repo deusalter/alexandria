@@ -1367,7 +1367,7 @@ export function asPrinted(text) {
       return shown?.trim() || target.split('#')[0].split('/').pop().replace(/\.md$/i, '').trim() || target.replace(/^#\^?/, '');
     })
     .replace(/^((?:>[ \t]?)+)\[![A-Za-z-]+\][+-]?[ \t]*/gm, '$1')
-    .replace(/[ \t]+\^[A-Za-z0-9-]+(?=[ \t]*\r?$)/gm, ''))).join('');
+    .replace(/[ \t]+\^[A-Za-z0-9_-]+(?=[ \t]*\r?$)/gm, ''))).join('');
 }
 
 /** The names of the whole and of its chapter as the name of one file, which is cut at some sixty letters: the whole gives way. */
