@@ -45,7 +45,7 @@ try {
   });
 
   let firstBook = null;
-  await runner.check('with one book Library shows plain Read beside its title, shows Order in bar, and Morning marks where you are and brings you back', async () => {
+  await runner.check('with one book Library shows Read and About in its details flap, shows Order in bar, and Morning marks where you are and brings you back', async () => {
     firstBook = await importEpubApi(
       srv.baseUrl,
       createSampleEpub({
@@ -59,11 +59,13 @@ try {
       'saltings.epub',
     );
     await page.evaluate(() => window.AX.live.refreshCorpus());
-    await page.waitForSelector('.page.library .lib-title-row .lib-read', { timeout: 15000 });
+    await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 15000 });
+    await page.locator('.page.library .shelf [role=option]').first().click();
+    await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-flap-open', { timeout: 15000 });
 
     const oneBook = await page.evaluate(() => {
-      const read = document.querySelector('.lib-title-row .lib-read');
-      const about = document.querySelector('.lib-title-row .lib-about');
+      const read = document.querySelector('.lib-flap .lib-flap-open');
+      const about = document.querySelector('.lib-flap .lib-about');
       const r = read?.getBoundingClientRect();
       return {
         text: read?.textContent?.trim(),
@@ -74,12 +76,12 @@ try {
       };
     });
     assert.equal(oneBook.text, 'Read');
-    assert.equal(oneBook.visible, true, 'plain Read link is visible beside title');
-    assert.equal(oneBook.beforeAbout, true, 'Read sits beside title before About');
+    assert.equal(oneBook.visible, true, 'Read button is visible in the details flap');
+    assert.equal(oneBook.beforeAbout, true, 'Read sits before About in the details flap');
     assert.ok(oneBook.sorts > 0 && oneBook.labels.includes('Order'), `Order returns once a book exists: ${JSON.stringify(oneBook)}`);
 
     // Clicking Read opens the book in the Reader (where the left bar auto-folds)
-    await page.locator('.lib-title-row .lib-read').click();
+    await page.locator('.lib-flap .lib-flap-open').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
 
     // Return to Library via key 1 so the left bar docks open again, then visit Morning from the bar
@@ -112,7 +114,7 @@ try {
     assert.equal(onMorning.activePlaces, 0, 'no #places .place highlighted on #morning');
     assert.ok(onMorning.activeY.endsWith('px'), `rail face tracks Morning row: ${JSON.stringify(onMorning)}`);
 
-    // Add a second book: plain Read hides once there are two books
+    // Add a second book: both stand on the shelf and pressing the new book shows Read and About in its flap
     await importEpubApi(
       srv.baseUrl,
       createSampleEpub({
@@ -125,8 +127,10 @@ try {
     );
     await page.evaluate(() => window.AX.live.refreshCorpus());
     await page.locator('#places a[href="#library"]').click();
-    await page.waitForSelector('.page.library .lib-title-row .lib-about', { timeout: 15000 });
-    assert.equal(await page.locator('.lib-title-row .lib-read').count(), 0, 'Read hides once there are two books');
+    await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 15000 });
+    await page.locator('.page.library .shelf [role=option]', { hasText: 'Winter Almanac' }).click();
+    await page.waitForSelector('.page.library .lib-flap .lib-about', { timeout: 15000 });
+    assert.equal((await page.locator('.lib-flap .lib-flap-open').innerText()).trim(), 'Read');
   });
 
   await runner.check('Notes always shows a clear New note button when margin notes exist on Daybook, Marks, and open notes', async () => {

@@ -27,7 +27,7 @@ try {
     await open('reader/' + textId); await page.waitForSelector('mark.hl'); await page.waitForFunction(() => document.querySelectorAll('.t-playhead-rail .t-marked').length === 1);
   });
   await runner.check('the letters of the display face keep their hairlines, however a rule sets them', async () => {
-    for (const [place, ready] of [['settings/keys', '.page.settings h2'], ['sources', '.page.sources h1'], ['library', '.lib-title'], ['morning', '#main h1, #main h2'], ['errands', '#main h1, #main h2']]) {
+    for (const [place, ready] of [['settings/keys', '.page.settings h2'], ['sources', '.page.sources h1'], ['library/' + late, '.lib-title'], ['morning', '#main h1, #main h2'], ['errands', '#main h1, #main h2']]) {
       await open(place); await page.waitForSelector(ready);
       const thin = await page.evaluate(() => [...document.querySelectorAll('#main *, #head *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) && /Bodoni/.test(getComputedStyle(e).fontFamily) && getComputedStyle(e).fontVariationSettings === 'normal').map((e) => e.textContent.trim().slice(0, 20)));
       assert.deepEqual(thin, [], place);

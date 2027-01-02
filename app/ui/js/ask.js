@@ -879,6 +879,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -974,7 +981,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
-  requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
+  requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */
@@ -1182,8 +1189,18 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     coming.delete(o);
     Object.assign(turn, { status, error, text: turn.text || (status === 'done' ? '' : before) }); // as the archive keeps it
     const attended = open === o && o.view.attended;
+    const visible = o.out || inViewport(o.leaf ? o.leaf.el : o.view.el);
     draw(o);
-    if (attended) o.view.focus();
+    if (attended && visible) o.view.focus();
+    else if (open === o && !visible && o.view.el.contains(document.activeElement)) {
+      const runEl = o.at?.P?.col?.closest?.('.page-run');
+      if (runEl) {
+        if (runEl.tabIndex < 0) runEl.tabIndex = -1;
+        runEl.focus({ preventScroll: true });
+      } else {
+        document.activeElement.blur();
+      }
+    }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
     remember(o);

@@ -6,7 +6,7 @@ import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
-import { nothing, toast } from '../pieces.js';
+import { announce, clearToast, nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -27,6 +27,8 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
+import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -228,12 +230,58 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
-    onChange: () => {
+    onChange: (_text, opts) => {
       keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      timer = setTimeout(save, patience(pace));
+      if (opts?.immediate) void save();
+      else timer = setTimeout(save, patience(pace));
+    },
+    onRemove: rec => {
+      let used = false;
+      const initialPath = P.path;
+      const getPath = () => P.path || initialPath;
+      toast(
+        rec.msg,
+        12000,
+        {
+          label: 'Step back',
+          run: async () => {
+            if (used) return;
+            used = true;
+            clearToast('sheet-choose');
+            const targetPath = getPath();
+            const live = P.page.isConnected && P.restoreRemoval ? P : nowOpen();
+            if (live && live.restoreRemoval && ((!targetPath && live === P) || (targetPath && live.path === targetPath))) {
+              await live.restoreRemoval(rec);
+              return;
+            }
+            if (busy) await busy.catch(() => {});
+            const pathNow = P.path || targetPath;
+            if (!pathNow) return;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const cur = (await ask('/api/notes/file', { path: pathNow })).note;
+              const restored = restoreRemoval(rec, cur.content);
+              try {
+                await api('PUT', '/api/notes/file', {
+                  path: pathNow,
+                  content: restored,
+                  expectedMtimeMs: cur.mtimeMs,
+                  ...(cur.rev ? { expectedRev: cur.rev } : {}),
+                });
+                forget(parent(pathNow));
+                announce('Put back.');
+                return;
+              } catch (e) {
+                if (e.status === 409 && attempt === 0) continue;
+                throw e;
+              }
+            }
+          },
+        },
+        { key: 'sheet-choose' },
+      );
     },
     complete: q => noteNames(q, P.path),
   });
@@ -272,6 +320,33 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.restoreRemoval = rec =>
+    inTurn(async () => {
+      clearTimeout(timer);
+      if (!P.path) {
+        body.apply(restoreRemoval(rec, body.text()));
+        await write();
+        return;
+      }
+      if (moves.any()) await shift();
+      const fresh = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
+      let baseNow = body.text();
+      if (fresh && fresh.rev !== rev) {
+        if (baseNow !== saved) {
+          const localMerged = mergeText(saved, fresh.content, baseNow);
+          baseNow = localMerged ? localMerged.text : fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + baseNow;
+        } else {
+          baseNow = fresh.content;
+        }
+        saved = fresh.content;
+        mtime = fresh.mtimeMs;
+        rev = fresh.rev || null;
+      }
+      body.apply(restoreRemoval(rec, baseNow));
+      clearTimeout(timer);
+      await write();
+      announce('Put back.');
+    });
   const inTurn = (act, { sync = false } = {}) => {
     under++;
     const job = busy ? busy.then(act) : (sync ? (async () => act())() : Promise.resolve().then(act));
@@ -814,7 +889,7 @@ export async function note(P, at) {
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
     if (!P.path) { await lies(null, folder); return; }
-    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    const from = P.path, to = folder ? folder + '/' + from.split('/').at(-1) : from.split('/').at(-1);
     try {
       markMovingAway(from);
       const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
@@ -826,7 +901,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside });
+  }, { beside: P.beside, fresh: !P.path });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
