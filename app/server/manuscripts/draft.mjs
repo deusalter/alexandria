@@ -63,10 +63,7 @@ import {
   SITTING_GAP_MS,
   takesMuch,
 } from './versions.mjs';
-import {
-  isObsidianImportRunning,
-  recoverPendingChapterRenames,
-} from '../notes/obsidian.mjs';
+import { isObsidianImportRunning } from '../notes/obsidian-state.mjs';
 
 const ALLOWED_PATCH_KEYS = new Set([
   'title',
@@ -589,6 +586,7 @@ export async function finishRenames(archiveDir, msId) {
   if (!exists) return;
   await withManuscriptLock(archiveDir, msId, async () => {
     if (isObsidianImportRunning(archiveDir)) return;
+    const { recoverPendingChapterRenames } = await import('../notes/obsidian.mjs');
     await recoverPendingChapterRenames(msDir, manuscriptMetaPath(archiveDir, msId), { msId });
   });
 }
@@ -639,6 +637,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     if (!isObsidianImportRunning(archiveDir)) {
       const planExists = await fs.stat(safeResolve(msDir, '.reorg-plan.json')).catch(() => null);
       if (planExists) {
+        const { recoverPendingChapterRenames } = await import('../notes/obsidian.mjs');
         await recoverPendingChapterRenames(msDir, metaPath, { msId });
       }
     }

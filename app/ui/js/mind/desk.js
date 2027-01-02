@@ -4,34 +4,19 @@
 import { A, agentName } from '../archive.js';
 import { h, md } from '../dom.js';
 import { state } from '../state.js';
-import { store } from '../store.js';
 import { keepSettled, leaf, readFor, settleLeaf, wholeOf } from './join.js';
+import { atDesk, book } from './laid.js';
 import { chapterFor, passageOf, workOf } from './things.js';
+
+export { atDesk, book };
 
 const LEAST = 210; // the height at which a leaf can be read without being the open one
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
-const whole = id => String(id || '').split('/')[0];
-
-/** Whether the page you are on is the one the desk was set for: any chapter of that manuscript, or that chapter of a book. */
-export const atDesk = p => {
-  const { surface, arg } = state.route;
-  return surface === 'studio' ? !!arg && whole(arg) === whole(p.chapter) : surface === 'reader' && arg === p.chapter;
-};
 
 let desk = null; // { el, key }: the one that lies there, kept while the page around it is drawn again
 
 /** What the open manuscript can do for a leaf (places/studio.js): read its book beside the draft, quote it, take the caret back. */
 const draft = () => state.place?.desk || null;
-
-/** A new desk is seen at once: the book that stood open beside that draft gives way to it, and stands there again when the
-    desk is stepped back (yes). Says whether there was one. */
-export function book(p, yes) {
-  const id = whole(p.chapter),
-    key = 'beside.' + id;
-  if (A.typeOf(id) !== 'manuscript' || store.get(key, false) === yes) return false;
-  if (!(atDesk(p) && draft()?.stand(yes, true))) store.set(key, yes);
-  return true;
-}
 
 /** Lays the desk, or clears it. */
 export function lay(laid) {
