@@ -688,8 +688,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-top.p
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home {
   font-size: var(--t-3);
-  line-height: 1.25;
-  padding: 0;
+  line-height: 1.3;
+  padding: 3px 0;
   margin: 0;
   background: transparent;
   overflow-wrap: anywhere;
