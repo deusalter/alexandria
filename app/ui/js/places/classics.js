@@ -3,7 +3,7 @@
 import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { bind } from '../library-leaf.js';
-import { on } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h, pageOne } from '../dom.js';
 import { openGuide } from '../guide.js';
 import { menuOpen } from '../menu.js';
@@ -29,23 +29,48 @@ function stop() {
 }
 let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
+let tenProg = { running: false, done: 0, total: 0, titles: [], missed: 0 };
+const tenWatchers = new Set();
+const notifyTen = () => { for (const fn of tenWatchers) try { fn({ ...tenProg }); } catch {} };
+export const getTenProgress = () => ({ ...tenProg });
+export const onTenProgress = (fn) => { tenWatchers.add(fn); return () => tenWatchers.delete(fn); };
 
 /** Said, unless the button you pressed says it: its name is what is happening to the book. */
 const tell = (books, words) => { const at = document.activeElement; if (books.length > 1 || !at?.matches('.lib-act') || !at.ariaLabel.endsWith(books[0].title)) announce(words); };
 
 /** counted: whether the line above the shelf counts them. One that you add says so itself, on its button. */
-async function add(books, counted = books.length > 1) {
+async function add(books, counted = books.length > 1, meta = null) {
   const press = {}, its = b => adding.get(b.name) === press; // one that was stopped and asked for again is the later one's
   const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
   if (!wanted.length) return;
+  const baseDone = meta?.baseDone ?? 0;
+  const total = meta?.total ?? (baseDone + wanted.length);
+  const allTitles = meta?.allTitles ?? books.map(b => b.short || b.title).filter(Boolean);
   wanted.forEach(b => { adding.set(b.name, press); if (counted) inLine.set(b.name, b.title); });
-  store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
+  if (counted) {
+    tenProg = { running: true, done: baseDone, total, titles: allTitles, missed: 0 };
+    notifyTen();
+  }
+  const queued = store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
   count(); if (changed) changed();
   tell(wanted, `Adding ${what}.`);
+  await queued; // persisted before the first book finishes so closing the window mid-way resumes the rest
   const came = [], missed = [], some = list => (list.length === 1 ? list[0].title : list.length); let why = '';
   for (const b of wanted) {
     if (!its(b) || !store.get(COMING, []).includes(b.name)) continue; // stopped, here or in another window
-    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); came.push(b); } catch (e) {
+    try {
+      added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id);
+      came.push(b);
+      if (b.name === 'moby-dick') await applyPendingPharosMark(added.get('moby-dick') || null).catch(() => {});
+      if (counted) {
+        tenProg = { running: true, done: baseDone + came.length, total, titles: allTitles, missed: missed.length };
+        notifyTen();
+      }
+      if (!changed && state.route.surface === 'library') {
+        await refresh().catch(() => {});
+        drawShelf();
+      }
+    } catch (e) {
       why = e.message;
       if (!e.status) { missed.push(...wanted.slice(wanted.indexOf(b)).filter(its)); break; } // nobody answered: the archive is closing, and the rest comes when it is open again
       missed.push(b); adding.delete(b.name);
@@ -60,10 +85,38 @@ async function add(books, counted = books.length > 1) {
     if (moby) await applyPendingPharosMark(added.get('moby-dick') || null).catch(() => {});
   } catch (e) { toast(e.message); }
   wanted.filter(its).forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
+  if (counted) {
+    tenProg = { running: adding.size > 0, done: baseDone + came.length, total, titles: allTitles, missed: missed.length };
+    notifyTen();
+  }
+  if (came.length && !missed.length) {
+    emit('import:kept');
+    if (meta?.onComplete) meta.onComplete();
+  }
   if (missed.length) toast((counted ? `${some(missed)} not added. ` : '') + why, 6000);
   if (changed) { changed(); if (came.length && !missed.length) tell(wanted, `${came.length === wanted.length ? what : came.length === 1 ? '1 book' : came.length + ' books'} added to your books.`); }
   else if (state.route.surface === 'library') { drawShelf(); if (came.length && !missed.length) announce(`${some(came)} added to your books.`); }
   else if (came.length && !missed.length) toast(`${some(came)} added to your books.`);
+}
+/** Brings in the ten classics outside any single page so leaving Setup never cuts the import short. */
+export async function bringTheTen({ onComplete } = {}) {
+  const res = await api('GET', '/api/starters');
+  const books = Array.isArray(res?.books) ? res.books : [];
+  const wanted = books.filter(b => !b.workId && !adding.has(b.name));
+  const already = books.filter(b => b.workId).length;
+  const allTitles = books.map(b => b.short || b.title).filter(Boolean);
+  const mobyExisting = books.find(b => b.name === 'moby-dick')?.workId || null;
+  if (!wanted.length) {
+    if (adding.size > 0) return getTenProgress();
+    if (mobyExisting) await applyPendingPharosMark(mobyExisting).catch(() => {});
+    tenProg = { running: false, done: books.length, total: books.length, titles: allTitles, missed: 0 };
+    notifyTen();
+    emit('import:kept');
+    if (onComplete) onComplete();
+    return getTenProgress();
+  }
+  await add(wanted, true, { baseDone: already, total: books.length, allTitles, onComplete });
+  return getTenProgress();
 }
 /** The shelf with those that came, when no menu hangs over it. You may be writing there, too. */
 const drawShelf = () => { if (menuOpen()) setTimeout(drawShelf, 300); else if (!changed && state.route.surface === 'library') redraw({ waits: true }); };
@@ -73,8 +126,10 @@ export async function goOnWithTheTen() {
   if (!names.length) return;
   try {
     const { books } = await api('GET', '/api/starters'), left = books.filter(b => names.includes(b.name) && !b.workId);
-    store.change(COMING, old => old.filter(name => left.some(b => b.name === name)));
-    await add(left, true);
+    const already = books.filter(b => b.workId).length;
+    const allTitles = books.map(b => b.short || b.title).filter(Boolean);
+    await store.change(COMING, old => old.filter(name => left.some(b => b.name === name)));
+    await add(left, true, { baseDone: already, total: books.length, allTitles });
   } catch { /* they are asked for again at the next start */ }
 }
 

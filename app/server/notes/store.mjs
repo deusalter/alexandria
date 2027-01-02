@@ -1287,7 +1287,10 @@ async function missingAncestorFolders(root, relPath, isFolder) {
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
-export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '', clientKey = null } = {}) {
+export async function createNote(
+  archiveDir,
+  { path: rawPath, folder = '', title = '', content = '', clientKey = null, expectedRev = null, unique = false } = {}
+) {
   if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
     throw httpError(400, 'Note path must be a string.');
   }
@@ -1299,6 +1302,15 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
   }
   if (typeof content !== 'string') {
     throw httpError(400, 'Note content must be a string.');
+  }
+  let checkRev = false;
+  let wantedRev = null;
+  if (expectedRev !== null && expectedRev !== undefined) {
+    if (typeof expectedRev !== 'string' || !expectedRev.trim()) {
+      throw httpError(400, 'expectedRev must be a non-empty string.');
+    }
+    checkRev = true;
+    wantedRev = expectedRev.trim();
   }
 
   const cKey = cleanClientKey(clientKey);
@@ -1328,13 +1340,48 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
           const prevAbs = await assertNoSymlinkEscape(root, normPrev);
           const prevSt = await pathStat(prevAbs);
           if (prevSt && prevSt.isFile()) {
-            const curRaw = await fsp.readFile(prevAbs, 'utf8').catch(() => null);
+            const curBuf = await fsp.readFile(prevAbs).catch(() => null);
+            const curDecoded = curBuf ? decodeStrictUtf8(curBuf) : null;
+            const curRaw = curDecoded?.ok ? curDecoded.text : null;
+            const currentRev = curBuf ? contentRevision(curBuf) : null;
+            const makeConflict = () => {
+              const err = httpError(409, 'This note changed on disk since you opened it.');
+              err.conflict = true;
+              err.currentRev = currentRev;
+              err.currentContent = curRaw;
+              err.diskMtimeMs = Math.round(prevSt.mtimeMs);
+              return err;
+            };
+            if (checkRev) {
+              if (!currentRev || wantedRev !== currentRev) throw makeConflict();
+              if (curRaw !== null && content === curRaw) {
+                return getNote(archiveDir, normPrev, { alreadyQueued: true });
+              }
+              if (curRaw !== null && content !== curRaw) {
+                await wroteHere(archiveDir, normPrev, content).catch(() => {});
+                await atomicWriteFile(prevAbs, content, 'utf8');
+                const writtenMs = Math.round((await fsp.stat(prevAbs)).mtimeMs);
+                await indexSingleFile(archiveDir, normPrev, { reResolveAll: true });
+                const updated = await getNote(archiveDir, normPrev, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+                rememberClientKey(archiveDir, 'note', cKey, { path: normPrev, rev: updated.rev });
+                safeNotifyDataIndex(archiveDir, [normPrev]);
+                return updated;
+              }
+            }
+            if (curRaw !== null && content === curRaw) {
+              return getNote(archiveDir, normPrev, { alreadyQueued: true });
+            }
+            // Refuse silent overwrite via clientKey if the note changed after createNote wrote it.
+            if (prev.rev && currentRev && prev.rev !== currentRev) {
+              throw makeConflict();
+            }
             if (curRaw !== null && content && content !== curRaw && content.length >= curRaw.length) {
               await wroteHere(archiveDir, normPrev, content).catch(() => {});
               await atomicWriteFile(prevAbs, content, 'utf8');
               const writtenMs = Math.round((await fsp.stat(prevAbs)).mtimeMs);
               await indexSingleFile(archiveDir, normPrev, { reResolveAll: true });
               const updated = await getNote(archiveDir, normPrev, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+              rememberClientKey(archiveDir, 'note', cKey, { path: normPrev, rev: updated.rev });
               safeNotifyDataIndex(archiveDir, [normPrev]);
               return updated;
             }
@@ -1352,6 +1399,19 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
       let n = 2;
       while (await pathStat(await assertNoSymlinkEscape(root, candidate))) {
         candidate = folderNorm ? `${folderNorm}/Untitled ${n}.md` : `Untitled ${n}.md`;
+        n += 1;
+      }
+      relPath = candidate;
+    } else if (unique) {
+      const normalized = await canonicalizeExistingSegments(root, await newRelPath(root, relPath), { includeFinal: false });
+      const parsed = path.posix.parse(normalized);
+      const dir = parsed.dir;
+      const base = parsed.name;
+      const ext = parsed.ext || '.md';
+      let candidate = normalized;
+      let n = 2;
+      while (await pathStat(await assertNoSymlinkEscape(root, candidate))) {
+        candidate = dir ? `${dir}/${base} ${n}${ext}` : `${base} ${n}${ext}`;
         n += 1;
       }
       relPath = candidate;
@@ -1381,11 +1441,11 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     } else {
       await noteOwnAppFile(archiveDir, relPath).catch(() => {});
     }
-    if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    if (cKey) rememberClientKey(archiveDir, 'note', cKey, { path: relPath, rev: note.rev });
     safeNotifyDataIndex(archiveDir, [relPath]); // last: you wait for your note, and not for where every link leads now
     return note;
   });
