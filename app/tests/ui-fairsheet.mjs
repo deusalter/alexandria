@@ -50,6 +50,20 @@ try {
       await page.keyboard.press('Alt+j'); await page.locator('.read-foot button:text-is("Beside")').click(); await page.waitForSelector('.desk-beside');
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');
     }),
+    runner.check('primary actions use Admiralty sounding-teal by day and night, and Studio and Search carry double neatlines', async () => {
+      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.tb-write-btn.primary');
+      const checkAct = () => page.evaluate(() => {
+        const b = document.querySelector('.tb-write-btn.primary'), cs = getComputedStyle(b);
+        const sheet = document.querySelector('.tb-open-sheet'), sc = getComputedStyle(sheet);
+        return { bg: cs.backgroundColor, color: cs.color, outline: sc.outlineStyle };
+      });
+      const day = await checkAct();
+      equal([day.bg, day.color, day.outline], ['rgb(30, 84, 104)', 'rgb(243, 241, 226)', 'solid'], 'day Admiralty teal & neatline');
+      await page.evaluate(() => window.AX.toggleLight());
+      await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+      const night = await checkAct();
+      equal([night.bg, night.color, night.outline], ['rgb(36, 100, 124)', 'rgb(243, 241, 226)', 'solid'], 'night Admiralty teal & neatline');
+    }),
   ]);
 } finally { await browser.close(); await Promise.all([full.stop(), empty.stop()]); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
