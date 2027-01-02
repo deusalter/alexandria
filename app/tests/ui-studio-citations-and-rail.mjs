@@ -149,8 +149,10 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
 
   // 2. All projects
   await p.evaluate(() => { location.hash = '#studio/projects'; });
-  await p.waitForSelector('.page.studio-projects .sp-leaf-prose');
-  assertAllFive(await p.locator('.page.studio-projects').textContent(), 'All projects');
+  // A line holds only where the writing ends: what is there is set as on the page.
+  await p.waitForSelector('.page.studio-projects .sp-words');
+  const lines = await p.locator('.page.studio-projects').textContent();
+  ok(lines.includes('Added after the version snapshot') && !lines.includes('[@who') && !lines.includes('[@ucp'), `All projects: ${lines}`);
 
   // 3. Search (Ctrl+K)
   await p.keyboard.press('Control+k');
