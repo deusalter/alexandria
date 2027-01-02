@@ -2,6 +2,8 @@
    One colour, chinagraph red, and it belongs to your decisions. */
 html[data-theme=zwischenraum] {
   --ground: #0e0e0d; --ground-2: #060606; --leaf: #ebe5d6; --ink: #1e1c19; --ink-soft: #54514b; --rule: #2e2d2a; --accent: #c9432a;
+  --act: #b8351e; --on-act: #faf7f0;
+  --zw-sheet: #f3eee1; --zw-veil: rgba(6, 6, 5, .07);
   --ground-ink: #d8d5cb; --ground-soft: #98958d; --ground-you: #d6cdbb;
   --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
@@ -19,6 +21,7 @@ html[data-theme=zwischenraum] {
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
   --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark); --mark-bg: rgba(218, 166, 72, .20);
+  --zw-sheet: #1f1e1b; --zw-veil: rgba(4, 4, 3, .14);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -386,31 +389,518 @@ html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3
 /* the night on a cover without a picture (trails.js) */ html[data-theme=zwischenraum] .z-trails { position: absolute; inset: 0; width: 100%; height: 100%; } html[data-theme=zwischenraum] .st-book:has(> .z-trails) .st-author { font-weight: 500; }
 html[data-theme=zwischenraum] .book .text-head .chap { margin-bottom: var(--s-4); }
 
-/* Studio dashboard and projects sit on the black cloth: text directly on the ground reads in light ink while paper sheets keep dark ink. */
+/* Studio dashboard and projects: Swiss type on black hessian — size and white space alone, no rule, no frame. */
 html[data-theme=zwischenraum] .page.studio-table {
-  --tb-paper: var(--leaf);
-  --tb-paper-edge: #3a3731;
-  --tb-pile-leaf: color-mix(in srgb, var(--leaf) 92%, #c9c1ae);
-  --tb-pile-rule: #8b8579;
-  --tb-slip-bg: var(--leaf);
-  --tb-slip-edge: #6f6a60;
-  --tb-day-ink: var(--ground-ink);
+  --p-you: var(--red-dark);
+  --accent-ink: var(--red-dark);
+  --tb-paper: transparent;
+  --tb-paper-edge: transparent;
+  --tb-pile-leaf: transparent;
+  --tb-pile-rule: transparent;
+  --tb-slip-bg: transparent;
+  --tb-slip-edge: transparent;
+  --tb-here-ink: var(--red-dark);
+  --tb-day-ink: #d8d5cb;
+  --tb-day-today: var(--red-dark);
+  color: var(--ground-ink);
+  gap: calc(18 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-head, .tb-parts-bar, .tb-card-top, .tb-ledger, .tb-ledger-li, .tb-notebook, .tb-projects-foot, .tb-quick-thought, .tb-plan-edit-foot) {
+  border: 0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-head {
+  padding: calc(8 * var(--u, 1px)) 0 calc(16 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-title-text {
+  font-family: var(--f-display);
+  font-size: clamp(32px, calc(46 * var(--u, 1px)), 56px);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-stats {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-way {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  border-bottom: 0;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-way:hover {
+  color: #f2ece0;
+  border-bottom-color: transparent;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-dash-grid {
+  gap: clamp(36px, 4.4vw, 72px);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-sheet, .tb-sheet, .tb-plan-card, .tb-proj-pile, .tb-sheet-slip) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   color: var(--ground-ink);
 }
-html[data-theme=zwischenraum] .page.studio-table :is(.tb-title-text, .tb-part-name, .tb-days-head, .tb-changes-h, .tb-other-h, .tb-foot, .tb-way:hover) {
+html[data-theme=zwischenraum] .page.studio-table .tb-open-sheet .tb-open-hit {
+  padding: calc(6 * var(--u, 1px)) 0 calc(14 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-open-top {
+  margin-bottom: calc(10 * var(--u, 1px));
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-folio-no {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-open-title {
+  font-family: var(--f-display);
+  font-size: clamp(28px, calc(36 * var(--u, 1px)), 46px);
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+  color: #f2ece0;
+  margin-bottom: calc(12 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-open-prose {
+  color: #ddd7c9;
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-words, .tb-sheet-words, .tb-plan-add, .tb-card-stage) {
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-plan-card {
+  padding: calc(6 * var(--u, 1px)) 0 0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-card-top {
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-card-readonly {
+  color: #d8d5cb;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-card-q.is-lit {
+  border-left: 0;
+  padding-left: 0;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-parts-bar {
+  gap: calc(8 * var(--u, 1px)) calc(28 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-part-tab {
+  border-bottom: 0;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-part-tab.is-on .tb-part-name {
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-part-tab.is-on .tb-part-count {
+  color: var(--red-dark);
+  opacity: 1;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheets {
+  gap: calc(18 * var(--u, 1px)) calc(32 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-open {
+  padding: calc(4 * var(--u, 1px)) 0 calc(8 * var(--u, 1px));
+  gap: calc(6 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-top {
+  align-items: flex-end;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-no {
+  font-family: var(--f-display);
+  font-size: calc(36 * var(--u, 1px));
+  line-height: .88;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  color: #9c988e;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet.is-here .tb-sheet-no {
+  color: var(--red-dark);
+  font-weight: 400;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet:hover .tb-sheet-no {
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-title {
+  font-family: var(--f-display);
+  font-size: calc(22 * var(--u, 1px));
+  font-weight: 400;
+  line-height: 1.12;
+  color: #eae4d7;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet.is-here .tb-sheet-title,
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet:hover .tb-sheet-title {
+  color: #ffffff;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-excerpt {
+  color: #ada89d;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-excerpt.is-plan {
+  color: #d6cebe;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-sheet-slip {
+  left: 0;
+  right: 0;
+  padding: 0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-slip-words {
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-add-chapter {
+  border: 0;
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-add-chapter:hover,
+html[data-theme=zwischenraum] .page.studio-table .tb-add-chapter:focus-visible {
+  color: var(--red-dark);
+  border-color: transparent;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-ledger {
+  padding-left: 0;
+  gap: calc(26 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-ledger-h {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: #9e998e;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-days-base {
+  fill: transparent;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-going-line {
+  font-family: var(--f-display);
+  font-size: calc(20 * var(--u, 1px));
+  line-height: 1.24;
+  color: #e2dcd0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-ledger-li {
+  padding: calc(4 * var(--u, 1px)) 0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-row-who {
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #9e998e;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-row-text {
+  color: #d8d5cb;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-notebook {
+  padding-top: calc(18 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-folio {
   color: var(--ground-ink);
 }
-html[data-theme=zwischenraum] .page.studio-table :is(.tb-stats, .tb-way, .tb-part-count, .tb-add-chap, .tb-foot-act, .tb-other-empty) {
-  color: var(--ground-soft);
+html[data-theme=zwischenraum] .page.studio-table .tb-folio h3 a {
+  font-family: var(--f-display);
+  font-size: calc(22 * var(--u, 1px));
+  color: #f2ece0;
 }
-html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-sheet, .tb-sheet, .tb-folio, .tb-proj, .tb-switcher-menu, .tb-notes-leaf) {
-  color: var(--ink);
+html[data-theme=zwischenraum] .page.studio-table .tb-folio small {
+  color: #9e998e;
 }
-html[data-theme=zwischenraum] .page.studio-table :is(.tb-open-sheet, .tb-sheet, .tb-folio, .tb-proj) :is(.tb-open-title, .tb-folio h3, .tb-proj-name) {
-  color: var(--ink);
+html[data-theme=zwischenraum] .page.studio-table .tb-folio > a {
+  color: #c7c2b6;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-projects-foot {
+  padding-top: calc(20 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-project-piles {
+  gap: calc(18 * var(--u, 1px)) calc(36 * var(--u, 1px));
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-proj-pile {
+  padding: calc(4 * var(--u, 1px)) 0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-proj-name {
+  font-family: var(--f-display);
+  font-size: calc(24 * var(--u, 1px));
+  line-height: 1.12;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-proj-pile:hover .tb-proj-name {
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-proj-line {
+  color: #a8a398;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-foot-link {
+  border-bottom: 0;
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.studio-table .tb-foot-link:hover {
+  color: #f2ece0;
+  border-bottom-color: transparent;
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-switcher-menu, .tb-notes-leaf, .tb-slot-plan-editor) {
+  background: #1a1917;
+  color: #efe9dc;
+  border: 0;
+  box-shadow: 0 calc(20 * var(--u, 1px)) calc(56 * var(--u, 1px)) rgba(0, 0, 0, .78);
+}
+html[data-theme=zwischenraum] .page.studio-table :is(.tb-notes-leaf-item, .tb-slip-editor, .tb-new-folder-input) {
+  color: #efe9dc;
 }
 html[data-theme=zwischenraum] .page.projects :is(.sp-hero-title, .sp-proj-title) {
   color: var(--ground-ink);
+}
+
+/* Primary action: solid chinagraph-red Swiss typographic signal block (sharp edges, no frame). */
+html[data-theme=zwischenraum] :is(.primary, .bs-actions .primary, .tb-head .primary, .fi-see .primary) {
+  background: var(--act);
+  color: var(--on-act);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: var(--action-h);
+  padding: 0 calc(24 * var(--u, 1px));
+  font-family: var(--f-label);
+  font-size: var(--t-3);
+  font-weight: 600;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+html[data-theme=zwischenraum] :is(.primary, .bs-actions .primary, .tb-head .primary, .fi-see .primary):hover {
+  background: #cf3e24;
+  color: #ffffff;
+}
+
+/* Book page: pure Swiss typography — monumental serif title, unruled layout, content-hugging unframed margin. */
+html[data-theme=zwischenraum] .page.book-sheet {
+  --p-you: var(--red-dark);
+  --accent-ink: var(--red-dark);
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-head {
+  border-bottom: 0;
+  padding: calc(24 * var(--u)) var(--edge) calc(10 * var(--u));
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-by {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-title {
+  font-family: var(--f-display);
+  font-size: clamp(calc(34 * var(--u)), 3.6vw, calc(54 * var(--u)));
+  line-height: .98;
+  letter-spacing: -0.02em;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-facts {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-margin {
+  align-self: start;
+  max-height: calc(100% - 36 * var(--u));
+  border-left: 0;
+  background: transparent;
+  padding: calc(18 * var(--u)) 0 calc(16 * var(--u)) calc(48 * var(--u));
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-tabs {
+  align-items: baseline;
+  gap: calc(10 * var(--u)) calc(26 * var(--u));
+  margin-bottom: calc(22 * var(--u));
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-tab {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: #9e998e;
+  padding: 0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-tab:hover {
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-tab.on {
+  font-family: var(--f-display);
+  font-size: calc(24 * var(--u));
+  line-height: 1;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-tab.on::after {
+  display: none;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus {
+  border-bottom: 0;
+  padding-bottom: calc(22 * var(--u));
+  margin-bottom: calc(14 * var(--u));
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus-link:hover {
+  background: transparent;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus-where {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #a6a196;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus-quote {
+  border-left: 0;
+  padding-left: 0;
+  font-family: var(--f-display);
+  font-size: clamp(calc(24 * var(--u)), 2vw, calc(32 * var(--u)));
+  line-height: 1.22;
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus-note {
+  margin: calc(10 * var(--u)) 0 0;
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-focus-ans {
+  border-left: 0;
+  padding-left: 0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-item {
+  border-bottom: 0;
+  padding: calc(9 * var(--u)) 0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-item:hover,
+html[data-theme=zwischenraum] .page.book-sheet .bs-item.active {
+  background: transparent;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-item:is(.active, :hover) .bs-pg {
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-item:is(.active, :hover) .bs-snip {
+  color: #ffffff;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-dot {
+  width: calc(4 * var(--u));
+  height: calc(4 * var(--u));
+  border-radius: 0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-note-box {
+  color: #e2dcd0;
+}
+html[data-theme=zwischenraum] .page.book-sheet .bs-note-box:hover {
+  background: transparent;
+}
+
+/* Search sheet: unframed black darkroom field with lit baryta preview and chinagraph-red hits. */
+html[data-theme=zwischenraum] #finder {
+  background: rgba(4, 4, 3, .64);
+}
+html[data-theme=zwischenraum] #finder .fi-sheet {
+  background: #0b0b0a;
+  border: 0;
+  box-shadow: 0 calc(28 * var(--u)) calc(80 * var(--u)) rgba(0, 0, 0, .84);
+}
+html[data-theme=zwischenraum] #finder .fi-field {
+  border-bottom: 0;
+  padding-top: calc(10 * var(--u));
+}
+html[data-theme=zwischenraum] #finder .fi-field:has(input:focus-visible) {
+  box-shadow: none;
+}
+html[data-theme=zwischenraum] #finder .fi-field input {
+  color: #f2ece0;
+}
+html[data-theme=zwischenraum] #finder .fi-group {
+  font-family: var(--f-label);
+  font-size: var(--t-1);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] #finder .fi-hit:hover {
+  background: transparent;
+}
+html[data-theme=zwischenraum] #finder .fi-hit:hover :is(.fi-line, .fi-name) {
+  color: #ffffff;
+}
+html[data-theme=zwischenraum] #finder .fi-see {
+  border-top: 0;
+  border-left: 0;
+}
+html[data-theme=zwischenraum] #finder mark:not(.hl) {
+  background: transparent;
+  color: #f07b62;
+  font-weight: 600;
+}
+html[data-theme=zwischenraum]:not([data-light=night]) #finder .fi-see mark:not(.hl) {
+  color: #a82812;
+}
+
+/* Facing-pages Reader foot sits on the light baryta leaf by day: buttons and separators must use leaf ink, never pale ground ink. */
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot {
+  color: var(--ink-soft);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot button {
+  color: var(--ink);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot button[aria-pressed=true] {
+  color: var(--red-light);
+}
+html[data-theme=zwischenraum][data-light=night] .reading-host.turning.full-book > .read-foot button[aria-pressed=true] {
+  color: var(--red-dark);
+}
+html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot :is(.read-n, .read-left):not([hidden]):not(:empty) ~ .read-door::before {
+  color: var(--ink-soft);
+}
+
+/* Overlay sheets (Contents, Type, Hand, Graph HUD): unframed lifted stock, a breath of veil behind Contents only (never behind Type or Search). */
+html[data-theme=zwischenraum] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--zw-sheet);
+  background: var(--zw-sheet);
+  border: 0;
+  box-shadow: calc(18 * var(--u)) 0 calc(44 * var(--u)) rgba(0, 0, 0, .28);
+}
+html[data-theme=zwischenraum][data-light=night] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  box-shadow: calc(20 * var(--u)) 0 calc(52 * var(--u)) rgba(0, 0, 0, .52);
+}
+html[data-theme=zwischenraum] :is(.reading-host > .type-sheet, .reading-host > .faces) {
+  --leaf: var(--zw-sheet);
+  background: var(--zw-sheet);
+  border: 0;
+  box-shadow: calc(-18 * var(--u)) 0 calc(44 * var(--u)) rgba(0, 0, 0, .28);
+}
+html[data-theme=zwischenraum][data-light=night] :is(.reading-host > .type-sheet, .reading-host > .faces) {
+  box-shadow: calc(-20 * var(--u)) 0 calc(52 * var(--u)) rgba(0, 0, 0, .52);
+}
+html[data-theme=zwischenraum] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=zwischenraum] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--zw-veil);
+}
+@media (max-width: 87.5em) {
+  html[data-theme=zwischenraum] { --zw-veil: rgba(6, 6, 5, .04); }
+  html[data-theme=zwischenraum][data-light=night] { --zw-veil: rgba(4, 4, 3, .08); }
+}
+html[data-theme=zwischenraum] :is(.gc, .gfoot) {
+  border: 0;
+  box-shadow: 0 calc(18 * var(--u)) calc(50 * var(--u)) rgba(0, 0, 0, .65);
 }
 
 /* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */

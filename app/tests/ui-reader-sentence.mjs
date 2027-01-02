@@ -63,6 +63,9 @@ await t.together([
     await p.keyboard.type('Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop); let was; await until(async () => { const now = await top(), still = now === was; was = now; return still; }, 'the page has come to rest'); // Chapters far above are let go meanwhile, so it is the words that are asked where they stand.
     const there = await p.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollBy(0, 1200); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 150); return window.eye.getBoundingClientRect().top; });
     answer(); await p.waitForSelector('.dlg .dl-failed', { state: 'attached' }); await p.waitForTimeout(500); const now = await p.evaluate(() => window.eye.getBoundingClientRect().top); ok(Math.abs(now - there) < 3, `the page stays where you read: the paragraph before you is at ${now} instead of ${there}`);
+    const beforeSpace = await top(); await p.keyboard.press('Space'); await p.waitForTimeout(200);
+    ok((await top()) >= beforeSpace, `Space keeps reading onward instead of pulling back to the off-screen Ask box (${await top()} vs ${beforeSpace})`);
+    equal(await p.locator('.dlg .dl-line').inputValue(), '', 'Space does not type into the off-screen Ask box');
   }),
   () => check('a face that comes as you read on does not fetch you back to the sentence you chose', async () => {
     const p = await t.page('#reader/t-moby-dick-21'), run = (f) => p.evaluate(f);

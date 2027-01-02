@@ -32,6 +32,7 @@ import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { inFolders, novelOf } from '../team/novel.mjs';
+import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -1635,6 +1636,23 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
   return { notes, chars };
 }
 
+async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
+  if (!chapNum || !chapterId || budget <= 120) return { items: [], chars: 0 };
+  const list = await safeRejectedForChapter(archiveDir, msId, chapNum, {
+    max: 4,
+    includeAsked: true,
+    leftOutSet,
+  }).catch(() => []);
+  const items = [];
+  let chars = 0;
+  for (const it of list) {
+    if (chars + it.text.length > budget && items.length > 0) break;
+    chars += it.text.length;
+    items.push(it);
+  }
+  return { items, chars };
+}
+
 // ---------- Main unified context gatherer ----------
 
 /**
@@ -1965,6 +1983,7 @@ export async function gatherContext(
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let rejectedChanges = [];
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -1988,6 +2007,18 @@ export async function gatherContext(
         namedNotes = resNotes.notes;
         fChars += resNotes.chars;
       }
+      const rejRoom = Math.max(0, fRoom - fChars);
+      if (chapNum != null && chapterId && !leftOutSet.has(chapterId) && rejRoom > 160) {
+        const resRej = await loadStudioRejectedChanges(resolvedArchiveDir, {
+          msId,
+          chapNum,
+          chapterId,
+          leftOutSet,
+          budget: Math.min(900, rejRoom),
+        });
+        rejectedChanges = resRej.items;
+        fChars += resRej.chars;
+      }
     }
 
     const contextItems = [
@@ -1996,6 +2027,7 @@ export async function gatherContext(
       ...partB.otherQuestions,
       ...(chapterPlan ? [chapterPlan] : []),
       ...namedNotes,
+      ...rejectedChanges,
     ];
     const sizes = { a: aChars, b: bChars, c: 0, d: fChars, e: 0, total: aChars + bChars + fChars };
     const allQ = [...partB.relevant, ...partB.otherQuestions];
@@ -2037,6 +2069,7 @@ export async function gatherContext(
       otherQuestions: partB.otherQuestions,
       chapterPlan,
       namedNotes,
+      rejectedChanges,
       contextItems,
       searchTerms,
       anchorRef: chapterId || msId,
