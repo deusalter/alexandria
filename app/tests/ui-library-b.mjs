@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Library with 500 books: the keys, the wheel and the letters beside the shelf go through all of them, on whole rows.
-import { waitForCondition } from './ui-harness.mjs';
+import { nav, waitForCondition } from './ui-harness.mjs';
 import { runner, ok, open, wrong, title, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
@@ -98,7 +98,7 @@ await onTheShelf(async () => {
       await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings'); await page.goBack(); await page.waitForSelector('.shelf [aria-selected=true]'); await page.waitForFunction(() => document.querySelector('.shelf')._rows?.());
       ok(await chosen() === book, 'another book is chosen'); ok(Math.abs(await at() - stood) < 3, `${theme}: it stood at ${stood} and stands at ${await at()}`);
     }
-    await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by title' }).click(); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
+    await nav.libraryOrder(page, 'by title'); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
   });
   await page.close();
 });
