@@ -579,25 +579,66 @@ export const nav = {
   /** Fold the left bar out of sight if it is open or peeking. No-op in top-bar mode. */
   async hide(page) {
     if (!await nav.isRailOpen(page)) return;
-    const fold = page.locator('#rail-fold');
-    if (await fold.isVisible()) await fold.click();
-    else await page.keyboard.press('Control+\\');
+    const isFoldedPeek = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.railFolded === 'true' && d.railPeek === 'true';
+    });
+    if (isFoldedPeek) {
+      const vp = page.viewportSize() || { width: 1000, height: 640 };
+      await page.mouse.move(Math.round(vp.width * 0.7), Math.round(vp.height * 0.5));
+      await page.evaluate(() => {
+        if (document.getElementById('head')?.contains(document.activeElement)) document.activeElement.blur();
+      });
+      await page.waitForTimeout(120);
+    }
+    if (await nav.isRailOpen(page)) {
+      await page.evaluate(() => {
+        if (document.activeElement?.tagName === 'IFRAME') document.getElementById('main')?.focus?.();
+      });
+      await page.keyboard.press('Control+\\');
+    }
     await page.waitForFunction(() => {
       const d = document.documentElement.dataset;
       return d.railFolded === 'true' && d.railPeek !== 'true';
     }, undefined, { timeout: 6000 });
   },
 
-  /** Click a control inside #head (#places, #back, #forward, #to-search, #ask, #to-settings, .wordmark),
-      revealing the left bar first when it is folded (Reader, Studio writing, narrow windows). */
-  async clickHead(page, selector) {
+  /** Float the folded left bar by resting at the left edge without pinning nav.keep.reader/writing.
+      Falls back to nav.show(page) when a selection bar or overlay blocks hover-peek. */
+  async peek(page) {
+    const folded = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.nav === 'left' && d.railFolded === 'true' && d.railPeek !== 'true';
+    });
+    if (!folded) return;
+    const probe = await page.evaluate(() => ({
+      blocked: Boolean(document.querySelector('.selbar:not([hidden]), .near-plate:not([hidden])') || document.body.classList.contains('in-pharos')),
+      mac: document.documentElement.classList.contains('desktop-mac'),
+    }));
+    if (!probe.blocked) {
+      const vp = page.viewportSize() || { width: 1280, height: 800 };
+      const y = Math.min(Math.round(vp.height * 0.5), 360);
+      await page.mouse.move(Math.round(vp.width * 0.5), y);
+      await page.mouse.move(probe.mac ? 6 : 2, y);
+      const shown = await page.waitForFunction(() => {
+        const h = document.getElementById('head');
+        return Boolean(document.documentElement.dataset.railPeek === 'true' && h && !h.inert && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1);
+      }, undefined, { timeout: 1500 }).then(() => true, () => false);
+      if (shown) return;
+    }
     await nav.show(page);
+  },
+
+  /** Click a control inside #head (#places, #back, #forward, #to-search, #ask, #to-settings, .wordmark),
+      floating the left bar first when it is folded so Reader/Studio keep their layout and margins. */
+  async clickHead(page, selector) {
+    await nav.peek(page);
     await page.locator(selector).first().click();
   },
 
   /** Open one of the five places from #places by hash ("#library", "#studio", …) or label ("Library", …). */
   async place(page, hrefOrName) {
-    await nav.show(page);
+    await nav.peek(page);
     if (String(hrefOrName).startsWith('#')) {
       await page.locator(`#places a[href="${hrefOrName}"]`).first().click();
     } else {

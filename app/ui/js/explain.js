@@ -3,8 +3,10 @@
    beside the words; in facing pages or a narrow margin it opens in the shared leaf (js/leaf.js) on the
    passage's own page, never covering the chosen words. Closing leaves a quiet sign at the passage. */
 import { A, agentName, api, putSummons } from './archive.js';
-import { h, lead, md } from './dom.js';
+import { h, lead } from './dom.js';
+import { plainMarkdown } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
+import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, whyNow } from './pieces.js';
@@ -76,26 +78,7 @@ async function keepExplanationNote(source, content) {
   return res;
 }
 
-const paragraphs = (text) =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
-
-const plainMarkdown = (text) =>
-  String(text || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*(?:(?:#{1,6}|[>*+-]|\d+\.)\s+)+/gm, '')
-    .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
-    .replace(/(`+)([^`]+)\1/g, '$2')
-    .replace(/(^|[^\w])(\*|_)([^*_\n]+)\2(?=$|[^\w])/g, '$1$3')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const firstWords = (text, n = 22) => lead(plainMarkdown(text), n).lead;
+const firstWords = (text, n = 22) => lead(plainMarkdown(text, { collapse: true }), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -153,7 +136,7 @@ export function explainGloss(s, onOpen) {
   const quote = String(s.anchor?.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
   const genericExplain = !rawPrompt || /^explain this (passage|page)\.?$/i.test(rawPrompt);
   const question = genericExplain && quote
-    ? `Explain “${firstWords(quote, 10)}”`
+    ? `Explain “${lead(quote, 10).lead}”`
     : (rawPrompt || (s.explain?.wholePage ? 'Explain this page' : 'Explain this passage'));
   const el = h(
     'div',
@@ -508,7 +491,9 @@ export function openExplain(opts = {}) {
           h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
         ),
       );
+      preserveAnswerScroll(session.bodyEl, () => {
       session.bodyEl.replaceChildren(...nodes);
+    });
       place();
       return;
     }
@@ -529,7 +514,7 @@ export function openExplain(opts = {}) {
 
       const wrap = h('div', { class: 'ex-turn', 'data-depth': t.depth || 'brief', 'data-turn': t.id });
       if (t.text) {
-        wrap.append(...paragraphs(t.text));
+        renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
         wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
       }
@@ -558,6 +543,33 @@ export function openExplain(opts = {}) {
                 }
               },
             }, 'Agents may read it'));
+          } else if (t.leftOut) {
+            acts.push(h('button', {
+              type: 'button',
+              class: 'ex-retry',
+              onclick: async () => {
+                if (t.puttingBack) return;
+                t.puttingBack = true;
+                try {
+                  const res = await api('POST', `/api/works/${encodeURIComponent(t.leftOut.workId)}/knows/leave-out`, {
+                    ref: t.leftOut.ref,
+                    kind: t.leftOut.kind,
+                    label: t.leftOut.label || '',
+                    leaveOut: false,
+                  });
+                  session.leftOut = new Set((res?.leftOut || []).map((x) => x.ref));
+                  if (!session.closed) sendDepth(t.depth || 'brief', t.retryPrompt || '');
+                } catch (err) {
+                  if (!session.closed) {
+                    t.leftOut = null;
+                    t.error = err?.message || 'Could not put this item back.';
+                    renderBody();
+                  }
+                } finally {
+                  t.puttingBack = false;
+                }
+              },
+            }, 'Put back'));
           } else {
             acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
             const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
@@ -576,7 +588,7 @@ export function openExplain(opts = {}) {
           }
         }
         wrap.append(
-          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : whyNow(t.error || 'No explanation came.', t.at)),
+          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No explanation came.', t.at)),
           acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
       } else if (t.status === 'stopped' && !t.text && !running()) {
@@ -588,7 +600,9 @@ export function openExplain(opts = {}) {
       nodes.push(wrap);
     }
 
-    session.bodyEl.replaceChildren(...nodes);
+    preserveAnswerScroll(session.bodyEl, () => {
+      session.bodyEl.replaceChildren(...nodes);
+    });
     if (running() && session.leaf) {
       session.bodyEl.scrollTop = session.bodyEl.scrollHeight;
     }
@@ -639,6 +653,18 @@ export function openExplain(opts = {}) {
             'Ask again',
           );
 
+      const submitFollow = () => {
+        const q = session.followInput.value.trim();
+        if (!q) {
+          session.followInput.focus();
+          return;
+        }
+        if (running()) return;
+        session.followInput.value = '';
+        setDraft(session.id, '');
+        sendDepth('followup', q);
+      };
+
       if (!session.followInput) {
         session.followInput = h('input', {
           type: 'text',
@@ -651,18 +677,27 @@ export function openExplain(opts = {}) {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               e.stopPropagation();
-              const q = session.followInput.value.trim();
-              if (q && !running()) {
-                session.followInput.value = '';
-                setDraft(session.id, '');
-                sendDepth('followup', q);
-              }
+              submitFollow();
             }
           },
         });
         const pending = getDraft(session.id);
         if (pending) session.followInput.value = pending;
       }
+
+      const followForm = h(
+        'form',
+        {
+          class: 'ex-follow-form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            submitFollow();
+          },
+        },
+        session.followInput,
+        h('button', { type: 'submit', class: 'ex-send' }, 'Send'),
+      );
 
       const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
       const last = answers.at(-1);
@@ -688,7 +723,7 @@ export function openExplain(opts = {}) {
           }
         },
       }, last.kept ? 'Kept' : 'Keep as note');
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.followInput));
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, followForm));
     }
 
     const k = session.knows;
@@ -914,6 +949,7 @@ export function openExplain(opts = {}) {
       otherwise: 'delta',
       onFail: (message, said) => {
         aTurn.shut = said?.private || null;
+        aTurn.leftOut = said?.leftOut || null;
         finish(said?.code === 'stopped' ? 'stopped' : 'failed', message || 'No explanation came.');
       },
       unfinished: () => finish(aTurn.text.trim() ? 'stopped' : 'failed', 'Connection ended.'),

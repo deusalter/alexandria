@@ -219,6 +219,8 @@ html[data-theme=habitus] .hb-plate {
 }
 html[data-theme=habitus] .hb-plate svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
 html[data-theme=habitus] .st-book.face:has(.hb-plate) .st-author { margin-top: 0; flex: none; }
+html[data-theme=habitus] .st-book.face:has(.lib-ink) .hb-plate,
+html[data-theme=habitus] .lib-pocket .hb-plate { display: none; }
 html[data-theme=habitus] .hb-plate .hb-p,
 html[data-theme=habitus] .hb-plate .hb-o { fill: var(--hb-bg, var(--leaf)); }
 html[data-theme=habitus] .st-spine { font-family: var(--f-text); font-weight: 400; }
@@ -1200,6 +1202,9 @@ html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):hover,
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
   filter: brightness(1.16);
 }
+@media (forced-colors: active) {
+  html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find) { clip-path: none; }
+}
 
 /* Studio dashboard: herbarium mounting board with stage-micrometer scale rule, gummed straps & pinned determination slips. */
 html[data-theme=habitus] .page.studio-table {
@@ -1476,4 +1481,8 @@ html[data-theme=habitus] .gc {
   background: var(--leaf);
   color: var(--ink);
   border-top: 1px solid color-mix(in srgb, var(--ink) 38%, transparent);
+}
+/* Special Elite display face is wider than serif display faces: keep medium flap titles whole at 1280px. */
+html[data-theme=habitus] .lib-flap-title {
+  font-size: clamp(calc(20 * var(--u)), 1.65vw, calc(30 * var(--u)));
 }

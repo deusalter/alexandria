@@ -7,7 +7,7 @@ import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { announce, clearToast, nothing, toast } from '../pieces.js';
-import { go, placeName, replace } from '../router.js';
+import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -21,6 +21,8 @@ import { mergeText } from './merge.js';
 import { attachPictureDrop } from './drop-picture.js';
 import { attachLinkHover } from './link-hover.js';
 import { attachNoteFind } from './find-in-note.js';
+import { plain as plainEnds } from './line-ends.js';
+import { attachSplitMenu, pickedSlice, relocateSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -29,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -71,7 +74,18 @@ export async function note(P, at) {
   if (P.path && !mine && n.path && n.path !== P.path) return lead(n.path, { replace: true }, at); // a card of a canvas had the name it has in the vault: what you write goes to the one it has here
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
-  if (P.path) wasIn(P.path);
+  if (P.path) {
+    if (!P.beside && isAutoPicked()) {
+      const p0 = P.path;
+      const off = on('picked:touched', () => {
+        off();
+        if (P.page.isConnected && P.path === p0) wasIn(P.path);
+      });
+      P.stop.push(off);
+    } else {
+      wasIn(P.path);
+    }
+  }
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
@@ -291,8 +305,8 @@ export async function note(P, at) {
     start: !P.path,
     empty: () => !body.text().trim(),
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
-    give: (text, at, own, which, template) => {
-      begun = { text, at, template };
+    give: (text, at, own, which, template, startClosed = false) => {
+      begun = { text, at, template, startClosed };
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -330,22 +344,33 @@ export async function note(P, at) {
       }
       if (moves.any()) await shift();
       const fresh = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
-      let baseNow = body.text();
+      const localText = body.text();
+      let restored = null;
+      let keptBoth = false;
       if (fresh && fresh.rev !== rev) {
-        if (baseNow !== saved) {
-          const localMerged = mergeText(saved, fresh.content, baseNow);
-          baseNow = localMerged ? localMerged.text : fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + baseNow;
+        if (localText !== saved) {
+          const localMerged = mergeText(saved, fresh.content, localText);
+          if (localMerged) {
+            restored = restoreRemoval(rec, localMerged.text);
+          } else {
+            const restoredLocal = restoreRemoval(rec, localText);
+            restored = fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + restoredLocal;
+            keptBoth = true;
+          }
         } else {
-          baseNow = fresh.content;
+          restored = restoreRemoval(rec, fresh.content);
         }
         saved = fresh.content;
         mtime = fresh.mtimeMs;
         rev = fresh.rev || null;
+      } else {
+        restored = restoreRemoval(rec, localText);
       }
-      body.apply(restoreRemoval(rec, baseNow));
+      body.apply(restored);
       clearTimeout(timer);
       await write();
-      announce('Put back.');
+      if (keptBoth) toast('This note changed somewhere else. Both versions are kept here.', 8000);
+      else announce('Put back.');
     });
   const inTurn = (act, { sync = false } = {}) => {
     under++;
@@ -656,7 +681,14 @@ export async function note(P, at) {
     const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => {
-      const payload = { folder: P.folder, title, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title,
+        content: text,
+        clientKey: draftKey,
+        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
       sent = text;
@@ -984,9 +1016,16 @@ export async function note(P, at) {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
                 const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
-                return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
+                return useAsTemplate(kind, {
+                  name: title.value.trim() || own,
+                  content: body.text(),
+                  ...(P.path ? { fromNote: P.path } : {}),
+                  ...(closed ? { startClosed: true } : {}),
+                });
               });
+            const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
+              ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
               ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
@@ -1049,7 +1088,93 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  function adoptSplitAnswer(after, expectedRev) {
+    if (!after || !P.page.isConnected || P.path !== after.path) return;
+    // If a newer save already completed while the split/undo was in flight, never step back over it.
+    if (expectedRev != null && rev !== expectedRev) {
+      P.follow?.();
+      return;
+    }
+    const res = adopt(after, { schedule: true });
+    if (res === 'merged' || res === 'same') {
+      learn(after);
+      aside.say(after);
+    } else if (res === 'wait') {
+      afterYou(400, () => {
+        if (!left && P.page.isConnected && rev === expectedRev) inTurn(() => adoptSplitAnswer(after, expectedRev));
+      });
+    } else if (body.text() !== saved) {
+      clearTimeout(timer);
+      timer = setTimeout(save, 300);
+    }
+  }
+  async function runSplit(slice) {
+    if (!slice || !P.path) return;
+    const wantedText = plainEnds(body.text()).slice(slice.start, slice.end);
+    const attemptSplit = async () => {
+      await P.save();
+      if (!P.path || !P.page.isConnected) return null;
+      const curSlice = relocateSlice(body.text(), slice, wantedText);
+      if (!curSlice) throw new Error('The chosen text is no longer there.');
+      const revBefore = rev;
+      const done = await api('POST', '/api/notes/split', {
+        path: P.path,
+        start: curSlice.start,
+        end: curSlice.end,
+        title: curSlice.title,
+        topHeading: curSlice.topHeading,
+        ...(rev ? { expectedRev: rev } : {}),
+      });
+      return { done, revBefore, curSlice };
+    };
+    try {
+      let res;
+      try {
+        res = await attemptSplit();
+      } catch (err) {
+        if (err?.status !== 409 || !P.page.isConnected || !P.path) throw err;
+        if (P.follow) await P.follow();
+        res = await attemptSplit();
+      }
+      if (!res) return;
+      const { done, revBefore: revBeforeSplit, curSlice } = res;
+      if (done.sourceNote && P.page.isConnected) {
+        await inTurn(() => adoptSplitAnswer(done.sourceNote, revBeforeSplit));
+      }
+      forget(P.folder);
+      nowOpen()?.redrawColumn?.(true);
+      const count = (done.updatedFiles || []).length;
+      const msg =
+        `Moved to “${done.newNote?.title || curSlice.title || 'new note'}”.` +
+        (count ? ` ${count === 1 ? 'One link follows.' : `${count} links follow.`}` : '');
+      let stepped = false;
+      toast(msg, 12000, {
+        label: 'Step back',
+        run: async () => {
+          if (stepped) return;
+          stepped = true;
+          try {
+            if (P.page.isConnected && P.path === done.sourceNote?.path) await P.save();
+            const revBeforeUndo = rev;
+            const back = await api('POST', '/api/notes/split/undo', { splitId: done.splitId });
+            if (back.sourceNote && P.page.isConnected && P.path === back.sourceNote.path) {
+              await inTurn(() => adoptSplitAnswer(back.sourceNote, revBeforeUndo));
+            }
+            forget(P.folder);
+            nowOpen()?.redrawColumn?.(true);
+            toast('Put back.');
+          } catch (err) {
+            stepped = false;
+            failed(err);
+          }
+        },
+      });
+    } catch (err) {
+      failed(err);
+    }
+  }
   if (!P.beside) {
+    P.stop.push(attachSplitMenu(body, runSplit));
     const finder = attachNoteFind(scroll, body);
     P.stop.push(finder.destroy);
     P.key = e => {
@@ -1180,6 +1305,7 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
+  guardAutoScroll(220);
   if (!recall(scroll)) {
     if (at) arrive(at);
     else if (!P.beside && P.path) {

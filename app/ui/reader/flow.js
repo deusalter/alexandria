@@ -50,7 +50,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => {
     cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer);
@@ -1315,12 +1316,13 @@ export function makeFlow(scroller, o) {
   // The window or the foot has another size: the page is set again on the words it held. The browser may have cut the way short
   // meanwhile, and then the page stands at its very end; anywhere else it is you who moved it, in the same moment, and that stands. In a low
   // window the name of a chapter is smaller: the end is then where the text or the window had one of its two heights, whichever came first.
-  function resized() {
+  function resized(given = null) {
     if (suspended || dead || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return false;
     const curScale = o.scale?.() || 1;
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if ((k === size && curScale === lastScale) || !geo) return false; const was = size % 1e5; size = k; lastScale = curScale;
     const y = scroller.scrollTop, now = scroller.scrollHeight, high = scroller.clientHeight, atEnd = still >= tall - was - 2, cutShort = y < still && (y >= now - high - 2 || [now - was, tall - was, tall - high].some((end) => Math.abs(y - end) < 3) || (atEnd && y >= Math.min(now, tall) - Math.max(high, was) - 2));
-    reflow(!carrying && strayed() && !cutShort ? null : heldForActive()); return true;
+    const keep = given || heldForActive() || (known?.textId === active?.id ? known : null);
+    reflow(!carrying && strayed() && !cutShort && !given ? null : keep); return true;
   }
   const onScroll = () => {
     if (suspended || dead) return;

@@ -248,6 +248,50 @@ const checks = [
     }
     await p.evaluate(() => { document.documentElement.style.fontSize = ''; });
   }),
+  () => check('Ctrl+wheel in the export preview zooms the page there and blocks browser zoom', async () => {
+    const { p } = await open();
+    await ready(p, 'pdf');
+    await p.focus('.press-hold');
+    await p.keyboard.press('ArrowRight');
+    const pageWidth = (side = 'left') => p.evaluate((s) => document.querySelector('.press-frame:not(.coming)').contentDocument.querySelector('#open .' + s).getBoundingClientRect().width, side);
+    const wheel = (opts) => p.evaluate((o) => {
+      const hold = document.querySelector('.press-hold'), r = hold.getBoundingClientRect();
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: !!o.ctrlKey,
+        metaKey: !!o.metaKey,
+        deltaY: o.deltaY,
+        clientX: r.left + r.width * (o.side === 'right' ? 0.75 : 0.25),
+        clientY: r.top + r.height * 0.5,
+      });
+      hold.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }, opts);
+
+    const wholeW = await pageWidth('left');
+    equal(await p.textContent('.press-near'), 'Enlarge', 'starts at full spread');
+
+    // Ctrl+wheel up over left page prevents default and enlarges preview
+    equal(await wheel({ ctrlKey: true, deltaY: -120, side: 'left' }), true, 'Ctrl+wheel up calls preventDefault');
+    equal([await p.textContent('.press-near'), await p.getAttribute('.press-near', 'aria-pressed')], ['Whole', 'true'], 'Ctrl+wheel up enlarges page');
+    ok(await pageWidth('left') > wholeW * 1.15, 'left page grew when zoomed in with Ctrl+wheel');
+
+    // Another Ctrl+wheel up while already enlarged still prevents browser zoom
+    equal(await wheel({ ctrlKey: true, deltaY: -120, side: 'left' }), true, 'Ctrl+wheel up while enlarged still calls preventDefault');
+    equal(await p.textContent('.press-near'), 'Whole', 'remains enlarged');
+
+    // Ctrl+wheel down zooms back out to whole spread
+    equal(await wheel({ ctrlKey: true, deltaY: 120, side: 'left' }), true, 'Ctrl+wheel down calls preventDefault');
+    equal([await p.textContent('.press-near'), await p.getAttribute('.press-near', 'aria-pressed')], ['Enlarge', 'false'], 'Ctrl+wheel down returns to whole spread');
+    ok(Math.abs(await pageWidth('left') - wholeW) < 4, 'page width returned to whole spread');
+
+    // Meta+wheel up over right page also prevents default and enlarges
+    equal(await wheel({ metaKey: true, deltaY: -120, side: 'right' }), true, 'Meta+wheel up calls preventDefault');
+    equal(await p.textContent('.press-near'), 'Whole', 'Meta+wheel up enlarges page');
+    equal(await wheel({ metaKey: true, deltaY: 120, side: 'right' }), true, 'Meta+wheel down calls preventDefault');
+    equal(await p.textContent('.press-near'), 'Enlarge', 'Meta+wheel down returns to whole spread');
+  }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
 if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));

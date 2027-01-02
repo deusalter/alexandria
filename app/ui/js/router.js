@@ -1,5 +1,5 @@
 import { pageRange } from './page-range.js';
-import { estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
+import { displayHeadingTitle, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -83,9 +83,79 @@ export function stepName(entry) {
 // trail mirrors the browser's entries (address, what you had in sight there, and a place's own finer
 // position) for the tab's session, so a reload keeps Back working. at is where you are in it.
 export const trail = { entries: [], at: 0, top: 0 };
-const browserTop = () => (typeof trail.top === 'number' ? trail.top : trail.entries.length - 1);
+const slotOf = i => {
+  const e = trail.entries[i];
+  return typeof e?.slot === 'number' ? e.slot : i;
+};
+let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, lastPop = null;
+const AUTO_PICK_SURFACES = new Set(['human-memory', 'studio', 'reader', 'settings']);
+const PICKED_MS = 10_000;
+let pickedTimer = 0, scrollGuardUntil = 0;
+const pickedWindowMs = () => (typeof window !== 'undefined' && Number(window.__axPickedMs) > 0 ? Number(window.__axPickedMs) : PICKED_MS);
+const isBareAutoPick = (hash, opts = {}) => {
+  if (opts.state?.front) return false;
+  const r = parse(hash);
+  return AUTO_PICK_SURFACES.has(r.surface) && !r.arg && !r.query.size;
+};
+function clearPickedTimer() {
+  if (pickedTimer) { clearTimeout(pickedTimer); pickedTimer = 0; }
+}
+/** Marks the current app-picked entry as touched by the person, turning it into a normal step. */
+export function touchPicked() {
+  clearPickedTimer();
+  const cur = trail.entries[trail.at];
+  if (!cur?.picked) return false;
+  delete cur.picked;
+  delete cur.pickedAt;
+  saveTrail();
+  emit('picked:touched');
+  return true;
+}
+/** Whether the current entry was chosen by the app itself and has not been touched (or dwelt on) yet. */
+export function isAutoPicked() {
+  const cur = trail.entries[trail.at];
+  if (!cur?.picked) return false;
+  if (Date.now() - (cur.pickedAt || 0) > pickedWindowMs()) {
+    touchPicked();
+    return false;
+  }
+  return true;
+}
+/** Suppresses programmatic scroll restoration from marking an auto-picked entry as touched. */
+export function guardAutoScroll(ms = 260) {
+  scrollGuardUntil = Math.max(scrollGuardUntil, performance.now() + ms);
+}
+function armPickedTimer() {
+  clearPickedTimer();
+  const cur = trail.entries[trail.at];
+  if (!cur?.picked) return;
+  const left = pickedWindowMs() - (Date.now() - (cur.pickedAt || 0));
+  if (left <= 0) { touchPicked(); return; }
+  pickedTimer = setTimeout(() => { pickedTimer = 0; touchPicked(); }, left);
+}
+function shouldReplacePicked(destHash) {
+  if (history.state?.besideNote) return false;
+  const cur = trail.entries[trail.at];
+  if (!cur?.picked) return false;
+  if (Date.now() - (cur.pickedAt || 0) > pickedWindowMs()) {
+    touchPicked();
+    return false;
+  }
+  const fromSurface = parse(cur.hash).surface;
+  const toSurface = parse(destHash).surface;
+  return Boolean(fromSurface && fromSurface === toSurface);
+}
+const currentSlot = () => (typeof history.state?.slot === 'number' ? history.state.slot : curBrowserSlot);
+const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
-let collapsingDup = false, pendingAfterCollapse = null, collapseTimer = 0;
+function bounceTo(targetSlot, fromSlot) {
+  const delta = targetSlot - fromSlot;
+  if (!delta || bouncingTo === targetSlot) return;
+  bouncingTo = targetSlot;
+  clearTimeout(bounceTimer);
+  bounceTimer = setTimeout(() => { bouncingTo = null; bounceTimer = 0; }, 120);
+  history.go(delta);
+}
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 function sameView(a, b) {
   if (!a || !b || a.hash !== b.hash) return false;
@@ -124,25 +194,24 @@ function nextDistinct(from = trail.at) {
   return -1;
 }
 function collapseDuplicateTop() {
-  if (collapsingDup || releasingBeside || history.state?.besideNote) return false;
+  if (unloading || releasingBeside || history.state?.besideNote) return false;
   if (trail.at <= 0 || trail.at !== trail.entries.length - 1) return false;
   if (!sameView(trail.entries[trail.at - 1], trail.entries[trail.at])) return false;
   const cur = trail.entries[trail.at];
+  const slot = typeof cur.slot === 'number' ? cur.slot : currentSlot();
   trail.at--;
-  trail.entries[trail.at] = { ...trail.entries[trail.at], scroll: cur.scroll, ...(cur.state != null ? { state: cur.state } : {}) };
+  trail.entries[trail.at] = {
+    ...trail.entries[trail.at],
+    scroll: cur.scroll,
+    slot,
+    ...(cur.state != null ? { state: cur.state } : {}),
+  };
   trail.entries.length = trail.at + 1;
-  trail.top = Math.min(browserTop(), trail.at);
+  trail.top = Math.max(browserTop(), slot);
+  curBrowserSlot = slot;
+  lastPop = null;
+  history.replaceState({ ax: trail.at, slot }, '', trail.entries[trail.at].hash);
   saveTrail();
-  collapsingDup = true;
-  clearTimeout(collapseTimer);
-  collapseTimer = setTimeout(() => {
-    if (!collapsingDup) return;
-    collapsingDup = false;
-    collapseTimer = 0;
-    const fn = pendingAfterCollapse; pendingAfterCollapse = null;
-    if (fn) fn();
-  }, 120);
-  history.back();
   return true;
 }
 /** Where you are in the open place (in-sight.js). The Reader and the Studio know better themselves, and have a number here. */
@@ -161,7 +230,13 @@ const leaveMark = () => {
   if (snap && 'state' in snap) cur.state = snap.state;
   if (cur.hash === state.route.hash) cur.scroll = standing();
 };
-const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; trail.top = trail.at; };
+const addEntry = (hash, slot = currentSlot() + 1) => {
+  trail.at++;
+  trail.entries.length = trail.at;
+  trail.entries[trail.at] = { hash, scroll: 0, slot };
+  trail.top = slot;
+  curBrowserSlot = slot;
+};
 /** The entry Back goes to, or null. */
 export const behind = () => { const i = prevDistinct(); return i >= 0 ? trail.entries[i] : null; };
 /** The entry Forward goes to, or null. */
@@ -187,6 +262,13 @@ export function historyList(dir = 'back', limit = 10) {
 function arrive(restore = null, dir = null) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
+  guardAutoScroll(260);
+  if (dir && trail.entries[trail.at]?.picked) {
+    delete trail.entries[trail.at].picked;
+    delete trail.entries[trail.at].pickedAt;
+    saveTrail();
+  }
+  armPickedTimer();
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
   r.dir = dir;
@@ -197,8 +279,8 @@ function arrive(restore = null, dir = null) {
 
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
+  if (unloading) return;
   if (releasingBeside) { pendingAfterRelease = () => go(hash, opts); return; }
-  if (collapsingDup) { pendingAfterCollapse = () => go(hash, opts); return; }
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
   if (hash === location.hash) {
@@ -209,8 +291,15 @@ export function go(hash, opts = {}) {
   }
   leaveMark();
   besideOpen = false;
-  if (opts.replace && !history.state?.besideNote) {
-    trail.entries[trail.at] = { hash, scroll: 0, ...('state' in opts && { state: opts.state }) };
+  lastPop = null;
+  const prev = trail.entries[trail.at];
+  const autoReplace = !opts.replace && shouldReplacePicked(hash);
+  if ((opts.replace || autoReplace) && !history.state?.besideNote) {
+    const slot = currentSlot();
+    const keepPicked = Boolean(opts.replace && opts.picked);
+    const pickedFields = keepPicked ? { picked: true, pickedAt: prev?.pickedAt || Date.now() } : {};
+    if (!keepPicked) clearPickedTimer();
+    trail.entries[trail.at] = { hash, scroll: 0, slot, ...('state' in opts && { state: opts.state }), ...pickedFields };
     if (collapseDuplicateTop()) {
       const r = parse(hash);
       r.state = trail.entries[trail.at].state || null;
@@ -218,17 +307,31 @@ export function go(hash, opts = {}) {
       r.dir = null;
       if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
       state.route = r;
+      guardAutoScroll(260);
+      armPickedTimer();
       emit('route', { restore: null });
       return;
     }
-    history.replaceState({ ax: trail.at }, '', hash);
+    history.replaceState({ ax: trail.at, slot }, '', hash);
   }
   else {
-    addEntry(hash);
+    // Leaving an untouched auto-picked entry for a different place keeps that place in Back as visited.
+    if (prev?.picked) {
+      delete prev.picked;
+      delete prev.pickedAt;
+    }
+    clearPickedTimer();
+    const onBeside = Boolean(history.state?.besideNote);
+    const slot = onBeside ? currentSlot() : currentSlot() + 1;
+    addEntry(hash, slot);
     if ('state' in opts) trail.entries[trail.at].state = opts.state;
+    if (isBareAutoPick(hash, opts)) {
+      trail.entries[trail.at].picked = true;
+      trail.entries[trail.at].pickedAt = Date.now();
+    }
     // A reading beside this page gives its temporary entry to the next page.
-    if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
-    else history.pushState({ ax: trail.at }, '', hash);
+    if (onBeside) history.replaceState({ ax: trail.at, slot }, '', hash);
+    else history.pushState({ ax: trail.at, slot }, '', hash);
   }
   saveTrail();
   arrive();
@@ -279,10 +382,22 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
-export function replace(hash, { state: finer = null } = {}) {
+export function replace(hash, { state: finer = null, picked } = {}) {
+  if (unloading) return;
   if (!hash.startsWith('#')) hash = '#' + hash;
-  trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
-  if (!collapsingDup && !collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  const onBeside = Boolean(history.state?.besideNote);
+  const slot = onBeside ? slotOf(trail.at) : currentSlot();
+  const prev = trail.entries[trail.at];
+  const keep = picked === false ? false : Boolean(prev?.picked && parse(hash).surface === parse(prev.hash).surface);
+  const keepPicked = keep ? { picked: true, pickedAt: prev.pickedAt } : {};
+  if (!keep) clearPickedTimer();
+  lastPop = null;
+  trail.entries[trail.at] = { hash, scroll: standing(), state: finer, slot, ...keepPicked };
+  if (onBeside) {
+    history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  } else if (!collapseDuplicateTop()) {
+    history.replaceState({ ...history.state, ax: trail.at, slot }, '', hash);
+  }
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -296,15 +411,18 @@ export function push(hash, { state: finer = null, from = null } = {}) {
   if (cur && from) {
     if (from.hash) cur.hash = still(from.hash.startsWith('#') ? from.hash : '#' + from.hash);
     if ('state' in from) cur.state = from.state;
-    if (!history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at }, '', cur.hash);
+    if (!history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at, slot: slotOf(trail.at) }, '', cur.hash);
   } else {
     leaveMark();
   }
-  addEntry(hash);
+  const onBeside = Boolean(history.state?.besideNote);
+  const slot = onBeside ? currentSlot() : currentSlot() + 1;
+  addEntry(hash, slot);
   besideOpen = false;
+  lastPop = null;
   trail.entries[trail.at].state = finer;
-  if (history.state?.besideNote) history.replaceState({ ax: trail.at }, '', hash);
-  else history.pushState({ ax: trail.at }, '', hash);
+  if (onBeside) history.replaceState({ ax: trail.at, slot }, '', hash);
+  else history.pushState({ ax: trail.at, slot }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -315,8 +433,10 @@ export function pushBeside() {
   besideOpen = true;
   releasingBeside = false;
   pendingAfterRelease = null;
-  trail.top = Math.min(browserTop(), trail.at);
-  history.pushState({ ...history.state, besideNote: true }, '', location.href);
+  const slot = currentSlot() + 1;
+  curBrowserSlot = slot;
+  trail.top = Math.min(browserTop(), slotOf(trail.at));
+  history.pushState({ ...history.state, besideNote: true, slot }, '', location.href);
   saveTrail();
   emit('address');
 }
@@ -335,14 +455,23 @@ function stepAhead(index) {
   if (!target) return;
   leaveMark();
   const onBeside = Boolean(history.state?.besideNote);
+  let slot = currentSlot();
   for (let i = trail.at + 1; i <= index; i++) {
     const e = trail.entries[i];
-    if (i === trail.at + 1 && onBeside) history.replaceState({ ax: i }, '', e.hash);
-    else history.pushState({ ax: i }, '', e.hash);
+    if (i === trail.at + 1 && onBeside) {
+      e.slot = slot;
+      history.replaceState({ ax: i, slot }, '', e.hash);
+    } else {
+      slot++;
+      e.slot = slot;
+      history.pushState({ ax: i, slot }, '', e.hash);
+    }
   }
   besideOpen = false;
+  lastPop = null;
+  curBrowserSlot = slot;
   trail.at = index;
-  trail.top = Math.max(browserTop(), index);
+  trail.top = Math.max(browserTop(), slot);
   saveTrail();
   arrive(target.scroll || 0, 'forward');
 }
@@ -350,36 +479,59 @@ function stepAhead(index) {
 export function back() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (releasingBeside) { pendingAfterRelease = () => back(); return; }
-  if (collapsingDup) { pendingAfterCollapse = () => back(); return; }
   if (history.state?.besideNote) { leaveMark(); saveTrail(); history.back(); return; }
   const target = prevDistinct();
   if (target < 0) { toast('Nothing to go back to: this is where you started.'); return; }
+  const delta = slotOf(target) - currentSlot();
   leaveMark();
   saveTrail();
-  history.go(target - trail.at);
+  if (delta < 0) history.go(delta);
+  else {
+    const slot = currentSlot();
+    const dest = trail.entries[target];
+    trail.at = target;
+    dest.slot = slot;
+    curBrowserSlot = slot;
+    lastPop = null;
+    history.replaceState({ ax: target, slot }, '', dest.hash);
+    saveTrail();
+    arrive(dest.scroll || 0, 'back');
+  }
 }
 
 export function forward() {
   if (!stepping) lastStep = { dir: '', via: '', at: 0 };
   if (releasingBeside) { pendingAfterRelease = () => forward(); return; }
-  if (collapsingDup) { pendingAfterCollapse = () => forward(); return; }
   const target = nextDistinct();
   if (target < 0) { toast('Nothing to go forward to.'); return; }
-  if (history.state?.besideNote || target > browserTop()) { stepAhead(target); return; }
+  const delta = slotOf(target) - currentSlot();
+  if (history.state?.besideNote || slotOf(target) > browserTop() || delta <= 0) { stepAhead(target); return; }
   leaveMark();
   saveTrail();
-  history.go(target - trail.at);
+  history.go(delta);
 }
 
 /** Jumps directly to an entry in the history trail by index. */
 export function goToTrail(index) {
   if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
   if (releasingBeside) { pendingAfterRelease = () => goToTrail(index); return; }
-  if (collapsingDup) { pendingAfterCollapse = () => goToTrail(index); return; }
-  if (index > trail.at && (history.state?.besideNote || index > browserTop())) { stepAhead(index); return; }
+  const delta = slotOf(index) - currentSlot();
+  if (index > trail.at && (history.state?.besideNote || slotOf(index) > browserTop() || delta <= 0)) { stepAhead(index); return; }
+  const dir = index < trail.at ? 'back' : 'forward';
   leaveMark();
   saveTrail();
-  history.go(index - trail.at - (history.state?.besideNote ? 1 : 0));
+  if ((dir === 'back' && delta < 0) || (dir === 'forward' && delta > 0)) history.go(delta);
+  else {
+    const slot = currentSlot();
+    const dest = trail.entries[index];
+    trail.at = index;
+    dest.slot = slot;
+    curBrowserSlot = slot;
+    lastPop = null;
+    history.replaceState({ ax: index, slot }, '', dest.hash);
+    saveTrail();
+    arrive(dest.scroll || 0, dir);
+  }
 }
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
@@ -402,45 +554,41 @@ export function step(dir, via = 'click') {
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
   for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
-    leaveMark();
-    saveTrail();
-    history.go(i - trail.at - (history.state?.besideNote ? 1 : 0));
+    goToTrail(i);
     return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
   }
   return go(hash);
 }
 
-// Follow plain links through go as well, so the new place replaces the
-// temporary entry. Leave modified clicks and links to other windows alone.
+// Follow plain links through go as well, so the new place replaces a temporary
+// beside-note or untouched auto-picked entry without adding a duplicate browser slot.
 function followBeside(e) {
-  if (!history.state?.besideNote || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
   const link = e.target.closest?.('a[href^="#"]:not([download])');
   if (!link || (link.target && link.target !== '_self') || !link.hash) return;
+  if (!history.state?.besideNote && !shouldReplacePicked(link.hash)) return;
   e.preventDefault();
   go(link.hash);
 }
 
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
-function onBrowserMove() {
+function onBrowserMove(e) {
   const st = history.state, here = still(location.hash) || '#library';
-  if (collapsingDup) {
-    if (st == null && here !== trail.entries[trail.at]?.hash) {
-      // A link or direct hash change arrived before history.back() settled: run it as soon as the back step lands
-      // so the pending history.back() cannot bounce the browser back over the new destination.
-      const dest = here;
-      pendingAfterCollapse = () => go(dest);
+  const stSlot = typeof st?.slot === 'number' ? st.slot : (typeof st?.ax === 'number' ? st.ax : null);
+  if (bouncingTo != null) {
+    if (stSlot === bouncingTo) { bouncingTo = null; clearTimeout(bounceTimer); bounceTimer = 0; }
+    else return;
+  }
+  if (e?.type === 'hashchange') {
+    if (lastPop && stSlot != null && stSlot === lastPop.slot && here === lastPop.hash) {
+      lastPop = null;
       return;
     }
-    collapsingDup = false;
-    clearTimeout(collapseTimer); collapseTimer = 0;
-    const fn = pendingAfterCollapse; pendingAfterCollapse = null;
-    if (st && st.ax === trail.at && trail.entries[trail.at]) {
-      if (location.hash !== trail.entries[trail.at].hash) history.replaceState({ ax: trail.at }, '', trail.entries[trail.at].hash);
-      emit('address');
-    }
-    if (fn) fn();
-    return;
+    lastPop = null;
+  } else if (e?.type === 'popstate') {
+    lastPop = stSlot != null ? { slot: stSlot, hash: here } : null;
   }
+  if (stSlot != null) curBrowserSlot = stSlot;
   if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
   if (!st?.besideNote) {
     besideOpen = false;
@@ -451,7 +599,7 @@ function onBrowserMove() {
     }
     // Native browser Forward stepped onto a collapsed ghost slot past our trail: bounce back cleanly.
     if (st && typeof st.ax === 'number' && st.ax >= trail.entries.length) {
-      history.go(trail.at - st.ax);
+      bounceTo(slotOf(trail.at), stSlot);
       return;
     }
   } else if (!besideOpen && st.ax === trail.at) {
@@ -462,8 +610,10 @@ function onBrowserMove() {
       const next = trail.entries[nextIdx];
       leaveMark();
       trail.at = nextIdx;
-      trail.top = Math.max(browserTop(), trail.at);
-      history.replaceState({ ax: trail.at }, '', next.hash);
+      next.slot = stSlot;
+      curBrowserSlot = stSlot;
+      trail.top = Math.max(browserTop(), stSlot);
+      history.replaceState({ ax: trail.at, slot: stSlot }, '', next.hash);
       saveTrail();
       arrive(next.scroll || 0, 'forward');
     } else {
@@ -479,15 +629,35 @@ function onBrowserMove() {
     return;
   }
   if (known && known.hash === here) {
-    if (st.ax === trail.at && state.route && state.route.hash === here) return;
+    const activeSlot = slotOf(st.ax);
+    if (st.ax === trail.at && state.route && state.route.hash === here) {
+      if (stSlot != null && stSlot !== activeSlot) {
+        if (stSlot < activeSlot) {
+          const nextIdx = prevDistinct(trail.at);
+          if (nextIdx >= 0) { leaveMark(); saveTrail(); bounceTo(slotOf(nextIdx), stSlot); }
+          else bounceTo(activeSlot, stSlot);
+        } else {
+          bounceTo(activeSlot, stSlot);
+        }
+      }
+      return;
+    }
     const dir = st.ax < trail.at ? 'back' : 'forward';
+    if (stSlot != null && stSlot !== activeSlot) {
+      if (dir === 'back' && stSlot < activeSlot) {
+        const nextIdx = prevDistinct(st.ax);
+        if (nextIdx >= 0) { bounceTo(slotOf(nextIdx), stSlot); return; }
+      }
+      bounceTo(activeSlot, stSlot);
+      return;
+    }
     if (sameView(known, trail.entries[trail.at])) {
       const nextIdx = dir === 'back' ? prevDistinct(st.ax) : nextDistinct(st.ax);
       if (nextIdx >= 0) {
         leaveMark(); trail.at = st.ax; saveTrail();
-        history.go(nextIdx - st.ax);
+        bounceTo(slotOf(nextIdx), stSlot);
       } else {
-        history.go(trail.at - st.ax);
+        bounceTo(slotOf(trail.at), stSlot);
       }
       return;
     }
@@ -496,9 +666,28 @@ function onBrowserMove() {
     return;
   }
   if (state.route && state.route.hash === here) return;
-  // A new entry the browser made (a link): number it and add it after where you are.
-  leaveMark(); addEntry(here);
-  history.replaceState({ ax: trail.at }, '', here); saveTrail();
+  // A new entry the browser made (a link): replace an untouched same-place auto-pick, else add after where you are.
+  leaveMark();
+  const slot = curBrowserSlot + 1;
+  if (shouldReplacePicked(here)) {
+    clearPickedTimer();
+    trail.entries[trail.at] = { hash: here, scroll: 0, slot };
+    trail.top = Math.max(browserTop(), slot);
+    curBrowserSlot = slot;
+    if (!collapseDuplicateTop()) history.replaceState({ ax: trail.at, slot }, '', here);
+    saveTrail();
+    arrive();
+    return;
+  }
+  const prev = trail.entries[trail.at];
+  if (prev?.picked) { delete prev.picked; delete prev.pickedAt; }
+  clearPickedTimer();
+  addEntry(here, slot);
+  if (isBareAutoPick(here)) {
+    trail.entries[trail.at].picked = true;
+    trail.entries[trail.at].pickedAt = Date.now();
+  }
+  history.replaceState({ ax: trail.at, slot }, '', here); saveTrail();
   arrive();
 }
 
@@ -533,17 +722,71 @@ export function startRouter({ fresh = false, first = null } = {}) {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('alexandria.trail') || 'null'); } catch (e) {}
   const st = history.state;
-  if (saved && st && typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here) {
-    trail.entries = saved.entries; trail.at = st.ax; // a reload
-    trail.top = typeof saved.top === 'number' ? Math.min(saved.top, trail.entries.length - 1) : trail.entries.length - 1;
+  const matchedIdx = saved && st
+    ? (typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here
+      ? st.ax
+      : (typeof st.slot === 'number' ? saved.entries.findIndex(e => e.slot === st.slot) : -1))
+    : -1;
+  if (matchedIdx >= 0) {
+    trail.entries = saved.entries; trail.at = matchedIdx; // a reload
+    const slot = typeof st.slot === 'number' ? st.slot : slotOf(trail.at);
+    trail.entries[trail.at].slot = slot;
+    curBrowserSlot = slot;
+    trail.top = typeof saved.top === 'number' ? saved.top : slotOf(trail.entries.length - 1);
     trail.entries[trail.at].hash = whereYouWere(here);
-    history.replaceState(st, '', trail.entries[trail.at].hash);
+    history.replaceState({ ...st, ax: trail.at, slot }, '', trail.entries[trail.at].hash);
   }
-  else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; trail.top = 0; history.replaceState({ ax: 0 }, '', here); }
+  else {
+    const pickedFields = isBareAutoPick(here) ? { picked: true, pickedAt: Date.now() } : {};
+    trail.entries = [{ hash: here, scroll: 0, state: finer, slot: 0, ...pickedFields }];
+    trail.at = 0; trail.top = 0; curBrowserSlot = 0;
+    history.replaceState({ ax: 0, slot: 0 }, '', here);
+  }
   saveTrail();
   if (!routerWired) {
     routerWired = true;
+    const inPageContent = (node) => {
+      const el = node?.nodeType === 1 ? node : node?.parentElement;
+      if (!el) return false;
+      const main = document.getElementById('main');
+      if (!main || !main.contains(el)) return false;
+      if (el.closest('.nt-col')) return false;
+      return true;
+    };
+    const isContentKey = (e) => {
+      if (e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return false;
+      const editable = Boolean(e.target?.closest?.('input, textarea, [contenteditable]'));
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        const k = e.key.toLowerCase();
+        return Boolean(editable && (e.ctrlKey || e.metaKey) && !e.altKey && /^[vxzbiuy]$/.test(k));
+      }
+      if (editable) return true;
+      return e.key === 'Enter' || e.key === ' ' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End' || /^Arrow/.test(e.key);
+    };
+    const onTouchEvent = (e) => { if (trail.entries[trail.at]?.picked && inPageContent(e.target)) touchPicked(); };
+    addEventListener('beforeunload', () => { unloading = true; });
+    addEventListener('pagehide', () => { unloading = true; });
+    addEventListener('pageshow', () => { unloading = false; });
     addEventListener('click', followBeside);
+    document.addEventListener('pointerdown', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('wheel', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('touchmove', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('input', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('beforeinput', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('paste', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('cut', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('compositionstart', onTouchEvent, { capture: true, passive: true });
+    document.addEventListener('scroll', (e) => {
+      if (trail.entries[trail.at]?.picked && performance.now() >= scrollGuardUntil && inPageContent(e.target)) touchPicked();
+    }, { capture: true, passive: true });
+    document.addEventListener('keydown', (e) => {
+      if (trail.entries[trail.at]?.picked && inPageContent(e.target) && isContentKey(e)) touchPicked();
+    }, { capture: true, passive: true });
+    document.addEventListener('selectionchange', () => {
+      if (!trail.entries[trail.at]?.picked) return;
+      const sel = document.getSelection();
+      if (sel && !sel.isCollapsed && inPageContent(sel.anchorNode)) touchPicked();
+    });
     addEventListener('popstate', onBrowserMove);
     addEventListener('hashchange', onBrowserMove);
     addEventListener('mouseup', onSideButton, true);
@@ -593,7 +836,11 @@ export function savedScroll(r) {
 /** The text of a book you were last in, or null. */
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
-export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+export const chapterCount = w => {
+  const hds = headingsOf(w);
+  if (hds.length) return hds.filter(h => !h.opening).length || hds.length;
+  return w.chapterCount || (w.anchorTexts || []).length;
+};
 /** The chapter of a manuscript you wrote in last, or its first chapter. */
 export function lastChapterOf(w) {
   if (!w) return null;
@@ -672,7 +919,17 @@ export function openLabel(w) {
   if (w.id.startsWith('ms-')) return 'Write';
   if (through(w)) return 'Read again';
   const text = leftAt(w);
-  if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  const place = store.get('place.' + w.id, null);
+  if (text || place) {
+    const hds = headingsOf(w);
+    if (hds.length) {
+      const hd = headingAt(w, place || (text ? { textId: text.id } : null));
+      const name = hd && !hd.opening ? displayHeadingTitle(hd.title) : '';
+      return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
+    }
+    if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+    return 'Continue';
+  }
   return chapterCount(w) ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */
