@@ -160,6 +160,7 @@ export function createArranged({
   dropNode,
   onVisualChange,
   onLandMoveRestore,
+  onHistoryBranch,
 }) {
   const nodeIndex = new Map();
   const landById = new Map();
@@ -544,11 +545,14 @@ export function createArranged({
           const c = rawRedo[i];
           if (!c || typeof c !== 'object' || !c.kind || !c.land) continue;
           const ts = typeof c.ts === 'number' && Number.isFinite(c.ts) ? c.ts : now + i;
+          const redoAt = typeof c.redoAt === 'number' && Number.isFinite(c.redoAt) ? c.redoAt : ts;
           if (ts > lastTs) lastTs = ts;
+          if (redoAt > lastTs) lastTs = redoAt;
           const item = {
             id: c.id || `u-${seqId++}`,
             by: 'you',
             ts,
+            redoAt,
             kind: c.kind,
             land: String(c.land),
             ...(c.hue !== undefined ? { hue: c.hue } : {}),
@@ -560,6 +564,7 @@ export function createArranged({
           entries.push(item);
           redoStack.push(item);
         }
+        redoStack.sort((a, b) => (a.redoAt ?? a.ts) - (b.redoAt ?? b.ts));
       }
     } else {
       // Back-compat: synthesize user entries from plain `{ moved, colours, shut }` maps.
@@ -600,6 +605,7 @@ export function createArranged({
     const serialize = e => ({
       id: e.id,
       ts: e.ts,
+      ...(typeof e.redoAt === 'number' && Number.isFinite(e.redoAt) ? { redoAt: e.redoAt } : {}),
       kind: e.kind,
       land: e.land,
       ...(e.hue !== undefined ? { hue: e.hue } : {}),
@@ -634,9 +640,11 @@ export function createArranged({
   function recordUser(op) {
     // Drop any undone redo entries on a new branch of history.
     if (redoStack.length > 0) {
+      const hadAgentRedo = redoStack.some(e => e.by !== 'you');
       const drop = new Set(redoStack);
       entries = entries.filter(e => !drop.has(e));
       redoStack.length = 0;
+      if (hadAgentRedo) onHistoryBranch?.();
     }
     const entry = {
       id: `u-${seqId++}`,
@@ -701,6 +709,7 @@ export function createArranged({
     }
 
     const isReplay = Boolean(meta?.replay);
+    const replayUndone = Boolean(isReplay && meta?.undone);
     if (!isReplay && redoStack.length > 0) {
       const drop = new Set(redoStack);
       entries = entries.filter(e => !drop.has(e));
@@ -711,10 +720,15 @@ export function createArranged({
     const hasAt = typeof meta?.at === 'number' && Number.isFinite(meta.at);
     const ts = hasAt ? meta.at : (isReplay ? 0 : nextTs());
     if (hasAt && !isReplay && ts > lastTs) lastTs = ts;
+    const redoAt = replayUndone
+      ? (typeof meta?.redoAt === 'number' && Number.isFinite(meta.redoAt) ? meta.redoAt : ts)
+      : undefined;
+    if (redoAt != null && redoAt > lastTs) lastTs = redoAt;
     const entry = {
       id: entryId,
       by: batchAgent || 'claude',
       ts,
+      ...(redoAt != null ? { redoAt } : {}),
       kind: 'agent',
       list: accepted.map(d => ({ ...d })),
       verbs: accepted.map(d => String(d.verb).trim()),
@@ -722,15 +736,20 @@ export function createArranged({
       atIso: new Date(ts).toISOString(),
       prevCam: !isReplay && cameraOp ? prevCam : null,
       prevHeld,
-      undone: false,
+      undone: replayUndone,
     };
 
     // Deduplicate if the same entryId is replayed twice on a frame
     entries = entries.filter(e => !(e.by !== 'you' && e.id === entryId));
+    redoStack = redoStack.filter(e => !(e.by !== 'you' && e.id === entryId));
     entries.push(entry);
     entries.sort((a, b) => a.ts - b.ts);
+    if (replayUndone) {
+      redoStack.push(entry);
+      redoStack.sort((a, b) => (a.redoAt ?? a.ts) - (b.redoAt ?? b.ts));
+    }
 
-    replay({ emit: true, prevHeld });
+    replay({ emit: !replayUndone, prevHeld });
 
     if (!isReplay && cameraOp) {
       if (cameraOp.kind === 'whole') frameWhole?.();
@@ -749,6 +768,7 @@ export function createArranged({
     }
     if (!target) return { ok: false, entry: null };
     target.undone = true;
+    target.redoAt = nextTs();
     redoStack.push(target);
     replay({ emit: true, prevHeld: target.prevHeld });
     if (target.kind === 'move' && target.prevLands) {
@@ -764,6 +784,7 @@ export function createArranged({
     if (redoStack.length === 0) return { ok: false, entry: null };
     const target = redoStack.pop();
     target.undone = false;
+    delete target.redoAt;
     replay({ emit: true });
     if (target.kind === 'move' && target.afterLands) {
       onLandMoveRestore?.(target.afterLands);

@@ -488,6 +488,143 @@ try {
     assert.equal(pageErrors.length, 0, `no page errors expected: ${pageErrors.join('; ')}`);
   });
 
+  await runner.check('post-reload Ctrl+Shift+Z restores stepped-back agent and user changes in true order, and a new user change clears the undone branch', async () => {
+    const stepWait = (frame, fn, label, timeout = 8000) =>
+      frame.waitForFunction(fn, null, { timeout }).catch(e => { throw new Error(`${label}: ${e.message}`); });
+    await page.evaluate(() => {
+      try { localStorage.clear(); } catch {}
+    });
+    await page.goto('about:blank');
+    for (const [key, value] of [['atlas', {}], ['hand.state', null], ['graph.of.mordant', 'atlas']]) {
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value }),
+      });
+    }
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    const fRedo1 = await waitAtlasSettled(page);
+
+    // 1. Agent shuts Quarry
+    await page.evaluate(() => {
+      window.alexandria.direct([{
+        agent: 'claude',
+        verb: 'graph.direct',
+        target: {},
+        params: { list: [{ agent: 'claude', verb: 'shut', target: { land: 'Quarry' }, params: {} }] },
+        reason: 'Shut Quarry.',
+      }]);
+    });
+    await stepWait(fRedo1, () => window.graph.atlas.arranged.shutSet().size === 1, 'step1 agent shut Quarry', 10000);
+
+    // 2. User colours Harbor via land menu
+    await fRedo1.evaluate(() => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      window.graph.atlas.openLandMenu(k, 220, 220);
+    });
+    await fRedo1.locator('.lm-swatches button[data-hue="2"]').click();
+    await stepWait(fRedo1, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      return window.graph.atlas.arranged.chosenHueOfLand(k) === 2;
+    }, 'step2 user colour Harbor');
+    await fRedo1.evaluate(() => window.graph.atlas.landMenu.close());
+
+    // 3. Agent colours Orchard
+    await page.evaluate(() => {
+      window.alexandria.direct([{
+        agent: 'claude',
+        verb: 'graph.direct',
+        target: {},
+        params: { list: [{ agent: 'claude', verb: 'colour', target: { land: 'Orchard' }, params: { colour: 'cobalt' } }] },
+        reason: 'Colour Orchard cobalt.',
+      }]);
+    });
+    await stepWait(fRedo1, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
+      return Boolean(window.graph.atlas.arranged.colorOfLand(k));
+    }, 'step3 agent colour Orchard', 10000);
+
+    // Undo last two changes via Ctrl+Z (Orchard agent colour, then Harbor user colour)
+    await page.evaluate(() => document.getElementById('main')?.focus());
+    await page.keyboard.press('Control+z');
+    await stepWait(fRedo1, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
+      return !window.graph.atlas.arranged.colorOfLand(k);
+    }, 'step4 undo Orchard');
+    await page.keyboard.press('Control+z');
+    await stepWait(fRedo1, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      return window.graph.atlas.arranged.chosenHueOfLand(k) == null;
+    }, 'step5 undo Harbor');
+    await page.waitForTimeout(350);
+
+    // Reload the page
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const fRedo2 = await waitAtlasSettled(page);
+    await stepWait(fRedo2, () => window.graph.atlas.arranged.shutSet().size === 1, 'step6 reload Quarry shut', 12000);
+
+    const snapAfterReload = await fRedo2.evaluate(() => {
+      const ls = window.graph.atlas.lands;
+      const arr = window.graph.atlas.arranged;
+      return {
+        quarryShut: arr.isLandShut(ls.findIndex(l => l.id === 'Quarry')),
+        harborHue: arr.chosenHueOfLand(ls.findIndex(l => l.id === 'Harbor')),
+        orchardCol: Boolean(arr.colorOfLand(ls.findIndex(l => l.id === 'Orchard'))),
+      };
+    });
+    assert.deepEqual(snapAfterReload, { quarryShut: true, harborHue: null, orchardCol: false });
+
+    // First Ctrl+Shift+Z restores user's Harbor colour
+    await page.evaluate(() => document.getElementById('main')?.focus());
+    await page.keyboard.press('Control+Shift+z');
+    await stepWait(fRedo2, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      return window.graph.atlas.arranged.chosenHueOfLand(k) === 2;
+    }, 'step7 redo Harbor after reload');
+
+    // Second Ctrl+Shift+Z restores agent's Orchard colour and marks it applied in hand.log
+    await page.keyboard.press('Control+Shift+z');
+    await stepWait(fRedo2, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
+      return Boolean(window.graph.atlas.arranged.colorOfLand(k));
+    }, 'step8 redo Orchard agent after reload');
+    const logAfterRedo = await page.evaluate(() => window.alexandria.log.map(x => x.status));
+    assert.equal(logAfterRedo.filter(s => s === 'applied').length, 2, `both agent entries should be applied after redo: ${JSON.stringify(logAfterRedo)}`);
+
+    // Undo Orchard again, then make a new user edit -> reload -> Ctrl+Shift+Z must NOT resurrect the dropped agent branch
+    await page.keyboard.press('Control+z');
+    await stepWait(fRedo2, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
+      return !window.graph.atlas.arranged.colorOfLand(k);
+    }, 'step9 undo Orchard before branch');
+    await fRedo2.evaluate(() => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      window.graph.atlas.openLandMenu(k, 220, 220);
+    });
+    await fRedo2.locator('.lm-swatches button[data-hue="4"]').click();
+    await stepWait(fRedo2, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      return window.graph.atlas.arranged.chosenHueOfLand(k) === 4;
+    }, 'step10 user colour Harbor hue 4');
+    await fRedo2.evaluate(() => window.graph.atlas.landMenu.close());
+    await page.waitForTimeout(350);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const fRedo3 = await waitAtlasSettled(page);
+    await stepWait(fRedo3, () => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Harbor');
+      return window.graph.atlas.arranged.chosenHueOfLand(k) === 4;
+    }, 'step11 reload Harbor hue 4', 12000);
+    await page.evaluate(() => document.getElementById('main')?.focus());
+    await page.keyboard.press('Control+Shift+z');
+    await page.waitForTimeout(250);
+    const orchardAfterBranch = await fRedo3.evaluate(() => {
+      const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
+      return Boolean(window.graph.atlas.arranged.colorOfLand(k));
+    });
+    assert.equal(orchardAfterBranch, false, 'dropped agent redo branch must not resurrect after reload');
+  });
+
   await ctx.close();
 } finally {
   if (browser) await browser.close().catch(() => {});

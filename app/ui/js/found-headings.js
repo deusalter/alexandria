@@ -10,8 +10,11 @@ export function registerBookPageModel(fn) {
 export function loadBookPageModel(onReady) {
   if (bookPageModelFn) return bookPageModelFn;
   if (!bookPageModelLoading) {
-    bookPageModelLoading = import('./places/book-pages-count.js').then(
-      (m) => (bookPageModelFn = m.createBookPageModel),
+    bookPageModelLoading = Promise.all([
+      import('./places/book-pages-count.js'),
+      import('./book-pages-browser.js').catch(() => null),
+    ]).then(
+      ([m]) => (bookPageModelFn = m.createBookPageModel),
       () => { bookPageModelLoading = null; return null; },
     );
   }
@@ -265,6 +268,9 @@ export function estimatePageAt(work, place, model = null, onReady = null) {
   const make = model ? null : loadBookPageModel(onReady);
   const m = model || (make ? make(work) : null);
   if (!m) return '';
+  if (place.blockId && typeof m.headingPage === 'function') {
+    return m.formatPage(m.headingPage(place));
+  }
   const ch = m.chapters?.find((c) => c.id === place.textId);
   if (!ch) return '';
   const frac = Number.isFinite(place.frac) ? Math.max(0, Math.min(0.9999, place.frac)) : 0;
