@@ -381,7 +381,28 @@ export function openLeaf(o = {}) {
     return { left, right: Math.max(left + 120, right), top, bottom: Math.max(top + MIN_H, bottom) };
   }
 
-  function place({ refit = false } = {}) {
+  function place(opts = {}) {
+    if (!isOpen || !el.isConnected) return;
+    const saved = [];
+    for (const box of el.querySelectorAll('.ans-table-wrap, .ans-pre')) {
+      if (box.scrollLeft > 0) saved.push([box, box.scrollLeft]);
+    }
+    try {
+      placeNow(opts);
+    } finally {
+      for (const [box, left] of saved) {
+        if (box.isConnected && box.scrollLeft !== left) box.scrollLeft = left;
+      }
+      for (const wrap of el.querySelectorAll('.ans-table-wrap')) {
+        const max = wrap.scrollWidth - wrap.clientWidth;
+        const can = max > 2;
+        wrap.toggleAttribute('data-scroll-left', can && wrap.scrollLeft > 2);
+        wrap.toggleAttribute('data-scroll-right', can && max - wrap.scrollLeft > 2);
+      }
+    }
+  }
+
+  function placeNow({ refit = false } = {}) {
     if (!isOpen || !el.isConnected) return;
     const sc = scaleOf();
     const gap = Math.round(GAP * sc);
