@@ -6,7 +6,7 @@ import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setConversationRunner } from '../server/agents.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
-import { MS, check, open, standIn, end } from './helpers/letters.mjs';
+import { MS, check, open, standIn, end, until } from './helpers/letters.mjs';
 
 const AIM = 'The trade does the grieving, and nobody says what it felt like.', HERE = 'The eighth vent is the child nobody mentions.', COIN = 'like a forgotten coin in the purse of eternity', ITS = 'What the writer has said this work is after', ASIDE = 'the writer set the remark aside';
 const answering = (says = 'It is not too long.') => { const prompts = []; setConversationRunner(async (o) => { prompts.push(o.prompt); return says; }); return prompts; };
@@ -47,6 +47,15 @@ await check('what an agent proposes to change is told of it too, and not once it
   let p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(p[0].includes(`<aim>\n- ${AIM}`) && p[0].includes(`<kept>\n- “${COIN}`), p[0].slice(0, 2500)); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
   const sent = fs.readFileSync(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).findLast((x) => x.purpose === 'suggestions'); ok(sent.items.some((i) => i.ref === `${MS}:after`), 'it is on record');
   await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' }); p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(!/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+});
+
+await check('work you ask for on a chapter is done by it, and nothing of it goes on once it is left out', async () => {
+  const a = await open(), work = async (more = {}) => { const r = await a.ms('POST', '/asked', { agent: 'claude', ask: 'Make the founding clearer.', about: { n: 1 }, ...more }); equal(r.status, 202, r.error); return until(async () => { const { asked } = await a.ms('GET', `/asked/${r.asked.id}`); return asked.state !== 'running' && asked; }, 'the work is done'); };
+  standIn(); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); await mean(a, AIM); await mean(a, HERE, 1); await mean(a, 'The onion is the whole grief.', 2);
+  const reply = 'The trade does the grieving, so I left it.'; let p = answering(reply); const first = await work(); equal([first.state, p.length], ['done', 1]); ok(/<after-\w+>\n- /.test(p[0]) && p[0].includes(AIM) && p[0].includes(HERE), 'it is told'); ok(/<kept-\w+>\n- “like a forgotten coin/.test(p[0]), 'and what you keep'); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(p[0].includes(reply), 'the next one knows the first');
+  await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' });
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' }); equal(p.length, 1); ok(!/<after-|<kept-/.test(p[0]) && !p[0].includes('does the grieving'), 'neither it nor what was answered with it');
 });
 
 await end();
