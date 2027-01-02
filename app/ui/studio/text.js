@@ -2,7 +2,8 @@
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
 import { pictureIn } from './picture.js';
-import { Annotation, EditorSelection, EditorState, Facet, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
+import { Annotation, EditorSelection, EditorState, Facet, StateEffect, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
+import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
 const OPEN = '\uE000', CLOSE = '\uE001', KIND = { part: '\uE002', chapter: '\uE003' }, KEPT = '\uE004', DIGIT = 0xE010;
@@ -165,11 +166,65 @@ function below(tr, sel) {
   const { from, empty } = tr.startState.selection.main, was = !empty && section(tr.startState, indexAt(tr.startState, from)); if (!was || from <= was.head || !sel.main.empty || sel.ranges.length > 1) return null;
   const to = tr.changes.mapPos(from, 1), at = sel.main.head; return at < to && at === tr.changes.mapPos(was.head, -1) ? EditorSelection.cursor(to) : null;
 }
+const reordered = StateEffect.define();
+const trackReorder = invertedEffects.of((tr) => (tr.annotation(structural) && tr.docChanged ? [reordered.of(true)] : []));
+const placesSig = (st) => st.field(places).map((e) => (e.kind === 'part' ? 'p' : 'c') + e.n).join(',');
+function sameRange(oldState, newState, oldRange, newRange) {
+  if (newRange.empty) return true;
+  if (oldRange.empty) return false;
+  if (newRange.to - newRange.from !== oldRange.to - oldRange.from) return false;
+  const oldFromSec = section(oldState, indexAt(oldState, oldRange.from));
+  const oldToSec = section(oldState, indexAt(oldState, oldRange.to));
+  const newFromSec = section(newState, indexAt(newState, newRange.from));
+  const newToSec = section(newState, indexAt(newState, newRange.to));
+  if (oldFromSec?.kind !== newFromSec?.kind || oldFromSec?.n !== newFromSec?.n) return false;
+  if (oldToSec?.kind !== newToSec?.kind || oldToSec?.n !== newToSec?.n) return false;
+  return newState.sliceDoc(newRange.from, newRange.to) === oldState.sliceDoc(oldRange.from, oldRange.to);
+}
+function guardOrderSelection(tr) {
+  const newSel = tr.newSelection;
+  if (newSel.ranges.every((r) => r.empty)) return null;
+  const oldSel = tr.startState.selection;
+  const kept = newSel.ranges.map((r, i) => {
+    const prev = oldSel.ranges[i] || oldSel.main;
+    return sameRange(tr.startState, tr.state, prev, r) ? r : EditorSelection.cursor(clear(tr.newDoc, r.head));
+  });
+  if (kept.every((r, i) => r === newSel.ranges[i])) return null;
+  return EditorSelection.create(kept, newSel.mainIndex);
+}
+export function orderSelectionAfter(tr) {
+  if (!tr?.docChanged) return null;
+  const isOrder = tr.annotation(structural)
+    || tr.effects.some((e) => e.is(reordered))
+    || ((tr.isUserEvent('undo') || tr.isUserEvent('redo')) && placesSig(tr.startState) !== placesSig(tr.state));
+  return isOrder ? guardOrderSelection(tr) : null;
+}
+function emptiesWholeChapter(tr) {
+  if (!tr.docChanged || tr.annotation(structural)) return false;
+  if (!(tr.isUserEvent('delete') || tr.isUserEvent('input')) || tr.isUserEvent('input.replace')) return false;
+  for (const sOld of sections(tr.startState)) {
+    if (sOld.kind !== 'chapter') continue;
+    if (!bodyOf(tr.startState, sOld).trim()) continue;
+    const sNew = sectionOf(tr.state, 'chapter', sOld.n);
+    if (sNew && !bodyOf(tr.state, sNew).trim()) return true;
+  }
+  return false;
+}
 const tidy = EditorState.transactionFilter.of((tr) => {
-  if (tr.annotation(structural)) return tr;
+  if (tr.annotation(structural)) {
+    const safe = orderSelectionAfter(tr);
+    return safe ? [tr, { selection: safe, sequential: true }] : tr;
+  }
+  const safeOrder = orderSelectionAfter(tr);
+  if (safeOrder) return [tr, { selection: safeOrder, sequential: true }];
   const st = tr.startState;
+  const isolate = (res) => {
+    if (!emptiesWholeChapter(tr)) return res;
+    const list = Array.isArray(res) ? res : [res];
+    return [{ annotations: isolateHistory.of('before') }, ...list, { annotations: isolateHistory.of('after') }];
+  };
   if (tr.docChanged) {
-    const x = over(tr); if (x) return instead(tr, x); const specs = []; let odd = false, into = null;
+    const x = over(tr); if (x) return isolate(instead(tr, x)); const specs = []; let odd = false, into = null;
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
       const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString();
       const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
@@ -179,18 +234,19 @@ const tidy = EditorState.transactionFilter.of((tr) => {
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
       if (two && !has) { into = { pos: e.end, gap: 0 }; specs.push({ from: e.end, insert: st.toText('\n' + markOf('chapter', newChapter(st)) + '\n' + two[1]) }); }
     });
-    if (!odd) { const right = cleared(tr.newDoc, tr.newSelection) || below(tr, tr.newSelection); return right ? [tr, { selection: right, sequential: true }] : tr; }
-    const changes = st.changes(specs); return { changes, selection: { anchor: into ? changes.mapPos(into.pos, 1) - into.gap : clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
+    if (!odd) { const right = cleared(tr.newDoc, tr.newSelection) || below(tr, tr.newSelection); return isolate(right ? [tr, { selection: right, sequential: true }] : tr); }
+    const changes = st.changes(specs); return isolate({ changes, selection: { anchor: into ? changes.mapPos(into.pos, 1) - into.gap : clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true });
   }
   const right = tr.selection && cleared(st.doc, tr.selection); return right ? [tr, { selection: right, sequential: true }] : tr;
 });
-export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
+export const manuscript = [places, trackReorder, EditorState.changeFilter.of(kept), tidy];
 
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
 // A caret that would stand in the hidden part of a picture's line stands in its caption.
 const inCaption = (doc, pos) => { const l = doc.lineAt(pos), p = pictureIn(l.text); return p ? Math.min(Math.max(pos, l.from + p.a), l.from + p.b) : pos; };
 export function change(state, changes, more) {
-  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
+  const extra = more?.annotations ? (Array.isArray(more.annotations) ? more.annotations : [more.annotations]) : [];
+  const spec = { changes, userEvent: 'structure', ...more, annotations: [structural.of(true), isolateHistory.of('full'), ...extra] }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
   return at !== head ? { ...spec, selection: { anchor: at } } : right ? { ...spec, selection: right } : spec;
 }
 // How many entries go with this one: a part takes its chapters along.

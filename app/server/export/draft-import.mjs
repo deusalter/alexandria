@@ -737,11 +737,28 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
+const PART_NUMBER_WORDS = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth';
+const PART_DIVIDER_NUM_RE = new RegExp(`^part\\s+(\\d+(?:st|nd|rd|th)?|${PART_NUMBER_WORDS}|[ivxlcdm]+)(?=$|[\\s:.\\u2026\\-\\u2014\\u2013(\\[,;])`, 'i');
+
+// Export dividers (Word, PDF, EPUB, Markdown): whether a part title already begins with "Part" and a number or number word.
+export function hasPartNumber(title) {
+  const trimmed = String(title || '').trim();
+  if (!trimmed || trimmed.length > 200) return false;
+  const m = PART_DIVIDER_NUM_RE.exec(trimmed);
+  if (!m) return false;
+  const tok = m[1];
+  if (/^\d/.test(tok)) return true;
+  if (new RegExp(`^(?:${PART_NUMBER_WORDS})$`, 'i').test(tok)) return true;
+  // Roman numeral: reject mixed-case words like "Mid", "Dim", "Mix", "Mild", "Civil" and lowercase non-numeral words.
+  if (tok !== tok.toUpperCase() && !/^[ivx]+$/.test(tok)) return false;
+  return isValidRomanNumeral(tok.toUpperCase());
+}
+
 // A line is read as a part by how short and title-like it is. Where the file already says it
 // is a heading over chapters (`asHeading`), "Part II:" may be followed by any title.
 export function isPartHeading(line, { asHeading = false } = {}) {
   const trimmed = String(line || '').trim();
-  if (asHeading) return trimmed.length <= 200 && PART_HEADING_RE.test(trimmed);
+  if (asHeading) return trimmed.length <= 200 && (PART_HEADING_RE.test(trimmed) || hasPartNumber(trimmed));
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
   const m = PART_HEADING_RE.exec(trimmed);

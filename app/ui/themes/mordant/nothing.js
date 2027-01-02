@@ -57,5 +57,5 @@ export function nothing(el, { w, h, u, night, seed, words, act }) {
   const colour = document.createElement('canvas'); colour.className = 'no-colour'; Object.assign(colour.style, { left: x + 'px', top: y + 'px', width: wide + 'px', height: high + 'px' }); el.prepend(colour);
   Wash.away([{ x, y, w: wide, h: high, dpr, night, seed: seed % 17, sheet: night ? [0, 0, 0] : [1, 1, 1],
     layers: [layer([.93, .72, .52], coat, { dens: .9, seed: 2 }), layer([.8, .36, .26], blush, { dens: .62, bloom: .5, seed: 5 }), layer([.62, .08, .14], flecks, { dens: .95, wob: 6 * u, edge: .8, bloom: .5, seed: 6 }), layer([.36, .55, .28], [...green, ...stem], { dens: .85, seed: 8 }), layer([.86, .74, .46], pale, { dens: .5, seed: 3 })] }],
-  ([picture]) => { glaze(colour, picture, night); colour.classList.add('is-dry'); });
+  ([picture]) => { if (colour.isConnected) { glaze(colour, picture, night); colour.classList.add('is-dry'); } picture.close(); }, { wanted: () => colour.isConnected });
 }
