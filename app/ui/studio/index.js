@@ -183,6 +183,7 @@ export function mount(host, route, ctx) {
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
+    if (textChanged && coverSpot) coverSpot.resized = true;
     if (aimed && textChanged) { dressing = false; return again(); }
     const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
     if (textChanged) {
@@ -458,7 +459,7 @@ export function mount(host, route, ctx) {
     return s.end;
   }
   function go(pos, { focus = true, to = pos, markTo = null, y, jumpFrom = null, immediate = false } = {}) {
-    coverTop = null;
+    coverSpot = null;
     pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos && markTo == null ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
     const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
     const effects = [EditorView.scrollIntoView(a.pos, a.how)];
@@ -582,17 +583,17 @@ export function mount(host, route, ctx) {
     at.setSelectionRange(end + queued.length, end + queued.length);
     at.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  let coverTop = null, switchingCover = false;
+  let coverSpot = null, switchingCover = false;
   const COVER_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
-  const onCoverWheel = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverTouch = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverPointer = (e) => { if (coverTop != null && view && (e.target === view.scrollDOM || e.target === page)) coverTop = null; };
+  const onCoverWheel = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverTouch = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverPointer = (e) => { if (coverSpot && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
   const onCoverKey = (e) => {
-    if (coverTop == null || !view || !COVER_NAV_KEYS.has(e.key)) return;
+    if (!coverSpot || !view || !COVER_NAV_KEYS.has(e.key)) return;
     if (e.target?.closest?.('input, textarea')) return;
     const inPanel = e.target?.closest?.('.desk-panel, .people-page, .desk-days');
     if (inPanel && !(e.ctrlKey || e.metaKey)) return;
-    coverTop = null;
+    coverSpot = null;
   };
   document.addEventListener('wheel', onCoverWheel, { capture: true, passive: true });
   document.addEventListener('touchstart', onCoverTouch, { capture: true, passive: true });
@@ -603,7 +604,9 @@ export function mount(host, route, ctx) {
   function toggle(what, by, more) {
     if (!view) return; asked = null; pendingKeys = [];
     const isCover = what === 'people' || what === 'versions' || what === 'days';
-    if (isCover && coverTop == null && !people?.open && !versions?.open && !days?.open) coverTop = view.scrollDOM.scrollTop;
+    if (isCover && !coverSpot && !people?.open && !versions?.open && !days?.open) {
+      coverSpot = { top: view.scrollDOM.scrollTop, ...stood(), w: page.clientWidth, h: page.clientHeight, resized: false };
+    }
     if (later[what] && !{ people, versions, days }[what]) {
       if (view.hasFocus) view.contentDOM.blur();
       else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
@@ -615,7 +618,7 @@ export function mount(host, route, ctx) {
         flushPending(queued);
       }, () => {
         if (!still(mine)) return;
-        asked = null; pendingKeys = []; coverTop = null;
+        asked = null; pendingKeys = []; coverSpot = null;
         say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
         if (document.activeElement === document.body) view.focus();
       });
@@ -855,7 +858,7 @@ export function mount(host, route, ctx) {
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
-    if (u.docChanged) { anchored = null; trackToday(u); }
+    if (u.docChanged) { anchored = null; coverSpot = null; trackToday(u); }
     draft.changed(u); checkEmptiedChapters(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
     if (u.docChanged) {
       const orderChanged = u.startState.field(places).map((e) => e.kind + e.n).join(',') !== u.state.field(places).map((e) => e.kind + e.n).join(',');
@@ -961,12 +964,18 @@ export function mount(host, route, ctx) {
     const out = (what) => (from, opts) => {
       press(buttons[what], false);
       const isCover = what === 'people' || what === 'versions' || what === 'days';
-      const keepTop = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverTop : null;
-      if (keepTop != null) coverTop = null;
+      const keep = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverSpot : null;
+      if (keep) coverSpot = null;
       if (opts?.focus !== false) refocus(from);
-      if (keepTop != null && view) {
+      if (keep && view) {
         cancelAnimationFrame(aiming); aimed = null;
-        if (Math.abs(view.scrollDOM.scrollTop - keepTop) >= 1) view.scrollDOM.scrollTop = keepTop;
+        const sameSize = !keep.resized && page.clientWidth === keep.w && page.clientHeight === keep.h;
+        const target = sameSize
+          ? keep.top
+          : keep.from <= st().doc.length
+            ? view.lineBlockAt(keep.from).top + inset() + keep.off * geo.line
+            : null;
+        if (target != null && Math.abs(view.scrollDOM.scrollTop - target) >= 1) view.scrollDOM.scrollTop = target;
         anchored = null;
         anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       }
@@ -1014,7 +1023,8 @@ export function mount(host, route, ctx) {
     if (parked || !geo || !shown()) return;
     const w = page.clientWidth, h = page.clientHeight;
     if (w === geo.W && h === geo.H) return;
-    if (!resizeAnchor && view) resizeAnchor = stood();
+    if (coverSpot) coverSpot.resized = true;
+    if (!resizeAnchor && view) resizeAnchor = coverSpot ? { from: coverSpot.from, off: coverSpot.off } : stood();
     if (making) resizeUncut = true;
     resizeLastW = w; resizeLastH = h;
     if (resizeFrame) return;
