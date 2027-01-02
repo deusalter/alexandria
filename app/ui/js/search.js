@@ -1182,6 +1182,7 @@ function lineOver(x) {
     if (!got.at.length) { room.hidden = true; return; }
     if (!whole) { inHand(() => { if (room.isConnected && sought === by) put(got); }); return; }
     if (line?.key === key) line.it.at(w.here); else {
+      line?.it?.stop?.();
       const chapters = got.chapters.map(([f, id, title]) => ({ f, id, title }));
       line = { key, it: whole.wholeLine({ name: w.of.short || w.of.title, words: sought.trim(), chapters, here: w.here, hits: got.at.map(([f, block, i, n]) => ({ f, block, n, chapter: chapters[i].id })), go: hit => toPlace(w, chapters.find(c => c.id === hit.chapter), hit) }) };
     }
@@ -1337,6 +1338,7 @@ export function openNoteFinder() {
   }).catch(() => {});
 }
 
+let listResize = null, hoverTimer = 0;
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
 export function searchFor(show = host.hidden, keepFocus = false, words = null, forNotes = false) {
   if (show) notesFirst = !!forNotes;
@@ -1344,7 +1346,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   emit('search:visibility', show);
-  if (!show) { stopReadingPoll(); notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles();
   host.hidden = false;
   from = document.activeElement;
@@ -1379,12 +1381,13 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     if (reading) scheduleReadingPoll(600);
   });
   see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); });
-  new ResizeObserver(() => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); }).observe(list);
+  listResize?.disconnect();
+  listResize = new ResizeObserver(() => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); });
+  listResize.observe(list);
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
-  let rest = 0;
-  list.addEventListener('pointermove', e => { clearTimeout(rest); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) rest = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false, true); staying(); } }, 80); });
-  list.addEventListener('pointerleave', () => clearTimeout(rest));
+  list.addEventListener('pointermove', e => { clearTimeout(hoverTimer); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) hoverTimer = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false, true); staying(); } }, 80); });
+  list.addEventListener('pointerleave', () => { clearTimeout(hoverTimer); hoverTimer = 0; });
   list.addEventListener('click', e => { const hit = e.target.closest('.fi-hit'); if (hit) { chosen = Number(hit.dataset.i); open(rows[chosen]); } });
 }
 /** The line you stood on was another book's: the keyboard goes back to what you typed. */
@@ -1429,9 +1432,9 @@ function refreshResults() {
   const enter = wanted, got = asked.get(typed);
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
-  cancelAsking(); things = null; line = null; whereOf.clear(); asked.clear();
+  cancelAsking(); things = null; line?.it?.stop?.(); line = null; whereOf.clear(); asked.clear();
   if (searching()) { look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
-on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else line = null; if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
+on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
-on('manuscripts:changed', () => { things = null; line = null; if (searching()) look(false); });
+on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching()) look(false); });
