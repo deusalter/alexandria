@@ -655,7 +655,7 @@ await studioSuite(({ t, check, open, here, within }) => [
         await p.click('#rail-edge');
         await p.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
       }
-      await p.locator('#rail-here.is-studio .rh-pinned .rh-item:has(.rh-name:text-is("Versions"))').click();
+      await p.keyboard.press('Alt+v');
       await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
     };
     const resetTop = async () => {
