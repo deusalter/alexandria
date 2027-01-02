@@ -214,6 +214,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
+    box.focus({ preventScroll: true });
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
@@ -1222,11 +1223,11 @@ function sheetBarGeometry(el, open, host, sc) {
       if (/^H[1-6]$/.test(child.tagName)) for (const t of (tr.length ? tr : [r])) headings.push(t);
     }
   }
-  for (const obs of host.querySelectorAll('.nc-col, .db-date')) {
+  for (const obs of host.querySelectorAll('.nt-col, .db-date')) {
     const r = visible(obs);
     if (r) leftObs.push(r);
   }
-  for (const obs of host.querySelectorAll('.ns-side .mg > *, .ns-side .nearby-note, .ns-side > :not(.mg)')) {
+  for (const obs of host.querySelectorAll('.nt-side .mg > *, .nt-side .nearby-note, .nt-side > :not(.mg)')) {
     const r = visible(obs);
     if (r) rightObs.push(r);
   }
@@ -1247,6 +1248,7 @@ export function attachFormatBar(box, { say = () => {} } = {}) {
       setTimeout(() => { quietSel = false; }, 0);
     }
     if (res.changed) {
+      box.focus({ preventScroll: true });
       box.setSelectionRange(res.editFrom, res.editTo);
       document.execCommand(res.insert ? 'insertText' : 'delete', false, res.insert);
     }
@@ -1272,8 +1274,8 @@ export function attachFormatBar(box, { say = () => {} } = {}) {
       const rects = selectionRectsOf(box, box.selectionStart, box.selectionEnd);
       if (!rects.length) return null;
       const br = box.getBoundingClientRect();
-      const leftObs = [...hEl.querySelectorAll('.nc-col, .db-date')].map(visible).filter(Boolean);
-      const rightObs = [...hEl.querySelectorAll('.ns-side .mg > *, .ns-side .nearby-note')].map(visible).filter(Boolean);
+      const leftObs = [...hEl.querySelectorAll('.nt-col, .db-date')].map(visible).filter(Boolean);
+      const rightObs = [...hEl.querySelectorAll('.nt-side .mg > *, .nt-side .nearby-note')].map(visible).filter(Boolean);
       return {
         rects,
         activeEdge: box.selectionDirection === 'backward' ? rects[0] : rects.at(-1),

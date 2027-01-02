@@ -592,10 +592,11 @@ function protectedCaret(text, pos) {
   }
   return false;
 }
-const divider = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+const divider = /^(?:\s*=+\s*|\s*\|\s*:?-+:?\s*\|\s*|\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*)$/;
 function prose(out, x, base, text, a, b) {
   if (divider.test(text)) return;
   let start = 0;
+  const spans = hasToken.test(text) ? allSpansOf(text) : [];
   function add(lo, hi) {
     let left = Math.max(lo, a), right = Math.min(hi, b);
     while (left < right && /\s/.test(text[left])) left++;
@@ -607,6 +608,18 @@ function prose(out, x, base, text, a, b) {
   for (const m of text.matchAll(token)) {
     const t = m[0], lo = m.index, hi = lo + t.length;
     if (/^<\/?u>$/i.test(t)) continue;
+    // Keep the opening and closing marks in the same rewrite window.
+    const wrapped = spans.some(s => s.openEnd <= lo && hi <= s.closeStart);
+    if (wrapped && t.startsWith('`')) {
+      if (a >= lo && b <= hi) return;
+      continue;
+    }
+    if (wrapped && t.startsWith('[') && t.includes('](')) {
+      const end = lo + t.indexOf('](');
+      if (a >= end && b <= hi) return;
+      if (a < end && b > lo) { a = Math.min(a, lo); b = Math.max(b, hi); }
+      continue;
+    }
     if (t.startsWith('[[') && !t.includes('|')) {
       if (a < hi && b > lo) { a = Math.min(a, lo); b = Math.max(b, hi); }
       continue;

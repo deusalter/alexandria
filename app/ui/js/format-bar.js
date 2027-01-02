@@ -3,7 +3,7 @@
 // or space between paragraphs, hides immediately on typing or scrolling, and works fully by keyboard.
 import { h } from './dom.js';
 import { keyed, keyLabel } from './commands.js';
-import { FORMATS } from '../studio/format.js';
+import { FORMATS, formatKeyKind } from '../studio/format.js';
 
 const GAP = 10, MARGIN_GAP = 16, EDGE = 8;
 
@@ -297,6 +297,11 @@ export function formatBar({
   });
 
   function key(e) {
+    const shortcut = !bar.hidden && bar.contains(e.target) && formatKeyKind(e);
+    if (shortcut) {
+      fmtButtons.get(shortcut).click();
+      return true;
+    }
     if (editorFocused() && e.shiftKey && /^(Arrow|Home|End|Page)/.test(e.key)) {
       extending = true;
       hide();

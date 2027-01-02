@@ -26,7 +26,7 @@ const NOTE_BODY = [
   'Farther out beyond the pier a red light blinked across the water.',
 ].join('\n');
 const CRLF_NOTE = '---\r\ntitle: Untouched\r\n---\r\n\r\nLine with\ttab and trailing space.  \r\n\r\nSecond paragraph.\r\n';
-fs.writeFileSync(path.join(notesDir, 'Harbour.md'), NOTE_BODY);
+fs.writeFileSync(path.join(notesDir, 'Harbour.md'), NOTE_BODY + '\n\n[[Resting|**the other**]]');
 fs.writeFileSync(path.join(notesDir, 'Resting.md'), NOTE_BODY);
 fs.writeFileSync(path.join(notesDir, 'Untouched.md'), CRLF_NOTE);
 fs.writeFileSync(
@@ -55,6 +55,8 @@ try {
     const { p, ctx } = await open('#human-memory/n/Harbour.md');
     try {
       await p.waitForSelector('.sheet .md-block');
+      await p.waitForSelector('.sheet .wl strong');
+      equal(await p.locator('.sheet .wl strong').first().textContent(), 'the other', 'styled alias');
       // Opening an existing note does not auto-focus an editor.
       equal(await p.locator('.sheet .md-edit').count(), 0, 'no auto-open editor on load');
 
@@ -103,7 +105,7 @@ try {
       equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Italic', 'Tab lands on Italic');
       await p.keyboard.press('ArrowRight');
       equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold', 'ArrowRight moves to Bold');
-      await p.keyboard.press('Enter');
+      for (let n = 0; n < 3; n++) await p.keyboard.press('Enter');
       equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold', 'Enter stays on Bold');
       equal(await p.getAttribute(BAR + ' button[aria-label="Bold"]', 'aria-pressed'), 'false', 'Enter toggles Bold off');
       must((await box.inputValue()).includes('*<u>==loaded with salt==</u>*'), 'Bold removed cleanly');
@@ -175,7 +177,10 @@ try {
         el.dispatchEvent(new Event('select', { bubbles: true }));
       });
       await p.waitForSelector(BAR + ':not([hidden])');
-      await p.click(BAR + ' button[aria-label="Underline"]');
+      for (const key of ['Tab', 'ArrowRight', 'Enter', 'Enter', 'Enter', 'Enter']) await p.keyboard.press(key);
+      equal(await p.locator('.today .db-write').inputValue(), 'Fresh wind off the bay.', 'repeated keyboard presses preserve text');
+      await p.keyboard.press('Escape');
+      await p.keyboard.press('Control+u');
       must((await p.locator('.today .db-write').inputValue()).includes('<u>wind</u>'), 'Today box underlined via shared bar');
       await p.keyboard.press('Control+Shift+H');
       must((await p.locator('.today .db-write').inputValue()).includes('<u>==wind==</u>'), 'Today box marked via Ctrl+Shift+H');
