@@ -52,7 +52,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
 const raw = await startServer({ archiveDir: dir, port: 0 }), srv = { baseUrl: `http://${raw.host}:${raw.port}`, token: raw.token };
 const browser = await launchBrowser();
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ viewport: { width: 1300, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(5_000);
   page.setDefaultNavigationTimeout(20_000);
