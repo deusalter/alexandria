@@ -149,6 +149,25 @@ try {
     await page.unroute('**/api/summon');
   });
 
+  await runner.check('An answer that broke off and is kept says what went out for it', async () => {
+    await page.route('**/api/summon', (r) => r.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: started\ndata: ${JSON.stringify({ threadId: null, turnId: 'quick-1', agent: 'claude', outboundId: 'out-0042' })}\n\nevent: delta\ndata: ${JSON.stringify({ text: 'A wall built out into' })}\n\n` }));
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is a breakwater?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-keep:not([disabled])');
+    const sent = page.waitForRequest('**/api/conversations/keep');
+    await page.locator('.qk-leaf .qk-keep').click();
+    const body = (await sent).postDataJSON();
+    assert.deepEqual([body.response, body.outboundId], ['A wall built out into', 'out-0042']);
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent === 'Kept');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.unroute('**/api/summon');
+  });
+
   await runner.check('Facing pages (narrow margin < 300px) opens full Ask in the shared leaf with inline model picker', async () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await open(`reader/${chapterId}`, 'proof', 'night');
