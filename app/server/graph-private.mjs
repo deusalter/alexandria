@@ -59,6 +59,7 @@ export async function graphForAgents(archiveDir, graph) {
           label: ch.name,
           type: 'character',
           cluster: ch.cluster,
+          ...(ch.land !== undefined ? { land: ch.land } : {}),
           weight: n.weight,
           year: ch.year,
           provenance: 'human',
@@ -92,7 +93,22 @@ export async function graphForAgents(archiveDir, graph) {
     if (withheld.has(ci)) return { ...c, size: 0, subfolders: undefined };
     return { ...c, size: sizes[ci] };
   });
-  return { graph: { ...graph, nodes, edges, clusters }, withheld };
+  let lands;
+  if (Array.isArray(graph.lands)) {
+    const byId = new Map(graph.lands.map(l => [l.id, l]));
+    const counts = new Map();
+    for (const n of nodes) {
+      let cur = n.land;
+      while (cur !== null && cur !== undefined && byId.has(cur)) {
+        counts.set(cur, (counts.get(cur) || 0) + 1);
+        cur = byId.get(cur).parent;
+      }
+    }
+    lands = graph.lands
+      .filter(l => (counts.get(l.id) || 0) > 0)
+      .map(l => ({ ...l, notes: counts.get(l.id) }));
+  }
+  return { graph: { ...graph, nodes, edges, clusters, ...(lands ? { lands } : {}) }, withheld };
 }
 
 /** What the page tells an agent of itself, as far as it speaks of the graph. As soon as anything is private: only the
