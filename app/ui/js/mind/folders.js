@@ -535,6 +535,14 @@ function updateNode(old, next) {
     patchAttrs(old, next);
     return;
   }
+  if (old.classList.contains('nc-order-bar') && next.classList.contains('nc-order-bar')) {
+    const oldBtn = old.querySelector('.nc-sort'), nextBtn = next.querySelector('.nc-sort');
+    if (oldBtn && nextBtn) {
+      patchAttrs(oldBtn, nextBtn);
+      if (oldBtn.textContent !== nextBtn.textContent) oldBtn.textContent = nextBtn.textContent;
+    }
+    return;
+  }
   if (old.classList.contains('nc-recent') || old.classList.contains('project-rules')) return; // manages its own body
   if (old.tagName === next.tagName) {
     patchAttrs(old, next);
@@ -1857,10 +1865,11 @@ export function column(P) {
       ? keyedEl('order:root', h('div', { class: 'nc-order-bar' }, h('span', { class: 'nc-sec-lbl' }, 'Folders'), makeSortButton()))
       : null;
     const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
+    const showRecent = isRoot && !moving && !P.newest && Boolean(day || P.days);
     const paneChildren = [
       ...(isRoot && !moving ? rootNav(day) : []),
       isRoot && !moving ? keyedEl('hr:root', h('hr')) : null,
-      isRoot && !moving && !P.newest ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
+      showRecent ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
       orderBar,
       tree,
       moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, cur), 'nc-make')),
@@ -1882,7 +1891,7 @@ export function column(P) {
         livePane.classList.add('slide-' + slide);
       }
     }
-    if (isRoot && !moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
+    if (showRecent) recent(list.querySelector('.nc-recent'), mine);
     updateWindows({ force: true });
     if (prevSight) {
       toSight(list, prevSight);

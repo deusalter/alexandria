@@ -40,6 +40,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
 
   const openNotes = async (theme = 'proof', light = 'night') => {
+    await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=left&theme=${theme}&light=${light}#human-memory`);
     await page.waitForSelector('.page.mind');
   };
@@ -65,7 +66,7 @@ try {
     const now = Date.now();
     writeNote(root, 'Field/First.md', '# First\n\nMorning fog over the pier.\n', now - 1000 * 60 * 30);
     writeNote(root, 'Field/Second.md', '# Second\n\nSounding lead packed with tallow.\n', now - 1000 * 60 * 60 * 4);
-    writeNote(root, 'Loose One.md', '# Loose One\n\nStanding outside any folder.\n', now - 1000 * 60 * 60 * 12);
+    writeNote(root, 'Loose One.md', '# Loose One\n\nStanding outside any folder.\n', now - 560 * 86400_000);
     await getJson('/api/notes/tree?sync=1');
 
     await openNotes('proof', 'night');
@@ -74,10 +75,13 @@ try {
       leads: document.querySelectorAll('.cat-lead').length,
       grids: document.querySelectorAll('.cat-grid').length,
       total: document.querySelector('.cat-total')?.textContent?.trim(),
+      whens: [...document.querySelectorAll('.cat-lead .fp-when')].map(el => el.textContent.trim()),
     }));
     assert.equal(three.leads, 3);
     assert.equal(three.grids, 0, '3 notes all fit in recent without an empty folder grid');
     assert.equal(three.total, '3 notes');
+    must(/^\d{1,2} [A-Z][a-z]+$/.test(three.whens[0]), 'recent slip should be day+month: ' + three.whens[0]);
+    must(/^[A-Z][a-z]+ \d{4}$/.test(three.whens[2]), '18-month slip should be month+year: ' + three.whens[2]);
 
     // Grow Field to 10 notes + keep 1 loose note older than the 4 newest
     for (let i = 3; i <= 10; i++) {
@@ -105,7 +109,8 @@ try {
     const now = Date.now();
     const DAY = 86400_000;
 
-    // 4 newest slips: 3-line long title, bare empty-body note, 4 months ago (day+month), 18 months ago (month+year)
+    // 4 newest slips: 3-line long title, bare empty-body note, 4 months ago (day+month), 5 months ago (day+month)
+    // Plus 2nd sub-check verifies an 18-month slip shows Month YYYY too.
     writeNote(
       root,
       'Zebra/Deep/A Deliberately Long Three-Line Heading That Wraps Across Narrow Slips Cleanly.md',
@@ -114,18 +119,18 @@ try {
     );
     writeNote(root, 'Alpha/Bare Note.md', '', now - 2 * DAY);
     writeNote(root, 'Beta/Four Months Back.md', '# Four Months Back\n\nWritten within the last twelve months.\n', now - 120 * DAY);
-    writeNote(root, 'Gamma/Archive Entry.md', '# Archive Entry\n\nWritten well over a year ago.\n', now - 560 * DAY);
+    writeNote(root, 'Gamma/Recent Note.md', '# Recent Note\n\nAlso written within the last twelve months.\n', now - 150 * DAY);
 
-    // Folder Alpha with sub-folders and > 7 entries (including a long 2-line title and old + recent dates)
-    writeNote(root, 'Alpha/Coast/Headland Walk — Low Spring Tide and Outer Bar Soundings.md', '# Headland Walk — Low Spring Tide and Outer Bar Soundings\n\nKelp clear off the granite.\n', now - 40 * DAY);
+    // Folder Alpha with sub-folders and > 7 entries (including a long 2-line title, <12m notes, and >12m notes)
+    writeNote(root, 'Alpha/Coast/Headland Walk — Low Spring Tide and Outer Bar Soundings.md', '# Headland Walk — Low Spring Tide and Outer Bar Soundings\n\nKelp clear off the granite.\n', now - 180 * DAY);
     for (let i = 1; i <= 9; i++) {
-      const age = i <= 4 ? (50 + i * 10) * DAY : (450 + i * 25) * DAY;
+      const age = i <= 4 ? (190 + i * 10) * DAY : (450 + i * 25) * DAY;
       const sub = i % 2 === 0 ? 'Coast' : 'Weather';
       writeNote(root, `Alpha/${sub}/Alpha Note ${i}.md`, `# Alpha Note ${i}\n\nLine ${i}.\n`, now - age);
     }
     // Folder Beta and Folder Zebra (Zebra has newest note overall -> comes first when sorted by Last change)
     for (let i = 1; i <= 4; i++) {
-      writeNote(root, `Beta/Beta Note ${i}.md`, `# Beta Note ${i}\n\nBeta body ${i}.\n`, now - (90 + i * 15) * DAY);
+      writeNote(root, `Beta/Beta Note ${i}.md`, `# Beta Note ${i}\n\nBeta body ${i}.\n`, now - (210 + i * 15) * DAY);
       writeNote(root, `Zebra/Zebra Note ${i}.md`, `# Zebra Note ${i}\n\nZebra body ${i}.\n`, now - (500 + i * 20) * DAY);
     }
     // Loose root notes older than top 4
@@ -171,11 +176,10 @@ try {
     const dayMonthRe = /^\d{1,2} [A-Z][a-z]+$/;
     const monthYearRe = /^[A-Z][a-z]+ \d{4}$/;
 
-    // Slips: dates follow the 12-month rule
-    must(dayMonthRe.test(check.leadData[0].when), 'recent slip 0 should be day+month: ' + check.leadData[0].when);
-    must(dayMonthRe.test(check.leadData[1].when), 'recent slip 1 should be day+month: ' + check.leadData[1].when);
-    must(dayMonthRe.test(check.leadData[2].when), '4-month slip should be day+month: ' + check.leadData[2].when);
-    must(monthYearRe.test(check.leadData[3].when), '18-month slip should be month+year: ' + check.leadData[3].when);
+    // Slips: all four within 12 months show day + month (consistent manner across the row)
+    for (let i = 0; i < 4; i++) {
+      must(dayMonthRe.test(check.leadData[i].when), `recent slip ${i} should be day+month: ` + check.leadData[i].when);
+    }
 
     // Slips: titles all start at the same Y height in the 4-up row
     const top0 = check.leadData[0].titleTop;
@@ -210,11 +214,13 @@ try {
     assert.equal((await sortBtn.textContent()).trim(), 'Name');
     await sortBtn.click();
     await page.waitForFunction(() => document.querySelector('.fp-cat')?.dataset?.sort === 'updated');
+    assert.equal((await sortBtn.textContent()).trim(), 'Last change', 'sort button label should switch to Last change');
     const byUpdated = await page.evaluate(() => [...document.querySelectorAll('.cat-leaf .cat-dir-name')].map(el => el.textContent.trim()));
     assert.equal(byUpdated[0], 'Zebra', 'Zebra (most recently edited) should stand first under Last change: ' + JSON.stringify(byUpdated));
 
     await sortBtn.click();
     await page.waitForFunction(() => document.querySelector('.fp-cat')?.dataset?.sort === 'name');
+    assert.equal((await sortBtn.textContent()).trim(), 'Name', 'sort button label should switch back to Name');
     const byName = await page.evaluate(() => [...document.querySelectorAll('.cat-leaf .cat-dir-name')].map(el => el.textContent.trim()));
     assert.deepEqual(byName, ['Alpha', 'Beta', 'Gamma', 'Zebra']);
   });
