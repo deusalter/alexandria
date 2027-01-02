@@ -884,7 +884,7 @@ export function makeFlow(scroller, o) {
     c.toggle('full-book', !!g.fullBook);
     c.toggle('ragged', type.edge === 'ragged'); c.toggle('numbered', !!type.numbers);
     initScrollLazy(P, center);
-    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; if (!type.turned) { facing.lay(P); large(P); } placeVerse(P);
+    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; if (!type.turned) { if (P.col.scrollLeft) P.col.scrollLeft = 0; facing.lay(P); large(P); } placeVerse(P);
     // The opening takes whole lines, so facing pages keep one set of baselines; measure before compose mutates text nodes.
     evenHead(P);
     if (P.page.isConnected) compose(P, { defer: deferCompose, headOnly, center });
@@ -3469,11 +3469,22 @@ export function makeFlow(scroller, o) {
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     cancelNeighbors();
     leafBed.invalidate({ defer: true });
+    const wasTurned = scroller.parentElement.classList.contains('turning');
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lastScale = geo.scale; lie(); facing.again();   // measured as it will stand: turned pages are higher than the scrolled one
     const P = active;
     facing.clear(null);
     // Turned pages take a long chapter in pieces: one brought while you scrolled is whole and in bands, and is brought again.
-    for (const [id, Q] of pages) if (Q.page && Q !== P && type.turned) { Q.page.remove(); if (!Q._chunked && Q.chapter.blocks.length >= CHUNK_THRESHOLD) pages.delete(id); }
+    // Leaving turned pages drops facing partners that were mounted in turn order so Scroll always builds chapters in book order.
+    for (const [id, Q] of pages) {
+      if (!Q.page || Q === P) continue;
+      if (type.turned) { Q.page.remove(); if (!Q._chunked && Q.chapter.blocks.length >= CHUNK_THRESHOLD) pages.delete(id); }
+      else if (wasTurned) { Q.page.remove(); if (Q._chunked) pages.delete(id); }
+    }
+    if (!type.turned) {
+      const mounted = [...scroller.children].filter((el) => el.dataset?.text && order.includes(el.dataset.text));
+      const sorted = [...mounted].sort((a, b) => order.indexOf(a.dataset.text) - order.indexOf(b.dataset.text));
+      if (mounted.some((el, i) => el !== sorted[i])) for (const el of sorted) scroller.append(el);
+    }
     if (P?.page) {
       if (type.turned && P.chapter.blocks.length >= CHUNK_THRESHOLD) {
         initChunks(P);

@@ -854,4 +854,98 @@ await check('opening chapter count matches live pages across themes in single-pa
   }
 });
 
+await check('turning forward over two chapter ends, back over one, and switching Pages -> Scroll -> Pages keeps book order and reading place', async () => {
+  const layouts = [
+    ['facing pages (1440x900)', 1440, 900, true],
+    ['single page (960x800)', 960, 800, false],
+  ];
+  for (const [label, w, h, wantSpread] of layouts) {
+    const p = await t.page('#reader/t-eighty-5', { w, h, query: '?theme=proof&light=night&fresh=1' });
+    await ensurePages(p, true, { spread: wantSpread });
+    equal(await p.evaluate(() => Boolean(AX.state.page.flow.geo?.spread)), wantSpread, `${label}: spread mode`);
+
+    const stepTurn = async (key) => {
+      await p.keyboard.press(key);
+      await p.waitForFunction(() => !AX.state.page?.flow?.leafBusy, null, { timeout: 5000 });
+      await p.waitForTimeout(40);
+      return p.evaluate(() => ({ id: AX.state.page?.id || '', sheet: AX.state.page?.flow?.sheetIndex ?? 0 }));
+    };
+
+    // Turn forward across two chapter boundaries: ch 5 -> ch 6 -> ch 7.
+    let sawSix = false, cur = { id: 't-eighty-5', sheet: 0 };
+    for (let i = 0; i < 30 && cur.id !== 't-eighty-7'; i++) {
+      cur = await stepTurn('ArrowRight');
+      if (cur.id === 't-eighty-6') sawSix = true;
+    }
+    ok(sawSix && cur.id === 't-eighty-7', `${label}: turned forward over two chapter ends (sawSix=${sawSix}, cur=${JSON.stringify(cur)})`);
+
+    // Turn back across one chapter boundary: ch 7 -> ch 6.
+    for (let i = 0; i < 20 && cur.id !== 't-eighty-6'; i++) {
+      cur = await stepTurn('ArrowLeft');
+    }
+    equal(cur.id, 't-eighty-6', `${label}: turned back into ch 6 (${JSON.stringify(cur)})`);
+    // Wait briefly so facing.js near() can mount both ch 5 and ch 7 partners in facing mode before switching to Scroll.
+    await p.waitForTimeout(550);
+
+    const beforeScroll = await p.evaluate(() => {
+      const pl = AX.state.page.flow.place();
+      return { id: AX.state.page.id, block: pl?.block || null, at: pl?.at || 0 };
+    });
+    ok(beforeScroll.id === 't-eighty-6' && beforeScroll.block, `${label}: captured reading place before Scroll (${JSON.stringify(beforeScroll)})`);
+
+    // Press P to switch to Scroll and wait for neighbours to mount in book order.
+    await p.keyboard.press('p');
+    await p.waitForSelector('.book.scrolled .blk');
+    await p.waitForFunction(() => {
+      const ids = [...document.querySelectorAll('.page-run > .book[data-text]')].map((el) => el.dataset.text);
+      return ids.includes('t-eighty-5') && ids.includes('t-eighty-6') && ids.includes('t-eighty-7');
+    }, null, { timeout: 10000 });
+    await p.waitForTimeout(150);
+
+    const inScroll = await p.evaluate((wantBlock) => {
+      const order = AX.state.page.flow.order;
+      const books = [...document.querySelectorAll('.page-run > .book[data-text]')];
+      const ids = books.map((el) => el.dataset.text);
+      const indices = ids.map((id) => order.indexOf(id));
+      const tops = books.map((el) => Math.round(el.getBoundingClientRect().top));
+      const pl = AX.state.page.flow.place();
+      const sc = document.querySelector('.page-run').getBoundingClientRect();
+      const targetEl = wantBlock ? document.querySelector(`.book[data-text="t-eighty-6"] [data-block="${wantBlock}"]`) : null;
+      const tr = targetEl ? targetEl.getBoundingClientRect() : null;
+      const targetVisible = Boolean(tr && tr.bottom > sc.top - 4 && tr.top < sc.bottom + 4);
+      return { ids, indices, tops, activeId: AX.state.page.id, block: pl?.block || null, targetVisible };
+    }, beforeScroll.block);
+
+    ok(inScroll.indices.every((idx, i) => i === 0 || idx > inScroll.indices[i - 1]),
+      `${label}: Scroll chapters must stand in strict book order (${JSON.stringify(inScroll)})`);
+    ok(inScroll.tops.every((top, i) => i === 0 || top > inScroll.tops[i - 1]),
+      `${label}: Scroll chapter vertical positions must increase in book order (${JSON.stringify(inScroll)})`);
+    const slice = inScroll.ids.filter((id) => ['t-eighty-5', 't-eighty-6', 't-eighty-7'].includes(id));
+    equal(slice, ['t-eighty-5', 't-eighty-6', 't-eighty-7'],
+      `${label}: chapters 5, 6, 7 must stand in order 5, 6, 7 in Scroll (${JSON.stringify(inScroll.ids)})`);
+    equal(inScroll.activeId, 't-eighty-6', `${label}: active chapter stays ch 6 in Scroll`);
+    ok(inScroll.targetVisible || inScroll.block === beforeScroll.block,
+      `${label}: reading place stays visible in Scroll (${JSON.stringify({ beforeScroll, inScroll })})`);
+
+    // Press P to switch back to Pages and verify active chapter and place stay intact.
+    await p.keyboard.press('p');
+    await p.waitForSelector('.book.turned .blk');
+    await p.waitForFunction(() => !AX.state.page?.flow?.leafBusy, null, { timeout: 5000 });
+    const backInPages = await p.evaluate((wantBlock) => {
+      const pl = AX.state.page.flow.place();
+      const P = AX.state.page.flow.active;
+      const el = wantBlock ? P?.blocks?.get(wantBlock)?.el : null;
+      const col = P?.col?.getBoundingClientRect();
+      const rects = el ? [...el.getClientRects()] : [];
+      const inView = Boolean(col && rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1));
+      return { id: AX.state.page.id, block: pl?.block || null, inView };
+    }, beforeScroll.block);
+    equal(backInPages.id, 't-eighty-6', `${label}: switching back to Pages stays on ch 6`);
+    ok(backInPages.inView || backInPages.block === beforeScroll.block,
+      `${label}: switching back to Pages keeps the same reading place (${JSON.stringify({ beforeScroll, backInPages })})`);
+
+    await p.close();
+  }
+});
+
 await t.finish();
