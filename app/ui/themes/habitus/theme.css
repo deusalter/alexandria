@@ -55,15 +55,15 @@ html[data-theme=habitus] {
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
-  --label-size: 13px;
+  --label-size: calc(13 * 0.0625rem);
   --label-case: none;
   --label-track: 0.01em;
 
   /* Measure & rhythm (within contract limits: 17-24px, 1.45-1.8, 56-72ch) */
-  --text-size: 19.5px;
+  --text-size: calc(19.5 * 0.0625rem);
   --leading: 1.58;
   --measure: 66ch;
-  --title-size: 56px;
+  --title-size: calc(56 * 0.0625rem);
   --title-weight: 400; --title-firm: .015em;
   --title-style: normal;
 
@@ -651,6 +651,12 @@ html[data-theme=habitus] .th-say.mk-agent,
 html[data-theme=habitus] .th-answer.mk-agent,
 html[data-theme=habitus] .turn.mk-agent {
   padding: 20px 16px 13px 24px;
+}
+html[data-theme=habitus] .book.turned .margin > :is(.gloss.mk-agent, .summon.mk-agent) {
+  padding: 16px 10px 11px 14px;
+}
+html[data-theme=habitus] .book.turned .margin > .mk-agent.mk-inferred :is(.gx, .ans-body) {
+  padding-left: 6px;
 }
 html[data-theme=habitus] .node blockquote.mk-agent {
   padding: 12px 14px 12px 20px;

@@ -321,9 +321,12 @@ export function hosted(g) {
     if (!e.ctrlKey || e.defaultPrevented) return;
     e.preventDefault();
     if (!e.deltaY) return;
-    const step = Math.max(-0.35, Math.min(0.35, -e.deltaY * 0.009));
+    const step = Math.max(-0.12, Math.min(0.12, -e.deltaY * 0.009));
     zoomNear(Math.exp(step), e.clientX, e.clientY);
   }, { passive: false });
+  addEventListener('wheel', e => {
+    if (away && e.deltaY > 0 && (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15) && chosen < 0 && chosenLink < 0 && g.atWhole?.()) home();
+  }, { passive: true });
   addEventListener(
     'pointerdown',
     e => {
@@ -533,8 +536,10 @@ export function hosted(g) {
       before = null;
       beside();
       if (m.view != null) {
-        if (g.restore) g.restore(m.view);
-        else g.giveBack(m.view);
+        const cur = g.view?.();
+        const view = cur && !('books' in cur) && typeof m.view === 'object' && 'books' in m.view ? m.view.books : m.view;
+        if (g.restore) g.restore(view);
+        else g.giveBack(view);
       }
       away = Boolean(m.away);
       if (m.selected && where.has(m.selected)) {

@@ -59,7 +59,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => {
     cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer);
@@ -1548,10 +1549,13 @@ export function makeFlow(scroller, o) {
     P.page.style.setProperty('--verse', set + 'px');
   }
   // No room beside the text, or notes wanted under it: each thing stands after the paragraph it belongs to.
+  const NARROW_SIGNS = '◆●■◇○□';
   function under(P) {
     let moved = P.recount; P.recount = false;
     for (const side of ['left', 'right']) {
-      const below = (!geo.fullBook && geo.narrow) || (side === 'right' && o.notesUnder?.());
+      // Agent answers on the left stay in .margin.left as quiet edge signs on narrow pages too,
+      // so they are never hidden 30 lines below a long paragraph.
+      const below = side === 'right' && ((!geo.fullBook && geo.narrow) || o.notesUnder?.());
       for (const it of P.items[side]) {
         if (it.beside || it.leaf) continue;   // stands beside the text or not at all
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
@@ -1580,8 +1584,10 @@ export function makeFlow(scroller, o) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     P.progress = progress(P);
-    for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
-    for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    if (!geo.narrow) {
+      for (const it of P.items.right) if (it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
+      for (const it of P.items.left) if (it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    }
     outside(P);
     if (!geo.narrow) {
       P._narrowOverlay = false;
@@ -1605,7 +1611,7 @@ export function makeFlow(scroller, o) {
           if (active?.page?.isConnected) into = still - active.page.offsetTop;
         }
       }
-    } else if (geo.fullBook) {
+    } else {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         if (it.el.classList.contains('under')) continue;
         if (it.el.matches('.gloss:is([data-taken], [data-two]), .cf')) {
@@ -1635,20 +1641,25 @@ export function makeFlow(scroller, o) {
         }
       }
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
-      // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
-      for (const it of P.items.right) {
-        if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
-        if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
-        if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
-      }
-      P._narrowOverlay = true;
-      P.tethers.replaceChildren();
-    }
-    else {
-      P._narrowOverlay = false;
-      for (const side of ['left', 'right']) for (const it of P.items[side]) {
-        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
-        it.el.classList.remove('is-sign-open');
+      if (geo.fullBook) {
+        // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
+        for (const it of P.items.right) {
+          if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
+          if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
+          if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
+        }
+        P._narrowOverlay = true;
+      } else {
+        P._narrowOverlay = false;
+        // On narrow scrolled pages, keep each saved note's sign beside its highlighted words so notes are never out of sight.
+        let signIdx = 0;
+        for (const it of P.items.right) {
+          if (it.kind !== 'yours') continue;
+          const m = it.last?.();
+          const sign = NARROW_SIGNS[signIdx++ % NARROW_SIGNS.length];
+          it.el.dataset.no = sign;
+          if (m) m.dataset.no = sign;
+        }
       }
       P.tethers.replaceChildren();
     }

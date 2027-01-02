@@ -232,10 +232,18 @@ export function diffTextsToEdits(fromText, toText) {
   const midB = toText.slice(p, toText.length - s);
   if (!midA && !midB) return [];
 
-  // Tokenize into small chunks (letters/digits, whitespace, single punctuation) for fast LCS alignment.
+  // Prefer exact character-level alignment for typical footnotes/paragraphs (keeps ligature +
+  // soft-hyphen edits like "ﬁ" / "¬ " exact inside words); fall back to word tokens for huge blocks.
   const tokenize = (str) => str.match(/\p{L}+|\p{N}+|[ \t]+|[\s\S]/gu) || [];
-  const tokA = tokenize(midA);
-  const tokB = tokenize(midB);
+  let tokA;
+  let tokB;
+  if (midA.length * midB.length <= 120000) {
+    tokA = Array.from(midA);
+    tokB = Array.from(midB);
+  } else {
+    tokA = tokenize(midA);
+    tokB = tokenize(midB);
+  }
   const n = tokA.length;
   const m = tokB.length;
   if (n * m > 120000) {
@@ -342,6 +350,36 @@ export function buildChapterReplay(oldBlocksById, ops) {
     newBlocksById.set(id, { id, text: read(id) });
   }
   return { newBlocksById, steps };
+}
+
+/**
+ * Map a post-mend span `[start, end]` back onto `beforeText` using the exact sequential forward
+ * edit passes applied during mending (inverse of `applyEdits`). Accepts either an array of passes
+ * (`Array<Array<Edit>>`) or a single pass (`Array<Edit>`). Returns `{ start, end, quote }` or `null`.
+ */
+export function reverseSpanByEdits(beforeText, rawPasses, start, end) {
+  if (typeof beforeText !== 'string' || !Array.isArray(rawPasses) || !rawPasses.length) return null;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return null;
+  const passes = Array.isArray(rawPasses[0]) ? rawPasses : [rawPasses];
+  const steps = [];
+  let cur = beforeText;
+  for (const edits of passes) {
+    if (!Array.isArray(edits) || !edits.length) continue;
+    const { text: afterText } = applyEdits(cur, edits);
+    const { invEdits, deltas } = buildInverseEdits(cur, edits);
+    steps.push({ beforeText: cur, invEdits, deltas });
+    cur = afterText;
+  }
+  let s = start;
+  let e = end;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    s = Math.max(0, Math.min(step.beforeText.length, mapBackEdit(s, 'start', step.invEdits, step.deltas)));
+    e = Math.max(0, Math.min(step.beforeText.length, mapBackEdit(e, 'end', step.invEdits, step.deltas)));
+  }
+  if (e <= s) return null;
+  const quote = beforeText.slice(s, e);
+  return quote.trim() ? { start: s, end: e, quote } : null;
 }
 
 /** Map a span `[start, end]` in `fromText` to `toText` using a diff edit script. */

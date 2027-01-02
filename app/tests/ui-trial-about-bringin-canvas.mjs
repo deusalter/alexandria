@@ -147,9 +147,26 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#human-memory/n/Board.canvas`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cv .cv-node[data-node-id="n1"]');
     const cdp = await page.context().newCDPSession(page);
-    const pinchAt = (x, y, scaleFactor) => cdp.send('Input.synthesizePinchGesture', {
-      x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 150, gestureSourceType: 'mouse',
-    });
+    const settleFrame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const pinchAt = async (x, y, scaleFactor) => {
+      await page.evaluate(() => {
+        window.__pinchLog = [];
+        window.__pinchFn = (e) => window.__pinchLog.push(Number(e.deltaY.toFixed(2)));
+        addEventListener('wheel', window.__pinchFn, { capture: true, passive: true });
+      });
+      await cdp.send('Input.synthesizePinchGesture', {
+        x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 40, gestureSourceType: 'mouse',
+      });
+      await settleFrame();
+      return page.evaluate(() => {
+        removeEventListener('wheel', window.__pinchFn, { capture: true });
+        const dys = window.__pinchLog || [];
+        const sum = dys.reduce((a, b) => a + b, 0);
+        const max = dys.reduce((a, b) => Math.max(a, Math.abs(b)), 0);
+        const capped = dys.filter((d) => Math.abs(d * 0.009) > 0.12).length;
+        return `events=${dys.length} sumDy=${sum.toFixed(1)} maxAbsDy=${max.toFixed(2)} capped=${capped}`;
+      });
+    };
 
     const getCanvasScale = () => page.evaluate(() => {
       const t = document.querySelector('.cv-stage')?.style.transform || '';
@@ -171,15 +188,15 @@ try {
     ok(rMouse > 1.06 && rMouse < 1.20, `canvas Ctrl + mouse wheel notch should zoom ~1.13x, got ${rMouse.toFixed(3)}x`);
 
     // 2. Real Chromium touchpad pinch out (x2) and pinch in (x0.67) on canvas.
-    await pinchAt(cx, cy, 2);
+    const cInInfo = await pinchAt(cx, cy, 2);
     const s2 = await getCanvasScale();
     const rPinchIn = s2 / s1;
-    ok(rPinchIn > 1.5 && rPinchIn < 2.3, `canvas Chromium pinch x2 should zoom responsively, got ${rPinchIn.toFixed(3)}x`);
+    ok(rPinchIn > 1.5 && rPinchIn < 2.3, `canvas Chromium pinch x2 should zoom responsively, got ${rPinchIn.toFixed(3)}x (${cInInfo})`);
 
-    await pinchAt(cx, cy, 0.67);
+    const cOutInfo = await pinchAt(cx, cy, 0.67);
     const s3 = await getCanvasScale();
     const rPinchOut = s3 / s2;
-    ok(rPinchOut > 0.50 && rPinchOut < 0.82, `canvas Chromium pinch x0.67 should zoom out responsively, got ${rPinchOut.toFixed(3)}x`);
+    ok(rPinchOut > 0.50 && rPinchOut < 0.82, `canvas Chromium pinch x0.67 should zoom out responsively, got ${rPinchOut.toFixed(3)}x (${cOutInfo})`);
 
     // 3. Pictures (plate.js): Ctrl + mouse wheel notch capped (~1.13x) and Chromium pinch x2 stays responsive.
     const plateBox = await page.evaluate(async () => {
@@ -212,10 +229,10 @@ try {
     const rPlateWheel = p1 / p0;
     ok(rPlateWheel > 1.06 && rPlateWheel < 1.20, `picture Ctrl + mouse wheel notch should zoom ~1.13x, got ${rPlateWheel.toFixed(3)}x`);
 
-    await pinchAt(plateBox.x, plateBox.y, 2);
+    const pInfo = await pinchAt(plateBox.x, plateBox.y, 2);
     const p2 = await getPlateScale();
     const rPlatePinch = p2 / p1;
-    ok(rPlatePinch > 1.5 && rPlatePinch < 2.3, `picture Chromium pinch x2 should zoom responsively, got ${rPlatePinch.toFixed(3)}x`);
+    ok(rPlatePinch > 1.5 && rPlatePinch < 2.3, `picture Chromium pinch x2 should zoom responsively, got ${rPlatePinch.toFixed(3)}x (${pInfo})`);
     await page.evaluate(() => { window.__testPlate?.plate.destroy(); window.__testPlate?.host.remove(); window.__testPlate?.img.remove(); delete window.__testPlate; });
 
     // 4. Graph (Atlas): Ctrl + mouse wheel notch capped (~1.13x) and Chromium pinch x2 stays responsive.
