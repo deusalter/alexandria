@@ -183,7 +183,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, draftKept = false, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, failedDraft = null, draftKept = false, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -197,10 +197,10 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
 
   let hadDraft = false;
   let editingDraft = !restored;
-  const offerDraft = (words) => {
+  const offerDraft = (words, failInfo = null) => {
     const clean = cleanDraft(words);
     if (!clean) return;
-    if (onSaveDraft) onSaveDraft(clean);
+    if (onSaveDraft) onSaveDraft(clean, failInfo);
     else savedDraft = hasDraftLine(savedDraft, clean) ? savedDraft : mergeDraft(clean, savedDraft);
   };
   const syncBoxDraft = (words, opts = undefined) => {
@@ -292,8 +292,33 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
+  let activeFailedDraft = !restored && failedDraft && hasDraftLine(line.value, failedDraft.question) ? failedDraft : null;
+  const syncFailedDraftRow = () => {
+    if (!activeFailedDraft || session.question || session.run) return;
+    const detail = activeFailedDraft.error ? whyNow(activeFailedDraft.error, activeFailedDraft.at) : '';
+    errorEl.textContent = detail && /\bfail/i.test(detail) ? detail : detail ? `Last answer failed — ${detail}` : 'Last answer failed.';
+    errorEl.hidden = false;
+    retryRow.replaceChildren(h('button', {
+      type: 'button',
+      class: 'mbt qk-retry-draft',
+      onclick: () => {
+        const q = activeFailedDraft?.question || line.value;
+        activeFailedDraft = null;
+        errorEl.hidden = true;
+        retryRow.hidden = true;
+        ask(q, { trigger: 'quick', quick: true, fresh: true });
+      },
+    }, 'Retry'));
+    retryRow.hidden = false;
+  };
   line.addEventListener('input', () => {
     fitLine();
+    if (activeFailedDraft && !hasDraftLine(line.value, activeFailedDraft.question)) {
+      activeFailedDraft = null;
+      errorEl.hidden = true;
+      retryRow.hidden = true;
+      retryRow.replaceChildren();
+    }
     syncBoxDraft(line.value);
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
@@ -327,7 +352,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     label: 'Quick question',
     className: 'qk-leaf',
     agent: session.agent,
-    width: 424,
+    width: 400,
+    snapLines: true,
     body,
     focus: restored ? true : line,
     from,
@@ -673,14 +699,31 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     onFail() {
       if (closed) return;
       renderFailure();
-      if (!session.answer && !unloading) offerDraft(session.rawQuestion || session.question);
+      if (!session.answer && !unloading) {
+        offerDraft(session.rawQuestion || session.question, {
+          question: session.question,
+          agent: session.agent,
+          error: session.error || '',
+          errorCode: session.failSaid?.code || null,
+          shut: session.failSaid?.private || null,
+          leftOut: session.failSaid?.leftOut || null,
+          at: session.failSaid?.at || new Date().toISOString(),
+        });
+      }
       drawFoot();
     },
     onUnfinished() {
       if (closed) return;
       if (!session.answer) {
         renderFailure();
-        if (!unloading) offerDraft(session.rawQuestion || session.question);
+        if (!unloading) {
+          offerDraft(session.rawQuestion || session.question, {
+            question: session.question,
+            agent: session.agent,
+            error: session.error || 'No answer came.',
+            at: new Date().toISOString(),
+          });
+        }
       }
       drawFoot();
     },
@@ -693,6 +736,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       dropPending(session);
     }
     renderSession();
+  } else if (activeFailedDraft) {
+    syncFailedDraftRow();
   }
 
   function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
@@ -794,7 +839,17 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         } else {
           curSession.seen = false;
           rememberPending(curSession);
-          if (!curSession.answer && !unloading) curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question);
+          if (!curSession.answer && !unloading) {
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
+              agent: curSession.agent,
+              error: curSession.error || '',
+              errorCode: curSession.failSaid?.code || null,
+              shut: curSession.failSaid?.private || null,
+              leftOut: curSession.failSaid?.leftOut || null,
+              at: curSession.failSaid?.at || new Date().toISOString(),
+            });
+          }
         }
       },
       unfinished() {
@@ -815,7 +870,17 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         } else {
           curSession.seen = false;
           rememberPending(curSession);
-          if (!curSession.answer && !unloading) curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question);
+          if (!curSession.answer && !unloading) {
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
+              agent: curSession.agent,
+              error: curSession.error || '',
+              errorCode: curSession.failSaid?.code || null,
+              shut: curSession.failSaid?.private || null,
+              leftOut: curSession.failSaid?.leftOut || null,
+              at: curSession.failSaid?.at || new Date().toISOString(),
+            });
+          }
         }
       },
       onEvent(kind, data) {

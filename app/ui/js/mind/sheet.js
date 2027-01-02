@@ -404,6 +404,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     return x ? x.dir : 'auto';
   };
 
+  let left = null;
+  end.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || left?.src !== src) return;
+    e.preventDefault();
+    write(Math.min(left.at, src.length));
+  });
+
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
@@ -462,7 +469,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
       // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
       if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      // Tab took you on within the page: Shift Tab from the room at the end brings you back to where you were.
+      const was = el.contains(e.relatedTarget) ? open.start + box.selectionStart : null;
       shut();
+      left = was === null ? null : { at: was, src };
       if (pressing) stale = true;
       else paint();
     });
@@ -878,20 +888,23 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
             {
               type: 'button',
               role: 'option',
+              'aria-selected': String(i === on),
               class: i === on ? 'on' : null,
               onmousedown: e => {
                 e.preventDefault();
                 take(i);
               },
             },
-            f.label,
-            f.where ? h('i', null, f.where) : null,
+            h('span', { class: 'sl-name' }, f.label),
+            f.where ? h('i', { class: 'sl-where' }, f.where) : null,
           ),
         ),
       );
     document.body.append(list);
     const size = list.getBoundingClientRect();
-    if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (size.right > innerWidth - 8) list.style.left = Math.max(8, innerWidth - size.width - 8) + 'px';
+    if (size.bottom > innerHeight - 8) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (list.children[on]) list.children[on].scrollIntoView({ block: 'nearest' });
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
     sayChosen();
   }
@@ -961,8 +974,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       e.preventDefault();
       const k = choosing.el.children;
       k[choosing.i].classList.remove('on');
+      k[choosing.i].setAttribute('aria-selected', 'false');
       choosing.i = (choosing.i + s + k.length) % k.length;
       k[choosing.i].classList.add('on');
+      k[choosing.i].setAttribute('aria-selected', 'true');
       k[choosing.i].scrollIntoView({ block: 'nearest' });
       sayChosen();
       return true;
@@ -1030,6 +1045,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (stay && !here) next = { to, src };
       else write(to);
     },
+    /** You start writing, after the last words: as a press on the room at the end. */
+    begin: () => atEnd(),
     isOpen: () => !!open || !!activeProp,
     hasFront: () => blocks[0]?.kind === 'front',
     editFront() {
