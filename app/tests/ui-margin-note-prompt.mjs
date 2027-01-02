@@ -512,9 +512,9 @@ await notesSuite(({ check, open, kept }) => [
 
       // Pick three visible blocks on the current spread (top, middle, bottom).
       const targets = await pf.evaluate(() => {
-        const book = document.querySelector('.book.turned.spread:not(.off)');
-        const col = book.querySelector('.column').getBoundingClientRect();
-        const list = [...book.querySelectorAll('p.blk')].map((el) => {
+        const P = AX.state.page;
+        const col = P.col.getBoundingClientRect();
+        const list = [...P.col.querySelectorAll('p.blk')].map((el) => {
           const rs = [...el.getClientRects()].filter((r) => r.width > 40 && r.height > 8 && r.left >= col.left - 2 && r.right <= col.right + 2 && r.top >= col.top + 4 && r.bottom <= col.bottom - 4);
           return rs.length && (el._text || '').length >= 40 ? { id: el.dataset.block, top: rs[0].top } : null;
         }).filter(Boolean).sort((a, b) => a.top - b.top);
@@ -546,11 +546,12 @@ await notesSuite(({ check, open, kept }) => [
 
       for (const bid of targets) {
         const before = await pf.evaluate((id) => {
-          const el = document.querySelector(`[data-block="${id}"]`);
-          const mk = el.querySelector('mark.hl');
+          const P = AX.state.page;
+          const el = P.col.querySelector(`[data-block="${id}"]`);
+          const mks = [...el.querySelectorAll('mark.hl')];
           const er = el.getBoundingClientRect();
-          const col = document.querySelector('.book.turned.spread:not(.off) .column').getBoundingClientRect();
-          const hit = [...mk.getClientRects()].find((r) => r.width > 8 && r.height > 4 && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom);
+          const col = P.col.getBoundingClientRect();
+          const hit = mks.flatMap((m) => [...m.getClientRects()]).find((r) => r.width > 8 && r.height > 4 && r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom);
           return {
             sheet: AX.state.page.flow.active?.sheet,
             x: er.left,
@@ -563,10 +564,11 @@ await notesSuite(({ check, open, kept }) => [
         await pf.mouse.click(before.clickX, before.clickY);
         await pf.waitForTimeout(80);
         const after = await pf.evaluate((id) => {
-          const el = document.querySelector(`[data-block="${id}"]`);
+          const P = AX.state.page;
+          const el = P.col.querySelector(`[data-block="${id}"]`);
           const er = el.getBoundingClientRect();
           const leaf = document.querySelector('.reference-leaf:not([hidden])');
-          const note = leaf || document.querySelector('.book .margin .note:not([hidden])');
+          const note = leaf || P.page.querySelector('.margin .note:not([hidden])');
           const nr = note?.getBoundingClientRect();
           return {
             sheet: AX.state.page.flow.active?.sheet,
