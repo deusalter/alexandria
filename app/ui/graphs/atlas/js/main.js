@@ -31,9 +31,13 @@ function claimPreload() {
       if (p) return p;
     }
   } catch {}
-  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store' }).then(async r => {
+  const graphP = fetch('/api/graph?shape=atlas&stale=1&skeleton=1', { cache: 'no-store' }).then(async r => {
     if (!r.ok) throw new Error('The graph could not be read.');
-    return { data: await r.json(), stale: r.headers.get('x-graph-stale') === '1' };
+    return {
+      data: await r.json(),
+      stale: r.headers.get('x-graph-stale') === '1',
+      skeleton: r.headers.get('x-graph-skeleton') === '1',
+    };
   });
   const placesP = fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null);
   const stateP = fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -94,6 +98,7 @@ async function begin() {
     preload.stateP,
   ]);
   let graph = graphRes?.data || graphRes;
+  let isSkeleton = Boolean(graphRes?.skeleton || graph?.skeleton);
   let nodes = graph.nodes, edges = graph.edges, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut, changes, redo }`).
   const rawAtlas = savedState?.state?.atlas || {};
@@ -109,7 +114,7 @@ async function begin() {
     }).catch(() => {});
   }
   // ---------- what there is ----------
-  function measureGraph(gNodes, gEdges) {
+  function measureGraph(gNodes, gEdges, skeleton = false) {
     const count = gNodes.length;
     const d = new Float32Array(count), t = gNodes.map(() => []);
     // A tie nobody made (a note says another's name) counts for less than a link: in how large a note is, and in how it pulls.
@@ -120,15 +125,16 @@ async function begin() {
       t[e.source].push(k); t[e.target].push(k);
     });
     const s = new Float32Array(count), w = new Float32Array(count), r = new Float32Array(count);
+    const defaultWeight = skeleton && gEdges.length === 0 ? 0.85 : 0;
     gNodes.forEach((n, i) => {
       const sq = Math.sqrt(d[i]);
       s[i] = n.type === 'work' ? Math.min(15, 9 + sq * 0.5) : KIND[n.type] === 2 ? 7.5 : n.type === 'passage' ? 2.6 : Math.min(12, 2.35 + 0.72 * sq);
-      w[i] = n.type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+      w[i] = n.type === 'work' ? 2.2 : (defaultWeight || Math.min(3.4, sq * 0.42));
       r[i] = (n.type === 'work' ? 9 : KIND[n.type] === 2 ? 5 : 0) + sq;
     });
     return { deg: d, tied: t, size: s, weight: w, rank: r };
   }
-  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges);
+  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges, isSkeleton);
   let { lands, landOf } = readLands(nodes, graph.lands || []);
   const first = layLands(nodes, lands, landOf, weight);
   const stays = asItWas(kept, first); // how much of it lay somewhere before, 0 to 1
@@ -218,7 +224,7 @@ async function begin() {
     anchor = null, // the place in the world that stays under the pointer while you go nearer
     W = innerWidth, H = innerHeight, dpr = 1, grain = 1, grown = null, travels = false, titlesMove = true, born = still.matches ? -1e9 : 0, clock = 0;
   const sched = createRest({
-    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
+    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || litDirty || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => {
@@ -270,7 +276,7 @@ async function begin() {
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
   const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, w: W - f.x } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
-  function boxOf(k, zoom, laid = names.lay(at, zoom, N)) {
+  function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const i of membersOf(k)) { const x = at[2 * i], y = at[2 * i + 1]; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
@@ -284,11 +290,12 @@ async function begin() {
   /** The view that holds these lands. Their names are larger in the world the further away you are, so it is looked for three times. */
   function holdingLands(list, free, most, air) {
     let v = null;
-    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
+    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N, posGen); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
     return v;
   }
   const holding = (boxes, free, most, air) => around(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]]), free, most, air);
-  const whole_ = () => { const f = room(); return holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); };
+  let lastWholeK = 0;
+  const whole_ = () => { const f = room(), v = holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); lastWholeK = v[2]; return v; };
   let follows = true; // the view holds everything until you go somewhere yourself
   const goTo = ([x, y, k]) => { anchor = null; to.x = x; to.y = y; to.k = clamp(k, 0.015, NEAREST); travels = true; sched.wake(); };
   const jump = v => { goTo(v); Object.assign(cam, to); travels = false; };
@@ -301,7 +308,9 @@ async function begin() {
   // Reusable draw buffer & precomputed shut-land tables so 60 fps holds even with thousands of shut notes.
   let drawAt = new Float32Array(at.length);
   drawAt.set(at);
-  let drawAtDirty = true, anyShut = false;
+  let drawAtDirty = true, anyShut = false, posGen = 1, gpuAtGen = 0;
+  let worldBounds = null, worldBoundsGen = -1;
+  let marksDirty = true, litDirty = true, lastMarksChosen = -2, lastMarksLink = -2, lastMarksOnly = null, lastMarksBack = false, lastBornDone = false;
   let shutNodeLand = new Int32Array(N).fill(-1);
   let shutNodeHasOut = new Uint8Array(N);
   let shutLandAnc = new Int32Array(lands.length).fill(-1);
@@ -334,6 +343,8 @@ async function begin() {
       shutNodeHasOut.fill(0);
       shutActiveNodes = [];
       drawAtDirty = true;
+      marksDirty = true;
+      posGen++;
       if (changed) sched.wake();
       return;
     }
@@ -357,6 +368,8 @@ async function begin() {
       }
     }
     drawAtDirty = true;
+    marksDirty = true;
+    posGen++;
     if (changed) sched.wake();
   }
   function buildSimLinks() {
@@ -467,7 +480,7 @@ async function begin() {
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = stays ? [] : [0.42, 0.16];
+  const tidy = stays || isSkeleton ? [] : [0.42, 0.16];
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -503,7 +516,7 @@ async function begin() {
   }
   const middle = discs => { let x = 0, y = 0, w = 0; for (const [a, b, r] of discs) (x += a * r * r), (y += b * r * r), (w += r * r); return [x / w, y / w]; };
   function publishLayout(from = goal || at) {
-    if (window.parent === window) return;
+    if (window.parent === window || isSkeleton) return;
     if (!lands.length) {
       window.parent.postMessage({ type: 'atlas.layout', lands: [] }, location.origin);
       return;
@@ -545,7 +558,7 @@ async function begin() {
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
     clearTimeout(keeping);
-    if (moving || drag || !N) return;
+    if (moving || drag || !N || isSkeleton) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
     if (far < 1) return;
@@ -759,6 +772,8 @@ async function begin() {
     else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
     waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
+    litDirty = true;
+    marksDirty = true;
     sched.wake();
   }
 
@@ -860,10 +875,13 @@ async function begin() {
 
   function noteAt(x, y) {
     let best = -1, least = Infinity;
-    const n = near();
+    const n = near(), k = cam.k, cx = cam.x, cy = cam.y, hw = W / 2, hh = H / 2;
     for (let i = 0; i < N; i++) {
       if (seen[i] < 0.5 || (shutNodeLand[i] >= 0 && shutGoal[shutNodeLand[i]] > 0)) continue;
-      const d = Math.hypot(X(i) - x, Y(i) - y) - size[i] * n;
+      const sx = (at[2 * i] - cx) * k + hw, sy = (at[2 * i + 1] - cy) * k + hh;
+      const reach = size[i] * n + 7;
+      if (Math.abs(sx - x) > reach || Math.abs(sy - y) > reach) continue;
+      const d = Math.hypot(sx - x, sy - y) - size[i] * n;
       if (d < least) (least = d), (best = i);
     }
     return least < 7 ? best : -1;
@@ -879,8 +897,18 @@ async function begin() {
     });
     return best;
   }
+  // Sticky click target: pressing a note slides the map (via aside()), so a second press without moving the mouse
+  // stays with that note and opens it instead of hitting whatever slid under the stationary pointer.
+  let lastPicked = null; // { i, x, y }
+  let justOpened = null; // { i, x, y, at }
+  const stickyPicked = (x, y) => (
+    lastPicked && chosen === lastPicked.i && chosen >= 0 && Math.hypot(x - lastPicked.x, y - lastPicked.y) <= 6
+      ? lastPicked.i
+      : -1
+  );
   function under(x, y) {
-    const i = noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
+    const sticky = stickyPicked(x, y);
+    const i = sticky >= 0 ? sticky : noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
     if (i !== hover || k !== hoverLand) { hover = i; hoverLand = k; outstanding(); }
     canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 ? 'pointer' : 'default';
   }
@@ -889,16 +917,20 @@ async function begin() {
     e.preventDefault(); // nothing is ever marked while you pull
     canvas.focus?.({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    const i = noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
     const landStart = k >= 0 ? lands.map((_, idx) => [at[2 * (N + idx)], at[2 * (N + idx) + 1]]) : null;
-    drag = { i, k, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
+    drag = { i, k, sticky: sticky >= 0, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
   });
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
+    if (lastPicked && Math.hypot(e.clientX - lastPicked.x, e.clientY - lastPicked.y) > 6) lastPicked = null;
     if (!drag) return under(e.clientX, e.clientY);
     if (drag.dropped) return;
     if (!drag.went && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.went = true;
+    lastPicked = null;
+    if (drag.sticky && noteAt(drag.x, drag.y) !== drag.i) drag.i = -1;
     mine();
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
@@ -951,19 +983,29 @@ async function begin() {
       else if (performance.now() - d.last < 60 && !still.matches) { const [nx, ny] = keepIn(to.x + d.v[0] * 170, to.y + d.v[1] * 170); to.x = nx; to.y = ny; travels = true; } // it goes on a little
     } else if (e.type === 'pointerup') {
       if (d.k >= 0) {
+        lastPicked = null;
         if (isLandDirectlyShut(d.k)) openLandMenuAt(d.k, e.clientX, e.clientY, canvas);
         else goLand(d.k);
+      } else if (app) {
+        if (d.i >= 0 && d.i === chosen) {
+          lastPicked = null;
+          justOpened = { i: d.i, x: e.clientX, y: e.clientY, at: performance.now() };
+          app.opened(d.i, e.clientX, e.clientY);
+        } else {
+          lastPicked = d.i >= 0 ? { i: d.i, x: e.clientX, y: e.clientY } : null;
+          app.choose(d.i, e.clientX, e.clientY);
+        }
       }
-      else app ? (d.i >= 0 && d.i === chosen ? app.opened(d.i, e.clientX, e.clientY) : app.choose(d.i, e.clientX, e.clientY)) : null;
     }
     under(e.clientX, e.clientY);
     sched.wake();
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
+  canvas.addEventListener('pointerleave', () => { lastPicked = null; if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
   canvas.addEventListener('contextmenu', e => {
     e.preventDefault();
+    lastPicked = null;
     const i = noteAt(e.clientX, e.clientY);
     if (i >= 0) { landMenu.close(); return void app?.inspect(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
@@ -972,8 +1014,13 @@ async function begin() {
     app?.inspect(-1, e.clientX, e.clientY);
   });
   canvas.addEventListener('dblclick', e => {
-    const i = noteAt(e.clientX, e.clientY);
-    if (i >= 0) return app?.opened(i, e.clientX, e.clientY);
+    if (justOpened && performance.now() - justOpened.at < 500 && Math.hypot(e.clientX - justOpened.x, e.clientY - justOpened.y) <= 6) {
+      justOpened = null;
+      return;
+    }
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY);
+    if (i >= 0) { lastPicked = null; return app?.opened(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
     if (k >= 0 && isLandDirectlyShut(k)) {
       landMenu.close();
@@ -984,11 +1031,16 @@ async function begin() {
     if (k < 0) zoomAt(1.9, e.clientX, e.clientY);
   });
   function keepIn(x, y) {
-    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (let i = 0; i < N; i++) {
-      const px = at[2 * i], py = at[2 * i + 1];
-      if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+    if (!worldBounds || worldBoundsGen !== posGen) {
+      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+      for (let i = 0; i < N; i++) {
+        const px = at[2 * i], py = at[2 * i + 1];
+        if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+      }
+      worldBounds = [l, t, r, b];
+      worldBoundsGen = posGen;
     }
+    const [l, t, r, b] = worldBounds;
     if (l > r) return [clamp(x, -200, 200), clamp(y, -200, 200)];
     // Include viewport room so even in a small window with the left bar open, every edge of the map stays reachable.
     const kSafe = Math.max(0.05, cam.k);
@@ -1005,6 +1057,7 @@ async function begin() {
   };
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
+    lastPicked = null;
     const kind = wheelKind(e);
     if (kind === 'pinch') return pinchBy(e);
     const unit = [1, 32, H][e.deltaMode] || 1;
@@ -1028,7 +1081,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { follows = false; followLand = -1; slow = 0; };
+  const mine = () => { lastPicked = null; follows = false; followLand = -1; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1049,6 +1102,7 @@ async function begin() {
   }
   let enteredLand = -1, enteredZoom = 0, followLand = -1;
   function goLand(k, { follow = false } = {}) {
+    lastPicked = null;
     const f = room();
     mine();
     app?.went();
@@ -1124,6 +1178,7 @@ async function begin() {
     placeWay();
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
+  let lastWayLeft = NaN, lastWayTop = NaN;
   const placeWay = () => {
     const f = app?.free();
     if (!f) return;
@@ -1132,8 +1187,8 @@ async function begin() {
     for (const b of app?.keep?.() || []) {
       if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
     }
-    wayBack.style.left = left + 'px';
-    wayBack.style.top = top + 'px';
+    if (left !== lastWayLeft) { wayBack.style.left = left + 'px'; lastWayLeft = left; }
+    if (top !== lastWayTop) { wayBack.style.top = top + 'px'; lastWayTop = top; }
   };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
@@ -1174,6 +1229,7 @@ async function begin() {
       let far = 0;
       for (let i = 0; i < 2 * M; i++) { const d = goal[i] - at[i]; at[i] += d * calm; if (Math.abs(d) > far) far = Math.abs(d); }
       drawAtDirty = true;
+      posGen++;
       if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
     stepColourEase(dt);
@@ -1227,42 +1283,60 @@ async function begin() {
         drawAt[2 * i + 1] = at[2 * i + 1] + (cy - at[2 * i + 1]) * u;
       }
       drawAtDirty = false;
+      posGen++;
     }
-    const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
-    const growStep = still.matches ? 1 : dt / 0.36;
-    onlyEasing = false;
-    growing = false;
-    for (let i = 0; i < N; i++) {
-      lit[i] += (litGoal[i] - lit[i]) * e;
-      const og = !onlySet || onlySet.has(i) ? 1 : 0;
-      if (onlyVis[i] !== og) {
-        const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
-        onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
-        if (onlyVis[i] !== og) onlyEasing = true;
-      }
-      if (grow[i] < 1) {
-        grow[i] = Math.min(1, grow[i] + growStep);
-        if (grow[i] < 1) growing = true;
-      }
-      let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
-      if (s > 0 && anyShut) {
-        const sk = shutNodeLand[i];
-        if (sk >= 0) {
-          const pr = shutProg[sk];
-          if (pr > 0) {
-            const u = pr * pr * (3 - 2 * pr);
-            // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
-            s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+    const bornActive = age < BORN_SPAN;
+    const needMarks = marksDirty || litDirty || onlyEasing || growing || anyShut || shutEasing || back || bornActive
+      || !lastBornDone || chosen !== lastMarksChosen || chosenLink !== lastMarksLink || onlySet !== lastMarksOnly || back !== lastMarksBack;
+    let uploadMarks = false;
+    if (needMarks) {
+      const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
+      const growStep = still.matches ? 1 : dt / 0.36;
+      onlyEasing = false;
+      growing = false;
+      let stillLit = false;
+      for (let i = 0; i < N; i++) {
+        const ld = litGoal[i] - lit[i];
+        if (Math.abs(ld) < 0.004) lit[i] = litGoal[i];
+        else { lit[i] += ld * e; stillLit = true; }
+        const og = !onlySet || onlySet.has(i) ? 1 : 0;
+        if (onlyVis[i] !== og) {
+          const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
+          onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
+          if (onlyVis[i] !== og) onlyEasing = true;
+        }
+        if (grow[i] < 1) {
+          grow[i] = Math.min(1, grow[i] + growStep);
+          if (grow[i] < 1) growing = true;
+        }
+        let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
+        if (s > 0 && anyShut) {
+          const sk = shutNodeLand[i];
+          if (sk >= 0) {
+            const pr = shutProg[sk];
+            if (pr > 0) {
+              const u = pr * pr * (3 - 2 * pr);
+              // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
+              s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+            }
           }
         }
+        if (bornActive && s > 0) {
+          const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
+          const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
+          s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
+        }
+        seen[i] = s;
+        marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
       }
-      if (age < BORN_SPAN && s > 0) {
-        const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
-        const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
-        s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
-      }
-      seen[i] = s;
-      marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
+      litDirty = stillLit;
+      marksDirty = false;
+      lastMarksChosen = chosen;
+      lastMarksLink = chosenLink;
+      lastMarksOnly = onlySet;
+      lastMarksBack = back;
+      lastBornDone = !bornActive;
+      uploadMarks = true;
     }
     if (fading.length) {
       const fadeStep = still.matches ? 1 : dt / 0.36;
@@ -1296,18 +1370,20 @@ async function begin() {
     }
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
-    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    const uploadAt = gpuAtGen !== posGen;
+    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25), atDirty: uploadAt, marksDirty: uploadMarks });
+    gpuAtGen = posGen;
+    crumbs();
     const hostKeep = app?.keep?.() || [];
     const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
-    crumbs();
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK });
     app?.frame?.();
     placeWay();
   }
   sched.loop(renderFrame);
   jump(whole_());
   if (stays >= 0.5) publishLayout(at);
-  start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
+  start(isSkeleton ? 0 : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
@@ -1383,8 +1459,8 @@ async function begin() {
   const legend = createLegend();
   const h = hosted({
     graph, sched,
-    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
-    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
+    choose: i => { if (lastPicked && i !== lastPicked.i) lastPicked = null; chosen = i; hover = -1; outstanding(); aside(); },
+    chooseLink: k => { lastPicked = null; chosenLink = k; hover = -1; outstanding(); aside(); },
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
@@ -1407,7 +1483,7 @@ async function begin() {
       if (!wheeledOut || arranged?.userOnlyLand?.() >= 0) return false;
       const [, , wk] = whole_();
       if (to.k > wk * 1.04) return false;
-      const f = room(), laid = names.lay(at, to.k, N);
+      const f = room(), laid = names.lay(at, to.k, N, posGen);
       return tops.every(k => {
         const [l, t, r, b] = boxOf(k, to.k, laid);
         const sx0 = W / 2 + (l - to.x) * to.k, sx1 = W / 2 + (r - to.x) * to.k;
@@ -1415,7 +1491,7 @@ async function begin() {
         return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
       });
     },
-    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
@@ -1460,6 +1536,10 @@ async function begin() {
 
   async function applyLiveUpdate(changesHint = null, prefetchedGraph = null, opts = null) {
     const fromStale = Boolean(opts?.fromStale);
+    if (isSkeleton && !prefetchedGraph && staleFetchInFlight) {
+      staleReaskAfterLive = true;
+      return true;
+    }
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1522,7 +1602,9 @@ async function begin() {
       const nextNodes = nextGraph.nodes;
       const nextEdges = nextGraph.edges || [];
       const nextN = nextNodes.length;
-      const measured = measureGraph(nextNodes, nextEdges);
+      const wasSkeleton = isSkeleton;
+      const nextSkeleton = Boolean(nextGraph.skeleton);
+      const measured = measureGraph(nextNodes, nextEdges, nextSkeleton);
       const { lands: nextLands, landOf: nextLandOf } = readLands(nextNodes, nextGraph.lands || []);
       const laidPlace = layLands(nextNodes, nextLands, nextLandOf, measured.weight);
 
@@ -1736,6 +1818,7 @@ async function begin() {
 
       // Swap live graph structures in place.
       graph = nextGraph;
+      isSkeleton = nextSkeleton;
       nodes = nextNodes;
       edges = nextEdges;
       N = nextN;
@@ -1754,6 +1837,11 @@ async function begin() {
       drawAt = new Float32Array(nextAt.length);
       drawAt.set(nextAt);
       drawAtDirty = true;
+      lastPicked = null;
+      justOpened = null;
+      posGen++;
+      marksDirty = true;
+      litDirty = true;
       shutNodeLand = new Int32Array(N).fill(-1);
       shutNodeHasOut = new Uint8Array(N);
       shutLandAnc = new Int32Array(lands.length).fill(-1);
@@ -1819,7 +1907,7 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : structuralChange ? 0.035 : 0;
+      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : wasSkeleton && !nextSkeleton ? (still.matches ? 0.02 : 0.035) : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
       worker.postMessage({
         op: 'update',
@@ -1838,6 +1926,9 @@ async function begin() {
       keptAt = null;
       liveUpdates++;
       if (!fromStale) liveGen++;
+      if (wasSkeleton && !nextSkeleton && window.parent !== window) {
+        window.parent.postMessage({ type: 'atlas.reconciled' }, location.origin);
+      }
       const elapsed = performance.now() - tStart;
       if (elapsed > maxUpdateMs) maxUpdateMs = elapsed;
       sched.wake();
@@ -1873,13 +1964,14 @@ async function begin() {
       get size() { return size; },
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
+      get skeleton() { return isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
-      X, Y, noteAt, landAt,
+      X, Y, near, noteAt, landAt,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
         id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,
