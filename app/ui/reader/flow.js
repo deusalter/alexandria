@@ -59,7 +59,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => {
     cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer);
@@ -1564,7 +1565,14 @@ export function makeFlow(scroller, o) {
         }
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
         if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } it._shown = false; it._top = null; if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
-        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
+        else if (!below && it.el.classList.contains('under')) {
+          const z = P[side].currentCSSZoom || 1;
+          const prevY = P[side].isConnected ? Math.max(0, Math.round((it.el.getBoundingClientRect().top - P[side].getBoundingClientRect().top) / z)) : 0;
+          it.el.classList.remove('under');
+          if (prevY > 0) it.el.style.top = prevY + 'px';
+          move(P[side], it.el);
+          moved = true;
+        }
       }
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
@@ -2338,8 +2346,8 @@ export function makeFlow(scroller, o) {
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
     if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); return; } }
-    if (x) { reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
-    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
+    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
+    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
   }
   const sameType = (a, b) => a.size === b.size && a.leading === b.leading && a.chars === b.chars && a.edge === b.edge && a.turned === b.turned && a.numbers === b.numbers && Boolean(a.ownSize) === Boolean(b.ownSize) && Boolean(a.ownChars) === Boolean(b.ownChars);

@@ -261,7 +261,7 @@ html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: v
 /* One you may add is faint until you choose it, one nobody knows is in outline. */
 html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) { background: linear-gradient(color-mix(in srgb, var(--leaf) 58%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-leaf, .st-spine > span) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
 html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
-html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(7 * var(--u, 1px)); line-height: 1.28; }
+html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(4 * var(--u, 1px)); line-height: 1.28; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }

@@ -29,7 +29,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 22;
+const GRAPH_CACHE_VERSION = 23;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -702,8 +702,9 @@ function loadLinkedNotesForGraph(idx) {
       .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms, size FROM linked_notes ORDER BY rel_path ASC')
       .all();
     // As two lists in one row: a row for every link takes twice as long to read.
+    // Order deterministically so reciprocal links always produce the same edge direction as a fresh build.
     links = idx.db
-      .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
+      .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM (SELECT src_id, target_id FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL ORDER BY src_id ASC, target_id ASC)")
       .get();
   } catch {
     return { linkedNotes: [], noteLinks: [] };
@@ -765,7 +766,7 @@ function rankLinkedNotesForGraph(linkedNotes, noteLinks) {
  * Reads at most `MAX_NOTE_TERM_DOCS` top notes (most-linked, most-recent) via the unique `ref_key` index
  * so even 500 books + 5,000 notes stays well under 2 seconds on a cold first build.
  */
-async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync, booksKey, was) {
+async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync, booksKey, was, sharedBodies = null) {
   const drafts = [];
   for (const ms of manuscripts || []) {
     for (const ch of ms.chapters || []) {
@@ -883,12 +884,17 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
   const CHUNK = 200;
   for (let i = 0; i < toRead.length; i += CHUNK) {
     const slice = toRead.slice(i, i + CHUNK);
-    const refKeys = slice.map((n) => `note-doc:${n.relPath}`);
-    const ph = refKeys.map(() => '?').join(',');
-    const rows = idx.db
-      .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
-      .all(...refKeys);
-    const contentById = new Map(rows.map((r) => [r.entity_id, r.content || '']));
+    const missing = sharedBodies ? slice.filter((n) => !sharedBodies.has(n.id)) : slice;
+    const contentById = sharedBodies || new Map();
+    if (missing.length > 0) {
+      const refKeys = missing.map((n) => `note-doc:${n.relPath}`);
+      const ph = refKeys.map(() => '?').join(',');
+      const rows = idx.db
+        .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+        .all(...refKeys);
+      const found = new Map(rows.map((r) => [r.entity_id, r.content || '']));
+      for (const n of missing) contentById.set(n.id, found.get(n.id) || '');
+    }
 
     for (const n of slice) {
       const body = contentById.get(n.id);
@@ -1406,6 +1412,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
         rel = booksKey && was && was.booksKey === booksKey
           ? { links: was.links, workKeywords: new Map(Object.entries(was.workKeywords)) }
           : computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
+        const sharedBodies = new Map();
         const ties = await computeNoteTermLinks(
           idx,
           noteData.linkedNotes,
@@ -1414,7 +1421,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
           corpus.manuscripts,
           termSync,
           booksKey,
-          was
+          was,
+          sharedBodies
         );
         const mentions = await computeNoteMentionLinks(
           idx,
@@ -1423,7 +1431,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
           corpus.works,
           corpus.texts,
           corpus.manuscripts,
-          was
+          was,
+          sharedBodies
         );
         noteTermLinks = ties.noteTermLinks;
         noteMentionLinks = mentions.noteMentionLinks;
@@ -1434,28 +1443,29 @@ async function assembleGraph(idx, plan, prepared, keep) {
           noteMentionLinks: mentions.noteMentionLinks,
           mentionsNamesKey: mentions.mentionsNamesKey,
           mentionsNoteStates: mentions.mentionsNoteStates,
+          mentionsPhraseMap: mentions.mentionsPhraseMap,
+          mentionsLinkedOut: mentions.mentionsLinkedOut,
           isLarge,
           booksKey,
         };
         keep('relations', cachedRelations);
       }
-      return { corpus, rel, noteTermLinks, noteMentionLinks, isLarge };
+      return { corpus, rel, noteTermLinks, isLarge };
     };
 
     if (shape === 'atlas') {
       const prevAtlas = readCachedJson(idx, cacheKey, null) || readCachedJson(idx, 'shape:atlas', null);
       const prevPositions = extractPrevPositions(prevAtlas);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       const atlasGraph = buildRealGraph(corpus, {
         shape: 'atlas',
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
-        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxNodes: Math.max(25000, noteData.linkedNotes.length + corpus.works.length + corpus.texts.length + corpus.manuscripts.length * 10 + corpus.annotations.length + 1000),
-        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + noteMentionLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
+        maxEdges: Math.max(100000, noteData.noteLinks.length + noteTermLinks.length + rel.links.length + corpus.texts.length * 4 + 10000),
         sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
       keep(cacheKey, atlasGraph);
@@ -1467,7 +1477,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      const { corpus, rel, noteTermLinks, noteMentionLinks, isLarge } = await ensureRelationsAndCorpus();
+      const { corpus, rel, noteTermLinks, isLarge } = await ensureRelationsAndCorpus();
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,

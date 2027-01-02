@@ -39,7 +39,7 @@ import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObs
 import { noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
-import { lastNumberIn } from '../manuscripts/paths.mjs';
+import { formatChapterId, formatChapterKey, lastNumberIn } from '../manuscripts/paths.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import {
   MAX_SAVED_REPORTS,
@@ -1927,16 +1927,16 @@ export async function importObsidianVault(
       }
 
       const allocateChapterId = (preferredNum) => {
-        let candidate = `${msId}/${String(preferredNum).padStart(2, '0')}`;
+        let candidate = formatChapterId(msId, preferredNum);
         if (!usedChapterIds.has(candidate)) {
           usedChapterIds.add(candidate);
           return candidate;
         }
         let n = Math.max(preferredNum + 1, existingChapters.length + 1);
-        while (usedChapterIds.has(`${msId}/${String(n).padStart(2, '0')}`)) {
+        while (usedChapterIds.has(formatChapterId(msId, n))) {
           n += 1;
         }
-        candidate = `${msId}/${String(n).padStart(2, '0')}`;
+        candidate = formatChapterId(msId, n);
         usedChapterIds.add(candidate);
         return candidate;
       };
@@ -2220,8 +2220,8 @@ export async function importObsidianVault(
       for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
         const entryObj = chapterMetaEntries[idx];
         const finalN = idx + 1;
-        const nn = String(finalN).padStart(2, '0');
-        const finalId = `${msId}/${nn}`;
+        const nn = formatChapterKey(finalN);
+        const finalId = formatChapterId(msId, finalN);
         entryObj.n = finalN;
         entryObj.id = finalId;
 

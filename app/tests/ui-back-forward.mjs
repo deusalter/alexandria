@@ -10,12 +10,11 @@
 // - Forty steps through everything, back all forty, and forward all forty again, returning to exact
 //   book pages, chapter lines, list scroll positions, opened folders, and the graph's place.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, nav, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -85,8 +84,7 @@ async function pushRoute(page, hash) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
 
   // Add printed page numbers to Walden so page-number jumps can be verified.
