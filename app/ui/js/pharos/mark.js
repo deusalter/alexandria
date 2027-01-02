@@ -2,6 +2,7 @@
 // and sets Moby-Dick's opening place to that chapter and sentence — both when Moby-Dick is already
 // in the archive and when the ten classics arrive later (from Setup or the Classics shelf).
 import { A, api, openBook, openChapter, putNote } from '../archive.js';
+import { emit } from '../bus.js';
 import { store } from '../store.js';
 
 export const PENDING_MARK_KEY = 'pharos.pendingMark';
@@ -91,9 +92,11 @@ export async function applyPharosMark(mark, { workId = null, isCurrent = () => t
     store.set('last.' + resolvedWorkId, ch.textId);
     store.set('place.' + resolvedWorkId, { textId: ch.textId, block: hit.block.id, at: hit.start });
   }
-  if (!store.get('last.reader', null)) store.set('last.reader', ch.textId);
+  let updatedReader = false;
+  if (!store.get('last.reader', null)) { store.set('last.reader', ch.textId); updatedReader = true; }
   if (!store.get('libSel', null)) store.set('libSel', resolvedWorkId);
   if (store.get(PENDING_MARK_KEY, null)) store.set(PENDING_MARK_KEY, null);
+  if (updatedReader) emit('state:changed');
   return true;
 }
 
