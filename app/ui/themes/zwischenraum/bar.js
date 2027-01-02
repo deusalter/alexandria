@@ -15,7 +15,7 @@ function buildActive(w, u, active, red, redHi) {
   const g = el('g', { class: 'zw-bar-active' });
   if (!active) return g;
   const cx0 = Math.max(active.textRight + Math.round(14 * u), Math.round(112 * u));
-  const cx1 = w - Math.round(15 * u);
+  const cx1 = Math.min(w - Math.round(15 * u), active.resumeLeft != null ? active.resumeLeft - 8 : w);
   const hh = Math.max(6, Math.round(active.height / 2 - 6));
   // Left rebate highlight + waxy hand-drawn chinagraph vertical tick
   g.append(

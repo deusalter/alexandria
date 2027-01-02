@@ -86,10 +86,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -353,20 +349,25 @@ export function makeContents(o) {
     if (target) {
       embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
       openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
-      rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
+      rows = []; draw();
       cancelAnimationFrame(postShowFrame);
       postShowFrame = requestAnimationFrame(() => {
         postShowFrame = 0;
-        if (dead || !open || tab === 'notes') return;
-        const rowEl = rows[on]?.el;
-        if (!rowEl || list.scrollHeight <= list.clientHeight + 2) return;
-        const lr = list.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
-        if (rr.top < lr.top + 4 || rr.bottom > lr.bottom - 4) {
-          const to = list.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
-          list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, Math.round(to)));
+        if (dead || !open) return;
+        if (tab !== 'notes') {
+          const rowEl = rows[on]?.el;
+          if (rowEl && list.scrollHeight > list.clientHeight + 2) {
+            const lr = list.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
+            if (rr.top < lr.top + 4 || rr.bottom > lr.bottom - 4) {
+              const to = list.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
+              list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, Math.round(to)));
+            }
+          }
         }
+        o.noteDay(); probeTools(); notes.ensure();
       });
     } else if (embedded) {
+      cancelAnimationFrame(postShowFrame); postShowFrame = 0;
       embedded = false; closeBtn.hidden = false; calm(el, { from: 'left' });
       openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
@@ -400,5 +401,5 @@ export function makeContents(o) {
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); notes.destroy(); el.remove(); } };
 }

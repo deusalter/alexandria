@@ -73,7 +73,7 @@ export function bar(host, ctx) {
       : surface === 'reader' ? cerulean
       : blue;
     const xStart = Math.max(18, active.textLeft - 2);
-    const xEnd = ribbonX - Math.round(14 * u);
+    const xEnd = Math.min(ribbonX - Math.round(14 * u), active.resumeLeft != null ? active.resumeLeft - 8 : ribbonX - Math.round(14 * u));
     const wordLo = active.textLeft - 5;
     const wordHi = active.textRight + 8;
 
@@ -108,7 +108,7 @@ export function bar(host, ctx) {
     g.stroke();
   }
 
-  // 3. Tiny blue conservator cross-stitches (×) in the left margin at the four structural seams
+  // 3. Tiny blue conservator cross-stitches (×) in the left margin at the top and section seams
   const stitch = (x, y) => {
     g.strokeStyle = blue;
     g.globalAlpha = night ? 0.65 : 0.58;
@@ -124,5 +124,4 @@ export function bar(host, ctx) {
   stitch(9, Math.round(22 * u));
   stitch(9, places.bottom);
   stitch(9, tools.top);
-  stitch(9, h - Math.round(18 * u));
 }
