@@ -4,6 +4,7 @@ import { on } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { captioned, FOLDER, pictureIn, turned } from '../studio/picture.js';
 import { wordsIn } from '../studio/count.js';
+import { renderFormattedInline } from '../studio/table-plan.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
 const many = (n) => n.toLocaleString('en');
@@ -103,7 +104,7 @@ export function makeBringIn(o) {
   }
   function section(p, no) {
     let el = drawn.get(p); if (!el) {
-      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()); const x = plate || h('p', { class: hd ? 'hd' : /^\s*([*#•\-–—]\s*){1,5}$/.test(s) ? 'brk' : null }, hd ? hd[1] : s); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
+      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()), brk = !hd && /^\s*([*#•\-–—]\s*){1,5}$/.test(s); const x = plate || h('p', { class: hd ? 'hd' : brk ? 'brk' : null }, brk ? s : renderFormattedInline(hd ? hd[1] : s, { open: true })); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
     }
     el.querySelector('h2').textContent = p.title || (no ? 'Chapter ' + no : ''); el.classList.toggle('out', !!p.out); return el;
   }
