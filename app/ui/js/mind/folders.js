@@ -89,7 +89,7 @@ export const forget = folder => {
 };
 
 /** Updates a renamed note's entry inside its cached folder level immediately, returning a revert callback. */
-export function renameInLevels(from, to) {
+export function renameInLevels(from, to, title) {
   const dir = normFolder(parent(from));
   const lvl = levels.get(dir);
   const base = to.split('/').pop();
@@ -97,7 +97,10 @@ export function renameInLevels(from, to) {
   const idx = list ? list.findIndex(x => x.path === from) : -1;
   if (idx < 0) return () => {};
   const prev = list[idx];
-  const next = { ...prev, path: to, name: base, ...(isNote(to) ? { title: stem(to) } : {}) };
+  const nextTitle = typeof title === 'string' && title.trim()
+    ? title.trim()
+    : (prev.title && prev.title !== stem(from) ? prev.title : stem(to));
+  const next = { ...prev, path: to, name: base, ...(isNote(to) ? { title: nextTitle } : {}) };
   list[idx] = next;
   if (isNote(to)) lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
   else lvl.files = byName(lvl.files, f => called(f.name));
@@ -541,15 +544,55 @@ const keyedEl = (k, el) => ((el._k = k), el);
 function settle(list, rows) {
   reconcile(list, rows);
 }
+function knownNoteTitle(path) {
+  if (!path) return '';
+  const lvl = levels.get(normFolder(parent(path)));
+  const inLvl = lvl?.notes?.find(n => n.path === path);
+  if (inLvl?.title) return inLvl.title;
+  const inRec = Array.isArray(recentCache) ? recentCache.find(n => n.path === path) : null;
+  if (inRec?.title) return inRec.title;
+  if (verifiedLastNote?.path === path && verifiedLastNote.status === 'exists' && verifiedLastNote.note?.title) {
+    return verifiedLastNote.note.title;
+  }
+  return '';
+}
+
+/** Keeps cached tree, recent list, and last-opened note aligned with a note's current title. Returns true when a cached folder row changed. */
+export function syncNoteTitle(path, title) {
+  if (!path || !isNote(path)) return false;
+  const clean = typeof title === 'string' && title.trim() ? title.trim() : stem(path);
+  let treeChanged = false;
+  const lvl = levels.get(normFolder(parent(path)));
+  const row = lvl?.notes?.find(n => n.path === path);
+  if (row && (row.title || stem(row.path)) !== clean) {
+    row.title = clean;
+    lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
+    treeChanged = true;
+  }
+  const rec = Array.isArray(recentCache) ? recentCache.find(n => n.path === path) : null;
+  if (rec) rec.title = clean;
+  if (verifiedLastNote?.path === path && verifiedLastNote.status === 'exists' && verifiedLastNote.note) {
+    if (verifiedLastNote.note.title !== clean) {
+      verifiedLastNote = { ...verifiedLastNote, note: { ...verifiedLastNote.note, title: clean } };
+      emit('notes:place');
+    }
+  } else if (lastOpenedNote() === path) {
+    verifiedLastNote = { path, note: { path, title: clean, folder: parent(path) }, status: 'exists' };
+    emit('notes:place');
+  }
+  return treeChanged;
+}
+
 /* What you were in, the last first: notes by their paths, and the addresses of the last book and the last chapter
    of yours. A note's path is asked for again before it is shown. */
-export function wasIn(what, before) {
+export function wasIn(what, before, title) {
   const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
   if (what[0] !== '#' && isNote(what)) {
     store.set('last.notes', what);
-    verifiedLastNote = { path: what, note: { path: what, title: stem(what), folder: parent(what) }, status: 'exists' };
+    const named = (typeof title === 'string' && title.trim()) ? title.trim() : (knownNoteTitle(what) || stem(what));
+    verifiedLastNote = { path: what, note: { path: what, title: named, folder: parent(what) }, status: 'exists' };
     emit('notes:place');
   }
 }
@@ -754,7 +797,13 @@ export function column(P) {
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
   P.syncSelection = () => {
     const n = selected.size;
+    const wasInPicked = pickedBar.contains(document.activeElement);
     pickedBar.hidden = !n || !!moving;
+    const topRow = P.col.querySelector('.nc-head > .nc-top:not(.nc-top-move)');
+    if (topRow) topRow.inert = !pickedBar.hidden;
+    if (wasInPicked && pickedBar.hidden && !moving) {
+      (P.col.querySelector('.nc-tree a[role="treeitem"]') || P.find)?.focus({ preventScroll: true });
+    }
     if (n) pickedCount.textContent = `${n} selected`;
     for (const el of pickableRows()) {
       const on = selected.has(el.dataset.id);
@@ -1369,6 +1418,8 @@ export function column(P) {
       way.querySelector('.nc-here')?.focus({ preventScroll: true });
     }
   }
+
+  P.openFolderInBar = target => enterFolder(target, { focusFirst: false });
 
   async function leaveFolder(target = parent(viewFolder), { focusReturned = true } = {}) {
     if (!viewFolder) return;
@@ -2287,9 +2338,18 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false, false, targetFolder) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true, false, targetFolder) },
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true, targetFolder) }] : []),
+    { label: 'Agent rules', act: () => openFolderRules(P, targetFolder) },
     null,
     { label: 'Move to the trash', act: () => throwAway(targetFolder, toFolder(parent(targetFolder))) },
   ].filter(x => x !== false), { label: 'This folder' });
+}
+async function openFolderRules(P, targetFolder) {
+  const target = normFolder(targetFolder);
+  if (target !== viewFolder) {
+    await P.openFolderInBar?.(target);
+  }
+  const rulesEl = P.col.querySelector('.project-rules');
+  if (rulesEl) rulesEl.dispatchEvent(new Event('rules:open'));
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done, anchor, prepend = false) {
