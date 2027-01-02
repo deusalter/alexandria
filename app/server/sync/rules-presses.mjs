@@ -206,7 +206,10 @@ function targetKeyOf(press) {
   if (press.op === 'rename') {
     return `${press.isFolder ? 'D' : 'F'}:${sameName(press.from)}>${sameName(press.to)}:${press.stays ? 1 : 0}:${press.keepOld ? 1 : 0}`;
   }
-  const base = ruleKeyOf(press.ref);
+  const base =
+    (press.op === 'allow' || press.op === 'revoke') && isFiled(press.ref)
+      ? openedName(press.ref)
+      : ruleKeyOf(press.ref);
   if (isChapterRuleRef(press.ref)) {
     return `${base}|n:${press.numbered ? textOf(press.numbered) : ''}|s:${press.shared ? press.shared.join(',') : ''}`;
   }
@@ -442,16 +445,19 @@ function matchesRule(existing, press) {
   return existing.ref === press.ref;
 }
 
-function matchesAllowRule(existing, press) {
+function matchesAllowRule(existing, press, { forClose = false } = {}) {
   if (isChapterRuleRef(press.ref)) {
     return isChapterRuleRef(existing.ref) && sameChapterRule(existing, press);
   }
   if (press.ref.startsWith('h-')) {
     if (existing.ref !== press.ref) return false;
+    if (forClose && !press.files?.length) return true;
     return isOneEntry(existing, press);
   }
   if (isFiled(press.ref)) {
-    return openedName(existing.ref) === openedName(press.ref) || sameName(existing.ref) === sameName(press.ref);
+    return forClose
+      ? sameName(existing.ref) === sameName(press.ref)
+      : openedName(existing.ref) === openedName(press.ref);
   }
   return existing.ref === press.ref;
 }
@@ -615,7 +621,7 @@ export function replayPresses(rawPresses, { includeOpen = true, alreadyCompacted
     }
 
     if (press.op === 'close') {
-      const allow = state.allow.filter((x) => !matchesAllowRule(x, press));
+      const allow = state.allow.filter((x) => !matchesAllowRule(x, press, { forClose: true }));
       // Memory entry with same `h-*` ref but disjoint `files` -> keep both (park the one with `files` as waiting).
       if (press.ref.startsWith('h-')) {
         const sameRef = state.items.find((x) => x.ref === press.ref);
@@ -725,11 +731,11 @@ function parseLegacyOpenedEntries(key, val) {
   return out;
 }
 
-function entryMatchesAny(entry, list) {
+function entryMatchesAny(entry, list, { isAllow = false } = {}) {
   return list.some((other) => {
     if (isChapterRuleRef(entry.ref)) return isChapterRuleRef(other.ref) && sameChapterRule(entry, other);
     if (entry.ref.startsWith('h-')) return other.ref === entry.ref && isOneEntry(entry, other);
-    if (isFiled(entry.ref)) return sameName(other.ref) === sameName(entry.ref);
+    if (isFiled(entry.ref)) return isAllow ? openedName(other.ref) === openedName(entry.ref) : sameName(other.ref) === sameName(entry.ref);
     return other.ref === entry.ref;
   });
 }
@@ -762,10 +768,10 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external' } = {})
       (x) => !entryMatchesAny(x, projected.items) && !(stagedItems && stagedItems.has(ruleKeyOf(x.ref)))
     );
     const removedItems = projected.items.filter((x) => !entryMatchesAny(x, docItems));
-    const addedAllow = docAllow.filter((x) => !entryMatchesAny(x, projected.allow));
+    const addedAllow = docAllow.filter((x) => !entryMatchesAny(x, projected.allow, { isAllow: true }));
     const removedAllow = projected.allow.filter(
       (x) =>
-        !entryMatchesAny(x, docAllow) &&
+        !entryMatchesAny(x, docAllow, { isAllow: true }) &&
         !entryMatchesAny(x, docItems) &&
         !(stagedDropAllow && stagedDropAllow.has(ruleKeyOf(x.ref)))
     );

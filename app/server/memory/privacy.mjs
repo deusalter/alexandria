@@ -888,8 +888,8 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
     const allowEntry = allowed
-      ? allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref))
-      : current.allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref));
+      ? allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? openedName(x.ref) === openedName(ref) : x.ref === ref))
+      : current.allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? openedName(x.ref) === openedName(ref) : x.ref === ref));
     const explicitPress = allowed
       ? {
           op: 'allow',

@@ -128,9 +128,9 @@ function referenceOneComputerReplay(rawPresses) {
     if (isFiled(p.ref)) return sameName(x.ref) === sameName(p.ref);
     return x.ref === p.ref;
   };
-  const sameAllow = (x, p) => {
+  const sameAllow = (x, p, forClose = false) => {
     if (isChapter(p.ref)) return isChapter(x.ref) && sameChapterRule(x, p);
-    if (isFiled(p.ref)) return openedName(x.ref) === openedName(p.ref) || sameName(x.ref) === sameName(p.ref);
+    if (isFiled(p.ref)) return forClose ? sameName(x.ref) === sameName(p.ref) : openedName(x.ref) === openedName(p.ref);
     return x.ref === p.ref;
   };
   const parentOf = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
@@ -142,7 +142,7 @@ function referenceOneComputerReplay(rawPresses) {
 
   for (const p of ordered) {
     if (p.op === 'close') {
-      allow = allow.filter((x) => !sameAllow(x, p));
+      allow = allow.filter((x) => !sameAllow(x, p, true));
       const idx = items.findIndex((x) => sameRule(x, p));
       const prev = idx >= 0 ? items[idx] : null;
       const entry = {

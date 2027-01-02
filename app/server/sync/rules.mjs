@@ -11,7 +11,7 @@ import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-at
 import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mjs';
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { sameName, wholeRef } from '../notes/same-name.mjs';
+import { openedName, sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { settingsPending, writeArchiveSettingsMark } from './archive-meta.mjs';
@@ -19,9 +19,9 @@ import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
 import {
   checkRulesCopyReady,
   noteObservedStamp,
+  prepareLocalPresses,
   pruneRulesCopyHold,
   readJournalPresses,
-  recordLocalPresses,
 } from './rules-journal.mjs';
 import {
   buildRulesDocFromPresses,
@@ -451,7 +451,7 @@ export async function commitRulesPresses(
 ) {
   const state = await readAll(archiveDir);
   const readableDocs = [state.mainParsed, ...state.copyDocs].filter(Boolean);
-  const { allPresses, maxStamp } = recordLocalPresses(archiveDir, rawPresses, readableDocs, {
+  const prepared = prepareLocalPresses(archiveDir, rawPresses, readableDocs, {
     nowMs,
     mtimes: state.mtimes,
   });
@@ -463,12 +463,13 @@ export async function commitRulesPresses(
     sharedNotesClosedOnce !== undefined
       ? Boolean(sharedNotesClosedOnce)
       : readableDocs.some((d) => Boolean(d.sharedNotesClosedOnce));
-  const doc = buildRulesDocFromPresses(allPresses, {
+  const doc = buildRulesDocFromPresses(prepared.allPresses, {
     allowedUnisolatedAgents: agents,
     sharedNotesClosedOnce: shared,
-    updatedMs: maxStamp,
+    updatedMs: prepared.maxStamp,
   });
   await writeRulesFile(archiveDir, doc, { updateMark });
+  prepared.commit();
   return doc;
 }
 
@@ -483,7 +484,7 @@ function sameRuleMetadata(a, b) {
   );
 }
 
-function findMatchingRule(list, target) {
+function findMatchingRule(list, target, { isAllow = false } = {}) {
   return list.find((x) => {
     if (isChapterRuleRef(target.ref)) return isChapterRuleRef(x.ref) && sameChapterRule(x, target);
     if (target.ref.startsWith('h-')) {
@@ -492,7 +493,7 @@ function findMatchingRule(list, target) {
       return (fA && fB ? fA.some((f) => fB.includes(f)) : !fA && !fB)
         && ['was', 'id'].every((k) => !x[k] || !target[k] || x[k] === target[k]);
     }
-    if (isFiled(target.ref)) return sameName(x.ref) === sameName(target.ref);
+    if (isFiled(target.ref)) return isAllow ? openedName(x.ref) === openedName(target.ref) : sameName(x.ref) === sameName(target.ref);
     return x.ref === target.ref;
   }) || null;
 }
@@ -590,7 +591,7 @@ export async function commitRulesDiff(
     }
   }
   for (const a of targetAllow) {
-    const match = findMatchingRule(projected.allow, a);
+    const match = findMatchingRule(projected.allow, a, { isAllow: true });
     if (!match || !sameRuleMetadata(match, a) || match.ref !== a.ref) {
       rawPresses.push({
         op: 'allow',
@@ -607,7 +608,7 @@ export async function commitRulesDiff(
     }
   }
   for (const a of projected.allow) {
-    if (!findMatchingRule(targetAllow, a) && !findMatchingRule(targetItems, a)) {
+    if (!findMatchingRule(targetAllow, a, { isAllow: true }) && !findMatchingRule(targetItems, a)) {
       rawPresses.push({
         op: 'revoke',
         ref: a.ref,

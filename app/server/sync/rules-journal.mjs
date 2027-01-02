@@ -228,10 +228,10 @@ function writeJournalSync(archiveDir, journal) {
 }
 
 /**
- * Record one or more explicit presses on THIS computer into its local app-data journal, assigning
- * strictly monotonic stamps above all observed presses and docs.
+ * Prepare stamped presses on THIS computer without writing to disk yet, so callers can persist
+ * `privacy/exclusions.json` first and only commit the local journal if the write succeeds.
  */
-export function recordLocalPresses(
+export function prepareLocalPresses(
   archiveDir,
   rawPresses,
   knownDocs = [],
@@ -260,11 +260,24 @@ export function recordLocalPresses(
   }
   const journalPresses = unionPresses(journal.presses, stamped);
   const nextJournal = { version: 3, highWater: floor, presses: journalPresses };
-  if (stamped.length > 0) {
-    writeJournalSync(archiveDir, nextJournal);
-  }
   const allPresses = unionPresses(journalPresses, ...docSets);
-  return { presses: stamped, journalPresses, allPresses, maxStamp: floor };
+  return {
+    presses: stamped,
+    journalPresses,
+    allPresses,
+    maxStamp: floor,
+    commit: () => (stamped.length > 0 ? writeJournalSync(archiveDir, nextJournal) : true),
+  };
+}
+
+/**
+ * Record one or more explicit presses on THIS computer into its local app-data journal, assigning
+ * strictly monotonic stamps above all observed presses and docs.
+ */
+export function recordLocalPresses(archiveDir, rawPresses, knownDocs = [], opts = {}) {
+  const prepared = prepareLocalPresses(archiveDir, rawPresses, knownDocs, opts);
+  prepared.commit();
+  return prepared;
 }
 
 /** Remember an observed press stamp in this computer's high-water mark so skewed clocks never regress. */
