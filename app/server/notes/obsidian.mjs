@@ -36,6 +36,7 @@ import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { dayAtHead } from '../../ui/js/mind/day-names.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
+import { noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { lastNumberIn } from '../manuscripts/paths.mjs';
@@ -1218,6 +1219,16 @@ export async function importObsidianVault(
 
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
     const notesRoot = notesRootDir(archiveDir);
+    const importedOwnFiles = new Set();
+    const importedOwnFolders = new Set();
+    const rememberImportedNotePath = (relUnderNotes) => {
+      if (!relUnderNotes) return;
+      importedOwnFiles.add(relUnderNotes);
+      const parts = relUnderNotes.split('/');
+      for (let i = 1; i < parts.length; i += 1) {
+        importedOwnFolders.add(parts.slice(0, i).join('/'));
+      }
+    };
     await mapConcurrent(notesBucket, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
       if (isStopping()) return;
       try {
@@ -1255,6 +1266,10 @@ export async function importObsidianVault(
           }
           // It keeps the day you last wrote in it: your notes stand in that order, and not as they happened to be copied.
           if (file.mtimeMs > 0) await fsp.utimes(targetAbs, new Date(), new Date(file.mtimeMs)).catch(() => {});
+          const writtenRel = toArchiveRelPosix(archiveDir, targetAbs);
+          if (writtenRel.startsWith('memory/notes/')) {
+            rememberImportedNotePath(writtenRel.slice('memory/notes/'.length));
+          }
         };
 
         if (cls.status === 'same') {
@@ -1354,6 +1369,13 @@ export async function importObsidianVault(
         emitProgress(file.folder);
       }
     });
+
+    if (importedOwnFiles.size > 0 || importedOwnFolders.size > 0) {
+      await noteOwnAppPaths(archiveDir, {
+        folders: [...importedOwnFolders],
+        files: [...importedOwnFiles],
+      }).catch(() => {});
+    }
 
     // ----- 2. Process `daybook` bucket (chunked fail-closed privacy batching, atomic per-file writes) -----
     if (daybookBucket.length > 0 && !isStopping()) {

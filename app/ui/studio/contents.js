@@ -2,6 +2,7 @@
 // is. Going through it moves the page behind; moving something in it moves the words. Below it, the one chosen.
 import { offer, OPEN } from '../js/mind/templates.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
+import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { inSight, putBack } from '../js/in-sight.js';
 import { lay, mark as only } from './rows.js';
@@ -86,10 +87,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -319,7 +316,23 @@ export function makeContents(o) {
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
     if (g.r.heading != null) { const s = section(state, g.r.i), l = kin(headings(state, s), g.r.heading), i = l.indexOf(g.r.heading), to = g.to ? l.indexOf(g.to.heading) : l.length; return settle(moveHeading(state, s, g.r.heading, (to > i ? to - 1 : to) - i), g.r); }
     if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { send(t, g.r); draw(`s${g.r.s.n}.${to}`); } return; }
-    const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { send(t, g.r); draw(g.r.key); see(rows[on]); }
+    const t = move(state, g.r.i, g.to ? g.to.i : l.length);
+    if (t) {
+      if (embedded) {
+        const curPos = state.selection.main.head, curCh = section(state, indexAt(state, curPos)), curOff = curCh ? curPos - curCh.pos : 0;
+        const scRect = view.scrollDOM.getBoundingClientRect(), curCoords = view.coordsAtPos(curPos);
+        const anchorRel = curCoords && curCoords.top >= scRect.top && curCoords.bottom <= scRect.bottom
+          ? Math.max(0, Math.round(curCoords.top - scRect.top))
+          : Math.round(scRect.height * 0.42);
+        const preview = state.update(t);
+        const nextCh = curCh && sectionOf(preview.state, curCh.kind, curCh.n);
+        const nextPos = nextCh ? Math.min(nextCh.end, nextCh.pos + Math.max(0, curOff)) : preview.changes.mapPos(curPos, 1);
+        send({ ...t, selection: { anchor: nextPos }, effects: EditorView.scrollIntoView(nextPos, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
+        draw(g.r.key, true);
+        return;
+      }
+      send(t, g.r); draw(g.r.key); see(rows[on]);
+    }
   }
   list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));
   list.addEventListener('focus', () => { gap.hidden = true; });
@@ -327,16 +340,26 @@ export function makeContents(o) {
 
   let openedAt = null, pendingQuiet = false;
   const origin = () => (openedAt ?? st().selection.main.head);
-  function shut({ reason = 'program', restoreFocus = true } = {}) {
+  function shut({ reason = 'program', restoreFocus = true, event = null } = {}) {
     const quiet = pendingQuiet;
     pendingQuiet = false;
     if (!open) return;
     if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur();
     commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard();
     if (embedded) return;
+    // Measure the character under a direct click on manuscript prose BEFORE closing shifts the page back.
+    let clickedPos = null;
+    if (reason === 'outside-page' && event?.button === 0 && event.target?.closest?.('.writing-page .cm-content')) {
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos != null) clickedPos = pos;
+    }
     open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.();
     const target = quiet || reason === 'outside-page' ? null : from;
-    o.onClose(target, { reason, restoreFocus });
+    o.onClose(target, { reason, restoreFocus: clickedPos != null ? false : restoreFocus });
+    if (clickedPos != null) {
+      view.dispatch({ selection: { anchor: clickedPos } });
+      view.focus();
+    }
   }
   const reg = registerOverlay({
     el,
@@ -402,8 +425,18 @@ export function makeContents(o) {
     pendingQuiet = Boolean(quiet);
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
+  function syncHere() {
+    if (!open || !embedded || drag || editingKey || switching || editingBook || tab !== 'chapters') return;
+    if (el.contains(document.activeElement)) return;
+    const state = st(), cur = indexAt(state, state.selection.main.head), s = section(state, cur);
+    if (!s) return;
+    const wantKey = (s.kind === 'part' ? 'p' : 'c') + s.n;
+    const hereRow = rows.find((r) => r.el?.classList.contains('here'));
+    if (hereRow?.key === wantKey && rows[on]?.key === wantKey) return;
+    draw(wantKey, false);
+  }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); getNames().fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, syncHere, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); reg.destroy(); clearTimeout(wait); removeEventListener('pagehide', onPageHide); document.removeEventListener('visibilitychange', onVis); notes.destroy(); el.remove(); } };
 }
