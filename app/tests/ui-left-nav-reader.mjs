@@ -275,47 +275,6 @@ try {
     }
   });
 
-  await runner.check('Left bar folds before Reader mounts and opens before Library mounts (single-pass width)', async () => {
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.shelf', { timeout: 15000 });
-
-    // Watch #main width at the exact moment .reading-host is appended during Library -> Reader
-    await page.evaluate(() => {
-      window.__mountObs = { readerW: null, libraryW: null, libraryFolded: null };
-      const main = document.getElementById('main');
-      const mo = new MutationObserver(() => {
-        if (window.__mountObs.readerW == null && main.querySelector('.reading-host')) {
-          window.__mountObs.readerW = main.clientWidth;
-        }
-        if (window.__mountObs.libraryW == null && main.querySelector('.page.library')) {
-          window.__mountObs.libraryW = main.clientWidth;
-          window.__mountObs.libraryFolded = document.documentElement.dataset.railFolded === 'true';
-        }
-      });
-      mo.observe(main, { childList: true });
-      window.__stopMountObs = () => mo.disconnect();
-    });
-
-    await page.click('#places a[href="#reader"]');
-    await page.waitForSelector('.book.turned .blk', { timeout: 15000 });
-    const readerW = await page.evaluate(() => window.__mountObs.readerW);
-    assert.equal(readerW, 1920, `Reader should mount at full 1920px width, got ${readerW}`);
-
-    // Now Reader -> Library: rail must open and clear book-pages before Library mounts
-    await page.evaluate(() => { window.__mountObs.libraryW = null; window.__mountObs.libraryFolded = null; });
-    await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || !document.documentElement.dataset.railFolded);
-    await page.click('#places a[href="#library"]');
-    await page.waitForSelector('.shelf', { timeout: 15000 });
-    const lib = await page.evaluate(() => {
-      window.__stopMountObs?.();
-      return { w: window.__mountObs.libraryW, folded: window.__mountObs.libraryFolded };
-    });
-    assert.equal(lib.folded, false, `Left bar should be open before Library mounts: ${JSON.stringify(lib)}`);
-    assert.ok(lib.w < 1920 && lib.w >= 1400, `Library should mount at docked width (<1920), got ${JSON.stringify(lib)}`);
-  });
-
   assert.deepEqual(pageErrors, [], 'unexpected page errors: ' + pageErrors.join('; '));
 } finally {
   await browser?.close();

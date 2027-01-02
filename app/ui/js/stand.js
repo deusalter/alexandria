@@ -344,6 +344,18 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!p) return;
     if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(c.selected); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
+  let dead = false, measure = null, wait = 0, frame = 0;
+  el._leave = () => {
+    dead = true;
+    clearTimeout(wait);
+    cancelAnimationFrame(frame);
+    if (watch) { watch.disconnect(); watch = null; }
+    if (measure) { measure.disconnect(); measure = null; }
+    rows = [];
+    rowByEl = new WeakMap();
+    rowByBook.clear();
+    shown.clear();
+  };
   el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
@@ -354,13 +366,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     ? Promise.all(missing.map(f => document.fonts.load(f))).then(() => { for (const f of missing) loadedFonts.add(f); }).catch(() => {})
     : Promise.resolve();
   readyFonts.then(() => {
-    if (!el.isConnected) return;
+    if (dead || !el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    let wait = 0, frame = 0;
-    const redraw = () => { wait = 0; frame = 0; if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
-    const measure = new ResizeObserver(() => {
-      if (!el.isConnected) { measure.disconnect(); return; }
+    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    measure = new ResizeObserver(() => {
+      if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
       clearTimeout(wait); cancelAnimationFrame(frame);
       if (units() !== lastU) frame = requestAnimationFrame(redraw);
       else wait = setTimeout(redraw, 90);

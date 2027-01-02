@@ -2742,12 +2742,35 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     ctx.save();
     ctx.clip(shoulder);
     if (isEngine) {
+      // PAPER ENGINE: Copperplate line-engraved folded-paper unburnt taper with degree graduations & gules collar.
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.46);
-      ctx.lineWidth = 1.05 * u;
-      for (let y = uy0 + 6; y < book.waxBaseY - 3; y += 6 * u) {
-        ctx.beginPath(); ctx.moveTo(book.waxX + 2, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
+      // Center vertical paper-fold crease line
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.36 : 0.30);
+      ctx.lineWidth = 0.85 * u;
+      ctx.beginPath();
+      ctx.moveTo(book.waxX, uy0);
+      ctx.lineTo(book.waxX, book.waxBaseY);
+      ctx.stroke();
+      // Right-flank copperplate horizontal hatching
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.48);
+      ctx.lineWidth = 1.0 * u;
+      for (let y = uy0 + coneH + 4; y < book.waxBaseY - 3; y += 5 * u) {
+        ctx.beginPath(); ctx.moveTo(book.waxX + 1.5, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
+      }
+      // Left-flank vernier degree graduation ticks
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.54 : 0.50);
+      let gi = 0;
+      for (let y = book.waxBaseY - 6 * u; y > uy0 + coneH + 4 * u; y -= 6 * u, gi++) {
+        const len = (gi % 5 === 0 ? 0.34 : 0.18) * book.waxW;
+        ctx.beginPath(); ctx.moveTo(ux0, y); ctx.lineTo(ux0 + len, y); ctx.stroke();
+      }
+      // Gules index band near the foot
+      if (book.waxH > 38 * u) {
+        const by = book.waxBaseY - Math.min(18 * u, book.waxH * 0.16);
+        const bh = Math.max(5, 6.5 * u);
+        ctx.fillStyle = rgbStr(pal.accent, pal.isDark ? 0.84 : 0.88);
+        ctx.fillRect(ux0, by, book.waxW, bh);
       }
     } else if (isHabitus) {
       // HABITUS: Lithographic stone stipple-shaded unburnt taper with stage-micrometer scale ticks & pinned carmine collector's slip.
