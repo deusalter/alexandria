@@ -12,7 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -1000,10 +1000,11 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
       partCounter++;
-      const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
+      const rawPartTitle = partTitles.get(partKey);
+      const partName = smartTypography ? smartenText(rawPartTitle) : rawPartTitle;
       const partId = `part-${String(partCounter).padStart(2, '0')}`;
       const partHref = `${partId}.xhtml`;
-      const numbered = isPartHeading(partName, { asHeading: true }), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
+      const numbered = hasPartNumber(rawPartTitle), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
       const partXhtml = wrapXhtml({
         title: said,
         lang, dir,

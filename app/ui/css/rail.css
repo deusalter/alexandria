@@ -679,7 +679,7 @@ html[data-nav="left"] #rail-here.is-studio .rh-chapters {
 }
 html[data-nav="left"] #rail-here.is-studio .rh-studio-drawer {
   flex: 1 1 0;
-  min-height: 0;
+  min-height: calc(210 * var(--u));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -822,7 +822,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes
   padding: var(--s-1) var(--rail-pad);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: calc(76 * var(--u));
   max-height: 52%;
   overflow-y: auto;
   overflow-x: hidden;

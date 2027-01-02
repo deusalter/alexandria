@@ -11,7 +11,7 @@ import {
   surnameOf,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { eastFace, inScripts, localeOf } from './docx-script.mjs';
 import { bookWay, lineWay, setChapterWays } from './script.mjs';
 import { buildZip } from './zip.mjs';
@@ -1319,7 +1319,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}, previ
     if (opensPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
+      const partLabel = hasPartNumber(rawPartTitle)
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       bodyParas.push(renderParagraph(renderTextRun(smartTypography ? smartenText(partLabel) : partLabel), {

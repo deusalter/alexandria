@@ -22,7 +22,7 @@ import {
 } from './scholar-citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
 import { getStyleXml } from '../scholar/styles.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
 function yamlScalar(value) {
@@ -385,7 +385,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}, p
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
+      const partLabel = hasPartNumber(rawPartTitle)
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       sections.push(`## ${partLabel}`);

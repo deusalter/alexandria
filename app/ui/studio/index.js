@@ -758,8 +758,8 @@ export function mount(host, route, ctx) {
   }
   function key(e) {
     if (dead || !view || (e.target.closest?.('.faces') && !e.altKey && !e.ctrlKey && !e.metaKey) || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
-    if (exportBox) { if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; if (exportPress?.key?.(e)) return true; return !exportBox.contains(e.target); }
     if (e.key === 'Escape' && menuOpen()) { closeMenu(); return true; }
+    if (exportBox) { if (exportPress?.key?.(e)) return true; if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; return !exportBox.contains(e.target); }
     if (selection?.key(e)) return true;
     if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false;
     if (asked) {

@@ -625,7 +625,34 @@ try {
     assert.match(failedText, /Could not check/, 'failed probe marks remembered row quietly: ' + failedText);
     assert.match(failedText, /2\.2\.0/, 'failed probe keeps last-known version beside the note: ' + failedText);
 
+    // 5. When ONLY /api/mcp/external fails, remembered own-window state says "Could not check" and Off still sends disconnect even if cached as Off.
     failAgents = false;
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.own.last', {
+        available: true,
+        readable: { summary: 'All of your library' },
+        agents: [{ id: 'claude', installed: true, connected: false, leftBehind: false, scope: null, projects: [], byHand: false, problem: null, busy: null, toAdd: [], toRemove: [] }],
+      });
+    });
+    let disconnectCalls = 0;
+    await page.unroute('**/api/mcp/external**');
+    await page.route('**/api/mcp/external/disconnect', (r) => {
+      disconnectCalls++;
+      return r.fulfill({ json: {
+        available: true,
+        readable: { summary: 'All of your library' },
+        agents: [{ id: 'claude', installed: true, connected: false, leftBehind: false, scope: null, projects: [], byHand: false, problem: null, busy: null, toAdd: [], toRemove: [] }],
+      } });
+    });
+    await page.route('**/api/mcp/external', (r) => r.fulfill({ status: 500, json: { error: 'External check failed' } }));
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"] .own-said:has-text("Could not check")');
+    assert.match(await page.locator('.own-reads').textContent(), /Could not check/, 'own-window summary notes check failure');
+    await page.locator('.set-agent[data-agent="claude"] .choice [data-id="off"]').click();
+    await page.waitForFunction(() => document.querySelector('.set-agent[data-agent="claude"] .own-said')?.textContent?.trim() === '');
+    assert.equal(disconnectCalls, 1, 'Off sends disconnect even when remembered as Off after a failed own-window check');
+
+    await page.unroute('**/api/mcp/external/disconnect');
     await page.unroute('**/api/mcp/external**');
     await page.unroute('**/api/agents**');
   });
