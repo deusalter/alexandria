@@ -35,7 +35,7 @@ function placesIn(el, wide) {
   (function walk(p) {
     for (const n of p.childNodes) {
       if (n.nodeType === 3) text(n); else if (n.nodeType !== 1 || n.matches('.pn, .leaf-no, .attribution')) continue;
-      else if (n.matches('.fnref')) { const c = getComputedStyle(n); x += n.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight); }
+      else if (n.matches('.fnref, .mark-sign')) { const c = getComputedStyle(n); x += n.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight); }
       else if (n.matches('[data-x], br, ruby, img, button')) fine = false;
       else { const was = key; chain.push(n); key += '>' + n.tagName + '.' + n.className; walk(n); chain.pop(); key = was; }
     }

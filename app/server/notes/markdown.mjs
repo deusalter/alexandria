@@ -1816,6 +1816,66 @@ function addressLike(was, target, angled) {
  * `{ target: string }` to replace ONLY the link's target path portion.
  * `edits` says what went where: [{ start, end, replacement }], the last first.
  */
+/**
+ * When a note opens (after optional front matter and blank lines) with a level-1 heading
+ * whose text IS `oldName`, replace ONLY that heading's words with `newName`.
+ * Preserves front matter, line endings, trailing `#`, and everything else byte-for-byte.
+ * Leaves any heading that says something else (or any deeper heading / non-heading first block) untouched.
+ */
+export function renameLeadingHeading(content, oldName, newName) {
+  const src = String(content || '');
+  const oldClean = String(oldName || '').trim().normalize('NFC');
+  const newClean = String(newName || '').trim();
+  if (!oldClean || !newClean || oldClean === newClean.normalize('NFC')) {
+    return { content: src, changed: false };
+  }
+  const { bodyOffset } = parseFrontMatter(src);
+  let pos = bodyOffset;
+  while (pos < src.length) {
+    const nl = src.indexOf('\n', pos);
+    const end = nl < 0 ? src.length : nl + 1;
+    if (/^[ \t]*\r?\n?$/.test(src.slice(pos, end))) {
+      pos = end;
+      continue;
+    }
+    break;
+  }
+  if (pos >= src.length) return { content: src, changed: false };
+
+  const nl = src.indexOf('\n', pos);
+  const lineEnd = nl < 0 ? src.length : nl;
+  const rawLine = src.slice(pos, lineEnd);
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+  const atx = /^( {0,3}#[ \t]+)(.+?)([ \t]+#+)?([ \t]*)$/.exec(line);
+  if (atx) {
+    if (atx[2].trim().normalize('NFC') !== oldClean) return { content: src, changed: false };
+    const replacement = `${atx[1]}${newClean}${atx[3] || ''}${atx[4]}`;
+    return {
+      content: src.slice(0, pos) + replacement + src.slice(pos + line.length),
+      changed: true,
+    };
+  }
+
+  if (nl >= 0 && !/^\s*(?:[#>|]|[*+-](?:\s|$)|\d+\.)/.test(line)) {
+    const nextStart = nl + 1;
+    const nextNl = src.indexOf('\n', nextStart);
+    const nextEnd = nextNl < 0 ? src.length : nextNl;
+    const nextLine = src.slice(nextStart, nextEnd).replace(/\r$/, '');
+    if (/^ {0,3}={3,}[ \t]*$/.test(nextLine) && line.trim().normalize('NFC') === oldClean) {
+      const lead = line.slice(0, line.length - line.trimStart().length);
+      const trail = line.slice(line.trimEnd().length);
+      const replacement = `${lead}${newClean}${trail}`;
+      return {
+        content: src.slice(0, pos) + replacement + src.slice(pos + line.length),
+        changed: true,
+      };
+    }
+  }
+
+  return { content: src, changed: false };
+}
+
 export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
   const parsed = parseMarkdown(text);

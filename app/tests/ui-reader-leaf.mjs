@@ -249,6 +249,75 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 1, 'reverse horizontal trackpad swipe turns back');
 });
 
+await check('every discrete mouse-wheel notch counts (2 notches = 2 pages, 3 = 3), while trackpad inertia drift still turns one', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
+  const sheetOf = () => p.evaluate(() => AX.state.page.flow.place().sheet);
+  const settled = () => p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
+  equal(await sheetOf(), 1, 'starts at sheet 1');
+
+  // Two quick mouse-wheel notches (50 ms apart) advance two sheets.
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
+  });
+  await settled();
+  equal(await sheetOf(), 3, 'two quick wheel notches turn two pages');
+
+  // Three quick mouse-wheel notches (40 ms apart) advance three sheets.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    for (let i = 0; i < 3; i++) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+      if (i < 2) await new Promise((r) => setTimeout(r, 40));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 6, 'three quick wheel notches turn three pages');
+
+  // Two quick DOM_DELTA_LINE notches turn back two sheets.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, deltaMode: 1, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, deltaMode: 1, bubbles: true, cancelable: true }));
+  });
+  await settled();
+  equal(await sheetOf(), 4, 'two quick line-mode notches turn back two pages');
+
+  // A smooth trackpad swipe with a long inertia drift tail turns only one sheet.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    const drift = [10, 24, 40, 50, 44, 38, 32, 27, 22, 18, 15, 12, 10, 8, 6, 4, 3, 2, 1];
+    for (const dy of drift) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 5, 'trackpad swipe + long inertia drift turns only one page');
+
+  // Even a fast trackpad flick whose first frame exceeds 80 px and decays turns only one sheet.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    const flick = [92, 84, 70, 52, 36, 22, 12, 6, 2];
+    for (const dy of flick) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 6, 'fast decaying trackpad flick turns only one page');
+});
+
 await check('narrow single-page turns forward and backward, and marks appear on the turning leaf', async () => {
   // Narrow single-page window (760x800).
   const n = await t.page('#reader/t-moby-dick-42', { w: 760, h: 800, reduced: false, init: keepsNothing });
@@ -300,7 +369,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
-  await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
+  await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
   const cdp = await p.context().newCDPSession(p);
   await cdp.send('Performance.enable');

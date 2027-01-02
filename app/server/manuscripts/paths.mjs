@@ -6,7 +6,7 @@ import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { joinShared } from './shared-numbers.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, numberInName, originalNameOf } from '../sync/names.mjs';
-import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
+import { copyOfChapter, isKeptFromObsidian, knownComputerNames } from '../sync/pages.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 
 export { numberInName };
@@ -404,12 +404,13 @@ export async function discoverUnlistedChapters(
     usedKeys.add(fileNameKey(f));
   }
 
+  const knownHosts = await knownComputerNames(archiveDir);
   const candidates = [];
   for (const fileName of mdFiles) {
     if (usedKeys.has(fileNameKey(fileName))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
-    if (copyOfChapter(fileName, mdFiles) !== null) continue;
+    if (copyOfChapter(fileName, mdFiles, { knownHosts }) !== null) continue;
     if (declaredNs.has(numberInName(fileName)) && !isKeptFromObsidian(fileName)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;

@@ -9,6 +9,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -115,7 +116,7 @@ try {
     const startTheme = await page.evaluate(() => document.documentElement.dataset.theme);
     await pressShortcut(page, 't', { waitGuard: true });
     await page.waitForFunction((prev) => document.documentElement.dataset.theme !== prev, startTheme, { timeout: 4000 });
-    await page.locator('#to-settings').click();
+    await nav.clickHead(page, '#to-settings');
     await page.locator('.look[data-id="proof"]').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', undefined, { timeout: 4000 });
   });
@@ -196,7 +197,7 @@ try {
     await page.waitForSelector('.page.library', { timeout: 6000 });
     await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.page.reader', { timeout: 6000 });
-    await page.locator('#places a[href="#human-memory"]').click();
+    await nav.place(page, '#human-memory');
     await page.waitForSelector('.page.nts', { timeout: 6000 });
 
     // Back button -> #reader
