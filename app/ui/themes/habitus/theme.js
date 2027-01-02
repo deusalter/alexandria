@@ -50,26 +50,76 @@ function yearLabel(w) {
   return /^\d{3,4}$/.test(s) ? s : '';
 }
 
-/** Conservative bottom y-coordinate of spine lettering so slips & linen ties never touch 1-line
- *  titles or wider manuscript faces (Literata) when case-mode rows are compact. */
-function spineSafeTop(book, b, look, { gap = 10, bottomReserve = 12, fontFactor = 1.12 } = {}) {
-  const { u, measure } = look;
-  const free = kit.spineFreeBand(book, b, look, { gap, bottomReserve });
-  const sp = book.querySelector('.st-spine');
-  const txt = sp?.querySelector(':scope > span')?.textContent?.trim() || '';
-  if (!sp || !txt || !measure || !b.h) return { freeTop: free.freeTop, freeBot: free.freeBot, freeH: free.freeH };
-  const px = parseFloat(sp.style.fontSize) || b.px || 14 * u;
-  const insetTop = Math.max(13 * u, b.h * 0.046);
-  const avail = Math.max(12, b.h - insetTop * 2);
-  const full = measure(txt, px) * fontFactor;
-  // If the full single-line title can fit inside avail without wrapping, CSS may render it on 1 line.
-  const singleReach = full <= avail * 1.08 ? Math.min(avail, full + 8) : 0;
-  // For multi-line titles (especially in wider Literata), scale spineFreeBand's estimate conservatively.
-  const multiReach = Math.min(avail, Math.max(0, free.textBot - insetTop) * (fontFactor > 1.15 ? 1.16 : 1.06) + 4);
-  const safeBot = insetTop + Math.max(singleReach, multiReach);
-  const freeTop = Math.max(free.freeTop, safeBot + gap);
-  const freeBot = b.h - bottomReserve;
-  return { freeTop, freeBot, freeH: Math.max(0, freeBot - freeTop) };
+/** Measures the drawn title bottom on every mounted standing spine (batched read, then batched write)
+ *  strictly after fonts have loaded, placing a taped year slip ONLY in what is free below the last
+ *  letter plus >= 8 px (otherwise no slip), and linen ties ONLY in free space below manuscript titles. */
+function placeCabinetDetails(books, measured, h) {
+  const pending = [];
+  for (const item of books) {
+    const el = item?.el;
+    if (!el || !el.isConnected || !el._hbSpec || measured.has(el)) continue;
+    pending.push(el);
+  }
+  if (!pending.length) return;
+  const range = document.createRange();
+  // Batched READ phase: measure the actual drawn last-letter bottom inside each spine
+  const reads = pending.map(el => {
+    const sp = el.querySelector('.st-spine');
+    const span = sp?.querySelector(':scope > span');
+    if (!sp || !span || !span.textContent.trim()) return { el, textBot: Infinity };
+    const localBot = sp.offsetTop + span.offsetTop + span.offsetHeight;
+    range.selectNodeContents(span);
+    const tr = range.getBoundingClientRect();
+    const br = el.getBoundingClientRect();
+    const rangeBot = tr.height > 0 && br.height > 0 ? tr.bottom - br.top : 0;
+    return { el, textBot: Math.max(localBot, rangeBot) };
+  });
+  // Batched WRITE phase: place slips/ties strictly below the drawn last letter + >= 8 px, or omit
+  for (const { el, textBot } of reads) {
+    measured.add(el);
+    el.querySelector('.hb-slip')?.remove();
+    el.querySelector('.hb-ties')?.remove();
+    const { isMs, yr, w: bw, h: bh, u, small } = el._hbSpec;
+    if (!Number.isFinite(textBot) || textBot >= bh) continue;
+    if (isMs) {
+      const gap = Math.max(8, Math.round((small ? 9 : 12) * u));
+      const bottomReserve = Math.round((small ? 10 : 16) * u);
+      const freeTop = Math.ceil(textBot) + gap;
+      const freeBot = bh - bottomReserve;
+      const freeH = freeBot - freeTop;
+      const minStep = (small ? 16 : 22) * u;
+      if (freeH >= minStep) {
+        const count = Math.min(2, Math.max(1, Math.floor(freeH / minStep)));
+        const step = freeH / (count + 1);
+        const ys = Array.from({ length: count }, (_, i) => Math.round(freeTop + step * (i + 1)));
+        el.prepend(makeLinenTies(ys, u, small));
+      }
+    } else if (yr) {
+      const bottomReserve = Math.round((small ? 7 : 10) * u);
+      const gap = Math.max(9, Math.round(9 * u));
+      const freeTop = Math.ceil(textBot) + gap;
+      const freeBot = bh - bottomReserve;
+      const freeH = freeBot - freeTop;
+      const minH = Math.round((small ? 17 : 22) * u);
+      const maxH = Math.round((small ? 24 : 34) * u);
+      const slipW = Math.round(bw - (small ? 4.5 : 7) * u);
+      const minPx = (small ? 7.4 : 8.2) * u;
+      const px = Math.min((small ? 9.4 : 11) * u, (slipW - 5) / Math.max(2.4, yr.length * 0.60));
+      if (freeH >= minH && slipW >= 18 * u && px >= minPx) {
+        const slipH = Math.round(Math.min(freeH, maxH));
+        el.prepend(h('span', {
+          class: 'hb-slip',
+          'aria-hidden': 'true',
+          style: {
+            width: slipW + 'px',
+            height: slipH + 'px',
+            bottom: bottomReserve + 'px',
+            fontSize: px.toFixed(1) + 'px',
+          },
+        }, yr));
+      }
+    }
+  }
 }
 
 /** Paints paired natural-linen ribbon ties horizontally across an oxblood herbarium portfolio spine,
@@ -176,6 +226,23 @@ kit.registerTheme({
     /* ---------- 1. SHELF: THE CABINET — botanical cabinet buckram, year specimen slips, herbarium portfolios, millimeter ruler ---------- */
     shelf: kit.later(() => import('./drawing.js').then(({ drawing }) => (el, ctx) => {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      let measured = new WeakSet();
+      let liveBooks = [];
+      let fontsReady = !document.fonts || (document.fonts.status === 'loaded' && document.fonts.check('400 16px "Old Standard TT"'));
+      const remeasure = () => {
+        if (!el.isConnected) return;
+        fontsReady = true;
+        measured = new WeakSet();
+        placeCabinetDetails(liveBooks, measured, h);
+      };
+      if (document.fonts) {
+        document.fonts.ready.then(remeasure);
+        const onLoaded = () => {
+          if (!el.isConnected) { document.fonts.removeEventListener('loadingdone', onLoaded); return; }
+          remeasure();
+        };
+        document.fonts.addEventListener('loadingdone', onLoaded);
+      }
       kit.stand(el, ctx, {
         spine: { font: '400 "Old Standard TT"' }, cover: { font: 'italic 400 "Old Standard TT"' }, air: 60,
         dress(book, w, b, look) {
@@ -198,51 +265,13 @@ kit.registerTheme({
                 if (author) book.insertBefore(plate, author); else book.append(plate);
               }
             } else if (!b.flat && !w.offered) {
-              if (isMs) {
-                // Oxblood herbarium portfolio: paired natural-linen ribbon ties strictly in free space below lettering
-                // (manuscripts render in Literata, wider than Old Standard TT).
-                const gap = (small ? 11 : 15) * u;
-                const bottomReserve = (small ? 10 : 16) * u;
-                const safe = spineSafeTop(book, b, look, { gap, bottomReserve, fontFactor: 1.24 });
-                const minStep = (small ? 16 : 22) * u;
-                if (safe.freeH >= minStep) {
-                  const count = Math.min(2, Math.max(1, Math.floor(safe.freeH / minStep)));
-                  const step = safe.freeH / (count + 1);
-                  const ys = Array.from({ length: count }, (_, i) => Math.round(safe.freeTop + step * (i + 1)));
-                  book.prepend(makeLinenTies(ys, u, small));
-                }
-              } else {
+              if (!isMs) {
                 book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));
-                // Taped cream collector's specimen slip at the foot carrying the book's year set horizontally;
-                // omitted when the book has no year OR when the spine has no free room below the title.
-                const yr = yearLabel(w);
-                if (yr && !b.label) {
-                  const bottomReserve = (small ? 7 : 10) * u;
-                  const slipW = Math.round(b.w - (small ? 4.5 : 7) * u);
-                  const minPx = (small ? 7.4 : 8.2) * u;
-                  const px = Math.min((small ? 9.4 : 11) * u, (slipW - 5) / Math.max(2.4, yr.length * 0.60));
-                  const safe = spineSafeTop(book, b, look, {
-                    gap: (small ? 9 : 12) * u,
-                    bottomReserve,
-                    fontFactor: 1.12,
-                  });
-                  const minH = (small ? 17 : 22) * u;
-                  if (slipW >= 18 * u && px >= minPx && safe.freeH >= minH) {
-                    const slipH = Math.round(Math.min(safe.freeH - 2 * u, (small ? 24 : 34) * u));
-                    const slip = h('span', {
-                      class: 'hb-slip',
-                      'aria-hidden': 'true',
-                      style: {
-                        width: slipW + 'px',
-                        height: slipH + 'px',
-                        bottom: Math.round(bottomReserve) + 'px',
-                        fontSize: px.toFixed(1) + 'px',
-                      },
-                    }, yr);
-                    book.prepend(slip);
-                  }
-                }
               }
+              // Title lays out first in the full spine height; slip / linen ties are placed strictly after
+              // measuring the drawn title in lit() once fonts have loaded.
+              const yr = isMs || b.label ? '' : yearLabel(w);
+              if (isMs || yr) book._hbSpec = { isMs, yr, w: b.w, h: b.h, u, small };
             }
           }
           if (far(w) > 0 && !isMs) book.append(h('i', { class: 'hb-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
@@ -250,6 +279,10 @@ kit.registerTheme({
           if (!w.offered && !isMs && (far(w) > 0 || /^(?:reading|read)$/i.test(w.status || '') || (opened > 0 && (Date.now() - opened) / 864e5 <= 21))) book.append(h('i', { class: 'hb-mark hb-h', 'aria-hidden': 'true' }));
         },
         row: (at, look) => { if (!ctx.plate && !ctx.alone) drawRuler(at, look); },
+        lit(books) {
+          liveBooks = books;
+          if (fontsReady) placeCabinetDetails(books, measured, h);
+        },
       });
     })),
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Habitus Library shelf: engraved archival millimeter specimen ruler, botanical cabinet buckram
 // spines with taped cream collector's specimen slips carrying the book's year horizontally strictly
-// in free space below titles (and NO slip when a book has no year), oxblood herbarium-portfolio
-// manuscripts with paired natural-linen ribbon ties strictly clear of titles, and quiet per-row
-// rulers in 40 & 500-book cases across day & night at 1920x1080 and 1280x800.
+// in free space >= 8 px below the drawn last letter after fonts load (and NO slip when a book has
+// no year or no free room), oxblood herbarium-portfolio manuscripts with paired natural-linen ribbon
+// ties strictly clear of titles, across 5, 40, and 500 books in all sort orders, day & night,
+// 1920x1080 and 1280x800.
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -51,46 +52,52 @@ try {
   }
 
   const corpusJs = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-  // Populate publication years on the imported books (leaving Phaedrus explicitly yearless)
-  const YEARS = {
-    'The Divine Comedy': 1320,
-    'Emerson, Essays': 1841,
-    'Frankenstein': 1818,
-    'Leaves of Grass': 1855,
-    'Phaedrus': null,
-    'Religio Medici': 1643,
-    'On the Origin of Species': 1859,
-    'Walden': 1854,
-    'Moby-Dick': 1851,
-    'Heart of Darkness': 1899,
+  // Realistic publication years and spine thicknesses for the 10 sample books (leaving Phaedrus explicitly yearless)
+  const META = {
+    'The Divine Comedy': { year: 1320, spineMm: 30, heightMm: 230 },
+    'Emerson, Essays': { year: 1841, spineMm: 24, heightMm: 215 },
+    'Frankenstein': { year: 1818, spineMm: 22, heightMm: 218 },
+    'Leaves of Grass': { year: 1855, spineMm: 28, heightMm: 235 },
+    'Phaedrus': { year: null, spineMm: 18, heightMm: 195 },
+    'Religio Medici': { year: 1643, spineMm: 20, heightMm: 205 },
+    'On the Origin of Species': { year: 1859, spineMm: 34, heightMm: 225 },
+    'Walden': { year: 1854, spineMm: 26, heightMm: 220 },
+    'Moby-Dick': { year: 1851, spineMm: 36, heightMm: 238 },
+    'Heart of Darkness': { year: 1899, spineMm: 18, heightMm: 200 },
   };
   const rowCorpus = corpusJs + `;(() => {
-    const years = ${JSON.stringify(YEARS)};
+    const meta = ${JSON.stringify(META)};
     for (const w of ALEXANDRIA.works) {
-      if (Object.prototype.hasOwnProperty.call(years, w.title)) w.year = years[w.title];
+      if (Object.prototype.hasOwnProperty.call(meta, w.title)) Object.assign(w, meta[w.title]);
     }
   })();`;
-  const LONG_TITLES = [
-    'Phaedrus',
-    'Leaves of Grass',
-    'The Divine Comedy',
+  const STRESS_TITLES = [
+    'Cantos of Aarhus',
+    'On Isotherms and Glaciers',
+    'The Mercantile Registries',
+    'On Metallurgical Crucibles',
+    'On Illuminated Stemma',
     'The Measure of Trigonometric Portolans',
     'Observations on Modern Coastal Gardening and Winter Lighthouses Along the Estuary',
     'On Attentive Inferences',
-    'Dialogues on Mnemonic Florilegia',
-    'An Account of the Voyages Undertaken for Making Discoveries in the Southern Hemisphere',
+    'Woodland Canopies',
+    'Phaedrus',
     'Moby-Dick',
     'Walden',
   ];
   const buildShelf = (n) => corpusJs + `;(() => {
-    const A = ALEXANDRIA, base = A.works.slice(), titles = ${JSON.stringify(LONG_TITLES)};
+    const A = ALEXANDRIA, base = A.works.slice(), titles = ${JSON.stringify(STRESS_TITLES)};
     const more = Array.from({ length: ${n} }, (_, i) => {
       const s = base[i % base.length];
       const mine = s.id.startsWith('ms-');
       return { ...s, id: (mine ? 'ms-' : 'w-') + 'hb-' + i,
         title: mine ? s.title : titles[i % titles.length],
-        spineMm: 16 + (i * 7) % 22, heightMm: 185 + (i * 11) % 60,
-        year: i % 4 === 0 ? null : (1700 + (i % 240)),
+        author: mine ? s.author : ('Author ' + String.fromCharCode(65 + (i % 26)) + ' ' + i),
+        authorSort: mine ? s.authorSort : (String.fromCharCode(65 + (i % 26)) + ' ' + i),
+        spineMm: 16 + (i * 7) % 24, heightMm: 180 + (i * 11) % 62,
+        year: i % 5 === 0 ? null : (1480 + (i * 19) % 520),
+        acquired: '2026-0' + ((i % 9) + 1) + '-15',
+        annotationCount: (i * 13) % 40,
         status: i === 0 ? 'reading' : i % 5 === 0 ? 'read' : 'unread',
         progress: i === 0 ? 0.35 : 0 };
     });
@@ -114,6 +121,7 @@ try {
       if (span) range.selectNodeContents(span);
       const tr = span ? range.getBoundingClientRect() : null;
       const label = (span?.textContent || '').trim().slice(0, 34);
+      const work = window.ALEXANDRIA?.get?.(b.id.replace(/^book-/, ''));
 
       const slip = b.querySelector('.hb-slip');
       if (slip) {
@@ -122,8 +130,12 @@ try {
         const yrText = slip.textContent.trim();
         slips.push({ id: b.id, label, yrText, bg: cs.backgroundColor, ink: cs.color, writingMode: cs.writingMode });
         if (!yrText) bad.push(`empty specimen slip on "${label}"`);
+        if (work && (work.year == null || work.year === '')) bad.push(`yearless book "${label}" rendered a slip`);
         if (cs.writingMode !== 'horizontal-tb') bad.push(`specimen slip not horizontal on "${label}": ${cs.writingMode}`);
-        if (tr && sr.top < tr.bottom + 0.5) bad.push(`specimen slip overlaps title "${label}" (titleBot=${Math.round(tr.bottom - br.top)} vs slipTop=${Math.round(sr.top - br.top)})`);
+        // Must clear the drawn last letter by at least 8 px (allowing 0.5px subpixel rounding)
+        if (tr && sr.top < tr.bottom + 7.5) {
+          bad.push(`specimen slip too close to title "${label}" (gap=${(sr.top - tr.bottom).toFixed(1)}px, titleBot=${Math.round(tr.bottom - br.top)} vs slipTop=${Math.round(sr.top - br.top)})`);
+        }
         if (sr.left < br.left + 0.5 || sr.right > br.right - 0.5) bad.push(`specimen slip overflows spine width on "${label}"`);
         if (slip.scrollWidth > slip.clientWidth + 2) bad.push(`year "${yrText}" clipped inside slip on "${label}" (${slip.scrollWidth} > ${slip.clientWidth})`);
       }
@@ -131,8 +143,8 @@ try {
       for (const layer of b.querySelectorAll('.hb-ties[data-bands]')) {
         const ys = String(layer.dataset.bands || '').split(',').map(Number).filter(Number.isFinite);
         for (const y of ys) {
-          if (tr && tr.top < br.top + y + 3 && tr.bottom > br.top + y - 3) {
-            bad.push(`hb-ties at y=${y} crosses manuscript title "${label}"`);
+          if (tr && br.top + y - 3 < tr.bottom + 7) {
+            bad.push(`hb-ties at y=${y} too close to manuscript title "${label}" (titleBot=${Math.round(tr.bottom - br.top)})`);
           }
         }
       }
@@ -141,7 +153,7 @@ try {
     return { overflow: shelf.scrollWidth - shelf.clientWidth, slips, bad };
   });
 
-  await runner.check('Habitus row shelf (day & night, 1920x1080 & 1280x800): archival millimeter ruler, horizontal year slips (none on yearless books), linen-tied herbarium portfolios', async () => {
+  await runner.check('Habitus row shelf (day & night, 1920x1080 & 1280x800): archival millimeter ruler, horizontal year slips >= 8px below last letter (none on yearless books), linen-tied herbarium portfolios', async () => {
     await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body: rowCorpus }));
     try {
       for (const light of ['night', 'day']) {
@@ -150,7 +162,7 @@ try {
           await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=habitus&light=${light}#library`, { waitUntil: 'domcontentloaded' });
           await page.waitForSelector('.st-book');
           await page.evaluate(() => document.fonts.ready);
-          await page.waitForTimeout(150);
+          await page.waitForTimeout(160);
 
           const data = await page.evaluate(() => {
             const shelf = document.querySelector('.page.library .shelf.stand');
@@ -190,10 +202,12 @@ try {
     }
   });
 
-  await runner.check('Habitus 40 & 500 books: quiet per-row millimeter rulers, year slips & linen ties never cross titles, no slip on yearless books', async () => {
+  await runner.check('Habitus 5, 40 and 500 books across all sort orders (day & night, 1920x1080 & 1280x800): every slip clears the drawn title by >= 8 px, yearless books carry no slip', async () => {
+    const ORDERS = ['room', 'author', 'title', 'year', 'acquired', 'marked'];
     for (const [count, vp, light] of [
-      [40, { width: 1920, height: 1080 }, 'day'],
-      [40, { width: 1280, height: 800 }, 'night'],
+      [5, { width: 1920, height: 1080 }, 'night'],
+      [40, { width: 1920, height: 1080 }, 'night'],
+      [40, { width: 1280, height: 800 }, 'day'],
       [500, { width: 1920, height: 1080 }, 'night'],
     ]) {
       const body = buildShelf(count);
@@ -201,16 +215,29 @@ try {
       try {
         await page.setViewportSize(vp);
         await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&n=${count}&theme=habitus&light=${light}#library`, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('.st-row .st-book');
+        await page.waitForSelector('.st-book');
         await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(160);
 
-        const rulers = await page.evaluate(() => document.querySelectorAll('.st-row .hb-ruler.is-case').length);
-        const spines = await checkSpines(page);
-        const tag = `habitus/${light} ${count}books ${vp.width}x${vp.height}`;
-        ok(rulers >= 2, `${tag}: expected quiet per-row millimeter rulers, got ${rulers}`);
-        ok(spines.overflow <= 1, `${tag}: horizontal overflow ${spines.overflow}px`);
-        ok(!spines.bad.length, `${tag}: ${spines.bad.slice(0, 5).join('; ')}`);
+        for (const order of ORDERS) {
+          await page.evaluate(async (ord) => {
+            const { store } = await import('/ui/js/store.js');
+            const { redraw } = await import('/ui/js/router.js');
+            store.set('libSort', ord);
+            redraw({ keepScroll: false });
+          }, order);
+          await page.waitForSelector('.st-book');
+          await page.evaluate(() => document.fonts.ready);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+          const tag = `habitus/${light} ${count}books order=${order} ${vp.width}x${vp.height}`;
+          const spines = await checkSpines(page);
+          ok(spines.overflow <= 1, `${tag}: horizontal overflow ${spines.overflow}px`);
+          ok(!spines.bad.length, `${tag}: ${spines.bad.slice(0, 5).join('; ')}`);
+          if (count >= 40) {
+            const rulers = await page.evaluate(() => document.querySelectorAll('.st-row .hb-ruler.is-case').length);
+            ok(rulers >= 2, `${tag}: expected quiet per-row millimeter rulers, got ${rulers}`);
+          }
+        }
       } finally {
         await page.unroute(/\/api\/corpus\.js/);
       }
