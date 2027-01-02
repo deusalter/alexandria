@@ -26,7 +26,7 @@ export function hostGone(requireArchive = true) {
     if (fe) {
       if (!fe.isConnected) return true;
       const host = fe.parentElement;
-      if (host && host.id === 'graph-host' && (!host.classList.contains('on') || fe.hidden)) return true;
+      if (host && host.id === 'graph-host' && (!(host.classList.contains('on') || host.classList.contains('covered')) || fe.hidden)) return true;
     }
   } catch (_) {
     // Cross-origin frame: rely on pagehide and the archive check.

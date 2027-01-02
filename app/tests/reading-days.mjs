@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readingDays, pace, sum } from '../ui/reading/days.js';
 import { lastLine } from '../ui/reading/last-line.js';
+import { buildCandleTable } from '../ui/reading/candles-data.js';
+import { sitting } from './looks/reading-sitting.mjs';
 
 process.env.TZ = 'America/New_York';
 function read(date, minutes = 15, kind = 'read') {
@@ -58,6 +60,45 @@ assert.equal(lastLine(late), '1 hour · 31 December 2025');
 assert.equal(lastLine(late, { boundary: 0 }), '1 hour over 2 days · 31 December 2025 – 1 January 2026');
 assert.equal(lastLine([read('2026-02-28'), read('2026-03-01T12:00:00')]), '30 min over 2 days · 28 February–1 March 2026');
 console.log('PASS the last line observes the chosen day boundary and recorded hours');
+
+const interrupted = Object.freeze(sitting().map(Object.freeze));
+const whole = readingDays(interrupted, {}, Date.UTC(2026, 11, 26, 19, 30));
+assert.deepEqual(whole.rows, interrupted);
+assert.deepEqual(whole.brief, []);
+assert.equal(whole.run, 1);
+assert.equal(whole.thisWeek, 720);
+assert.equal(whole.thisYear, 720);
+assert.equal(whole.evening.seconds, 720);
+assert.equal(sum(whole.hours.get(14), 'seconds'), 720);
+assert.equal(lastLine(interrupted), '12 min · 26 December 2026');
+const table = buildCandleTable(whole);
+assert.equal(table.todaySlot.seconds, 720);
+assert.equal(table.todaySlot.rows.length, 48);
+assert.equal(table.currentBook.totalSeconds, 720);
+assert.equal(table.overallPace, null, 'only confirmed passages can establish pace');
+assert.equal(table.todaySlot.notches.length, 0);
+
+const short = (start, seconds = 40, kind) => read('2026-01-10T' + start, seconds / 60, kind);
+const a = short('10:00:00'), b = short('11:00:00');
+const count = rows => readingDays(rows, {}, now);
+assert.deepEqual(count([a]).brief, [a]);
+assert.deepEqual(count([a, b]).brief, [a, b]);
+assert.equal(count([a, { ...short('10:00:40'), book: 'other' }]).brief.length, 2);
+assert.equal(count([a, short('10:05:40.001', 20)]).brief.length, 2);
+const joined = count([a, short('10:05:40', 20, 'aside'), short('10:10:00', 15), short('11:00:00', 60)]);
+assert.equal(joined.thisWeek, 135, 'asides bridge a pause but the gaps add nothing');
+assert.equal(buildCandleTable(joined).todaySlot.notches.length, 1);
+const morning = count([short('03:59:20', 30), short('03:59:50', 30, 'aside')]);
+assert.deepEqual([...morning.days].map(([date, d]) => [date, d.seconds]), [['2026-01-09', 40], ['2026-01-10', 20]]);
+assert.deepEqual([...morning.hours].map(([h, rows]) => [h, sum(rows, 'seconds')]), [[3, 40], [4, 20]]);
+const live = (rows, active) => buildCandleTable(count(rows), { active });
+assert.ok(live([], a).empty);
+assert.ok(live([a], b).empty);
+assert.ok(live([a], short('10:00:00', 50)).empty, 'the live clock already includes its checkpoint');
+assert.equal(live([a], short('10:00:00', 70)).todaySlot.seconds, 70);
+assert.equal(live([a], short('10:00:40', 20)).todaySlot.seconds, 60);
+assert.equal(live([short('09:00:00', 60)], a).todaySlot.live, false, 'an earlier sitting cannot qualify a new one');
+console.log('PASS each book counts whole sittings across notes, pauses, checkpoints and the morning boundary');
 // Estimates, leafing and time with notes cannot establish a reading pace.
 const five = read('2026-02-03', 5);
 const enough = { wpm: 200, pph: 48, printed: false };

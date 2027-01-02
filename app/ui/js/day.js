@@ -3,6 +3,7 @@
 // one, Delete takes the day away, Esc leaves it as it was.
 import { h } from './dom.js';
 import { DAYS, MONTHS, dayOf, iso, longDate } from './mind/dates.js';
+import { calm, leaveGhost, registerOverlay, setOrigin } from './overlay.js';
 
 const info = () => { try { const l = new Intl.Locale(navigator.language); return (l.getWeekInfo?.() || l.weekInfo)?.firstDay; } catch { return null; } };
 const later = (d, months) => { const to = new Date(d.getFullYear(), d.getMonth() + months, 1, 12); to.setDate(Math.min(d.getDate(), new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate())); return to; };
@@ -12,7 +13,7 @@ const plus = (d, days) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 export function dayField({ label, className = null, onPick }) {
   const button = h('button', { type: 'button', class: className, title: label, 'aria-label': label, 'aria-haspopup': 'dialog', 'aria-expanded': 'false' });
   const el = h('span', { class: 'day-field' }, button);
-  let leaf = null, on = null; // on: the day the keys are at
+  let leaf = null, reg = null, on = null; // on: the day the keys are at
   const first = (info() || 1) % 7; // the day a week begins with, 0 a Sunday
 
   function set(value) {
@@ -28,13 +29,22 @@ export function dayField({ label, className = null, onPick }) {
     if (turn) leaf.querySelector(`[data-turn="${turn}"]`).focus({ preventScroll: true });
   }
 
-  function shut(back = false) {
+  function finishShut(back = false) {
     if (!leaf) return;
     const gone = leaf;
     leaf = null;
+    reg?.destroy();
+    reg = null;
     button.setAttribute('aria-expanded', 'false');
-    if (back) button.focus({ preventScroll: true });
+    leaveGhost(gone);
+    if (back && button.isConnected) button.focus({ preventScroll: true });
     gone.remove();
+  }
+
+  function shut(back = false) {
+    if (!leaf) return;
+    if (reg && reg.close({ reason: 'program', restoreFocus: back })) return;
+    finishShut(back);
   }
 
   function take(value) {
@@ -69,8 +79,11 @@ export function dayField({ label, className = null, onPick }) {
 
   function place() {
     const r = button.getBoundingClientRect(), w = leaf.offsetWidth, ht = leaf.offsetHeight;
+    const down = r.bottom + 6 + ht <= innerHeight - 4;
+    leaf.dataset.ovFrom = down ? 'down' : 'up';
     leaf.style.left = `${Math.round(Math.max(4, Math.min(r.left, innerWidth - w - 4)))}px`;
-    leaf.style.top = `${Math.round(r.bottom + 6 + ht > innerHeight - 4 ? Math.max(4, r.top - ht - 6) : r.bottom + 6)}px`;
+    leaf.style.top = `${Math.round(down ? r.bottom + 6 : Math.max(4, r.top - ht - 6))}px`;
+    setOrigin(leaf, r, { edge: down ? 'down' : 'up' });
   }
 
   function keys(e) {
@@ -89,12 +102,24 @@ export function dayField({ label, className = null, onPick }) {
   button.addEventListener('click', () => {
     if (leaf) { shut(true); return; }
     on = dayOf(button.value || iso());
-    leaf = h('div', { class: 'day-leaf even', popover: 'manual', role: 'dialog', 'aria-label': label });
+    const r = button.getBoundingClientRect();
+    leaf = calm(h('div', { class: 'day-leaf even', popover: 'manual', role: 'dialog', 'aria-label': label }), { from: r.bottom + 260 <= innerHeight ? 'down' : 'up', pace: 'quick' });
     leaf.addEventListener('keydown', keys);
     // A press on the leaf between its days leaves the keys where they are.
     leaf.addEventListener('mousedown', (e) => { if (!e.target.closest('button')) e.preventDefault(); });
     el.append(leaf);
     button.setAttribute('aria-expanded', 'true');
+    reg = registerOverlay({
+      el: leaf,
+      group: 'picker',
+      coexist: true,
+      dismissOutside: true,
+      trigger: button,
+      handleFocus: false,
+      isOpen: () => !!leaf,
+      onClose: ({ restoreFocus }) => finishShut(restoreFocus),
+    });
+    reg.open({ from: button, trigger: button });
     leaf.showPopover();
     draw(false);
     place();

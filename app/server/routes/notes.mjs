@@ -1,4 +1,5 @@
 import { preview, putAway } from '../notes/put-away.mjs';
+import { lookupClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import {
   getNotesTree,
   listNotes,
+  listNoteNames,
   getNote,
   saveNote,
   keepBeside,
@@ -105,8 +107,17 @@ export const routes = [
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
       const forAgents = parseBoolParam(query.get('forAgents'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true });
+      const allFolders = parseBoolParam(query.get('allFolders'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'GET',
+    path: '/api/notes/names',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await listNoteNames(archiveDir));
     },
   },
 
@@ -221,15 +232,41 @@ export const routes = [
             : body.rev !== undefined
               ? body.rev
               : null;
-      try {
-        const note = await saveNote(archiveDir, body.path, body.content, {
-          expectedRev,
-          expectedMtimeMs: body.expectedMtimeMs ?? null,
+      const saveTo = async (targetPath, rev = expectedRev, mtime = body.expectedMtimeMs ?? null) => {
+        const note = await saveNote(archiveDir, targetPath, body.content, {
+          expectedRev: rev,
+          expectedMtimeMs: mtime,
+          priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
         });
-        await followRules(archiveDir, note.path, null, expectedRev, note.rev).catch(() => {});
+        await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
+        if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
+          const moved = await moveNoteOrFolder(archiveDir, note.path, body.moveTo.trim(), {
+            updateLinks: body.updateLinks !== false,
+          }).catch(() => null);
+          if (moved?.to) {
+            const after = await getNote(archiveDir, moved.to).catch(() => null);
+            if (after) return after;
+          }
+        }
+        return note;
+      };
+      try {
+        const note = await saveTo(body.path);
         sendJson(res, 200, { note });
       } catch (err) {
+        if (err?.statusCode === 404 && body.clientKey) {
+          const cur = lookupClientKey(archiveDir, 'note', body.clientKey);
+          if (cur?.path && cur.path !== body.path) {
+            try {
+              const note = await saveTo(cur.path, expectedRev, body.expectedMtimeMs ?? null);
+              sendJson(res, 200, { note });
+              return;
+            } catch (retryErr) {
+              err = retryErr;
+            }
+          }
+        }
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
           sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
           return;
@@ -300,8 +337,9 @@ export const routes = [
         throw httpError(400, 'Both "from" and "to" paths are required.');
       }
       const updateLinks = body.updateLinks !== false;
+      const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});

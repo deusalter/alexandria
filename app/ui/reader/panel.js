@@ -2,6 +2,7 @@
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { capitals, h, printed } from './set.js';
 import { runs } from '../js/script.js';
+import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { pattern } from './book.js';
 
 /** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
@@ -10,13 +11,23 @@ export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+
 // o: { host, book, store, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
-  let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
+  let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
+  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
-  const el = h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count), tabs, list, ...(foot ? [foot] : [])); o.host.append(el);
+  const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
+  const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
-  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
+  // The page stands apart in print. Give it the same separation in the name
+  // of the option, including when the count settles with Contents open.
+  function namePage(r) {
+    const page = r.querySelector('.pp-p');
+    if (!page) return r.removeAttribute('aria-label');
+    const words = [...r.querySelectorAll('.pp-n, .pp-t, .pp-line, .pp-note, .pp-q')].map(el => el.textContent.trim()).filter(Boolean);
+    r.setAttribute('aria-label', words.join(' ') + ', page ' + page.textContent);
+  }
+  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); namePage(r); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
   const chapterRow = c => {
     const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
@@ -28,25 +39,72 @@ export function makePanel(o) {
   };
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
-  function draw() {
-    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
+  function chapterRows() {
+    const chs = o.book.chapters;
+    if (!cachedChapters || cachedChapters.length !== chs.length) {
+      cachedChapters = chs.map((c, i) => {
+        const p = pageBadge(o.chapterPage?.(c.id));
+        const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
+          c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null,
+          h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)),
+          p);
+        r._place = { textId: c.id };
+        r._badge = p; namePage(r);
+        r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
+        return r;
+      });
+    } else {
+      for (let i = 0; i < chs.length; i++) {
+        const r = cachedChapters[i], label = o.chapterPage?.(chs[i].id) || '';
+        r.classList.remove('here'); r.removeAttribute('aria-current'); r.setAttribute('aria-selected', 'false');
+        if ((r._badge?.textContent || '') === label) continue;
+        r._badge?.remove(); r._badge = pageBadge(label);
+        if (r._badge) r.append(r._badge);
+        namePage(r);
+      }
+    }
+    rows = cachedChapters.slice();
+    return rows;
+  }
+
+  const saveSearch = () => {
+    const q = field.value.trim();
+    if (q) lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
+  };
+  list.addEventListener('scroll', () => { if (open && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
+  function draw(reopening = false) {
+    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
+    el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
-    if (q) find(q);
+    if (q) {
+      list.replaceChildren(); find(q);
+      if (restoringSearch && !coming && lastSearch.query.trim() === q) {
+        const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
+        restoringSearch = false;
+        if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
+        list.scrollTop = savedTop;
+        lastSearch.scrollTop = list.scrollTop;
+      }
+    }
     else if (tab === 'contents') {
-      list.append(...o.book.chapters.map(chapterRow));
+      const built = chapterRows();
+      // On reopening, the same chapters may have new marks and a new place.
+      // Let the themes redraw their progress once, not on every page count.
+      if (reopening || list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
       const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
       if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
     else {
+      list.replaceChildren();
       const cls = tab === 'marks' ? 'words pp-mark' : 'words';
       for (const g of grouped(groups[tab])) list.append(...g.map((x, i) => i ? row(x, cls, h('div', { class: 'pp-body' }, ...noted(x)), pageBadge(o.placePage?.(x))) : head(x)));
       if (here) nearest(here);
     }
-    o.highlight(q);
+    o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
@@ -86,7 +144,9 @@ export function makePanel(o) {
 
   function select(i, move = true) {
     if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.setAttribute('aria-selected', 'false'); on = i;
-    rows[on].setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', rows[on].id); rows[on].scrollIntoView({ block: move ? 'nearest' : 'center' });
+    rows[on].setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', rows[on].id);
+    if (move || on > 0 || list.scrollTop > 0) rows[on].scrollIntoView({ block: move ? 'nearest' : 'center' });
+    if (field.value.trim()) saveSearch();
   }
   let going = null, shown = null;   // the row whose place the page behind is at, or on its way to
   function choose(i) { clearTimeout(wait); select(i); moved = true; shown = rows[on]; return going = Promise.resolve(o.go(shown._place)); }
@@ -101,21 +161,80 @@ export function makePanel(o) {
     if (coming === 'place' || (coming && !rows.length)) { await o.book.words().catch(() => {}); if (!open || field.value.trim() !== q) return; }
     if (on < 0 && rows.length) select(0); if (on >= 0) (moved && shown === rows[on] ? going : choose(on)).then(arrived);
   }
-  field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(draw, 60); });
+  field.addEventListener('input', () => {
+    restoringSearch = false;
+    if (!field.value.trim()) lastSearch = { query: '', scrollTop: 0, on: -1 };
+    clearTimeout(wait); wait = setTimeout(draw, 60);
+  });
   el.addEventListener('keydown', (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
-    else if (e.key === 'Escape') { e.preventDefault(); clearTimeout(wait); if (moved) o.back(); moved = false; close(); }
+    else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus(); } }
     else return;
     e.stopPropagation();
   });
 
-  let from = null;
-  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
-  function close(to = moved ? shown._place : null) { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from, to); }   // to: the place chosen in it
+  let from = null, pendingTo;
+  function shut({ reason = 'program', restoreFocus = true } = {}) {
+    if (!open) return;
+    clearTimeout(wait);
+    if (field.value.trim()) saveSearch();
+    let to;
+    if (reason === 'escape') {
+      if (moved) o.back();
+      moved = false;
+      to = null;
+    } else if (pendingTo !== undefined) {
+      to = pendingTo;
+      moved = false;
+    } else {
+      to = moved ? shown?._place : null;
+      if (moved) o.stay();
+      moved = false;
+    }
+    const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
+    pendingTo = undefined;
+    open = false; el.hidden = true;
+    if (keepQuery) o.highlight(keepQuery, to, { keep: true });
+    else o.highlight('');
+    o.onClose(from, to, { restoreFocus, reason });
+  }
+  const reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(o.triggers?.().some((b) => b?.contains?.(t))),
+    handleFocus: false,
+    isOpen: () => open,
+    onClose: (info) => shut(info),
+  });
+  function show(what, focus) {
+    from = focus || document.activeElement;
+    openedAs = what || 'contents';
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false;
+    reg.open({ from, trigger: focus || null });
+    if (what === 'search') {
+      if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
+      restoringSearch = Boolean(field.value.trim() && lastSearch.query.trim() === field.value.trim());
+      draw(true);
+      field.focus({ preventScroll: true });
+      field.select();
+    } else {
+      if (field.value.trim()) saveSearch();
+      restoringSearch = false;
+      field.value = '';
+      draw(true);
+      field.focus({ preventScroll: true });
+    }
+  }
+  function close(to, { reason = 'program', restoreFocus } = {}) {
+    if (!open) return;
+    pendingTo = to;
+    if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
+  }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { clearTimeout(wait); el.remove(); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); } };
 }

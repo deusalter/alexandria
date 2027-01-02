@@ -5,12 +5,12 @@ const book = '#reader/t-moby-dick-1', words = 'Call me Ishmael.';
 const footer = (p, name) => p.locator('.read-foot').getByRole('button', { name, exact: true });
 const first = p => p.locator('.book[data-text="t-moby-dick-1"] p.first').getAttribute('data-block');
 
-await check('four actions sit together, clear of the heading and the initial', async () => {
+await check('five actions sit together, clear of the heading and the initial', async () => {
   const p = await t.page(book);
   await select(p, await first(p), words);
   const bar = p.locator('.selbar');
   await bar.waitFor();
-  equal(await bar.locator('button:visible').allTextContents(), ['Mark', 'Note', 'Ask', 'Copy', ''], 'actions');
+  equal(await bar.locator('button:visible').allTextContents(), ['Mark', 'Note', 'Explain', 'Ask', 'Copy', ''], 'actions');
   const layout = await bar.evaluate(el => {
     const b = el.getBoundingClientRect(), t = document.querySelector('.book .text-title').getBoundingClientRect();
     const r = getSelection().getRangeAt(0).getBoundingClientRect();
@@ -20,7 +20,7 @@ await check('four actions sit together, clear of the heading and the initial', a
       clear: b.top > t.bottom && (b.bottom <= top || b.top >= Math.max(bottom, r.bottom)) };
   });
   ok(layout.clear && layout.centered, 'selection bar ' + JSON.stringify(layout));
-  const more = bar.getByRole('button', { name: 'More', exact: true });
+  const more = bar.getByRole('button', { name: 'More actions', exact: true });
   await more.focus(); await p.keyboard.press('Enter');
   ok(await bar.getByText('Copy cited').isVisible() && await bar.getByText('Evidence').isVisible(), 'more actions');
   await p.keyboard.press('Escape');
@@ -48,7 +48,8 @@ await check('Marks appears beside Contents, remembers the tab and opens the chos
   await p.keyboard.press('Escape'); await contents.click();
   equal(await p.getByRole('tab', { selected: true }).textContent(), 'Marks', 'last used');
   equal(await mark.count(), 1, 'one passage');
-  equal(await mark.textContent(), words, 'the chosen words');
+  ok(/, page [\d,]+$/.test(await mark.getAttribute('aria-label')), 'the page is named separately');
+  equal(await mark.locator('.pp-q').textContent(), words, 'the chosen words');
   ok((await p.textContent('.pp-head')).includes('Loomings'), 'the chapter above them');
   await mark.click();
   await p.waitForSelector('.page-panel', { state: 'hidden' });

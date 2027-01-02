@@ -20,7 +20,16 @@ await check('a book: as long as its chapters are, firm as far as you have read, 
   await p.evaluate((id) => AX.go('#reader/' + id), id); await p.waitForSelector('.book .blk'); await p.keyboard.press('Alt+c'); await drawn(p, 3);
   const chars = await p.evaluate((id) => { const A = ALEXANDRIA; return A.get(id).anchorTexts.map((x) => A.get(x).chars); }, id), first = await lands(p), most = Math.max(...chars);
   equal(first.map((x) => x.name), ['Low', 'Middle', 'High']); first.forEach((x, i) => near(x.long / first[0].long, chars[i] / most, .02, 'the length of ' + x.name)); equal(first.map((x) => x.beacons), [0, 0, 0]); ok(first.every((x) => x.hidden === 'true'));
-  equal(await p.$$eval('.page-panel:not([hidden]) .pp-row', (l) => l.map((x) => x.textContent)), ['Low', 'Middle', 'High'], 'no word is added');
+  const labels = await p.$$eval('.page-panel:not([hidden]) .pp-row', rows => rows.map(row => {
+    const name = row.querySelector('.pp-t'), page = row.querySelector('.pp-p');
+    const title = document.createRange(); title.selectNodeContents(name.firstChild);
+    return { name: name.textContent, page: page.textContent, said: row.ariaLabel, gap: page.getBoundingClientRect().left - title.getBoundingClientRect().right };
+  }));
+  equal(labels.map(x => x.name), ['Low', 'Middle', 'High'], 'no word is added to the title');
+  for (const { name, page, said, gap } of labels) {
+    ok(gap > 0 && /^\d+$/.test(page), name + ' stands apart from its page');
+    equal(said, name + ', page ' + page);
+  }
   // Read on in the Reader, with two marks in the first chapter, one of them on a paragraph that has one already. What the book in the archive says of your progress is older than the page you are at.
   await p.keyboard.press('Escape'); const ids = await p.evaluate((id) => { const A = ALEXANDRIA, a = A.get(id).anchorTexts[0]; for (const n of [3, 3, 9]) A.annotations.push({ id: 'a' + Math.random(), workId: id, textId: a, target: `${a}:${n}`, quote: 'tide' }); return A.get(id).anchorTexts; }, id);
   const total = chars.reduce((a, b) => a + b, 0), at = () => p.evaluate(() => Number(document.querySelector('.read-thread').style.getPropertyValue('--at'))), holds = async (what) => { const far = await at() * total, now = await lands(p); chars.forEach((c, i) => near(now[i].firm, Math.max(0, Math.min(1, (far - chars.slice(0, i).reduce((a, b) => a + b, 0)) / c)), .03, `${what}, ${now[i].name}`)); return now; };

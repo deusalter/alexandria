@@ -2,7 +2,7 @@
 // The first ten minutes: every word on the first shelf leads somewhere, and what you began without a title gets one from where you see it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, nav, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, errors = [];
 const srv = await startRealServer(), browser = await launchBrowser();
@@ -10,7 +10,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); 
 page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await authenticateContext(page.context(), srv);
 const go = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`); };
-const from = async () => { await page.locator('.lib-from').click(); await page.waitForSelector('[role=menuitem]'); const all = await page.locator('[role=menuitem]').allInnerTexts(); await page.keyboard.press('Escape'); return all; };
+const from = async () => { await nav.addFrom(page); await page.waitForSelector('[role=menuitem]'); const all = await page.locator('[role=menuitem]').allInnerTexts(); await page.keyboard.press('Escape'); return all; };
 const titled = () => JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'manuscripts/ms-untitled/manuscript.json'), 'utf8')).title, hash = () => page.evaluate(() => location.hash);
 const make = (title) => fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title, kind: 'novel' }) }).then((r) => r.json()).then((x) => x.manuscript);
 try {
@@ -23,9 +23,9 @@ try {
   });
   await runner.check('the blank sheet of the Studio opens without an error', async () => { await go('studio'); await page.waitForSelector('.blank-text:focus'); await page.waitForTimeout(200); ok(!errors.length, errors.join('; ')); });
   await runner.check('an untitled piece is named from the shelf, by keyboard, and one with a title is not asked', async () => {
-    const { id } = await make('Untitled'); await go('library'); await page.locator('.lib-go').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
+    const { id } = await make('Untitled'); await go('library'); await page.locator('.lib-hand').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
     ok(await hash() === '#studio/' + id || (await hash()).startsWith(`#studio/${id}/`), await hash()); await page.keyboard.type('The Fog Ferry'); await page.keyboard.press('Enter');
-    await waitForCondition(async () => titled() === 'The Fog Ferry', 'it has no name'); await page.keyboard.press('Escape'); await page.locator('#head').getByText('Library', { exact: true }).click();
+    await waitForCondition(async () => titled() === 'The Fog Ferry', 'it has no name'); await page.keyboard.press('Escape'); await nav.place(page, '#library');
     await page.locator('.lib-title', { hasText: 'The Fog Ferry' }).waitFor(); ok(!await page.getByText('Name it').count(), 'it is asked again'); ok((await from()).includes('Ten classics'), 'the ten cannot be found from your own shelf');
   });
   await runner.check('it goes there also when the Studio stood open on it, and Back leads to the shelf', async () => {

@@ -1,14 +1,17 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { questionWords } from '../project-rules.js';
-import { AGENTS, agentName } from '../archive.js';
+import { A, AGENTS, agentName, api } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
+import { calm, registerOverlay } from '../overlay.js';
+import { go } from '../router.js';
 import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker, signatureParts } from '../models.js';
 import { knownAgentList, toAgentsSettings } from '../yours.js';
+import { makeWord } from '../../reader/word.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -19,6 +22,13 @@ export const exchanges = turns =>
     else all.at(-1).answers.push(t);
     return all;
   }, []);
+/** The answers to the last question that are done. */
+export const settled = o =>
+  exchanges(o.turns)
+    .at(-1)
+    .answers.filter(t => t.status === 'done');
+/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
+export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 export const paragraphs = text =>
   String(text || '')
     .split(/\n{2,}/)
@@ -55,7 +65,7 @@ export function dialogue(act) {
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
     'button',
-    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => act.close() },
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => { cleanupWordLook(); act.close(); } },
     '×',
   );
   const el = h(
@@ -100,15 +110,143 @@ export function dialogue(act) {
     rows();
     if (act.typed) act.typed(line.value);
   });
+  // ---- looking up a word selected inside an agent's answer ----
+  let wordLook = null;
+  const selBar = calm(h('div', { class: 'selbar dl-selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }), { from: 'fade', pace: 'quick', fadeOnly: true });
+  const selBarReg = registerOverlay({
+    el: selBar,
+    group: 'selbar',
+    coexist: true,
+    dismissOutside: true,
+    restoreFocus: false,
+    handleFocus: false,
+    isOpen: () => !selBar.hidden,
+    onClose: () => { selBar.hidden = true; },
+  });
+  const hideSelBar = () => { if (!selBarReg.close({ reason: 'program', restoreFocus: false })) selBar.hidden = true; };
+
+  function answerSelection() {
+    if (!el.isConnected) return null;
+    const s = getSelection();
+    if (!s || !s.rangeCount || s.isCollapsed) return null;
+    const aNode = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
+    const fNode = s.focusNode && (s.focusNode.nodeType === 1 ? s.focusNode : s.focusNode.parentElement);
+    if (!aNode || !fNode) return null;
+    const body = aNode.closest('.ans-body');
+    if (!body || !said.contains(body) || fNode.closest('.ans-body') !== body) return null;
+    if (aNode.closest('button, a, input, textarea, [contenteditable]')) return null;
+    const quote = s.toString().replace(/\s+/g, ' ').trim();
+    if (!quote || quote.length > 80 || quote.split(/\s+/).length > 4) return null;
+    const range = s.getRangeAt(0).cloneRange();
+    const r = range.getBoundingClientRect();
+    if (!r || (!r.width && !r.height)) return null;
+    const para = aNode.closest('p, li') || body;
+    let before = '', after = '';
+    try {
+      const pre = document.createRange();
+      pre.selectNodeContents(para);
+      pre.setEnd(range.startContainer, range.startOffset);
+      before = pre.toString().slice(-120);
+      const post = document.createRange();
+      post.selectNodeContents(para);
+      post.setStart(range.endContainer, range.endOffset);
+      after = post.toString().slice(0, 120);
+    } catch { /* plain lookup */ }
+    const rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    return { quote, before, after, range, rect, focusEl: body, turnId: body.closest('.dl-a')?.dataset.turn || null };
+  }
+
+  let lastAnswerTurnId = null;
+  function lookUpAnswer(sel) {
+    if (!sel) return;
+    hideSelBar();
+    lastAnswerTurnId = sel.turnId || null;
+    if (!wordLook) {
+      wordLook = makeWord({
+        host: document.body,
+        api,
+        light() {},
+        met: act.wordMet || null,
+        inBook: false,
+        coexist: () => Boolean(el.closest('.dl-leaf')),
+        found() {},
+        yours: () => !!A.meta.words,
+        go: (hit) => { if (hit?.open) go(hit.open); },
+        onClose: (from) => {
+          const target = from?.isConnected
+            ? from
+            : (lastAnswerTurnId && el.querySelector(`.dl-a[data-turn="${CSS.escape(lastAnswerTurnId)}"] .ans-body`))
+              || el.querySelector('.ans-body')
+              || el;
+          if (target?.isConnected) {
+            if (target.tabIndex < 0) target.tabIndex = -1;
+            target.focus({ preventScroll: true });
+          }
+        },
+      });
+    }
+    const backEl = sel.focusEl;
+    if (backEl && backEl.tabIndex < 0) backEl.tabIndex = -1;
+    getSelection()?.removeAllRanges();
+    const anchorFn = () => {
+      const r = sel.range?.startContainer?.isConnected && sel.range.getBoundingClientRect();
+      return r && (r.width || r.height) ? r : sel.rect;
+    };
+    const bookCtx = act.wordContext?.() || {};
+    wordLook.show(sel.quote, { ...bookCtx, before: sel.before, after: sel.after }, backEl, anchorFn, () => ({ left: 12, right: innerWidth - 12, top: 12, bottom: innerHeight - 12 }));
+  }
+
+  function showSelBar(sel) {
+    if (!selBar.isConnected) document.body.append(selBar);
+    const btn = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
+    selBar.replaceChildren(
+      btn('Look up', 'W', () => lookUpAnswer(sel)),
+      btn('Copy', null, async () => { await navigator.clipboard.writeText(sel.quote); hideSelBar(); }),
+    );
+    selBar.hidden = false;
+    selBarReg.open();
+    const w = selBar.offsetWidth || 120, tall = selBar.offsetHeight || 34;
+    const x = Math.max(w / 2 + 8, Math.min(innerWidth - w / 2 - 8, sel.rect.left + sel.rect.width / 2));
+    const below = sel.rect.bottom + 8;
+    const y = below + tall <= innerHeight - 8 ? below : Math.max(8, sel.rect.top - tall - 8);
+    selBar.style.left = Math.round(x) + 'px';
+    selBar.style.top = Math.round(y) + 'px';
+  }
+
+  let everConnected = false;
+  const cleanupWordLook = () => {
+    hideSelBar();
+    selBarReg.destroy();
+    selBar.remove();
+    wordLook?.destroy();
+    wordLook = null;
+    document.removeEventListener('selectionchange', onAnswerSel);
+  };
+  const onAnswerSel = () => {
+    if (el.isConnected) everConnected = true;
+    else if (everConnected) { cleanupWordLook(); return; }
+    else return;
+    const sel = answerSelection();
+    if (!sel) { hideSelBar(); return; }
+    showSelBar(sel);
+  };
+  document.addEventListener('selectionchange', onAnswerSel);
+
   el.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) submit(e);
     if (e.target === el && e.key === ' ') e.preventDefault(); // typed on while there is no line: it would turn the page under you
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && !e.target.closest?.('textarea, input, [contenteditable]')) {
+      const sel = answerSelection();
+      if (sel) { e.preventDefault(); e.stopPropagation(); lookUpAnswer(sel); return; }
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (wordLook?.open) { wordLook.close(); e.stopPropagation(); return; }
+      if (!selBar.hidden) { hideSelBar(); getSelection()?.removeAllRanges(); e.stopPropagation(); return; }
       if (now.slip) act.errand(false);
       else if (running()) act.stop();
-      else act.close();
+      else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
@@ -192,12 +330,15 @@ export function dialogue(act) {
     return h('div', { class: 'dl-knows is-open' }, toggle, list);
   }
 
-  function answer(t) {
+  function answer(t, retryOthers = []) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
+    const otherButtons = !t.shut && retryOthers.length
+      ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
+      : [];
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
@@ -222,13 +363,13 @@ export function dialogue(act) {
             ...(t.shut
               ? [button('Agents may read it', () => act.open(t))]
               : t.errorCode === 'model_unavailable' && act.againAsDefault
-                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t))]
-                : [button('Try again', () => act.again(t))]),
+                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
+                : [button('Try again', () => act.again(t)), ...otherButtons]),
           )
         : null,
     );
   }
-  function exchange(x, i, all) {
+  function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
     if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
@@ -239,10 +380,11 @@ export function dialogue(act) {
         },
         { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
       );
-    const crux = i === all.length - 1 && x.answers.length > 1 && now.crux;
+    const isLast = i === all.length - 1;
+    const crux = isLast && x.answers.length > 1 && now.crux;
     return [
       x.asked ? h('p', { class: 'dl-q mk-you' }, questionWords(x.asked.text, x.asked.skills)) : null,
-      x.answers.map(answer),
+      x.answers.map((t, ai) => answer(t, isLast && ai === x.answers.length - 1 ? retryOthers : [])),
       crux ? h('p', { class: 'dl-crux', 'data-agent': crux.by }, crux.text) : null,
     ];
   }
@@ -254,13 +396,16 @@ export function dialogue(act) {
       busy = running(),
       have = now.agents || [],
       writing = document.activeElement === line;
+    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    const failedLast = last ? last.answers.filter(t => ['failed', 'stopped'].includes(t.status) && !t.shut) : [];
+    const retryOthers = !answered.length && failedLast.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     title.hidden = !now.title;
     title.textContent = now.title || '';
-    said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
+    said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
-    // Who answers: any of your taken agents for the first question; after that, those already talking if still taken.
+    // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
     const talked = have.filter(id => talking.includes(id));
-    const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
+    const choice = now.turns.length && !now.slip && talked.length && !failedLast.length ? talked : AGENTS.filter(id => have.includes(id));
     const several = act.two && !now.turns.length && choice.length > 1;
     const agentList = now.agentList || knownAgentList() || [];
     const place = now.place || 'reader';
@@ -268,10 +413,10 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
-        return m ? chosenModelLabel(id, m, agentList) : '';
+        return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
-        const inLeaf = Boolean(el.closest('.leaf'));
+        const inLeaf = Boolean(el.closest('.at-leaf, .leaf'));
         if (inLeaf) modelSlot.hidden = false;
         openModelPicker({
           anchor: btn,
@@ -310,15 +455,19 @@ export function dialogue(act) {
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
-    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
+    const latestAns = answered.at(-1);
+    const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
+      ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
+      : null;
     foot.replaceChildren(
       sendOff,
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            upLabel && act.stronger ? button(upLabel, () => act.stronger(latestAns), { class: 'mbt dl-stronger' }) : null,
             answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
