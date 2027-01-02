@@ -1,9 +1,9 @@
-// Behaviour checks for readable citations outside the editor, whole-sentence server tails,
-// and hiding #reading-files outside Notes and once done >= total.
+// Behaviour checks for readable citations outside the editor (always from real sources on file,
+// never guessed from keys), whole-sentence server tails, and hiding #reading-files outside Notes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatCitationText, replaceCitationsInText } from '../ui/studio/cite-plain.js';
+import { formatCitationText, invalidateSourcesIndex, replaceCitationsInText } from '../ui/js/cite-plain.js';
 import { openStudio, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -15,31 +15,36 @@ const writeFile = (root, rel, text) => {
   fs.writeFileSync(full, text, 'utf8');
 };
 
-await check('cite-plain formats author-year-page citations cleanly from keys, CSL sources, and picker rows', async () => {
-  assert.equal(formatCitationText('[@thoreau-1854, 31]'), '(Thoreau, 1854, 31)');
-  assert.equal(formatCitationText('[-@thoreau-1854, 31]'), '(1854, 31)');
-  assert.equal(formatCitationText('[see @thoreau-1854, ch. 2; @emerson-1836, 12]'), '(see Thoreau, 1854, ch. 2; Emerson, 1836, 12)');
+await check('cite-plain formats only keys with real sources on file, never guesses from keys, and skips code, escapes and wikilinks', async () => {
+  invalidateSourcesIndex();
+  const sources = [
+    { id: 'thoreau-walden-1854', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] } },
+    { key: 'emerson-1836', id: 'emerson-1836', author: 'Ralph Waldo Emerson', year: '1836', title: 'Nature' },
+  ];
+
+  assert.equal(formatCitationText('[@thoreau-walden-1854, 31]', sources), '(Thoreau, 1854, 31)');
+  assert.equal(formatCitationText('[-@thoreau-walden-1854, 31]', sources), '(1854, 31)');
+  assert.equal(formatCitationText('[see @thoreau-walden-1854, ch. 2; @emerson-1836, 12]', sources), '(see Thoreau, 1854, ch. 2; Emerson, 1836, 12)');
+
+  // Without sources or for unknown keys, never invent an author name from the key.
+  assert.equal(formatCitationText('[@thoreau-walden-1854, 31]'), '[@thoreau-walden-1854, 31]');
+  assert.equal(formatCitationText('[@todo]', sources), '[@todo]');
+  assert.equal(formatCitationText('[ping @anna]', sources), '[ping @anna]');
+  assert.equal(formatCitationText('[@doe99, 4]', sources), '[@doe99, 4]');
+
+  // Inline code, escaped brackets, wikilinks and markdown links remain untouched.
   assert.equal(
-    formatCitationText('[@walden, 44]', [
-      { id: 'walden', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] } },
-    ]),
-    '(Thoreau, 1854, 44)'
-  );
-  assert.equal(
-    formatCitationText('[@walden, 44]', [
-      { key: 'walden', id: 'walden', author: 'Henry David Thoreau', year: '1854', title: 'Walden' },
-    ]),
-    '(Thoreau, 1854, 44)'
-  );
-  assert.equal(
-    replaceCitationsInText('Cost of a thing [@thoreau-1854, 31] and [a note](https://example.org) and [who @x](https://a.b).'),
-    'Cost of a thing (Thoreau, 1854, 31) and [a note](https://example.org) and [who @x](https://a.b).'
+    replaceCitationsInText(
+      'Cost [@thoreau-walden-1854, 31], code `[@thoreau-walden-1854, 31]`, esc \\[@thoreau-walden-1854\\], wiki [[Note @thoreau-walden-1854]], link [who @x](https://a.b), unknown [@todo].',
+      sources
+    ),
+    'Cost (Thoreau, 1854, 31), code `[@thoreau-walden-1854, 31]`, esc \\[@thoreau-walden-1854\\], wiki [[Note @thoreau-walden-1854]], link [who @x](https://a.b), unknown [@todo].'
   );
 });
 
-await check('citations read as (Author, year, page) and server last-page tails respect sentence boundaries', async () => {
-  const ch1 = 'The cost of a thing is the amount of life exchanged for it [@thoreau-1854, 31], and the ledger keeps the balance [@walden, 44].';
-  const ch2 = 'Early winter brought ice from St. Petersburg across the outer reef, where the bailiffs walked the causeway before noon to measure every weir against the brass gauge in the vestry. Accounts are settled before winter [@thoreau-1854, 31] alongside earlier notes [@walden, 44]. At last the tide dropped below the iron ring.';
+await check('Studio desk, All projects, and Search resolve real sources (thoreau-walden-1854 -> Thoreau, 1854, 31) and leave unknown keys alone', async () => {
+  const ch1 = 'The cost of a thing is exchanged for it [@thoreau-walden-1854, 31], with a reminder [@todo] and [ping @anna].';
+  const ch2 = 'Early winter brought ice from St. Petersburg across the outer reef, where the bailiffs walked the causeway before noon to measure every weir against the brass gauge in the vestry. Accounts are settled before winter [@thoreau-walden-1854, 31] and never invented for [@doe99, 4]. At last the tide dropped below the iron ring.';
   const a = await t.archive({
     title: 'Accounts of the Pond',
     chapters: [
@@ -47,8 +52,8 @@ await check('citations read as (Author, year, page) and server last-page tails r
       { n: 2, title: 'Accounts', text: ch2 },
     ],
   });
-  writeFile(a.dir, 'scholar/sources/walden.json', JSON.stringify({
-    id: 'walden',
+  writeFile(a.dir, 'scholar/sources/thoreau-walden-1854.json', JSON.stringify({
+    id: 'thoreau-walden-1854',
     type: 'book',
     title: 'Walden',
     author: [{ family: 'Thoreau', given: 'Henry David' }],
@@ -62,36 +67,54 @@ await check('citations read as (Author, year, page) and server last-page tails r
     base: Object.fromEntries(Object.entries(d2.texts || {}).map(([k, v]) => [k, v.rev])),
     orderRev: d2.orderRev,
     order: [{ n: 1, title: 'Opening' }],
-    texts: { '01': 'Winter came early [@thoreau-1854, 12] across the frozen marsh.' },
+    texts: { '01': '' },
+  });
+  // Citation only inside plan questions/scenes (not prose) must also load real sources on the server.
+  await a.api('PUT', `/api/manuscripts/${ms2}/plans/1`, {
+    status: 'planned',
+    questions: ['Check [@thoreau-walden-1854, 12] against the ledger?'],
   });
 
   const projApi = await a.api('GET', '/api/studio/projects');
   const firstProj = projApi.projects.find((pr) => pr.works?.some((w) => w.id === t.MS));
-  ok(firstProj, 'first manuscript present in /api/studio/projects');
+  const secondProj = projApi.projects.find((pr) => pr.works?.some((w) => w.id === ms2));
+  ok(firstProj && secondProj, 'both manuscripts present in /api/studio/projects');
   const apiText = JSON.stringify(firstProj.leadWork.lastPage) + JSON.stringify(firstProj.leadWork.gatherings);
-  ok(apiText.includes('(Thoreau, 1854, 31)'), `API should format [@thoreau-1854, 31], got: ${apiText}`);
-  ok(apiText.includes('(Thoreau, 1854, 44)'), `API should resolve @walden via scholar sources, got: ${apiText}`);
-  ok(!apiText.includes('[@'), `API leaked raw citation key: ${apiText}`);
+  ok(apiText.includes('(Thoreau, 1854, 31)'), `API should format real author Thoreau, got: ${apiText}`);
+  ok(!apiText.includes('Thoreau Walden'), `API must not add title word to author: ${apiText}`);
+  ok(!apiText.includes('(Doe99'), `API must not invent author for unknown key @doe99: ${apiText}`);
   ok(!String(firstProj.leadWork.lastPage[0] || '').startsWith('Petersburg'), 'must not split on St. Petersburg');
+  const secondApiText = JSON.stringify(secondProj.leadWork);
+  ok(secondApiText.includes('(Thoreau, 1854, 12)'), `Plan-only citation must resolve real source: ${secondApiText}`);
 
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width: 1920, height: 1080 });
 
+  // 1. Studio desk resolves real source from /api/sources and never invents authors
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio');
+  await p.waitForFunction(() => document.querySelector('.page.studio')?.textContent?.includes('(Thoreau, 1854, 31)'), null, { timeout: 8000 });
+  const deskText = await p.locator('.page.studio').textContent();
+  ok(!deskText.includes('Thoreau Walden'), `Studio desk must not show Thoreau Walden: ${deskText}`);
+  ok(!deskText.includes('(Doe99'), `Studio desk must not invent author for @doe99: ${deskText}`);
+
+  // 2. All projects desk formats real source
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/projects`, { timeout: 45000 });
   await p.waitForSelector('.page.studio-projects .sp-leaf-prose');
   const allProjText = await p.locator('.page.studio-projects').textContent();
-  ok(allProjText.includes('(Thoreau, 1854,'), 'All projects desk formats citations');
-  ok(!allProjText.includes('[@'), `All projects desk leaked raw citation syntax: ${allProjText}`);
+  ok(allProjText.includes('(Thoreau, 1854,'), 'All projects desk formats citations from real sources');
+  ok(!allProjText.includes('Thoreau Walden'), `All projects desk must not show Thoreau Walden: ${allProjText}`);
 
+  // 3. Search (Ctrl+K) resolves real source and leaves unknown [@todo] / [ping @anna] un-invented
   await p.keyboard.press('Control+k');
   const searchInput = p.locator('#finder input');
   await searchInput.waitFor({ state: 'visible' });
   await searchInput.fill('exchanged for it');
   await p.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('exchanged for it'));
+  await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('(Thoreau, 1854, 31)'), null, { timeout: 8000 });
   const finderText = await p.locator('#finder').textContent();
-  ok(finderText.includes('(Thoreau, 1854, 31)'), `Search preview should format citation, got: ${finderText}`);
-  ok(!finderText.includes('[@'), `Search preview leaked raw citation syntax: ${finderText}`);
+  ok(!finderText.includes('Thoreau Walden'), `Search preview must not guess author from key: ${finderText}`);
+  ok(!finderText.includes('(Todo)') && !finderText.includes('(ping Anna)'), `Search must not invent authors for unknown keys: ${finderText}`);
   await p.close();
 });
 
