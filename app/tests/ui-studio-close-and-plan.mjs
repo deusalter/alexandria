@@ -69,16 +69,26 @@ const caretLine = (p) => p.evaluate(() => {
   return { head, line, scrollTop: Math.round(v.scrollDOM.scrollTop), focused: v.hasFocus };
 });
 
+const wearTheme = async (p, theme, light) => {
+  await p.evaluate(([th, lt]) => {
+    AX.userSetTheme(th, { quiet: true });
+    AX.setLight(lt, { transient: true });
+  }, [theme, light]);
+  await p.waitForFunction(([th, lt]) =>
+    document.documentElement.dataset.theme === th && document.documentElement.dataset.light === lt,
+    [theme, light]
+  );
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    .then(() => document.fonts.ready)
+    .then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+};
+
 await studioSuite(({ t, check, open, here }) => [
   () => check('People, Days and Versions close by ×, Esc from anywhere, and press beside Versions, restoring chapter line and caret', async () => {
     const a = await makeNovel(t);
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' }));
     await here(p);
-    await p.evaluate(async () => {
-      document.documentElement.dataset.theme = 'proof';
-      document.documentElement.dataset.light = 'night';
-      await document.fonts.ready;
-    });
+    await wearTheme(p, 'proof', 'night');
     await p.waitForTimeout(200);
 
     // Place caret in paragraph 6 of chapter 2 and make a small edit so Versions has a diff too
@@ -330,11 +340,7 @@ await studioSuite(({ t, check, open, here }) => [
     await here(p);
 
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'night']]) {
-      await p.evaluate(async ([th, lt]) => {
-        document.documentElement.dataset.theme = th;
-        document.documentElement.dataset.light = lt;
-        await document.fonts.ready;
-      }, [theme, light]);
+      await wearTheme(p, theme, light);
       await p.waitForTimeout(100);
 
       for (const [spotLabel, needle, closeBy] of [
@@ -390,6 +396,7 @@ await studioSuite(({ t, check, open, here }) => [
           const sr = slot?.getBoundingClientRect();
           const tr = ta?.getBoundingClientRect();
           const head = document.querySelector('#head')?.getBoundingClientRect();
+          const topEdge = document.documentElement.dataset.nav === 'left' ? 0 : (head?.bottom || 0);
           const scroller = AX.state.page.view.scrollDOM.getBoundingClientRect();
           const log = window.__scrollLog || [];
           // Check monotonic (never jumps one way and back) and at most 1 scroll event when connected
@@ -399,13 +406,13 @@ await studioSuite(({ t, check, open, here }) => [
             if ((d1 > 2 && d2 < -2) || (d1 < -2 && d2 > 2)) reversals++;
           }
           return {
-            inSight: Boolean(sr && head && sr.top >= head.bottom - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
-            taInSight: Boolean(tr && head && tr.top >= head.bottom && tr.bottom <= scroller.bottom),
+            inSight: Boolean(sr && sr.top >= topEdge - 1 && sr.top >= scroller.top - 1 && sr.bottom <= scroller.bottom + 1),
+            taInSight: Boolean(tr && tr.top >= topEdge && tr.bottom <= scroller.bottom),
             focused: document.activeElement === ta,
             scrollEvents: log.length,
             reversals,
             sr: sr ? { top: Math.round(sr.top), bottom: Math.round(sr.bottom) } : null,
-            headBottom: Math.round(head?.bottom || 0),
+            headBottom: Math.round(topEdge),
           };
         });
         ok(opened.inSight && opened.taInSight && opened.focused, `${theme}/${spotLabel}: Plan card open in sight below bar with caret (${JSON.stringify(opened)})`);

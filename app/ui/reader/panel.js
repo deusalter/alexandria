@@ -17,7 +17,7 @@ export function makePanel(o) {
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
-  const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
+  const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', questions: 'Questions', bookmarks: 'Bookmarks' };
 
   // The page stands apart in print. Give it the same separation in the name
   // of the option, including when the count settles with Contents open.
@@ -75,7 +75,7 @@ export function makePanel(o) {
   function draw(reopening = false) {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
     el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
-    const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
+    const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
@@ -98,6 +98,11 @@ export function makePanel(o) {
       const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
       if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
+    else if (tab === 'questions') {
+      list.replaceChildren();
+      for (const g of grouped(groups.questions)) list.append(...g.map((x, i) => i ? row(x, 'words pp-question', h('div', { class: 'pp-body' }, ...questioned(x)), pageBadge(o.placePage?.(x))) : head(x)));
+      if (here) nearest(here);
+    }
     else {
       list.replaceChildren();
       const cls = tab === 'marks' ? 'words pp-mark' : 'words';
@@ -107,6 +112,7 @@ export function makePanel(o) {
     o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  const questioned = (x) => [h('span', { class: 'pp-q-ask', ...runs(x.question) }, x.question), x.answer ? h('span', { class: 'pp-q-ans', 'data-agent': x.agent, ...runs(x.answer) }, x.answer) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
   function nearest(here) {
     const nth = (p) => o.book.chapters.findIndex((c) => c.id === p.textId), at = [nth(here), numberOf(here.block), here.at || 0];
