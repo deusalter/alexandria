@@ -167,6 +167,7 @@ body.hand-open .page:is(.studio-front, .studio-projects) {
 }
 .page.studio-front .tb-switcher-menu[hidden] { display: none; }
 .page.studio-front .sh-works-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+html .page.studio-front .sh-works-list .sh-works-item:focus-visible { outline-offset: -2px !important; box-shadow: none !important; } /* the list would cut a ring drawn outside the row (shell.css draws it there) */
 .page.studio-front .sh-works-acts { flex: none; display: flex; flex-direction: column; }
 .page.studio-front .sh-works-list + .sh-works-acts { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
 .page.studio-front .sh-works-item {
