@@ -1983,19 +1983,12 @@ function drawStudioRail(host, seq) {
   if (isProjects) {
     releaseStudioDrawer();
     host.classList.remove('is-studio');
-    const projGroup = h('div', { class: 'rh-group rh-projects' },
-      h('h2', { class: 'rh-label' }, 'Projects'),
-      ...all.map(m =>
-        h('a', { href: `#studio/${m.id}/home`, class: 'rh-item', title: m.title || 'Untitled' },
-          h('span', { class: 'rh-name' }, m.title || 'Untitled'))),
+    // The page itself names every project, starts one and brings one in: the bar says only where you are.
+    const group = h('div', { class: 'rh-group' },
       h('a', { href: '#studio/projects', class: 'rh-item on', 'aria-current': 'page' }, h('span', { class: 'rh-name' }, 'All projects')),
+      h('a', { href: '#sources', class: 'rh-item' }, h('span', { class: 'rh-name' }, 'Sources')),
     );
-    const actsGroup = h('div', { class: 'rh-group' },
-      h('a', { href: '#studio/new', class: 'rh-item rh-sub' }, 'New project'),
-      h('a', { href: '#bring-in', class: 'rh-item rh-sub' }, 'Bring in'),
-      h('a', { href: '#sources', class: 'rh-item rh-sub' }, 'Sources'),
-    );
-    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, projGroup, actsGroup)]);
+    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, group)]);
     return;
   }
 
