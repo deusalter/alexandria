@@ -2962,6 +2962,41 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
         ctx.moveTo(ux0 + book.waxW - len, y); ctx.lineTo(ux0 + book.waxW, y);
         ctx.stroke();
       }
+    } else if (themeId === 'glossa') {
+      // GLOSSA: Swiss-Talmudic ruled manuscript taper with nested double column hairlines & Wuxing vermilion rubric band.
+      const vellum = pal.isDark ? [44, 41, 36] : [245, 241, 230];
+      const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
+      ug.addColorStop(0, rgbStr(mixRgb(vellum, pal.ink, 0.08), 1));
+      ug.addColorStop(0.32, rgbStr(mixRgb(vellum, [255, 253, 246], pal.isDark ? 0.1 : 0.45), 1));
+      ug.addColorStop(1, rgbStr(mixRgb(vellum, pal.ink, pal.isDark ? 0.3 : 0.16), 1));
+      ctx.fillStyle = ug;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+
+      // Horizontal manuscript line rulings
+      ctx.strokeStyle = rgbStr(pal.rule, pal.isDark ? 0.45 : 0.55);
+      ctx.lineWidth = 0.75 * u;
+      for (let y = book.waxBaseY - 10 * u; y > uy0 + coneH + 4 * u; y -= 9 * u) {
+        ctx.beginPath(); ctx.moveTo(ux0 + 3 * u, y); ctx.lineTo(ux0 + book.waxW - 3 * u, y); ctx.stroke();
+      }
+      // Nested double vertical Talmudic commentary column hairlines
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.48 : 0.44);
+      ctx.lineWidth = 0.85 * u;
+      for (const xOff of [4 * u, 6.5 * u, book.waxW - 6.5 * u, book.waxW - 4 * u]) {
+        ctx.beginPath(); ctx.moveTo(ux0 + xOff, uy0 + coneH); ctx.lineTo(ux0 + xOff, book.waxBaseY); ctx.stroke();
+      }
+      // Quiet Wuxing vermilion rubric band near the foot
+      const bandH = Math.max(5, Math.min(9 * u, book.waxH * 0.09));
+      const bandY = book.waxBaseY - bandH - 6 * u;
+      if (book.waxH > 36 * u) {
+        ctx.fillStyle = rgbStr(pal.accent, pal.isDark ? 0.78 : 0.82);
+        ctx.fillRect(ux0, bandY, book.waxW, bandH);
+        ctx.strokeStyle = rgbStr(pal.ink, 0.55);
+        ctx.lineWidth = 0.8 * u;
+        ctx.beginPath();
+        ctx.moveTo(ux0, bandY); ctx.lineTo(ux0 + book.waxW, bandY);
+        ctx.moveTo(ux0, bandY + bandH); ctx.lineTo(ux0 + book.waxW, bandY + bandH);
+        ctx.stroke();
+      }
     } else {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       const rawA = pal.isDark ? mixRgb(pal.unburnt, [255, 252, 246], 0.16) : mixRgb(pal.unburnt, [255, 255, 252], 0.58);

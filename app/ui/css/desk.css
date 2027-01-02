@@ -63,6 +63,11 @@ html[data-light=day] .writing-page .ed-plate { position: relative; isolation: is
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
 html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 html .desk-host.contents-open > .page.writing-page { left: var(--panel, 0px); }
+@media (min-width: 820px) and (max-width: 1360px) {
+  html .desk-host:has(> .desk-panel:not([hidden]):not(.embedded)) > .page.writing-page {
+    left: min(var(--panel, 0px), max(0px, 100% - 420px));
+  }
+}
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
 /* At least as high as the page, also before a line has been measured: a theme that lays a sheet under the text takes its height from here. */
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 100%; pointer-events: none; zoom: 1; }
@@ -397,7 +402,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 
 /* Chapter Plan slip tucked under the sheet above each chapter title */
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
-.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
+.ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; }
 /* The folded slip occupies part of the three lines already above the first title. */
 .cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
 .writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {
