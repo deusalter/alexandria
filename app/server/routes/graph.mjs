@@ -14,11 +14,12 @@ export const routes = [
         ? Math.trunc(Number(rawSeed))
         : 1;
       const group = url.searchParams.get('group') || null;
+      const shape = url.searchParams.get('shape') === 'atlas' ? 'atlas' : null;
       const rawNotesOffset = url.searchParams.get('notesOffset');
       const rawNotesLimit = url.searchParams.get('notesLimit');
       const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
       const notesLimit = rawNotesLimit !== null && rawNotesLimit !== '' ? Number(rawNotesLimit) : null;
-      const graph = await getCachedGraph(archiveDir, { encoded: true, seed, group, notesOffset, notesLimit });
+      const graph = await getCachedGraph(archiveDir, { encoded: true, seed, group, shape, notesOffset, notesLimit });
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;
@@ -36,7 +37,8 @@ export const routes = [
       const seed = rawSeed !== null && rawSeed !== '' && Number.isFinite(Number(rawSeed))
         ? Math.trunc(Number(rawSeed))
         : 1;
-      const graph = await getGraphTimeline(archiveDir, { seed, group: url.searchParams.get('group') || null });
+      const shape = url.searchParams.get('shape') === 'atlas' ? 'atlas' : null;
+      const graph = await getGraphTimeline(archiveDir, { seed, shape, group: url.searchParams.get('group') || null });
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;

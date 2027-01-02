@@ -137,4 +137,53 @@ await check('cached textZoom tracks root font-size changes immediately and Look 
   equal([got.count, got.grounds, got.hasLine], [11, 11, true], 'all 11 theme cards skinned and active line drawn');
 });
 
+await check('Settings pages draw theme hand rules, tuck rare items behind keyboard-reachable More, and never clip at 1280x800', async () => {
+  const p = await t.page('#settings/agents', { ready: '.set-agents .set-rule svg', query: '?theme=mordant&light=day&nohint' });
+  await p.route('**/api/agents**', r => r.fulfill({
+    json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4', today: { count: 2, large: 0, label: '2 questions' }, models: [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.42.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false },
+    ],
+  }));
+  await p.route('**/api/mcp/external**', r => r.fulfill({
+    json: {
+      available: true,
+      readable: { summary: '1 book' },
+      agents: [
+        { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+        { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+      ],
+    },
+  }));
+  for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['legenda', 'day']]) {
+    await p.evaluate(async ([th, li]) => {
+      const { wear } = await import('/ui/js/themes.js');
+      wear(th, li);
+    }, [theme, light]);
+    for (const part of ['agents', 'archive', 'backup', 'keys', 'about']) {
+      await go(p, '#settings/' + part);
+      await p.waitForSelector('.set-part .set-rule svg');
+      const m = await p.evaluate(() => {
+        const scroller = document.querySelector('.page.settings > .scroller');
+        const rules = document.querySelectorAll('.set-part .set-rule svg').length;
+        const overflow = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
+        const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        return { rules, overflow, docOverflow };
+      });
+      ok(m.rules >= 1, `${theme}/${light} ${part} draws theme hand rule`);
+      equal([m.overflow, m.docOverflow], [0, 0], `${theme}/${light} ${part} has no horizontal clipping`);
+    }
+  }
+  await go(p, '#settings/agents');
+  await p.waitForSelector('.set-agents .set-more > summary');
+  const summary = p.locator('.set-agents .set-more > summary');
+  ok(!(await p.locator('.set-agents .set-more').evaluate(el => el.open)), 'rare Changes starts tucked behind More');
+  await summary.focus();
+  await p.keyboard.press('Enter');
+  ok(await p.locator('.set-agents .set-more').evaluate(el => el.open), 'More opens by keyboard Enter');
+  ok(await p.locator('.set-agents .set-more button', { hasText: 'Open the list' }).isVisible(), 'Changes button visible inside More');
+});
+
 await t.finish();
