@@ -233,6 +233,9 @@ try {
           const spines = await checkSpines(page);
           ok(spines.overflow <= 1, `${tag}: horizontal overflow ${spines.overflow}px`);
           ok(!spines.bad.length, `${tag}: ${spines.bad.slice(0, 5).join('; ')}`);
+          if (count === 40 && vp.width === 1920) {
+            ok(spines.slips.length >= 2, `${tag}: expected year slips on spines with free cloth below wrapped titles, got ${spines.slips.length}`);
+          }
           if (count >= 40) {
             const rulers = await page.evaluate(() => document.querySelectorAll('.st-row .hb-ruler.is-case').length);
             ok(rulers >= 2, `${tag}: expected quiet per-row millimeter rulers, got ${rulers}`);

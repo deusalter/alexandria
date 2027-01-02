@@ -67,12 +67,12 @@ function placeCabinetDetails(books, measured, h) {
     const sp = el.querySelector('.st-spine');
     const span = sp?.querySelector(':scope > span');
     if (!sp || !span || !span.textContent.trim()) return { el, textBot: Infinity };
-    const localBot = sp.offsetTop + span.offsetTop + span.offsetHeight;
     range.selectNodeContents(span);
     const tr = range.getBoundingClientRect();
     const br = el.getBoundingClientRect();
-    const rangeBot = tr.height > 0 && br.height > 0 ? tr.bottom - br.top : 0;
-    return { el, textBot: Math.max(localBot, rangeBot) };
+    // Range measures the drawn glyph boxes (whereas a wrapped <span> stretches to 100% of the grid height).
+    const textBot = tr.height > 0 && br.height > 0 ? tr.bottom - br.top : (sp.offsetTop + span.offsetTop + span.offsetHeight);
+    return { el, textBot };
   });
   // Batched WRITE phase: place slips/ties strictly below the drawn last letter + >= 8 px, or omit
   for (const { el, textBot } of reads) {
