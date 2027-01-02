@@ -697,6 +697,28 @@ on('notes:renamed', ({ by }) => {
 });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
+async function putBackAndAsk(o, t) {
+  if (!t?.leftOut || t.puttingBack) return;
+  t.puttingBack = true;
+  const { workId, ref, kind, label } = t.leftOut;
+  try {
+    const res = await api('POST', '/api/works/' + encodeURIComponent(workId) + '/knows/leave-out', {
+      ref,
+      kind,
+      label: label || '',
+      leaveOut: false,
+    });
+    if (open === o) {
+      o.view.setLeftOut(workId, (res.leftOut || []).map(x => x.ref));
+      announce('Included again for this book.');
+      ask(o, { agent: t.by, retry: t });
+    }
+  } catch (e) {
+    toast(e.message, 6000);
+  } finally {
+    t.puttingBack = false;
+  }
+}
 /** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
 async function letIn(x, then) {
   if (x.opening) return; // a second press of the same hand
@@ -744,6 +766,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     },
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
+    putBack: t => putBackAndAsk(o, t),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
@@ -1176,7 +1199,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
@@ -1259,6 +1282,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         return;
       }
       turn.shut = said?.private || null;
+      turn.leftOut = said?.leftOut || null;
       turn.errorCode = said?.code || null;
       ended(said?.code === 'stopped' ? 'stopped' : 'failed', message);
     },

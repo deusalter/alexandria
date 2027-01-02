@@ -9,6 +9,7 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { notReadable, objectsIn } from '../manuscripts/suggestions.mjs';
 import { projectRules } from '../agents/project-rules.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, stands } from '../../ui/desk/passage.js';
 import { closed, given, struck } from '../../ui/desk/withheld.js';
@@ -100,11 +101,27 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
     let places = all(true); if (long(places) > MOST) places = all(false);
     const items = [...new Set(places.map((p) => p.n))].map((n) => ({ ref: formatChapterId(id, n), manuscriptId: id, kind: 'chapter', title: places.find((p) => p.n === n).title || given(manuscript.title), text: places.filter((p) => p.n === n).map((p) => p.sent).join('\n') }));
     const seen = await previewOutbound(archiveDir, { agent, prompt: line.name, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), sent = (list) => items.filter((x) => list.some((p) => formatChapterId(id, p.n) === x.ref)).map((x) => ({ ...x, text: list.filter((p) => formatChapterId(id, p.n) === x.ref).map((p) => p.sent).join('\n') }));
-    if (seen.allowed === false) throw httpError(403, seen.blockedReason || 'This draft is not to be sent.'); places = places.filter((p) => !held.has(formatChapterId(id, p.n))).map((p, i) => ({ ...p, i: i + 1 })); if (!places.length) throw httpError(403, 'The places are in chapters that are never sent.'); if (places.length < 2) throw httpError(400, `${line.name} stands in one place only.`);
+    if (seen.allowed === false) throw httpError(403, seen.blockedReason || 'This draft is not to be sent.');
+    const privacyOpenPlaces = places.filter((p) => !held.has(formatChapterId(id, p.n)));
+    if (!privacyOpenPlaces.length) throw httpError(403, 'The places are in chapters that are never sent.');
+    const allow = await bookAllowance(archiveDir, id);
+    const leftOutChapters = new Set();
+    places = privacyOpenPlaces.filter((p) => {
+      const ref = formatChapterId(id, p.n);
+      if (allow.mayGo(ref, 'chapter')) return true;
+      leftOutChapters.add(ref);
+      return false;
+    }).map((p, i) => ({ ...p, i: i + 1 }));
+    if (!places.length) {
+      const firstRef = [...leftOutChapters][0];
+      const info = allow.leftOutInfo(firstRef, 'chapter');
+      throw Object.assign(httpError(409, `${info.label} is left out for this book.`), { code: 'left_out', leftOut: info });
+    }
+    if (places.length < 2) throw httpError(400, `${line.name} stands in one place only.`);
     const parts = [[]]; let size = 0; for (const p of places) { if (size + p.sent.length > MOST && parts.at(-1).length) { parts.push([]); size = 0; } parts.at(-1).push(p); size += p.sent.length + 8; }
     const who = { agent, title: given(manuscript.title), name: line.name, also: line.also }, stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off, { once: true }); let added = 0, dropped = 0;
     const say = async (list, prompt, onDelta) => { const rules = await projectRules(archiveDir, agent, { ref: id }, prompt); await recordOutbound(archiveDir, { agent, purpose: 'disagreements', place: 'studio', items: [...sent(list), ...rules.items], promptChars: line.name.length }); await streamAgentReply({ agent, prompt, rules, archiveDir, signal: stop.signal, onDelta, useMcp: false, timeoutMs: PATIENCE, runner }); };
-    open(); tell('started', { places: places.length, calls: parts.length > 1 ? parts.length + 1 : 1, held: held.size });
+    open(); tell('started', { places: places.length, calls: parts.length > 1 ? parts.length + 1 : 1, held: held.size + leftOutChapters.size });
     try {
       if (parts.length > 1) {
         const most = Math.max(2, Math.floor((MOST * places.length) / long(places) / parts.length)), keep = new Set();
