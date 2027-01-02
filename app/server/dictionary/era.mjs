@@ -203,7 +203,7 @@ export function effectiveYear(opts) {
   return bookYr ?? authorYr ?? null;
 }
 
-/** Extracts lightweight domain hints from a book's title and subjects (e.g. 'nautical' for Moby-Dick). */
+/** Extracts lightweight domain hints from a book's title and subjects (used only to break ties). */
 export function bookDomains(opts) {
   const out = new Set();
   if (!opts || typeof opts !== 'object') return out;
@@ -212,11 +212,25 @@ export function bookDomains(opts) {
   if (/\b(?:whal(?:e|es|ing|er)|sea stories|maritime|nautical|ship captains?|whaling ships?|sail(?:ing|ors?)|pirates?|voyages?|moby[- ]dick|treasure island|twenty thousand leagues|billy budd)\b/i.test(hay)) {
     out.add('nautical');
   }
-  if (/\b(?:medicine|medical|physician|anatomy)\b/i.test(hay)) {
+  if (/\b(?:medicine|medical|physician|anatomy|surgery|surgical|pathology|diseases?)\b/i.test(hay)) {
     out.add('medical');
+  }
+  if (/\b(?:military|warfare|battles?|campaigns?|army|armies|regiments?|soldiers?|naval|sieges?)\b/i.test(hay)) {
+    out.add('military');
+  }
+  if (/\b(?:law|legal|courts?|jurisprudence|statutes?|trials?|litigation)\b/i.test(hay)) {
+    out.add('legal');
   }
   return out;
 }
+
+/** Definition patterns corresponding to each book domain, used solely as a tie-breaker in matchSense. */
+export const DOMAIN_SENSE_RE = {
+  nautical: /\(nautical\)|\b(?:ship|vessel|boat|sail|rigging|mast|spar|anchor|helm|rudder|nautical)\b/i,
+  medical: /\((?:medicine|anatomy|pathology|physiology)\)|\b(?:disease|physician|medical|medicine|anatomy|bodily|organ|illness|symptom)\b/i,
+  military: /\(military\)|\b(?:military|army|warfare|regiment|battle|troops|soldiers?|fortification|weapon)\b/i,
+  legal: /\(law\)|\b(?:legal|law|court|statute|litigation|plaintiff|defendant|jurisdiction|magistrate)\b/i,
+};
 
 // ---- Dictionary-mark classifiers (strictly from existing WordNet / Webster text) ----
 
@@ -243,26 +257,29 @@ export function isArchaicSense(def, tag = null) {
 }
 
 const SWEAR_WORDS = new Set(['oath', 'curse', 'expletive', 'swearing']);
-const SWEAR_ADJS = /\b(?:dreadful|fearful|terrible|horrible|frightful|round|hearty|mighty|fierce|loud|rough|coarse|foul|vile|wicked|profane|blasphemous|impious|angry|sharp|sudden|low|deep|hoarse|savage|bitter|ugly|nasty|unprintable|choice|salty|ripe|muttered|stifled|suppressed|strangled|explosive|ringing|thundering|tremendous|shocking|appalling|startling|emphatic|impatient|violent|wild|godless|heathen|drunken)\b/i;
+// Adjectives that indicate swearing only when directly modifying the target word ("a dreadful oath", "a low curse").
+const SWEAR_MOD_RE = /(?:^|[\s,(—–-])(?:dreadful|fearful|terrible|horrible|frightful|round|hearty|mighty|fierce|loud|rough|coarse|foul|vile|wicked|profane|blasphemous|impious|angry|sharp|sudden|low|deep|hoarse|savage|bitter|ugly|nasty|unprintable|choice|salty|ripe|muttered|stifled|suppressed|strangled|explosive|ringing|thundering|tremendous|shocking|appalling|startling|emphatic|impatient|violent|wild|godless|heathen|drunken)\s*$/i;
 const SWEAR_VERBS = /\b(?:utter(?:ed|ing|s)?|mutter(?:ed|ing|s)?|rap(?:ped|ping)?\s+out|let\s+(?:out|fly|loose|slip)|cried(?:\s+out)?|shout(?:ed|ing)?|roar(?:ed|ing)?|growl(?:ed|ing)?|bellow(?:ed|ing)?|snarl(?:ed|ing)?|hiss(?:ed|ing)?|spat|spit(?:ting)?|blurt(?:ed|ing)?|exclaim(?:ed|ing)?|thunder(?:ed|ing)?|bark(?:ed|ing)?|grunt(?:ed|ing)?|groan(?:ed|ing)?|gasp(?:ed|ing)?|yell(?:ed|ing)?|scream(?:ed|ing)?|vent(?:ed|ing)?|ejaculat(?:ed|ing)?|explod(?:ed|ing)?|burst\s+out|broke\s+out|heap(?:ed|ing)?|pour(?:ed|ing)?|flung|hurl(?:ed|ing)?|spake|swore)\b/i;
 const SWEAR_PHRASES = /\b(?:volley|string|torrent|stream|shower|storm|burst|round|mouthful|broadside)\s+of\b|\bunder\s+(?:his|her|my|their|its|one's)\s+breath\b|\b(?:between|through)\s+(?:his|her|my|their)\s+(?:teeth|clenched\s+teeth)\b|\bin\s+(?:anger|rage|fury|wrath|frustration|pain|surprise|impatience)\b|\b(?:angrily|furiously|impatiently|aloud)\b/i;
-const OATH_SOLEMN = /\b(?:solemn|sacred|holy|binding|official|coronation|hippocratic|allegiance|fealty|office|loyalty|court|judge|magistrate|jury|perjury|witness|testif(?:y|ied)|bible|scripture|altar|pledge|vow|without\s+an?)\b|\b(?:take|took|taken|taking|keep|kept|break|broke|broken|under|by\s+my|on\s+my|upon\s+my)\s+(?:an?\s+|his\s+|her\s+|my\s+|their\s+|the\s+)?$/i;
-const CURSE_SPELL = /\b(?:laid|lay|cast|put|lifted|lift|break|broke|broken|under)\s+(?:a\s+|an\s+|the\s+|this\s+|that\s+)?(?:[a-z]+\s+){0,2}$|\b(?:ancestral|family|house|heirs|lineage|witch|sorcerer|spell|hex|blight|plague|supernatural|affliction)\b|\bupon\s+(?:the|his|her|this|that|them|us|him|me|all)\b/i;
+const OATH_SOLEMN = /\b(?:solemn|sacred|holy|binding|official|coronation|hippocratic|allegiance|fealty|office|loyalty|court|judge|magistrate|jury|perjury|witness|testif(?:y|ied)|bible|scripture|altar|pledge|vow|priest|bishop|minister|pastor|chaplain|clergyman|cleric|monk|friar|vicar|parson|rector|deacon|cardinal|pope|church|chapel|cathedral|temple|throne|crown|repeated|recited|administered|sworn|without\s+an?)\b|\b(?:take|took|taken|taking|keep|kept|break|broke|broken|under|by\s+my|on\s+my|upon\s+my)\s+(?:an?\s+|his\s+|her\s+|my\s+|their\s+|the\s+)?$/i;
+const CURSE_SPELL = /\b(?:laid|lay|cast|put|lifted|lift|break|broke|broken|under)\s+(?:a\s+|an\s+|the\s+|this\s+|that\s+)?(?:[a-z]+\s+){0,2}$|\b(?:is|was|were|are|be|been|became|proved|seemed)\s+(?:a|an|the)\s+(?:[a-z'-]+\s+){0,2}$|\b(?:ancestral|family|house|heirs|lineage|witch|sorcerer|spell|hex|blight|plague|supernatural|affliction)\b|\bupon\s+(?:the|his|her|this|that|them|us|him|me|all)\b/i;
 const EXPLETIVE_GRAMMAR = /\b(?:grammar|grammatical|metrical|meter|metre|verse|syllable|syntactic|syntax|fill(?:ing|er)?|redundant|pleonastic|dummy|pronoun|clause)\b/i;
 
 /** True when a sentence with "oath", "curse", "expletive", or "swearing" is about swearing/profanity. */
-export function isSwearingContext(before, after, word) {
+export function isSwearingContext(before, after, word, surfaceWord = word) {
   const self = String(word || '').toLowerCase();
+  const surf = String(surfaceWord || word || '').toLowerCase();
   if (!SWEAR_WORDS.has(self)) return false;
   const sentBefore = String(before || '').split(/[.!?\n]/).pop() || '';
   const sentAfter = String(after || '').split(/[.!?\n]/)[0] || '';
   const clauseBefore = String(before || '').split(/[.!?;:\u2014\u2013\n]/).pop() || '';
+  const afterTrim = sentAfter.trimStart();
   const ctx = `${sentBefore} ${sentAfter}`;
   if (!ctx.trim()) return false;
-  if (self === 'oath' && (OATH_SOLEMN.test(sentBefore) || /\b(?:of\s+(?:allegiance|fealty|office|loyalty|secrecy)|before\s+the\s+court|upon\s+the\s+bible|to\s+tell\s+the\s+truth)\b/i.test(sentAfter))) {
+  if (self === 'oath' && (OATH_SOLEMN.test(ctx) || /^(?:of\s+(?:allegiance|fealty|office|loyalty|secrecy)|before\s+the\s+court|upon\s+the\s+bible|to\s+tell\s+the\s+truth|after\s+the\s+(?:priest|judge|clerk|magistrate|minister|bishop))\b/i.test(afterTrim))) {
     return false;
   }
-  if (self === 'curse' && (CURSE_SPELL.test(sentBefore) || /\bupon\s+(?:the|his|her|this|that|them|us|him|me|all)\b/i.test(sentAfter))) {
+  if (self === 'curse' && (CURSE_SPELL.test(sentBefore) || /^(?:of\b|to\s+(?:them|him|her|us|me|you|the|all|a|man|mankind|humanity|society|the\s+world)\b|upon\b|on\s+(?:the|his|her|this|that|them|us|him|me|all)\b)/i.test(afterTrim))) {
     return false;
   }
   if (self === 'expletive' && EXPLETIVE_GRAMMAR.test(ctx)) {
@@ -271,12 +288,15 @@ export function isSwearingContext(before, after, word) {
   if (self === 'swearing' && OATH_SOLEMN.test(ctx)) {
     return false;
   }
-  if (/\bwith\s+(?:a|an|one)\s+(?:[a-z'-]+\s+){0,2}$/i.test(clauseBefore)) return true;
-  if (SWEAR_ADJS.test(clauseBefore)) return true;
+  const hasDirectMod = SWEAR_MOD_RE.test(clauseBefore);
+  const withBare = /\bwith\s*$/i.test(clauseBefore);
+  const withMod = /\bwith\s+(?:(?:a|an|one)\s+)?(?:[a-z'-]+\s+){0,1}[a-z'-]+\s*$/i.test(clauseBefore);
+  if ((withMod && (self !== 'oath' || /\bwith\s+(?:a|an|one)\s+[a-z'-]+\s*$/i.test(clauseBefore) || surf === 'oaths')) || (withBare && (surf === 'curses' || surf === 'oaths' || surf === 'expletives'))) return true;
+  if (hasDirectMod) return true;
   if (SWEAR_PHRASES.test(ctx)) return true;
   if (SWEAR_VERBS.test(sentBefore)) {
     // "swore" alone can be solemn ("swore an oath to defend"); require a swearing cue when verb is "swore" on "oath".
-    if (self === 'oath' && /\bswore\b/i.test(sentBefore) && !SWEAR_ADJS.test(ctx) && !SWEAR_PHRASES.test(ctx)) {
+    if (self === 'oath' && /\bswore\b/i.test(sentBefore) && !hasDirectMod && !SWEAR_PHRASES.test(ctx)) {
       return false;
     }
     return true;
@@ -288,21 +308,21 @@ export function isSwearingContext(before, after, word) {
 // A sense matching defRegex is demoted in books with `era <= maxYear` unless the sentence mentions allowIfContextRegex.
 const ANACHRONISMS = [
   // Computing, internet, electronics (<= 1950)
-  [1950, /\(computer science\)|\(electronics\)|\b(?:computer network|tcp\/ip|storage device|electronic circuit|electronic system|nonlinear electronic|database|software|microchip|internet|information on a computer)\b/i, /\b(?:computer|electronic|circuit|software|radio|signal|data)\b/i],
+  [1950, /\(computer science\)|\(electronics\)|\b(?:computer network|tcp\/ip|storage device|electronic circuit|electronic system|nonlinear electronic|software|microchip|internet|information on a computer)\b/i, /\b(?:computer|electronic|circuit|software|radio|signal|data)\b/i],
   // Modern drug slang/usage (<= 1950)
-  [1950, /\b(?:marijuana|cannabis|cocaine|heroin|excessive use of drugs)\b/i, /\b(?:marijuana|cannabis|drug|drugs|opium|narcotic)\b/i],
+  [1950, /\b(?:marijuana|cannabis|cocaine|heroin|excessive use of drugs|intravenous injection|narcotic drug)\b/i, /\b(?:marijuana|cannabis|drug|drugs|opium|narcotic)\b/i],
   // Rockets, nuclear warheads, jet propulsion (<= 1945)
   [1945, /\b(?:nuclear explosives|warhead|ballistic|rocket carrying|propellers or jets)\b/i, /\b(?:rocket|nuclear|warhead|jet|missile)\b/i],
   // Radio, television, broadcast media, cinema microphones (<= 1925)
-  [1925, /\b(?:radio or television|airwaves|motion picture|movie|photographic film|overhead microphone|film or television)\b/i, /\b(?:radio|television|film|movie|cinema|camera|photograph|microphone)\b/i],
+  [1925, /\b(?:radio or television|airwaves|motion picture|movie|photographic film|overhead microphone|film or television|radiotelephon\w*)\b/i, /\b(?:radio|television|film|movie|cinema|camera|photograph|microphone)\b/i],
   // Aviation, aircraft, parachutes (<= 1910)
   [1910, /\b(?:aircraft|airplane|airfoil|cockpit|parachute)\b/i, /\b(?:aircraft|airplane|aeroplane|aviation|parachute|cockpit|airship)\b/i],
   // American football, baseball (<= 1920)
-  [1920, /\((?:baseball|american football)\)|\b(?:football team|baseball diamond|ballplayer|pitcher stands|touching all four bases|advancing the ball by running|pitched ball into fair territory)\b/i, /\b(?:baseball|football|pitcher|inning|touchdown|quarterback|batter)\b/i],
+  [1920, /\((?:baseball|american football)\)|\b(?:football team|baseball diamond|ballplayer|pitcher stands|touching all four bases|advancing the ball by running|pitched ball into fair territory|end of an inning|on base at the end|home plate|base hit|strikeout|outfielder|shortstop|fastball)\b/i, /\b(?:baseball|football|pitcher|inning|touchdown|quarterback|batter)\b/i],
   // Golf, lawn tennis / table tennis (<= 1900)
   [1900, /\b(?:golfer|golf shot|golf ball|tennis or table tennis|tie in tennis|hitting a golf)\b/i, /\b(?:golf|golfer|tennis|racket|racquet|court)\b/i],
-  // Motor vehicles / automobiles (<= 1900)
-  [1900, /\b(?:motor vehicles?|automobiles?|car\b.*engine)\b/i, /\b(?:motor|automobile|garage|petrol|gasoline)\b/i],
+  // Motor vehicles / automobiles / motorboats (<= 1900)
+  [1900, /\b(?:motor vehicles?|automobiles?|motorboat|police car|car in which policemen|car\b.*engine)\b/i, /\b(?:motor|automobile|garage|petrol|gasoline)\b/i],
   // Telephone (<= 1875)
   [1875, /\btelephone\b/i, /\btelephone\b/i],
   // Railcars / railway carriages (<= 1845)
@@ -312,12 +332,19 @@ const ANACHRONISMS = [
 /** True when `def` describes an invention or modern domain that post-dates `era` and is not supported by the sentence. */
 export function isAnachronisticSense(def, era, ctxText = '') {
   if (era == null || !def) return false;
-  // Never demote a timeless nautical/ship sense even if a secondary clause mentions aircraft or similar.
-  if (/\(nautical\)|\b(?:ship|vessel|boat|sail)\b/i.test(def) && !/\b(?:aircraft|airplane|airfoil|cockpit|parachute)\b/i.test(def)) {
+  // Never demote a timeless nautical/ship sense when it mentions ships/vessels alongside aircraft as examples
+  // (e.g. "the men and women who man a vehicle (ship, aircraft, etc.)" or "get on board of (trains, buses, ships, aircraft, etc.)").
+  if (/\(nautical\)/i.test(def) || (/\b(?:ships?|vessels?|boats?|sails?)\b/i.test(def) && !/\b(?:airfoil|cockpit|parachute|airplane pilots|motorboat)\b/i.test(def))) {
     return false;
   }
+  // Never demote a timeless written/dramatic sense merely because it also lists cinema/radio/television as modern media.
+  if (/\b(?:in writing or drama|written or spoken)\b/i.test(def)) return false;
+  // Strip parenthetical modern examples like "(as in a theater or on a train or airplane)" or "(usually an automobile)"
+  // when the core definition before the parentheses is timeless.
+  const core = def.replace(/\((?:as in|usually|e\.g\.,?|such as|including|trains, buses)[^)]*\)/gi, '').trim();
+  const checkDef = core.length >= 16 ? core : def;
   for (const [maxYear, defRe, ctxRe] of ANACHRONISMS) {
-    if (era <= maxYear && defRe.test(def) && !ctxRe.test(ctxText)) return true;
+    if (era <= maxYear && defRe.test(checkDef) && !ctxRe.test(ctxText)) return true;
   }
   return false;
 }

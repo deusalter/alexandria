@@ -6,7 +6,7 @@ import { unpack, unpackAsync } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
 import { afterFrame, inferPos, isProgressiveBe, verbSlot } from './context.mjs';
-import { bookDomains, effectiveYear, isAnachronisticSense, isArchaicSense, isModernSlangSense, isSwearingContext, isVulgarSense } from './era.mjs';
+import { bookDomains, DOMAIN_SENSE_RE, effectiveYear, isAnachronisticSense, isModernSlangSense, isSwearingContext, isVulgarSense } from './era.mjs';
 import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
@@ -403,9 +403,9 @@ const SENSE_DOMAINS = [
 
 // Expanded historical domain cues used only for pre-1950 books.
 const OLD_SENSE_DOMAINS = [
-  [new Set('ship ships sea seas ocean oceans whale whales whaler boat vessel mast deck sail sails sailing captain crew wind harbor anchor cannon port stern bow prow helm keel splash swim tail spout harpoon blubber breach tide admiral bark frigate schooner brig galleon steamer bowsprit hawser cleat deadeye rail yard hatch swell cape headwind starboard larboard waves squall rigging amidships oars oar sheet sheets mainsail jib gaff spar spars leeward windward tackle halyard shroud shrouds yardarm forecastle quarterdeck mizzen topsail gunwale bulwark tiller rudder binnacle capstan scuppers bilge ballast fathom knots helmsman boatswain mate mariner seaman seamen gale breeze hull beam poop aft abaft aloft'.split(' ')),
-    new Set('ship vessel boat sail nautical wind water marine sea cetacean whale tail lobe stern rigging mast spar pole'.split(' '))],
-  [new Set('crow crowed crowing hen hens fowl fowls poultry barnyard rooster farmyard dawn daybreak feathers wings'.split(' ')),
+  [new Set('ship ships sea seas ocean oceans whale whales whaler whaling boat boats vessel vessels mast masts deck decks sail sails sailing captain crew wind harbor harbour anchor anchored cannon port stern bow bows prow helm keel splash swim tail spout harpoon blubber breach tide admiral bark frigate schooner brig galleon steamer bowsprit hawser cleat deadeye rail yard hatch swell cape headwind starboard larboard waves squall rigging amidships oars oar sheet sheets mainsail jib gaff spar spars leeward windward lee tackle halyard shroud shrouds yardarm forecastle quarterdeck mizzen topsail gunwale bulwark tiller rudder binnacle capstan scuppers bilge ballast fathom knots helmsman boatswain mate mariner seaman seamen gale breeze hull beam poop aft abaft aloft hove careen careened caulked mooring quay wharf pier voyage voyages afloat adrift'.split(' ')),
+    new Set('ship vessel boat sail nautical wind water marine sea cetacean whale tail lobe stern rigging mast spar'.split(' '))],
+  [new Set('crow crowed crowing hen hens fowl fowls poultry barnyard rooster farmyard'.split(' ')),
     new Set('bird chicken fowl rooster male poultry'.split(' '))],
   [new Set('town bell square market proclaim announcement announcements herald public court summons edict'.split(' ')),
     new Set('official public announcements proclaim'.split(' '))],
@@ -435,8 +435,8 @@ const OLD_SENSE_DOMAINS = [
     new Set('religious attire monk friar garment cloak robe'.split(' '))],
   [new Set('oak oaken pine timber wood carpenter board cellar ceiling rafter floor roof plank'.split(' ')),
     new Set('wood timber construction carpenter plank beam'.split(' '))],
-  [new Set('horse horses coach whip drove inn wheels steed harness'.split(' ')),
-    new Set('horse horses wheels vehicle animals coach'.split(' '))],
+  [new Set('coach whip drove inn wheels harness'.split(' ')),
+    new Set('horses wheels vehicle animals coach'.split(' '))],
   [new Set('seed seeds ploughed furrows sow harvest crop field garden radishes'.split(' ')),
     new Set('sow seed scatter plant leaves garden'.split(' '))],
   [new Set('skillet flour eggs milk oven bake kettle pan copper pot'.split(' ')),
@@ -516,14 +516,14 @@ function matchVerbComplement(senses, after, hasPos) {
 const SWEAR_DEF_RE = /\b(?:profane or obscene expression|utter obscenities or profanities)\b/i;
 
 /**
- * Re-orders senses for pre-1950 books using the dictionary's own register and domain marks:
+ * Re-orders senses for pre-1950 books using the dictionary's own register and era marks:
  * - A sense marked vulgar/obscene/profane NEVER leads before 1950 when any non-vulgar sense exists,
  *   unless the word is "oath", "curse", "expletive", or "swearing" in a sentence about swearing.
  * - Modern slang/informal senses and era-anachronistic tech/aviation/sports/drug senses are demoted
  *   below living historical senses unless the surrounding sentence mentions that modern domain.
- * - Nautical senses rise in nautical books.
+ * - Book-wide domains never reorder senses here (they only break ties when the sentence itself points there).
  */
-function orderOldBookSenses(senses, era, ctxText = '', domains = null, { allowSwearing = false } = {}) {
+function orderOldBookSenses(senses, era, ctxText = '', { allowSwearing = false } = {}) {
   if (!senses || senses.length <= 1 || era == null || era > 1950) return;
   const isBlockedVulgar = (def) => isVulgarSense(def) && !(allowSwearing && SWEAR_DEF_RE.test(def || ''));
   const rankSense = (s) => {
@@ -543,17 +543,16 @@ function orderOldBookSenses(senses, era, ctxText = '', domains = null, { allowSw
     return;
   }
   const tagged = senses.map((s, idx) => ({ s, idx, tier: rankSense(s) }));
-  tagged.sort((a, b) => {
-    if (a.tier !== b.tier) return a.tier - b.tier;
-    if (a.tier === 0 && domains?.has('nautical')) {
-      const aNaut = /\(nautical\)/i.test(a.s.definition || '') ? 1 : 0;
-      const bNaut = /\(nautical\)/i.test(b.s.definition || '') ? 1 : 0;
-      if (aNaut !== bNaut) return bNaut - aNaut;
-    }
-    return a.idx - b.idx;
-  });
+  tagged.sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : a.idx - b.idx));
   senses.splice(0, senses.length, ...tagged.map((x) => x.s));
 }
+
+// Common everyday body-part, measure, and basic words whose plain primary sense must never be displaced
+// merely by a broad background domain word (like "sailor", "sea", "board", "army") in the sentence.
+const EVERYDAY_PLAIN_WORDS = new Set(
+  'head hand lip lips eye eyes ear arm leg foot feet finger face neck heart blood bone skin hair tail belly mouth nose back top yard yards mile inch footstep step point carry bridge opening name cut draw sleep night form dome passage tender tenderness flash flashes axis perch grenadier blow'.split(' '),
+);
+const DOMAIN_TAG_RE = /^\((?:nautical|medicine|anatomy|pathology|physiology|military|law|architecture|linguistics|printing|sports|baseball|football|golf|tennis|slang|botany|zoology)\)/i;
 
 /** Absolute post-check: before 1950, a vulgar sense never leads if any non-vulgar sense exists (except swearing words in swearing context). */
 function enforcePre1950VulgarGuard(senses, era, { allowSwearing = false } = {}) {
@@ -580,13 +579,10 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   const cleanAfter = String(after || '').split(/[.!?;:\u2014\u2013\n]/)[0] || '';
   const beforeWords = (cleanBefore.toLowerCase().match(/[a-z]{2,}/g) || []);
   const afterWords = (cleanAfter.toLowerCase().match(/[a-z]{2,}/g) || []);
-  const sentBefore = oldBook ? (String(before || '').split(/[.!?\n]/).pop() || '') : cleanBefore;
-  const sentAfter = oldBook ? (String(after || '').split(/[.!?\n]/)[0] || '') : cleanAfter;
-  const near = oldBook
-    ? [...(sentBefore.toLowerCase().match(/[a-z]{2,}/g) || []).filter((w) => w.length >= 3).slice(-12), ...(sentAfter.toLowerCase().match(/[a-z]{2,}/g) || []).filter((w) => w.length >= 3).slice(0, 12)]
-        .filter((w) => !STOP.has(w) && w !== self)
-    : [...beforeWords.filter((w) => w.length >= 3).slice(-8), ...afterWords.filter((w) => w.length >= 3).slice(0, 8)]
-        .filter((w) => !STOP.has(w) && w !== self);
+  const sentBefore = String(before || '').split(/[.!?\n]/).pop() || '';
+  const sentAfter = String(after || '').split(/[.!?\n]/)[0] || '';
+  const near = [...beforeWords.filter((w) => w.length >= 3).slice(-8), ...afterWords.filter((w) => w.length >= 3).slice(0, 8)]
+    .filter((w) => !STOP.has(w) && w !== self);
   const nextWord = afterWords[0] || '';
   const prevWord = beforeWords.at(-1) || '';
   const nearSet = new Set(near);
@@ -671,8 +667,14 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (self === 'host' && pos === 'noun' && year <= 1850 && (nearSet.has('armed') || nearSet.has('angels') || nearSet.has('army') || nearSet.has('marched') || nearSet.has('battle') || nearSet.has('heaven') || nearSet.has('rebel'))) {
       if (promoteMatching(/archaic terms for army|vast multitude/i, 'dated')) return true;
     }
-    if (self === 'bounty' && pos === 'noun' && year <= 1900 && !nearSet.has('criminal') && !nearSet.has('reward') && !nearSet.has('government') && !nearSet.has('capture') && !nearSet.has('kill')) {
+    if (self === 'bounty' && pos === 'noun' && year <= 1900 && !nearSet.has('criminal') && !nearSet.has('reward') && !nearSet.has('government') && !nearSet.has('capture') && !nearSet.has('kill') && !nearSet.has('pay') && !nearSet.has('paid') && !nearSet.has('money') && !nearSet.has('whalemen')) {
       if (promoteMatching(/generosity|willingness to give freely/i)) return true;
+    }
+    if (self === 'list' && pos === 'noun' && (nearSet.has('starboard') || nearSet.has('larboard') || nearSet.has('vessel') || nearSet.has('ship') || nearSet.has('heel') || nearSet.has('tilt') || nearSet.has('port'))) {
+      if (promoteMatching(/departs from the vertical|tilt|lean/i)) return true;
+    }
+    if (self === 'main' && pos === 'noun' && (nearSet.has('rolling') || nearSet.has('ocean') || nearSet.has('sea') || nearSet.has('sail') || nearSet.has('ship') || nearSet.has('land') || nearSet.has('waves'))) {
+      if (promoteMatching(/any very large body of.*water|ocean/i)) return true;
     }
     if (self === 'fancy' && pos === 'noun' && year <= 1900) {
       if (promoteMatching(/imagination or fantasy/i)) return true;
@@ -682,6 +684,9 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     }
     if (self === 'apology' && pos === 'noun' && year <= 1900 && (nearSet.has('defence') || nearSet.has('defense') || nearSet.has('faith') || nearSet.has('christian') || nearSet.has('learned') || nearSet.has('wrote') || nearSet.has('written'))) {
       if (promoteMatching(/formal written defense/i)) return true;
+    }
+    if (self === 'address' && pos === 'noun' && (nearSet.has('delivered') || nearSet.has('deliver') || nearSet.has('stirring') || nearSet.has('speech') || nearSet.has('citizens') || nearSet.has('audience') || nearSet.has('senate') || nearSet.has('assembly'))) {
+      if (promoteMatching(/spoken communication|speech/i)) return true;
     }
     if (self === 'nice' && pos === 'adjective' && year <= 1850 && (nearSet.has('distinction') || nearSet.has('point') || nearSet.has('judgment') || nearSet.has('sense') || nearSet.has('discernment') || nearSet.has('question') || nearSet.has('law'))) {
       if (promoteMatching(/delicacy and skill|fastidious/i, 'dated')) return true;
@@ -701,6 +706,9 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (self === 'running' && pos === 'noun' && !nearSet.has('business') && !nearSet.has('office') && !nearSet.has('company') && !nearSet.has('government') && !nearSet.has('household')) {
       if (promoteMatching(/act of running|traveling on foot/i)) return true;
     }
+    if (self === 'pass' && pos === 'noun' && !nearSet.has('soldier') && !nearSet.has('leave') && !nearSet.has('furlough') && !nearSet.has('camp') && !nearSet.has('barracks') && !nearSet.has('regiment')) {
+      if (promoteMatching(/location in the mountains|mountain|route|path|act of passing|narrow/i)) return true;
+    }
   } else {
     if (self === 'heave' && pos === 'verb' && (formFold === 'hove' || nearSet.has('hull') || nearSet.has('vessel') || nearSet.has('ship'))) {
       if (promoteMatching(/lift or elevate|move or cause to move/i)) return true;
@@ -719,16 +727,23 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (promoteMatching(/headed or intending to head/i)) return true;
   }
 
-  if (!near.length && !nextWord && !(oldBook && domains?.size)) return false;
+  if (!near.length && !nextWord) return false;
 
   const domainTable = oldBook ? OLD_SENSE_DOMAINS : SENSE_DOMAINS;
   const activeTargets = [];
   for (const [triggers, targets] of domainTable) {
     if (near.some((w) => triggers.has(w))) activeTargets.push(targets);
   }
-  const hasNautical = oldBook && (domains?.has('nautical') || activeTargets.some((t) => t.has('nautical')));
+  const everydayProtected = oldBook && EVERYDAY_PLAIN_WORDS.has(self);
+  const domainMatchesDef = (def) => {
+    if (!oldBook || !domains?.size || !def) return false;
+    for (const d of domains) {
+      if (DOMAIN_SENSE_RE[d]?.test(def)) return true;
+    }
+    return false;
+  };
 
-  const score = (s) => {
+  const score = (s, idx) => {
     let pts = 0;
     const defLow = s.definition.toLowerCase();
     // Explicit preposition collocation in WordNet ("(followed by ‘with’)", "(used with ‘of’ or ‘with’)", or example "<word> of").
@@ -736,53 +751,51 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
       if (new RegExp(`(?:followed by|used with)[^)]*[‘'\`]${nextWord}[’'\`]`, 'i').test(s.definition)) pts += 3;
       else if ((s.examples || []).some((ex) => new RegExp(`\\b${self}\\s+${nextWord}\\b`, 'i').test(ex))) pts += 3;
     }
-    if (oldBook) {
-      // Only include single-word synonyms so multi-word idioms ("pop the question") do not leak stray nouns into defBag.
-      const singleSyns = (s.synonyms || []).filter((syn) => !/\s/.test(syn));
-      const defWords = contentList([s.definition, ...singleSyns].join(' '));
-      const defBag = new Set(defWords);
-      const defStems = new Set(defWords.map(stemWord));
-      const exWords = contentList((s.examples || []).join(' '));
-      const exBag = new Set(exWords);
-      const exStems = new Set(exWords.map(stemWord));
-      for (const w of nearSet) {
-        if (w.length >= 4 && defBag.has(w)) pts += 2;
-        else if (w.length >= 5 && defStems.has(stemWord(w))) pts += 1.5;
-        else if (w.length >= 4 && exBag.has(w)) pts += 0.75;
-        else if (w.length >= 5 && exStems.has(stemWord(w))) pts += 0.5;
-      }
-      for (const targets of activeTargets) {
-        let matchedTarget = 0;
-        for (const t of targets) {
-          if (defBag.has(t) || defStems.has(stemWord(t))) matchedTarget += 1;
-        }
-        if (matchedTarget) pts += Math.min(3, matchedTarget * 1.5);
-      }
-      if (hasNautical && (/\(nautical\)/i.test(defLow) || /\b(?:ship|vessel|boat|sail|rigging|mast|spar|anchor)\b/i.test(defLow))) pts += 1.5;
-      if (isArchaicSense(s.definition, s.tag) && year <= 1850) pts += 0.75;
-      if (isVulgarSense(s.definition) && !(allowSwearing && SWEAR_DEF_RE.test(s.definition || ''))) pts -= 10;
-      if (isAnachronisticSense(s.definition, year, `${sentBefore} ${sentAfter}`)) pts -= 4;
-    } else {
-      const defBag = new Set(contentList([s.definition, ...(s.synonyms || [])].join(' ')));
-      const exBag = new Set(contentList((s.examples || []).join(' ')));
-      for (const w of nearSet) {
-        if (w.length >= 4 && defBag.has(w)) pts += 2;
-        else if (w.length >= 4 && exBag.has(w)) pts += 0.75;
-      }
+    // In old books, skip unrelated multi-word idioms ("pop the question" under "propose") while keeping
+    // compound synonyms and proper names that include the headword ("visiting card", "Benjamin Franklin").
+    const synList = oldBook
+      ? (s.synonyms || []).filter((syn) => !/\s/.test(syn) || syn.toLowerCase().includes(self))
+      : (s.synonyms || []);
+    const defBag = new Set(contentList([s.definition, ...synList].join(' ')));
+    const exBag = new Set(contentList((s.examples || []).join(' ')));
+    let directPts = 0;
+    for (const w of nearSet) {
+      if (w.length >= 4 && defBag.has(w)) directPts += 2;
+      else if (w.length >= 4 && exBag.has(w)) directPts += 0.75;
+    }
+    pts += directPts;
+    // For everyday body-part / measure / common words, a broad domain trigger alone (e.g. "sailor" near "head")
+    // must never override the plain primary sense unless the sentence directly matches the sense's own wording.
+    if (!everydayProtected || idx === 0 || directPts >= 2) {
       for (const targets of activeTargets) {
         for (const t of targets) { if (defBag.has(t)) { pts += 1.5; break; } }
       }
-      // Slight bonus if the exact definition mentions a nautical/domain tag like "(nautical)".
       if (activeTargets.length && /\(nautical\)/i.test(defLow)) pts += 1;
+    }
+    if (oldBook) {
+      // Never let a vulgar or anachronistic sense win a sentence-context match in a pre-1950 book.
+      if (isVulgarSense(s.definition) && !(allowSwearing && SWEAR_DEF_RE.test(s.definition || ''))) pts -= 10;
+      if (isAnachronisticSense(s.definition, year, `${sentBefore} ${sentAfter}`)) pts -= 4;
+      // Everyday plain words: a specialized domain-tagged sense needs stronger direct evidence (>= 4) to displace sense 0.
+      if (everydayProtected && idx > 0 && DOMAIN_TAG_RE.test(s.definition || '') && directPts < 4) pts = 0;
     }
     return pts;
   };
 
-  const scores = senses.map(score);
-  if (oldBook ? (scores[0] >= 1.5 && scores[0] >= Math.max(...scores)) : (scores[0] >= 1.5)) return false;
+  const scores = senses.map((s, idx) => score(s, idx));
+  if (scores[0] >= 1.5) return false;
   let bestIdx = 0;
-  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
-  if (bestIdx > 0 && scores[bestIdx] > scores[0] && scores[bestIdx] >= 1.5) {
+  for (let i = 1; i < scores.length; i++) {
+    if (scores[i] > scores[bestIdx]) {
+      bestIdx = i;
+    } else if (oldBook && scores[i] === scores[bestIdx] && scores[i] >= 1.5 && domains?.size) {
+      // What the book is about only breaks an exact tie between senses with equal sentence evidence.
+      if (domainMatchesDef(senses[i].definition) && !domainMatchesDef(senses[bestIdx].definition)) {
+        bestIdx = i;
+      }
+    }
+  }
+  if (bestIdx > 0 && scores[bestIdx] >= 1.5 && (scores[bestIdx] > scores[0] || (oldBook && scores[bestIdx] === scores[0] && domainMatchesDef(senses[bestIdx].definition) && !domainMatchesDef(senses[0].definition)))) {
     const [picked] = senses.splice(bestIdx, 1);
     senses.unshift(picked);
     return true;
@@ -1158,8 +1171,8 @@ export function lookup(spelled, opts = null) {
   // For pre-1950 books, apply historical sense ordering and the pre-1950 vulgarity guard as well.
   const fullCtx = `${before} ${after}`;
   if (ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
-    const allowSwearing = oldBook && isSwearingContext(before, after, fold(ordered[0].word));
-    if (oldBook) orderOldBookSenses(ordered[0].groups[0].senses, year, fullCtx, domains, { allowSwearing });
+    const allowSwearing = oldBook && isSwearingContext(before, after, fold(ordered[0].word), foldedSpelled);
+    if (oldBook) orderOldBookSenses(ordered[0].groups[0].senses, year, fullCtx, { allowSwearing });
     if (hasContext || oldBook) {
       if (matchSense(ordered[0].groups[0].senses, ordered[0].word, before, after, ordered[0].groups[0].pos, hasPos, year, spelled, domains, { allowSwearing })) {
         ordered[0].matchedSense = true;

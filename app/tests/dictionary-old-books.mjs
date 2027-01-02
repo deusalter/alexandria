@@ -295,15 +295,19 @@ await check('vulgar senses never lead in books before 1950 when any non-vulgar s
   }
 });
 
-await check('oath, curse, and expletive in old books lead with swearing when the sentence is about swearing', () => {
+await check('oath, curse, and expletive in old books lead with swearing only when the sentence is about swearing', () => {
   const swearingCases = [
     ['oath', 'He dropped the lantern with a dreadful', 'and staggered back.', { year: 1851 }, /profane or obscene expression/i, 'with a dreadful oath'],
     ['oath', 'The captain rapped out a fierce', 'as the sheet parted.', { year: 1851 }, /profane or obscene expression/i, 'rapped out a fierce oath'],
     ['oath', 'He swore a round', 'under his breath.', { year: 1818 }, /profane or obscene expression/i, 'swore a round oath'],
     ['oath', 'He took a solemn', 'before the magistrate.', { year: 1851 }, /commitment|promise/i, 'solemn oath stays promise'],
+    ['oath', 'In a deep voice he repeated the', 'after the priest.', { year: 1851 }, /commitment|promise/i, 'repeated oath after priest stays promise'],
     ['curse', 'He muttered a low', 'under his breath when the oar snapped.', { year: 1851 }, /profane or obscene expression/i, 'muttered a low curse'],
     ['curse', 'With a bitter', 'the sailor flung down the iron hook.', { year: 1851 }, /profane or obscene expression/i, 'with a bitter curse'],
+    ['curses', 'The old man went chasing with', 'across the wet stones.', { year: 1851 }, /profane or obscene expression/i, 'chasing with curses'],
     ['curse', 'She laid a heavy', 'upon the house and all its heirs.', { year: 1818 }, /evil|supernatural|affliction/i, 'supernatural curse stays affliction'],
+    ['curse', 'Poverty was a bitter', 'to them.', { year: 1851 }, /evil|supernatural|affliction/i, 'bitter curse to them stays affliction'],
+    ['curse', 'He could not escape the terrible', 'of loneliness.', { year: 1851 }, /evil|supernatural|affliction/i, 'terrible curse of loneliness stays affliction'],
     ['expletive', 'He let out a sharp', 'when the door slammed on his hand.', { year: 1851 }, /profane or obscene expression/i, 'let out a sharp expletive'],
     ['expletive', 'With a sudden', 'he kicked the empty crate aside.', { year: 1880 }, /profane or obscene expression/i, 'with a sudden expletive'],
     ['expletive', 'The word serves merely as an', 'filling out the metrical line.', { year: 1851 }, /fill out a sentence or metrical line/i, 'metrical expletive stays filler'],
@@ -311,6 +315,103 @@ await check('oath, curse, and expletive in old books lead with swearing when the
   for (const [word, before, after, opts, expectRe, note] of swearingCases) {
     const def = topDef(lookup(word, { before, after, ...opts }));
     assert.match(def, expectRe, `[${note}] ${word}: "${def}"`);
+  }
+});
+
+await check('everyday words in plain sentences answer identically with sea, medical, military, or legal book metadata as with no subject, while trade sentences keep their gains', async () => {
+  const domainBooks = [
+    { id: 'old-sea', title: 'Moby-Dick; or, The Whale', author: 'Herman Melville', year: 1851, subjects: ['Whaling -- Fiction', 'Sea stories', 'Ship captains -- Fiction', 'Whaling ships -- Fiction'] },
+    { id: 'old-med', title: 'Treatise on Anatomy and Medicine', author: 'Clara Fenwick', year: 1851, subjects: ['Medicine', 'Anatomy', 'Physicians'] },
+    { id: 'old-mil', title: 'Campaigns of the Northern Army', author: 'Clara Fenwick', year: 1851, subjects: ['Military history', 'Battles', 'Regiments'] },
+    { id: 'old-law', title: 'Reports of the High Court', author: 'Clara Fenwick', year: 1851, subjects: ['Law', 'Jurisprudence', 'Courts'] },
+  ];
+  const plainBook = { id: 'old-plain', title: 'Winter Notes', author: 'Clara Fenwick', year: 1851, subjects: [] };
+  // Reviewer's exact sentences + 34 everyday sentences spanning body parts, measures, and common nouns/verbs.
+  const everyday = [
+    ['head', 'The sailor shook his', 'and said nothing.', /upper part of the human body/i],
+    ['hand', 'He was waving his', 'to me.', /extremity of the superior limb/i],
+    ['yards', 'not gone above a hundred', 'up the road', /unit of length equal to 3 feet/i],
+    ['stepped', 'Had you', 'on board', /shift or move by taking a step/i],
+    ['pointed', 'He', 'it out to me on the map.', /indicate a place, direction/i],
+    ['lips', 'He smacked his', 'over the soup.', /fleshy folds of tissue/i],
+    ['lips', 'He only smacks his', '.', /fleshy folds of tissue/i],
+    ['tenderness', 'What', 'there is in that preliminary touch!', /warm and affectionate feeling/i],
+    ['flashes', 'Bright', 'of lightning lit the distant ridge.', null],
+    ['axis', 'The wheel turned steadily around its', '.', /straight line|center around which something rotates/i],
+    ['dying', 'His story being ended with his pipe’s last', 'puff, he stood up.', /pass from physical life/i],
+    ['pass', 'We had better let that', 'for the evening.', null],
+    ['top', 'Laying a bit of ship biscuit on', 'of the plate.', /upper part of anything/i],
+    ['bridge', 'The water rushed under London', 'after the storm.', /structure that allows people or vehicles to cross/i],
+    ['opening', 'The', 'sentence of the treatise stated his plan.', /open or empty space|beginning|first/i],
+    ['carry', 'The carts', 'timber and stone down the hill.', /move while supporting/i],
+    ['tail', 'The hound wagged its', 'by the hearth.', /posterior part of the body/i],
+    ['mouth', 'He opened his', 'to answer the question.', /opening through which food is taken in/i],
+    ['eye', 'She kept a watchful', 'on the narrow lane.', /organ of sight/i],
+    ['arm', 'He held the bundle under his left', '.', /human limb/i],
+    ['foot', 'She set her', 'upon the wooden stair.', /part of the leg|linear unit/i],
+    ['neck', 'He tied a woollen scarf round his', '.', /connects the head/i],
+    ['back', 'He felt a chill along his', 'in the corridor.', /posterior part of a human/i],
+    ['heart', 'Her', 'beat quickly in the quiet room.', /hollow muscular organ|locus of feelings/i],
+    ['blood', 'Cold', 'ran through his veins.', /fluid.*pumped.*heart/i],
+    ['skin', 'The winter wind stung his', '.', /natural protective body covering/i],
+    ['name', 'By what', 'is this creature called in our tongue?', /language unit by which a person or thing is known/i],
+    ['cut', 'They', 'the thick loaf into four pieces.', /separate with or as if with an instrument/i],
+    ['draw', 'He paused to', 'a deep breath before speaking.', /suck in or take|cause to move by pulling/i],
+    ['sleep', 'After the long walk he fell into a quiet', '.', /natural and periodic state of rest|deep sleep/i],
+    ['night', 'A clear', 'settled over the harbour.', /time after sunset and before sunrise/i],
+    ['form', 'Every colour,', ', and kind stood upon the shelf.', /category of things|spatial arrangement/i],
+    ['dome', 'Bright shone the roofs, the', ', and the spires.', /concave shape/i],
+    ['passage', 'The water roared in its', 'through the narrow pipe.', /act of passing/i],
+    ['showers', 'Like', 'of silver sparks, the embers flew upward.', /sudden downpour|brief period of precipitation/i],
+    ['company', 'She enjoyed quiet', 'by the evening fire.', null],
+    ['party', 'The whole', 'walked back to the inn together.', null],
+    ['bar', 'An iron', 'held the heavy shutter fast.', null],
+    ['suit', 'He brushed the dust from his grey', '.', /set of garments/i],
+    ['post', 'He leaned against the wooden', 'at the corner.', null],
+    ['charge', 'He took', 'of the household while his brother travelled.', null],
+  ];
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-dict-domains-'));
+  await ensureArchiveLayout(dir);
+  try {
+    for (const meta of [plainBook, ...domainBooks]) {
+      await atomicWriteJson(safeResolve(dir, 'books', meta.id, 'meta.json'), meta);
+    }
+    const diffs = [];
+    for (const [word, before, after, expectRe] of everyday) {
+      const plain = topDef((await lookUp(dir, { word, workId: plainBook.id, before, after, places: false })).entries);
+      if (expectRe && !expectRe.test(plain)) {
+        diffs.push(`plain ${word}: "${plain}" did not match ${expectRe}`);
+      }
+      for (const meta of domainBooks) {
+        const got = topDef((await lookUp(dir, { word, workId: meta.id, before, after, places: false })).entries);
+        if (got !== plain) {
+          diffs.push(`${meta.id} ${word}: expected "${plain.slice(0, 60)}" got "${got.slice(0, 60)}"`);
+        }
+      }
+    }
+    assert.deepEqual(diffs, [], `${diffs.length} domain spillover regressions:\n${diffs.slice(0, 12).join('\n')}`);
+
+    // Trade sentences in the sea book keep their gains.
+    const seaGains = [
+      ['vessels', 'out of the crews of Whaling', 'few ever return in the ships', /craft designed for water transportation/i],
+      ['hull', 'there to have his', 'hove out and repaired.', /frame or body of ship/i],
+      ['pilot', 'Under the guidance of a single', ', who steered the bark', /guide ships/i],
+      ['gangway', '“Starboard', ', there! side away to larboard”', /vessel at dockside|ship/i],
+      ['fain', 'We were', 'to button up our monkey jackets', /well-pleased|glad|inclined/i],
+      ['mast-heads', 'vessel under short sail, with look-outs at the', ', eagerly scanning', /head or top of a mast/i],
+      ['scuttle', 'to the forecastle, we found the slide of the', 'open.', /hatch|decks of a ship/i],
+      ['boom', 'parted the weather-sheet, and the tremendous', 'was now flying', /horizontal spars or poles|sail/i],
+      ['trimmed', 'Starbuck had no sooner', 'the yards to the breeze', /adjust \(sails on a ship\)/i],
+      ['tack', 'starboard and larboard, she continued to', '; now she beat against a head sea', /turn into the wind/i],
+      ['cruiser', 'the full-rigged merchant ship, the armed', 'of the State, the steamer', /large fast warship/i],
+    ];
+    for (const [word, before, after, expectRe] of seaGains) {
+      const got = topDef((await lookUp(dir, { word, workId: 'old-sea', before, after, places: false })).entries);
+      assert.match(got, expectRe, `sea gain ${word}: "${got}"`);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
