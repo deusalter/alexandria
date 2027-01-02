@@ -45,6 +45,7 @@ import {
   removeIndexedPaths,
   settleNotes,
   getCachedLookup,
+  extractTargetLeafLower,
   resolveLinkTarget,
   asKey,
   queryBacklinks,
@@ -1827,19 +1828,21 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const postLookup = buildPostMoveLookup(preLookup, movedMap);
 
-    // Collect every new target key (stem, basename, root-relative path) introduced by moved files
-    // so we catch ANY link in the archive that could silently repoint (including alias shadowing
-    // or a file moving into root with a stem matching existing subfolder notes).
-    const affectedNewKeys = new Set();
+    // Collect every new target leaf key introduced by moved files so we catch ANY link in the
+    // archive that could silently repoint (including alias shadowing or moving into root beside
+    // existing subfolder notes) via the indexed links(target_leaf_lower) lookup instead of a full scan.
+    const affectedNewLeafKeys = new Set();
     for (const newRel of movedMap.values()) {
       const name = path.posix.basename(newRel);
-      const lowerName = name.toLowerCase();
-      const lowerPath = newRel.toLowerCase();
-      affectedNewKeys.add(lowerName);
-      affectedNewKeys.add(lowerPath);
+      const leaf = extractTargetLeafLower(name);
+      if (leaf) affectedNewLeafKeys.add(leaf);
+      if (name.includes('#')) {
+        const beforeHash = extractTargetLeafLower(name.split('#')[0]);
+        if (beforeHash) affectedNewLeafKeys.add(beforeHash);
+      }
       if (isMarkdownPath(newRel)) {
-        affectedNewKeys.add(stripMarkdownExt(name).toLowerCase());
-        affectedNewKeys.add(stripMarkdownExt(newRel).toLowerCase());
+        const stripped = extractTargetLeafLower(stripMarkdownExt(name));
+        if (stripped) affectedNewLeafKeys.add(stripped);
       }
     }
 
@@ -1858,16 +1861,13 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           candidateSources.add(row.source_path);
         }
       }
-      // Also find any link whose raw target key matches a moved file's NEW stem/name/path
-      if (affectedNewKeys.size > 0) {
-        const allLocalLinks = db.prepare(
-          "SELECT DISTINCT source_path, target_path_raw FROM links WHERE status != 'external' AND resolved_path IS NOT NULL"
-        ).all();
-        for (const row of allLocalLinks) {
-          const clean = String(row.target_path_raw || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-          const noExt = stripMarkdownExt(clean);
-          const leaf = noExt.slice(noExt.lastIndexOf('/') + 1); // of ../Garden/Plan too
-          if (affectedNewKeys.has(clean) || affectedNewKeys.has(noExt) || affectedNewKeys.has(leaf)) {
+      // Indexed lookup on links(target_leaf_lower) for any link whose leaf matches a moved file's new name
+      if (affectedNewLeafKeys.size > 0) {
+        const byLeafStmt = db.prepare(
+          "SELECT DISTINCT source_path FROM links WHERE target_leaf_lower = ? AND status != 'external' AND resolved_path IS NOT NULL"
+        );
+        for (const leafKey of affectedNewLeafKeys) {
+          for (const row of byLeafStmt.all(leafKey)) {
             candidateSources.add(row.source_path);
           }
         }

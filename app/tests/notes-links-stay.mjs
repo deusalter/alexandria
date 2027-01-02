@@ -170,5 +170,21 @@ await check(`${MANY} made-up folders: notes renamed and folders moved, every lin
   assert.ok(!wrong.length, `${wrong.length}: ${wrong.slice(0, 5).join('\n  ')}`);
 });
 
+await check('moving a note to shadow an existing stem or alias updates every affected link via the leaf index, and catches an external edit written right before the move', async () => {
+  await having({
+    'Sub/Plan.md': '---\naliases: [Blueprint]\n---\nSubfolder plan.\n',
+    'Other/Draft.md': 'Draft note.\n',
+    'Ref.md': 'See [[Plan]] and [[Blueprint]] and [rel](./Sub/Plan.md).\n',
+  }, async ({ dir, read }) => {
+    // Move Other/Draft.md -> Plan.md at root: would shadow [[Plan]] unless Ref.md is rewritten to [[Sub/Plan]]
+    await moveNoteOrFolder(dir, 'Other/Draft.md', 'Plan.md');
+    assert.ok(read('Ref.md').includes('[[Sub/Plan]]'), `indexed leaf lookup missed shadowed link: ${read('Ref.md')}`);
+    // Write a brand-new external file a moment before renaming Plan.md -> Master.md: walk catches it immediately
+    fs.writeFileSync(path.join(dir, 'memory', 'notes', 'External.md'), 'External ref to [[Plan]].\n');
+    await moveNoteOrFolder(dir, 'Plan.md', 'Master.md');
+    assert.equal(read('External.md'), 'External ref to [[Master]].\n', 'external file written right before move missed link rewrite');
+  });
+});
+
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
