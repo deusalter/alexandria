@@ -1177,8 +1177,8 @@ export function mountFront(host, route, ctx) {
   function maybeLoadSources() {
     if (dead || reads.signal.aborted || !draft) return;
     const cached = getCachedSourcesIndex();
-    if (cached) { sourceIndex = cached; sourcesLoaded = true; return; }
-    if (sourcesLoaded || sourcesLoading) return;
+    if (cached && cached.size > 0) { sourceIndex = cached; sourcesLoaded = true; return; }
+    if (sourcesLoading) return;
     const hasCite = Object.values(draft.texts || {}).some((t) => t?.text && t.text.includes('@'));
     if (!hasCite) return;
     sourcesLoading = true;
@@ -1186,8 +1186,8 @@ export function mountFront(host, route, ctx) {
       sourcesLoading = false;
       if (dead || reads.signal.aborted) return;
       sourceIndex = idx;
-      sourcesLoaded = Boolean(idx);
-      if (idx && draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
+      sourcesLoaded = Boolean(idx?.size);
+      if (idx?.size && draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
     }).catch(() => { sourcesLoading = false; });
   }
 
@@ -1295,6 +1295,7 @@ export function mountFront(host, route, ctx) {
     if (projRes?.projects) { projectsList = projRes.projects; keepFrontCache(msId, { projectsList }); switcher.syncProjects(); }
     if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
     renderAll();
+    maybeLoadSources();
     if (!letterChecked) mountOptionalLetter();
   }
 
