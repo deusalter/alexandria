@@ -350,13 +350,17 @@ try {
       const checkThemes = fontSize === 18 ? ['habitus', 'engine', 'glossa', 'mordant', 'selvedge', 'zwischenraum'] : themes;
       for (const turned of [false, true]) {
         await p.evaluate(([isTurned, sz]) => {
-          window.AX.state.page.flow.setType({ turned: isTurned, size: sz });
+          const prev = window.AX.store.get('type', {}) || {};
+          return window.AX.store.set('type', { ...prev, turned: isTurned, size: sz }, { immediate: true });
         }, [turned, fontSize]);
-        await p.waitForSelector(turned ? '.book.turned' : '.book.scrolled');
+        await p.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${checkThemes[0]}&light=day#reader/t-clear-1`);
+        await p.waitForSelector(turned ? '.book.turned .text-title' : '.book.scrolled .text-title');
         await settleOpenings(p);
 
         for (const theme of checkThemes) {
-          await p.evaluate((t) => window.AX.userSetTheme(t), theme);
+          if (await p.evaluate(() => document.documentElement.dataset.theme) !== theme) {
+            await p.evaluate((t) => window.AX.userSetTheme(t), theme);
+          }
           try {
             await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme, { timeout: 10000 });
           } catch (e) {
@@ -399,6 +403,7 @@ try {
         }
       }
     }
+    await p.evaluate(() => window.AX.store.set('type', { ...(window.AX.store.get('type', {}) || {}), turned: false, size: 20 }, { immediate: true }));
     ok(!failures.length, failures.join('\n'));
     ok(habitusFacingDrawn >= 2, `Habitus specimen should stay visible on facing pages (got ${habitusFacingDrawn}/3)`);
     ok(engineScrolledDrawn === 3, `Paper Engine protractor/scale should stay visible on scrolled pages (got ${engineScrolledDrawn}/3)`);
