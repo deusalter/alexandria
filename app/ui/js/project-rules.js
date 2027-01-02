@@ -13,21 +13,21 @@ const put = async (rule, mode) => {
     emit('rules');
   } catch (err) { toast(err.message); }
 };
-const menu = (button, rule) => openMenu(button, rule.skill ? [
-  ...(rule.changed ? [{ label: 'Use this version', act: () => put(rule, 'skill') }] : []),
-  { label: 'Remove rule', act: () => put(rule, 'remove') },
+const menu = (button, rule, { onAct } = {}) => openMenu(button, rule.skill ? [
+  ...(rule.changed ? [{ label: 'Use this version', act: () => { onAct?.(); return put(rule, 'skill'); } }] : []),
+  { label: 'Remove rule', act: () => { onAct?.(); return put(rule, 'remove'); } },
 ] : [
-  { label: 'Always read', on: rule.always, act: () => put(rule, 'always') },
-  { label: 'When needed', on: !rule.always, act: () => put(rule, 'when') },
-  { label: 'Move to the front', act: () => put(rule, 'first') },
-  null, { label: 'Remove rule', act: () => put(rule, 'remove') },
+  { label: 'Always read', on: rule.always, act: () => { onAct?.(); return put(rule, 'always'); } },
+  { label: 'When needed', on: !rule.always, act: () => { onAct?.(); return put(rule, 'when'); } },
+  { label: 'Move to the front', act: () => { onAct?.(); return put(rule, 'first'); } },
+  null, { label: 'Remove rule', act: () => { onAct?.(); return put(rule, 'remove'); } },
 ], { label: stem(rule.path) });
 
 const folderOf = P => /\/skill\.md$/i.test(P.path)
   ? P.folder.replace(/\/skills\/[^/]+$/i, '').replace(/^skills\/[^/]+$/i, 'skills') : P.folder || '';
 export function noteRule(P, revision) {
   let own;
-  const mark = h('button', { type: 'button', class: 'ns-rule', hidden: true, 'aria-haspopup': 'menu', onclick: () => menu(mark, own) }, 'Rule');
+  const mark = h('button', { type: 'button', class: 'ns-rule', hidden: true, 'aria-haspopup': 'menu', onclick: () => { if (own) menu(mark, own); } }, 'Rule');
   async function refresh() {
     const path = P.path;
     if (own && own.path !== path) { own = null; mark.hidden = true; }
@@ -35,7 +35,11 @@ export function noteRule(P, revision) {
     if (path !== P.path) return;
     const matches = data?.rules?.filter(r => r.rev === revision()) || [];
     own = matches.find(r => r.folder === folderOf(P)) || matches[0];
+    const hadFocus = mark.contains(document.activeElement);
     mark.hidden = !own;
+    if (hadFocus && mark.hidden) {
+      (P.page?.querySelector('.ns-head [aria-label="This note"]') || P.page?.querySelector('.ns-title'))?.focus({ preventScroll: true });
+    }
     mark.textContent = own?.skill ? 'Skill' : 'Rule';
     mark.title = own?.work || own?.folder || 'Notes';
   }
@@ -55,7 +59,7 @@ export function noteRule(P, revision) {
 
 // Folder and work share the same line. A work can see and distinguish the rules of its folders.
 export function ruleLine(scope) {
-  let expanded = false, turn = 0;
+  let expanded = false, turn = 0, actedHere = false;
   const hideWhenEmpty = scope.folder != null && !scope.showEmpty;
   const queryScope = scope.showEmpty ? { folder: scope.folder } : scope;
   const body = h('div'), heading = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => {
@@ -64,15 +68,25 @@ export function ruleLine(scope) {
   } }, 'Agent rules');
   const root = h('div', { class: 'project-rules', hidden: hideWhenEmpty }, heading, body);
   async function draw() {
-    const mine = ++turn, focused = root.contains(document.activeElement);
+    const mine = ++turn, focusedBefore = root.contains(document.activeElement);
     heading.setAttribute('aria-expanded', String(expanded));
     if (!expanded) body.replaceChildren();
     const data = await read(expanded ? queryScope : { ...queryScope, summary: 1 }).catch(() => null);
     if (mine !== turn) return;
+    const hadFocus = focusedBefore || actedHere || root.contains(document.activeElement);
+    actedHere = false;
     if (!data) { if (expanded) body.textContent = 'Could not read the rules.'; return; }
     const { rules, candidates } = data;
-    root.hidden = hideWhenEmpty && !rules.length && !expanded;
+    const willHide = hideWhenEmpty && !rules.length && !expanded;
+    root.hidden = willHide;
     heading.textContent = rules.length ? 'Agent rules · ' + rules.length : 'Agent rules';
+    if (willHide) {
+      if (hadFocus) {
+        const col = root.closest('.nt-col');
+        (col?.querySelector('.nc-here-row .nc-more, .nc-here, .nc-tree a[role="treeitem"], .nc-find') || col)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (!expanded) return;
     const unused = candidates.filter(c => c.open && !rules.some(r => r.path === c.path));
     const label = path => {
@@ -88,18 +102,32 @@ export function ruleLine(scope) {
       const found = unused.filter(c => q ? (c.path + ' /' + (c.name || '')).toLowerCase().includes(q) : c.suggested);
       more.replaceChildren(...found.slice(0, 12).map(({ path, rev, skill }) => row(path,
         h('button', { type: 'button', 'aria-label': 'Add ' + label(path) + ' as a rule',
-          onclick: () => put({ ...queryScope, path, rev }, skill ? 'skill' : 'when') }, 'Add'))));
+          onclick: () => { actedHere = true; put({ ...queryScope, path, rev }, skill ? 'skill' : 'when'); } }, 'Add'))));
     }
     body.replaceChildren(...rules.map(r => {
       const shared = scope.work && !r.work, here = candidates.find(c => c.path === r.path);
       const when = !here?.open ? 'Closed' : r.changed ? 'Review' : r.skill ? 'Skill' : r.always ? 'Always' : 'When needed';
       return row(r.path, h('button', { type: 'button', 'aria-haspopup': 'menu', title: r.folder || r.work || 'Notes',
-        onclick: e => menu(e.currentTarget, r) }, (shared ? 'Folder · ' : '') + when));
+        onclick: e => menu(e.currentTarget, r, { onAct: () => { actedHere = true; } }) }, (shared ? 'Folder · ' : '') + when));
     }), ...(unused.length ? [find, more] : []));
     list();
-    if (focused && !root.contains(document.activeElement)) heading.focus({ preventScroll: true });
+    if (hadFocus && !root.contains(document.activeElement)) {
+      (body.querySelector(':scope > .pr-row button') || heading).focus({ preventScroll: true });
+    }
   }
   root.addEventListener('rules', draw);
+  root.addEventListener('rules:open', () => {
+    expanded = true;
+    root.hidden = false;
+    heading.focus({ preventScroll: true });
+    root.scrollIntoView({ block: 'nearest' });
+    draw().then(() => {
+      if (expanded && root.isConnected && !root.hidden) {
+        (body.querySelector('input') || heading).focus({ preventScroll: true });
+        root.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  });
   draw();
   return root;
 }

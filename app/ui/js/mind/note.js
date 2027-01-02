@@ -196,7 +196,10 @@ export async function note(P, at) {
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
     blanks: true,
-    up: () => title.focus(),
+    up: () => {
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+    },
     down: () => names.first(),
   };
   /** First non-empty line of the body as a suggested file name while the note has no name of its own. */
