@@ -4,12 +4,13 @@
 //      (or an open book of two facing pages when no letter stands yet; one empty sheet with caret if no words yet).
 //   3. Bottom strip: the whole book drawn from its own sentences on a single canvas,
 //      interactive by pointer and keyboard with a quiet reserved sentence-preview line beneath.
+import { on } from '../js/bus.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
 import { HELD, closed, struck } from '../desk/withheld.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
-import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
+import { getCachedSourcesIndex, loadSourcesIndex } from './cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
@@ -1383,6 +1384,12 @@ export function mountFront(host, route, ctx) {
 
   // ---- Events & Keyboard ----
 
+  const offSources = on('sources:changed', () => {
+    if (dead || reads.signal.aborted) return;
+    sourceIndex = null;
+    sourcesLoaded = false;
+    maybeLoadSources();
+  });
   const onDocClick = (e) => {
     switcher.handleDocClick(e);
     const btn = headEl.querySelector('.sf-switch');
@@ -1485,6 +1492,7 @@ export function mountFront(host, route, ctx) {
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
+      offSources?.();
       root.remove();
       return null;
     },

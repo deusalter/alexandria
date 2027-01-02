@@ -182,7 +182,7 @@ function collectStrands(gatherings, plans, cast, proseByN = null) {
     .slice(0, 3);
 }
 
-function findNextOpen(chapters, proseByN, plans, stoppedN) {
+function findNextOpen(chapters, proseByN, plans, stoppedN, sources = null) {
   if (!chapters.length) return null;
   const chOrder = [...chapters].sort((a, b) => Number(Number(b.n) === Number(stoppedN)) - Number(Number(a.n) === Number(stoppedN)) || Number(b.n) - Number(a.n));
   const askRe = /<!--\s*ask\b([\s\S]*?)-->/gi;
@@ -195,10 +195,10 @@ function findNextOpen(chapters, proseByN, plans, stoppedN) {
       const body = m[1].replace(/\s+/g, ' ').trim();
       if (body) lastBody = body;
     }
-    if (lastBody) return { kind: 'mark', n, chapterTitle: chTitle, text: cleanText(lastBody, 110) };
+    if (lastBody) return { kind: 'mark', n, chapterTitle: chTitle, text: cleanText(lastBody, 110, sources) };
     const plan = plans[formatChapterKey(n)];
     const qs = (plan?.questions || []).map((q) => String(q || '').trim()).filter(Boolean);
-    if (qs.length) return { kind: 'question', n, chapterTitle: chTitle, text: cleanText(qs.at(-1), 110) };
+    if (qs.length) return { kind: 'question', n, chapterTitle: chTitle, text: cleanText(qs.at(-1), 110, sources) };
   }
   const stoppedIdx = chapters.findIndex((c) => Number(c.n) === Number(stoppedN));
   const forward = stoppedIdx >= 0 ? [...chapters.slice(stoppedIdx + 1), ...chapters.slice(0, stoppedIdx + 1)] : chapters;
@@ -207,7 +207,7 @@ function findNextOpen(chapters, proseByN, plans, stoppedN) {
     if (proseByN.has(n)) continue;
     const plan = plans[formatChapterKey(n)];
     const chTitle = ch.title?.trim() || `Chapter ${n}`;
-    const candidate = cleanText(plan?.plan || plan?.scenes?.[0] || plan?.lines?.[0] || ch.summary || '', 110);
+    const candidate = cleanText(plan?.plan || plan?.scenes?.[0] || plan?.lines?.[0] || ch.summary || '', 110, sources);
     if (candidate) return { kind: 'planned', n, chapterTitle: chTitle, text: candidate };
   }
   for (const ch of forward) {
@@ -226,20 +226,20 @@ function askedWho(r) {
   return AGENT_LABEL[r?.agent] || r?.agent || 'Agent';
 }
 
-export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh, latestPlan, nowMs }) {
+export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh, latestPlan, nowMs, sources = null }) {
   for (const r of asked || []) {
     if (r.state !== 'running') continue;
     const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
     const many = Array.isArray(r.agents) && r.agents.length > 1;
     const atMs = Date.parse(r.asked || r.at || '') || nowMs;
-    return { kind: 'running', who, many, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || '', 84), atMs, at: new Date(atMs).toISOString() };
+    return { kind: 'running', who, many, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || '', 84, sources), atMs, at: new Date(atMs).toISOString() };
   }
   const candidates = [];
   for (const s of (suggestions || []).slice(0, 6)) {
     const isWord = /word|docx/i.test(String(s.from || s.source || s.by || s.agent || ''));
     const who = isWord ? 'Word' : (AGENT_LABEL[s.agent] || s.by || s.author || 'Edit');
     const n = Number(s.chapter ?? s.n) || stoppedN;
-    const body = cleanText(s.why || s.reason || s.comment || s.instead || s.words || '', 84);
+    const body = cleanText(s.why || s.reason || s.comment || s.instead || s.words || '', 84, sources);
     const atMs = Date.parse(s.date || '') || 0;
     if (body) candidates.push({ kind: 'suggestion', who, agent: isWord ? null : (s.agent || null), n, id: s.id || null, text: body, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
   }
@@ -247,10 +247,10 @@ export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, lates
     if (r.state !== 'done' && r.state !== 'stopped') continue;
     const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
     const atMs = Date.parse(r.ended || r.asked || r.at || '') || 0;
-    const partSays = Array.isArray(r.parts) ? r.parts.map((p) => cleanText(p?.say || '', 84)).filter(Boolean) : [];
-    const say = cleanText(r.say || '', 84) || cleanText(partSays.join(' · '), 84);
+    const partSays = Array.isArray(r.parts) ? r.parts.map((p) => cleanText(p?.say || '', 84, sources)).filter(Boolean) : [];
+    const say = cleanText(r.say || '', 84, sources) || cleanText(partSays.join(' · '), 84, sources);
     const changeCount = Array.isArray(r.changes) ? r.changes.length : 0;
-    const ask = cleanText(r.ask || '', 84);
+    const ask = cleanText(r.ask || '', 84, sources);
     if (say) {
       candidates.push({ kind: 'asked', who, agent: r.agent || null, n, id: r.id || null, answered: true, text: say, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
     } else if (changeCount > 0) {
@@ -344,6 +344,12 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null,
     }
   }
 
+  if (
+    !anyCite && (
+      (suggestions || []).slice(0, 6).some((s) => String(s.why || s.reason || s.comment || s.instead || s.words || '').includes('@')) ||
+      (asked || []).some((r) => String(r.ask || r.say || '').includes('@') || (r.parts || []).some((p) => String(p?.say || '').includes('@')))
+    )
+  ) anyCite = true;
   const sources = anyCite && getSources ? await getSources() : null;
   const cleanTextWithSources = (raw, maxLen = 280) => cleanText(raw, maxLen, sources);
   const cleanFormattedWithSources = (raw, maxLen = 280) => cleanFormatted(raw, maxLen, sources);
@@ -377,8 +383,8 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null,
     }
   }
 
-  const nextOpen = findNextOpen(chapters, proseByN, plans, stoppedN);
-  const recentChange = pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh: latestEditedCh, latestPlan: latestEditedPlan, nowMs });
+  const nextOpen = findNextOpen(chapters, proseByN, plans, stoppedN, sources);
+  const recentChange = pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh: latestEditedCh, latestPlan: latestEditedPlan, nowMs, sources });
 
   return {
     id: msId, title: meta.title || 'Untitled', kind: meta.kind || 'novel',
@@ -481,7 +487,9 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     if (!hasCore) continue;
     const oldPaperCount = notes.filter((n) => isOldPaper(n.path, [folder])).length;
     const livingNotes = notes.filter((n) => !isOldPaper(n.path, [folder])).sort((a, b) => (Number(b.mtime_ms) || 0) - (Number(a.mtime_ms) || 0));
-    const firstThought = cleanText(livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '', 200);
+    const rawFirstThought = livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '';
+    const noteSources = String(rawFirstThought).includes('@') ? await getSources() : null;
+    const firstThought = cleanText(rawFirstThought, 200, noteSources);
     const lastEditedMs = notes.reduce((best, n) => {
       const t = Number(n.mtime_ms) || 0;
       return t > best ? t : best;
