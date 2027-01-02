@@ -856,8 +856,7 @@ export function syncRailState() {
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   } else if (!peeking && headFocused) {
-    const enteringWriting = !wasFolded && writing && routeChanged && !onWaysNav;
-    if ((surfaceChanged || enteringWriting) && lastRouteSurface) {
+    if (surfaceChanged && lastRouteSurface) {
       document.getElementById('main')?.focus({ preventScroll: true });
       headFocused = Boolean(head && head.contains(document.activeElement));
     } else {
@@ -2320,7 +2319,14 @@ function populateChapters(container, ms, chapters, activeChN, maxWords) {
       'data-ch': String(ch.n),
       'aria-current': on ? 'location' : null,
       title: label,
-      onclick: (e) => { e.preventDefault(); go(href); if (peeking) leaveAfterPlace(); },
+      onclick: (e) => {
+        e.preventDefault();
+        if (!isFolded() && document.getElementById('head')?.contains(document.activeElement)) {
+          document.getElementById('main')?.focus({ preventScroll: true });
+        }
+        go(href);
+        if (peeking) leaveAfterPlace();
+      },
     },
       h('span', { class: 'rh-ch-n' }, String(i + 1)),
       h('span', { class: 'rh-ch-t' }, label),
