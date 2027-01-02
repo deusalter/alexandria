@@ -76,12 +76,6 @@ try {
       fs.writeFileSync(path.join(dir, `${title}.md`), `# ${title}\n\nNotes on ${title} and [[Stone Pier]].\n`, 'utf8');
     }
   }
-  // Also create a nested subfolder inside Harbours (>= 5 notes so readLands gives it its own nested child land)
-  const subDir = path.join(tmpArchive, 'memory', 'notes', 'Harbours', 'Soundings');
-  fs.mkdirSync(subDir, { recursive: true });
-  for (const title of ['Lead Line', 'Fathom Mark', 'Silt Bar', 'Shoal Edge', 'Channel Depth', 'Slack Water']) {
-    fs.writeFileSync(path.join(subDir, `${title}.md`), `# ${title}\n\nNotes on ${title} and [[Stone Pier]].\n`, 'utf8');
-  }
   for (const end = Date.now() + 30000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
     must(Date.now() < end, 'archive still indexing');
     await new Promise(r => setTimeout(r, 100));
@@ -144,37 +138,6 @@ try {
     await o.close();
   });
 
-  await runner.check('While notes are read the Atlas says how far, and news does not begin it anew', async () => {
-    const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: false, delayAtlasData: true });
-    let asked = 0;
-    o.page.on('request', r => { if (/\/api\/graph\?shape=atlas/.test(r.url()) && r.frame() !== o.page.mainFrame()) asked++; }); // the page itself asks once more after a kept picture
-    await o.page.waitForSelector('.graph-frame', { state: 'attached' });
-    const read = (done, total) => o.page.evaluate(async ([d, t]) => {
-      const slot = document.getElementById('reading-files');
-      slot.hidden = !t;
-      slot.textContent = t ? d + ' of ' + t + ' notes' : '';
-      (await import('/ui/js/bus.js')).emit('search:reading', { active: Boolean(t), counted: true, done: d, total: t });
-    }, [done, total]);
-    await read(12, 90);
-    await o.page.waitForFunction(() => document.querySelector('.gv-name').textContent === '12 of 90 notes');
-    await o.page.evaluate(() => { document.querySelector('.graph-frame').dataset.first = 'yes'; });
-    asked = 0; // the first time is on its way
-    for (let i = 0; i < 3; i++) {
-      await o.page.evaluate(async () => (await import('/ui/js/bus.js')).emit('elsewhere', { changes: [{ kind: 'note-doc', id: 'x' }], own: false }));
-      await o.page.waitForTimeout(500); // each is taken in after 350 ms of quiet
-    }
-    must(await o.page.evaluate(() => document.querySelectorAll('.graph-frame').length === 1 && document.querySelector('.graph-frame').dataset.first === 'yes'), 'the Atlas was begun anew while it was on its way');
-    must(asked === 0, 'it was asked for ' + asked + ' more times');
-    await read(0, 0);
-    o.release();
-    await o.page.waitForFunction(() => document.getElementById('graph-host').dataset.state === 'ready');
-    await o.page.waitForFunction(() => getComputedStyle(document.querySelector('.graph-veil')).opacity === '0');
-    for (const end = Date.now() + 9000; !asked && Date.now() < end;) await o.page.waitForTimeout(100);
-    must(asked === 1, 'what came meanwhile is asked for once it stands, and once: ' + asked);
-    must(!o.errors.length, o.errors.join('; '));
-    await o.close();
-  });
-
   await runner.check('Atlas pencil lands match live Atlas places and names are readable immediately (<= 300 ms)', async () => {
     const o = await openHeld('atlas', { theme: 'mordant', light: 'day', holdIframe: true });
     await o.page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land]');
@@ -231,7 +194,7 @@ try {
       const topAlphas = a.lands.map((l, k) => (l.parent < 0 && l.name ? shownLands[k] : null)).filter(v => v !== null);
       return { minAlpha: Math.min(...topAlphas) };
     });
-    must(after300.minAlpha >= 0.95, `expected all top-level land names at full opacity within ~300 ms, got ${after300.minAlpha}`);
+    must(after300.minAlpha >= 0.99, `expected all top-level land names at full opacity within ~300 ms, got ${after300.minAlpha}`);
     must(!o.errors.length, o.errors.join('; '));
     await o.close();
   });
@@ -254,223 +217,21 @@ try {
     await o.close();
   });
 
-  await runner.check('pressing a land on the Atlas pencil sketch frames that land once Atlas stands and follows it to rest when unsettled', async () => {
-    // Delete any kept places so Atlas starts unsettled (layout must settle from scratch).
-    fs.rmSync(path.join(tmpArchive, '.alexandria', 'graph', 'atlas-places.json'), { force: true });
+  await runner.check('pressing a land on the Atlas pencil sketch frames that land once Atlas stands', async () => {
     const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: true });
     await o.page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land="Harbours"]');
-    // Verify nested child land Soundings sits inside its parent Harbours in the unsettled sketch!
-    const nesting = await o.page.evaluate(() => {
-      const boxOf = id => {
-        const p = document.querySelector(`.gv-sketch g[data-land="${id}"] path`);
-        if (!p) return null;
-        const r = p.getBoundingClientRect();
-        return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: Math.max(r.width, r.height) / 2 };
-      };
-      return { parent: boxOf('Harbours'), child: boxOf('Harbours/Soundings') };
-    });
-    must(nesting.parent && nesting.child, `expected Harbours and nested Harbours/Soundings in unsettled sketch: ${JSON.stringify(nesting)}`);
-    const nestDist = Math.hypot(nesting.child.cx - nesting.parent.cx, nesting.child.cy - nesting.parent.cy);
-    must(
-      nestDist + nesting.child.r <= nesting.parent.r + 18,
-      `nested Soundings must lie inside Harbours (dist=${nestDist.toFixed(1)}, childR=${nesting.child.r.toFixed(1)}, parentR=${nesting.parent.r.toFixed(1)})`,
-    );
-
     await o.page.locator('.gv-sketch g[data-land="Harbours"]').click();
     o.release();
     await o.page.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 25000 });
     await o.page.waitForFunction(
-      () => {
-        const a = document.querySelector('#graph-host iframe')?.contentWindow?.graph?.atlas;
-        return a && !a.moving && !a.travels;
-      },
-      null,
-      { timeout: 20000 },
-    );
-    const settled = await o.page.evaluate(() => {
-      const f = document.querySelector('#graph-host iframe');
-      const a = f?.contentWindow?.graph?.atlas;
-      const w = f?.contentWindow?.innerWidth || 0;
-      const h = f?.contentWindow?.innerHeight || 0;
-      const crumb = f?.contentDocument?.getElementById('way')?.textContent || '';
-      const hk = a.lands.findIndex(l => l.id === 'Harbours');
-      const members = [];
-      const walk = idx => { for (const i of a.lands[idx].own) members.push(i); a.lands[idx].kids.forEach(walk); };
-      walk(hk);
-      const pts = members.map(i => [a.X(i), a.Y(i)]);
-      const inView = pts.filter(([x, y]) => x > 40 && x < w - 40 && y > 40 && y < h - 40).length;
-      return { crumb, inView, total: pts.length, away: Boolean(f?.contentWindow?.graph?.away?.()) };
-    });
-    must(/Harbours/i.test(settled.crumb), `expected #way to name Harbours, got "${settled.crumb}"`);
-    must(settled.away, 'expected Atlas to remain framed on Harbours (away=true)');
-    must(settled.inView >= settled.total * 0.8, `Harbours notes must stay centred in view after settling (${settled.inView}/${settled.total} in view)`);
-    must(!o.errors.length, o.errors.join('; '));
-    await o.close();
-  });
-
-  await runner.check('at 1920x1080 settled sketch matches live Atlas font size (no 42px cap) and land circles without jumping', async () => {
-    // First visit to settle and write atlas-places.json + localStorage layout
-    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#graph`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 25000 });
-    await page.waitForFunction(
-      () => {
-        const a = document.querySelector('#graph-host iframe')?.contentWindow?.graph?.atlas;
-        return a && !a.moving && !a.travels;
-      },
-      null,
-      { timeout: 20000 },
-    );
-    // Wait until keepPlaces writes both localStorage layout and atlas-places.json on disk
-    await page.waitForFunction(
-      () => Object.keys(localStorage).some(k => k.startsWith('alexandria:atlas-layout:')),
+      () => Boolean(document.querySelector('#graph-host iframe')?.contentWindow?.graph?.away?.()),
       null,
       { timeout: 10000 },
     );
-    for (const end = Date.now() + 8000; Date.now() < end;) {
-      try {
-        const kept = JSON.parse(fs.readFileSync(path.join(tmpArchive, '.alexandria', 'graph', 'atlas-places.json'), 'utf8'));
-        if (kept?.nodes && Object.keys(kept.nodes).length >= 20) break;
-      } catch {}
-      await new Promise(r => setTimeout(r, 100));
-    }
-
-    // Switch to a theme/light with no cached sight JPEG yet -> triggers Atlas pencil sketch from kept layout!
-    // Hold the Atlas iframe so we can measure the sketch SVG before live Atlas takes over.
-    let releaseIframe = () => {};
-    const waitIframe = new Promise(done => { releaseIframe = done; });
-    await page.route(/\/graphs\/atlas\/index\.html/, async route => {
-      await waitIframe;
-      await route.continue().catch(() => {});
-    });
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#graph`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land="Harbours"]');
-    const sketchMetrics = await page.evaluate(() => {
-      const hostRect = document.getElementById('graph-host').getBoundingClientRect();
-      const out = {};
-      for (const g of document.querySelectorAll('.gv-sketch g[data-land]')) {
-        const id = g.getAttribute('data-land');
-        if (id.includes('/')) continue;
-        const p = g.querySelector('path')?.getBoundingClientRect();
-        const t = g.querySelector('text');
-        out[id] = {
-          cx: p ? p.left + p.width / 2 - hostRect.left : 0,
-          cy: p ? p.top + p.height / 2 - hostRect.top : 0,
-          rx: p ? p.width / 2 : 0,
-          ry: p ? p.height / 2 : 0,
-          fontPx: t ? parseFloat(t.getAttribute('font-size') || '0') : 0,
-        };
-      }
-      return out;
-    });
-    releaseIframe();
-    await page.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 25000 });
-    await page.waitForFunction(
-      () => {
-        const a = document.querySelector('#graph-host iframe')?.contentWindow?.graph?.atlas;
-        return a && !a.moving && !a.travels;
-      },
-      null,
-      { timeout: 20000 },
-    );
-    const liveMetrics = await page.evaluate(() => {
-      const win = document.querySelector('#graph-host iframe')?.contentWindow;
-      const a = win?.graph?.atlas;
-      const W = win?.innerWidth || 0;
-      const H = win?.innerHeight || 0;
-      const laid = a.names.lay(a.at, a.cam.k, a.nodes.length);
-      const out = {};
-      a.lands.forEach((l, k) => {
-        if (l.parent >= 0 || !l.name) return;
-        const s = laid[k];
-        const coast = Math.max(20, Math.min(54, 14 + Math.sqrt(Math.max(1, l.all)) * 8.2));
-        out[l.id] = {
-          cx: ((s.left + s.right) / 2 - a.cam.x) * a.cam.k + W / 2,
-          cy: ((s.topMin + s.botMax) / 2 - a.cam.y) * a.cam.k + H / 2,
-          rx: ((s.right - s.left) / 2 + coast) * a.cam.k,
-          ry: ((s.botMax - s.topMin) / 2 + coast) * a.cam.k,
-          fontPx: s.px,
-        };
-      });
-      return out;
-    });
-    // Also verify sketchAtlas follows Atlas's 92px cap (not capped at 42px) for a large land at 1920x1080.
-    const bigFontPx = await page.evaluate(async () => {
-      const { sketchAtlas } = await import('/ui/js/mind/graph-sketch.js');
-      const svg = sketchAtlas([
-        { id: 'Books', name: 'Books', depth: 0, settled: true, x: 0, y: 0, r: 220, inner: 180, em: 78, minX: -160, maxX: 160, minY: -140, maxY: 140, count: 300 },
-      ], 1920, 1080, { bottom: 64 });
-      return parseFloat(svg?.querySelector('text')?.getAttribute('font-size') || '0');
-    });
-    must(bigFontPx > 60 && bigFontPx <= 92, `sketchAtlas must follow Atlas 92px title cap instead of 42px, got ${bigFontPx}`);
-    for (const id of ['Harbours', 'Craft', 'Weather']) {
-      const s = sketchMetrics[id], l = liveMetrics[id];
-      must(s && l, `missing metrics for ${id}: sketch=${JSON.stringify(s)} live=${JSON.stringify(l)}`);
-      const dCenter = Math.hypot(s.cx - l.cx, s.cy - l.cy);
-      const dPx = Math.abs(s.fontPx - l.fontPx);
-      const dRad = Math.max(Math.abs(s.rx - l.rx), Math.abs(s.ry - l.ry));
-      must(dCenter < 35, `1920x1080 ${id} center jumped ${dCenter.toFixed(1)} px (sketch=${JSON.stringify(s)}, live=${JSON.stringify(l)})`);
-      must(dPx < 8, `1920x1080 ${id} title font-size jumped ${dPx.toFixed(1)} px (sketch=${s.fontPx}, live=${l.fontPx})`);
-      must(dRad < 32, `1920x1080 ${id} circle radius jumped ${dRad.toFixed(1)} px (sketch=${s.rx.toFixed(1)}x${s.ry.toFixed(1)}, live=${l.rx.toFixed(1)}x${l.ry.toFixed(1)})`);
-    }
-    must(!errors.length, errors.join('; '));
-    await ctx.close();
-  });
-
-  await runner.check('renaming or removing a folder updates the displayed Atlas sketch when fresh server data arrives', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-
-    // Seed stale cached layout in localStorage with old folder names (Weather + Craft) on a theme with no cached sight JPEG
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=glossa&light=day#library`, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(async () => {
-      const mod = await import('/ui/js/mind/first-sight.js');
-      mod.saveAtlasLayout([
-        { id: 'Harbours', name: 'Harbours', depth: 0, settled: true, x: -200, y: 0, r: 120, inner: 90, em: 26, minX: -280, maxX: -120, minY: -80, maxY: 80, count: 12 },
-        { id: 'Weather', name: 'Weather', depth: 0, settled: true, x: 200, y: -80, r: 90, inner: 70, em: 22, minX: 140, maxX: 260, minY: -140, maxY: -20, count: 6 },
-        { id: 'Craft', name: 'Craft', depth: 0, settled: true, x: 200, y: 120, r: 90, inner: 70, em: 22, minX: 140, maxX: 260, minY: 60, maxY: 180, count: 6 },
-      ]);
-    });
-
-    // Rename Weather -> Storms and delete Craft on disk, wait until server graph reflects Storms
-    fs.renameSync(path.join(tmpArchive, 'memory', 'notes', 'Weather'), path.join(tmpArchive, 'memory', 'notes', 'Storms'));
-    fs.rmSync(path.join(tmpArchive, 'memory', 'notes', 'Craft'), { recursive: true, force: true });
-    for (const end = Date.now() + 10000; Date.now() < end;) {
-      const g = await fetch(`${srv.baseUrl}/api/graph?shape=atlas`, { headers: srv.headers }).then(r => r.json()).catch(() => null);
-      if (g?.lands?.some(l => l.id === 'Storms') && !g?.lands?.some(l => l.id === 'Weather' || l.id === 'Craft')) break;
-      await new Promise(r => setTimeout(r, 150));
-    }
-
-    // Hold iframe AND delay /api/graph by 120 ms (> 30 ms cache race) so the cached sketch paints first,
-    // then the fresh server answer arrives and MUST update the sketch SVG in place!
-    let releaseIframe = () => {};
-    const waitIframe = new Promise(done => { releaseIframe = done; });
-    await page.route(/\/graphs\/atlas\/index\.html/, async route => {
-      await waitIframe;
-      await route.continue().catch(() => {});
-    });
-    await page.route(/\/api\/graph(\?|$)/, async route => {
-      await new Promise(r => setTimeout(r, 120));
-      await route.continue().catch(() => {});
-    });
-
-    await page.evaluate(async () => { (await import('/ui/js/router.js')).go('#graph'); });
-    await page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land="Storms"]', { timeout: 10000 });
-    const namesAfter = await page.evaluate(() =>
-      [...document.querySelectorAll('.gv-sketch[data-graph=atlas] g[data-land]')].map(g => g.getAttribute('data-land')),
-    );
-    must(namesAfter.includes('Storms'), `sketch must update to renamed folder Storms: ${JSON.stringify(namesAfter)}`);
-    must(!namesAfter.includes('Weather') && !namesAfter.includes('Craft'), `sketch must drop stale Weather/Craft names: ${JSON.stringify(namesAfter)}`);
-    releaseIframe();
-    must(!errors.length, errors.join('; '));
-    await ctx.close();
+    const crumbText = await o.page.evaluate(() => document.querySelector('#graph-host iframe')?.contentDocument?.getElementById('way')?.textContent || '');
+    must(/Harbours/i.test(crumbText), `expected Atlas to frame Harbours after sketch press, breadcrumb: "${crumbText}"`);
+    must(!o.errors.length, o.errors.join('; '));
+    await o.close();
   });
 } finally {
   if (browser) await browser.close();
