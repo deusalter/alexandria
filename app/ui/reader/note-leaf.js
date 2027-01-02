@@ -1,0 +1,165 @@
+// A turned page without a margin. Lend the leaf the very same note, so its
+// editor, pending writes, conflict choices and links all travel with it.
+import { openLeaf } from '../js/leaf.js';
+import { fold } from './margin.js';
+
+export function noteLeaf(flow) {
+  let current = null;
+  const close = () => current?.leaf?.close({ leaving: true });
+  function show(page, it, ref, toggle = false) {
+    const { geo } = flow();
+    if (!geo.fullBook || !geo.narrow || !ref || it.el.classList.contains('under')) return false;
+    if (current === it) {
+      if (toggle) it.leaf.close();
+      return true;
+    }
+    close();
+    const printed = it.kind === 'book', { el } = it;
+    // A passage with italics in it, or over several paragraphs, is marked in several pieces.
+    const pieces = () => { const all = printed ? [ref] : [...it.marks()]; return all.length ? all : [ref]; };
+    const second = r => flow().geo.spread && (r.left + r.right) / 2 > innerWidth / 2;
+    const foot = () => innerHeight - 54 * flow().geo.scale;
+    const spot = () => {
+      const rects = pieces().flatMap(m => [...m.getClientRects()]).filter(r => r.right > 0 && r.left < innerWidth && r.width);
+      const first = rects[0];
+      if (!first) return null;
+      const here = rects.filter(r => second(r) === second(first));
+      const top = Math.min(...here.map(r => r.top)), bottom = Math.max(...here.map(r => r.bottom));
+      if (Math.max(top - 12, foot() - bottom) >= 200 * flow().geo.scale) return { line: { left: first.left, right: first.right, top, bottom }, right: second(first) };
+      // A passage that fills its page: the leaf goes to the facing one, or at least keeps the first line clear.
+      const free = flow().geo.spread && here.length === rects.length;
+      return { line: first, right: free ? !second(first) : second(first) };
+    };
+    const line = () => spot()?.line;
+    if (!line()) return false;
+    current = it;
+    if (it._fold) fold(it, false);
+    el.hidden = false; el.style.top = '';
+    it.open = true;
+    const note = printed ? 'Note ' + ref.textContent : 'Your note';
+    const leaf = openLeaf({
+      host: page.page, anchor: line,
+      bounds: () => {
+        const at = spot(), middle = innerWidth / 2;
+        if (!flow().geo.spread || !at) return null;
+        return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
+      },
+      className: 'reference-leaf', label: note, body: el,
+      focus: false, from: ref,
+      ignoreOutside: target => {
+        if (printed) return ref.contains(target);
+        const hit = target.closest?.('mark[data-a], .mark-sign[data-sign]');
+        return (hit?.dataset.a || hit?.dataset.sign || '').split(' ').includes(it.id);
+      },
+      onClose({ from }) {
+        observer.disconnect();
+        current = it.leaf = null; it.open = false;
+        if (el.parentNode === leaf.bodyEl) {
+          // Leave the same words on the fading paper without a second editor.
+          leaf.bodyEl.textContent = el.innerText;
+          el.hidden = true;
+          if (page.items.right.includes(it)) page.right.append(el);
+        }
+        const quiet = !!it._fromMouse;
+        it._fromMouse = false;
+        if (from && page.page.isConnected) {
+          if (printed) from.focus({ preventScroll: true });
+          else page.land(it.block, { quiet });
+        }
+      },
+    });
+    it.leaf = leaf;
+    const observer = new ResizeObserver(() => leaf.place());
+    observer.observe(el);
+    (printed ? leaf.bodyEl : el.querySelector('.nt')).focus({ preventScroll: true });
+    return true;
+  }
+  /** Opens a non-Ask narrow edge-sign card (taken agent note, two-agent discussion, returning/quoting mark) in the shared leaf. */
+  function showCard(page, it, signBtn) {
+    const { geo } = flow();
+    if (!geo.fullBook || !geo.narrow || !it?.el || it.el.classList.contains('under')) return false;
+    if (current === it) {
+      it.leaf?.close();
+      return true;
+    }
+    close();
+    const { el } = it;
+    const second = r => flow().geo.spread && (r.left + r.right) / 2 > innerWidth / 2;
+    const foot = () => innerHeight - 54 * flow().geo.scale;
+    const anchorTarget = () => {
+      const a = it.find?.() || it.anchor;
+      if (a && (a.isConnected || a.startContainer?.isConnected)) return a;
+      return (it.block && page.blocks.get(it.block)?.el) || signBtn;
+    };
+    const spot = () => {
+      const target = anchorTarget();
+      const col = page.col.getBoundingClientRect();
+      const raw = target?.getClientRects ? [...target.getClientRects()] : target?.getBoundingClientRect ? [target.getBoundingClientRect()] : [];
+      const rects = raw.filter(r => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top && r.top < col.bottom);
+      const first = rects[0] || signBtn?.getBoundingClientRect();
+      if (!first) return null;
+      const here = rects.length ? rects.filter(r => second(r) === second(first)) : [first];
+      const top = Math.min(...here.map(r => r.top)), bottom = Math.max(...here.map(r => r.bottom));
+      if (Math.max(top - 12, foot() - bottom) >= 200 * flow().geo.scale) return { line: { left: first.left, right: first.right, top, bottom }, right: second(first) };
+      const free = flow().geo.spread && here.length === rects.length;
+      return { line: first, right: free ? !second(first) : second(first) };
+    };
+    const line = () => spot()?.line;
+    if (!line()) return false;
+    current = it;
+    if (it._fold) fold(it, false);
+    it.open = true;
+    el.classList.add('is-sign-open');
+    signBtn?.setAttribute('aria-expanded', 'true');
+    const wrap = document.createElement('div');
+    wrap.className = el.className.replace(/\bis-sign-open\b/g, '').trim();
+    if (el.dataset.agent) wrap.dataset.agent = el.dataset.agent;
+    if (el.dataset.taken) wrap.dataset.taken = el.dataset.taken;
+    if (el.dataset.two) wrap.dataset.two = el.dataset.two;
+    const cloth = el.style.getPropertyValue('--cloth');
+    if (cloth) wrap.style.setProperty('--cloth', cloth);
+    const lent = [...el.childNodes].filter(n => n !== signBtn);
+    wrap.append(...lent);
+    const label = el.getAttribute('aria-label') || el.querySelector('.who')?.textContent?.trim() || 'Note';
+    const leaf = openLeaf({
+      host: page.page,
+      anchor: line,
+      bounds: () => {
+        const at = spot(), middle = innerWidth / 2;
+        if (!flow().geo.spread || !at) return null;
+        return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
+      },
+      className: 'reference-leaf margin-card-leaf',
+      agent: el.dataset.agent || null,
+      label,
+      body: wrap,
+      focus: true,
+      from: signBtn,
+      ignoreOutside: target => Boolean(signBtn && signBtn.contains(target)),
+      onClose({ outside, leaving, from }) {
+        observer.disconnect();
+        current = it.leaf = null;
+        it.open = false;
+        el.classList.remove('is-sign-open');
+        signBtn?.setAttribute('aria-expanded', 'false');
+        if (wrap.parentNode === leaf.bodyEl) {
+          leaf.bodyEl.textContent = wrap.innerText;
+          el.append(...lent);
+        }
+        if (!outside && !leaving && from && page.page.isConnected && from.isConnected) {
+          from.focus({ preventScroll: true });
+        }
+      },
+    });
+    it.leaf = leaf;
+    const observer = new ResizeObserver(() => leaf.place());
+    observer.observe(wrap);
+    return true;
+  }
+  function resize() {
+    if (!current) return;
+    if (!flow().geo.fullBook || !flow().geo.narrow) close();
+    else requestAnimationFrame(() => current?.leaf?.place({ refit: true }));
+  }
+  return { show, showCard, close, resize, get open() { return Boolean(current); } };
+}

@@ -42,7 +42,7 @@ async function open(name, app = true) {
     };
     addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true));
   });
-  await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&calm=0${app ? '&hosted=1' : ''}`, { waitUntil: 'commit' });
+  await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&calm=0&hour=12${app ? '&hosted=1' : ''}`, { waitUntil: 'commit' });
   await page.waitForFunction(app => (app ? window.isReady : window.graph?.direct), app);
   await page.mouse.move(320, 210);
   await rests(page);
@@ -103,7 +103,7 @@ async function taken(name) {
     const heard = async lost => {
       await page.evaluate(() => {
         window.chosen = 0;
-        addEventListener('message', e => e.data?.type === 'graph.select' && e.data.node && window.chosen++);
+        addEventListener('message', e => ((e.data?.type === 'graph.select' && e.data.node) || e.data?.type === 'graph.open') && window.chosen++);
       });
       const [x, y] = await page.evaluate(() => {
         const g = window.graph;

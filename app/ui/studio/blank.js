@@ -80,8 +80,10 @@ export function blank(meta) {
     const here = emptyHere(state), found = new Map();
     for (const at of here ? [...seen, here.body] : seen) { const s = emptyAt(state, at); if (s?.body === at) found.set(at, s); }
     const marks = [...found.values()].sort((a, b) => a.body - b.body).map((s) => {
+      // At a chapter boundary the next plan is also a block widget (side -1).
+      // Keep the template choices on this side of that plan.
       const last = s.end === state.doc.length;
-      return Decoration.widget({ widget: new Names(s.n, s.body === here?.body), block: true, side: last ? 1 : -1 }).range(last ? s.end : s.end + 1);
+      return Decoration.widget({ widget: new Names(s.n, s.body === here?.body), block: true, side: last ? 1 : -2 }).range(last ? s.end : s.end + 1);
     });
     return { seen: [...found.keys()], deco: Decoration.set(marks) };
   };

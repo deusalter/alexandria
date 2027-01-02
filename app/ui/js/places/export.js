@@ -5,12 +5,18 @@ import { A, api } from '../archive.js';
 import { h } from '../dom.js';
 import { nothing } from '../pieces.js';
 import { state } from '../state.js';
+import { behind, parse } from '../router.js';
 import { store } from '../store.js';
 import { emit, on } from '../bus.js';
 import { handLine, handMark } from '../whole.js';
 
-/** The number of the chapter that you were in last in the Studio. */
-const writing = (id) => { const [of, n] = String(store.get('last.studio', '') || '').split('/'); return of === id ? Number(n) || null : null; };
+/** A book opened from its list has no Studio chapter to return to. */
+function writing(id) {
+  const hash = behind()?.hash, from = hash && parse(hash);
+  if (from && from.surface !== 'studio') return null;
+  const [of, n] = String(from?.arg || store.get('last.studio', '') || '').split('/');
+  return of === id ? Number(n) || null : null;
+}
 
 export function mount(main, route, ctx) {
   const ms = route.arg && A.get(route.arg);
@@ -21,6 +27,6 @@ export function mount(main, route, ctx) {
   const press = makePress({ host: main, table, cites, line: handLine, mark: handMark, parts: new Set((ms.chapters || []).filter((c, i, all) => c.file && c.part != null && c.part !== all[i - 1]?.part && all.some((x) => x.part !== c.part)).map((c) => c.file)), first: route.query.get('as'), only: Number(route.query.get('chapter')) || null, last: writing(ms.id), written: () => { const words = []; emit('studio:words', words); return Promise.race([Promise.all(words).catch(() => {}), new Promise((go) => setTimeout(go, 5000))]); }, ms: { id: ms.id, title: ms.title, kind: ms.kind || '', byline: ms.byline || '', chapters: (ms.chapters || []).map((c, i) => ({ n: c.n, file: c.file, title: c.title || (ms.kind === 'essay' ? 'Untitled' : 'Chapter ' + (i + 1)) })) }, store, light: () => state.light, still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     sign: async (byline) => { await api('PATCH', url, { byline }); ms.byline = byline; },
     restyle: async (style) => { await api('PATCH', url, { style }); ms.style = style; store.set('citation.style', style); } });
-  ctx.onKey(['Escape'], () => ctx.back()); const off = on('theme', () => press.redraw()); // each theme has its own hand
+  const off = on('theme', () => press.redraw()); // each theme has its own hand
   return { key: press.key, focus: press.focus, destroy() { off?.(); press.destroy(); }, press };
 }

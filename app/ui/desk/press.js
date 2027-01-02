@@ -10,8 +10,8 @@ const size = [['6x9', '6 × 9 in'], ['5.5x8.5', '5½ × 8½ in'], ['5x8', '5 × 
 const faces = ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Source Serif 4', 'Literata', 'Newsreader', 'Crimson Pro'].map((f) => [f, f.replace(/ (Text|4)$/, '')]);
 // Three choices for each at most. The first of each list is what you get.
 export const FORMATS = [
-  { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
-  { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
+  { id: 'pdf', name: 'Book', suffix: 'PDF', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
+  { id: 'epub', name: 'E-book', suffix: 'EPUB', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
   { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay'], ['paper', 'Term paper']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
   { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]], ['preserveQuoteMarkers', 'Quote links', [[false, 'Left out'], [true, 'Kept']]]] },
 ];
@@ -32,26 +32,33 @@ export function leaved(starts, gap) {
 }
 const nameIn = (r) => { const d = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(d) || /filename="([^"]+)"/.exec(d); return m ? decodeURIComponent(m[1]) : 'export'; };
 
-// Where you were in the pages, for each piece and format, and how near: there again when the page is drawn anew or you come back.
+// Keep the magnification and pan for each format. The reading place belongs to the draft.
 const left = new Map();
 
 // table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
 // cites: how the piece cites, when it does, as a promise of { style, styles: [[id, name]] }; the choice is the piece's own, the one you see as you write
-// only: the number of the one chapter it opens with; last: of the one you were writing in, where the pages open
+// only: the number of the one chapter it opens with; last: of the one you were writing in, one press away
 // written(): when the last words you wrote are in the archive
 // o: { host, ms: { id, title, kind, byline, chapters: [{ n, title, file }] }, store, light(), still(), sign(name), restyle(id) }
 export function makePress(o) {
   const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false, drawn = null;   // drawn: the format whose pages are seen, while others are on their way
-  const many = (ms.chapters || []).length > 1, wrote = many ? ms.chapters.find((c) => c.n === o.last) : null; let only = many && ms.chapters.some((c) => c.n === o.only) ? o.only : null;   // never kept: the next time it is the whole again
+  const many = (ms.chapters || []).length > 1, wrote = ms.chapters?.find((c) => c.n === (o.last || o.only)); let only = many && ms.chapters.some((c) => c.n === o.only) ? o.only : null;   // never kept: the next time it is the whole again
   if (only && kept.format === 'table') kept.format = 'pdf';
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
   const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), marks = h('span'), here = h('b', { class: 'press-at' }), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, marks, here), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
   const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => close ? whole() : look(true) }, 'Enlarge');
-  const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
+  const chapters = new Set(ms.chapters?.map((c) => c.file));
+  const opening = () => (!only && wrote?.file && info.starts.find((s) => s.files?.includes(wrote.file))) ||
+    info.starts.find((s) => s.files?.some((f) => chapters.has(f)));
+  const jump = h('button', { type: 'button', class: 'press-return', hidden: true, onclick: () => {
+    if (!stage) return;
+    turn(Number(jump.dataset.page)); if (close) look(true, stage.pair(at).indexOf(at)); track.focus();
+  } });
+  const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, h('div', { class: 'press-chapters' }, jump, where), nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
-  const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
+  const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name, f.suffix && h('small', null, ' ' + f.suffix)), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
   const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
   const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
 
@@ -77,10 +84,12 @@ export function makePress(o) {
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
-  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, file: info.starts[i].files?.at(-1), part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
+  const bookmark = () => 'press.place.' + ms.id + '.' + (only || 'all');
+  const place = () => { if (at === 1) return { page: 1 }; if (!info.starts.length) return { part: at / info.count };
+    const i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, file: info.starts[i].files?.at(-1), part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
   const back = (p) => { if (p.page) return p.page; const known = p.file ? info.starts.findIndex((s) => s.files?.includes(p.file)) : -1, called = info.starts.flatMap((s, k) => s.title === p.title ? [k] : []), i = known >= 0 ? known : called.length ? called.reduce((a, b) => Math.abs(b - p.i) <= Math.abs(a - p.i) ? b : a) : p.i;   // a chapter may have come before it since
     if (i != null && info.starts[i]) { const from = info.starts[i].page, to = info.starts[i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
-  const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { from: wrote?.n, place: place(), close, side, spot: stage?.spot }); };
+  const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { at, close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
     const mine = ++coming, slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
@@ -94,13 +103,15 @@ export function makePress(o) {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
-      const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell();
+      const got = await s.ready; if (dead || mine !== coming) return;
+      const here = info ? null : left.get(spot()), previous = stage?.spot, was = store.get(bookmark(), null);
+      frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
+      at = Math.max(1, Math.min(info.count, was && (!wrote || was.from === wrote.file) ? back(was) : opening()?.page || 1)); const seen = here ? here.at === at && here.spot : previous; s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next?.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
-  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
+  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; store.set(bookmark(), { ...place(), from: wrote?.file }); stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
   const step = (d) => { if (!stage) return; const open = stage.pair(at); turn(d > 0 ? open.at(-1) + 1 <= info.count ? open.at(-1) + 1 : at : open[0] - 1 >= 1 ? open[0] - 1 : at); };
   // Close up, one page is read at a time: the arrows go from the left page to the right one, then turn.
   let side = 1; const lies = (k) => { const n = stage.pair(at)[k]; return n >= 1 && n <= info.count; };
@@ -132,7 +143,13 @@ export function makePress(o) {
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1)); where.textContent = ch?.title && ch.title !== ms.title ? ch.title : '';
-    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
+    const target = opening(), backToChapter = target && !open.includes(target.page);
+    jump.hidden = !!only || !target || (!backToChapter && open.includes(1));
+    jump.dataset.page = backToChapter ? target.page : 1;
+    jump.textContent = backToChapter ? (wrote?.title || target.title) : 'Beginning';
+    jump.setAttribute('aria-label', 'Go to ' + jump.textContent);
+    where.hidden = !where.textContent || (!jump.hidden && where.textContent === jump.textContent);
+    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(at), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }
   track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.
@@ -150,15 +167,33 @@ export function makePress(o) {
   }
 
   // ---- saving ----
+  let unwatch;
+  function download(file, name) {
+    const url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true });
+    const desktop = window.alexandriaDesktop, saved = h('span', { class: 'sr-only' }, 'Saved ');
+    if (desktop?.onExportFinished && desktop.revealExport) {
+      const pending = h('span', null, 'Saving…');
+      say.replaceChildren(pending);
+      unwatch = desktop.onExportFinished(url, (actual) => {
+        if (!say.contains(pending)) return;
+        if (!actual) { say.textContent = 'The file was not saved.'; return; }
+        const show = h('button', { type: 'button', title: 'Show in folder', 'aria-label': 'Show ' + actual + ' in folder', onclick: async () => {
+          if (!await desktop.revealExport(url).catch(() => false) && say.contains(show)) say.textContent = 'The folder could not be shown.';
+        } }, actual);
+        say.replaceChildren(saved, show);
+      });
+    } else say.replaceChildren(saved, name);
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
   async function keep() {
     if (making || !await signed() || !await styled || making) return;
     const kept = await Promise.resolve(o.written?.()).catch(() => false);
     if (dead || making) return;
     if (kept === false) { say.textContent = 'Your latest changes could not be saved.'; return; }
-    const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    unwatch?.(); const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind), ...(only && { chapterNumbers: [only] }) }), signal: ctl.signal });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(); if (!dead && !ctl.signal.aborted) download(file, nameIn(r));
     } catch (e) { say.textContent = ctl.signal.aborted ? 'Stopped.' : 'It could not be saved. ' + e.message; } finally { clearTimeout(long); making = null; if (!dead) { save.disabled = false; stop.hidden = true; root.classList.remove('making'); if (document.activeElement === document.body) save.focus(); } }
   }
   // What the table says, as it will be in the file: Word sets it as scholar/table.mjs does, a CSV has only its words.
@@ -173,5 +208,5 @@ export function makePress(o) {
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   Promise.resolve(o.cites).then((c) => { if (!c || dead) return; cites = { ...c, first: c.style }; held = c.gone ? null : c.style; draw(); }, () => { /* the pages are drawn all the same */ });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); unwatch?.(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
 }

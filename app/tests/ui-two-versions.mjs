@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // A page two computers wrote on: a tab on that page and nowhere else, both versions, and each way of settling it.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -85,7 +86,7 @@ try {
     must((await page.textContent('#two')) === 'Still arriving', await page.textContent('#two'));
   });
   await runner.check('in the daybook the day itself leads to both, and shows at once what you kept', async () => {
-    await goTo('#human-memory');
+    await goTo(DAYBOOK);
     const link = page.locator('.db-day[data-id="h-2026-12-20"] .db-two');
     await link.press('Enter'); await page.waitForSelector('.tw-fork');
     must((await page.textContent('.tw-head h1')) === '20 December 2026', await page.textContent('.tw-head h1'));

@@ -944,6 +944,12 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
     }
 
     const { note: existing } = parseNoteMarkdownWithMeta(raw, noteId, projectId);
+    if (patch.expectedTitle !== undefined && String(existing.title || '') !== String(patch.expectedTitle || '')) {
+      throw httpError(409, 'This note changed elsewhere.');
+    }
+    if (patch.expectedUpdated !== undefined && String(existing.updated || '') !== String(patch.expectedUpdated || '')) {
+      throw httpError(409, 'This note changed elsewhere.');
+    }
 
     const kind = patch.kind !== undefined ? String(patch.kind).trim().toLowerCase() : existing.kind;
     if (patch.kind !== undefined && !NOTE_KINDS.has(kind)) {
