@@ -1017,7 +1017,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const idx = model.indexOf(textId);
     if (idx < 0 || model.exactOf(idx) === count) return;
     model.record(idx, count, idx === model.currentIdx ? 'active' : 'idle');
-    if (model.complete) model.commitAfter();
+    // The opening chapter may have been guessed at while scrolled: what is set is what shows, before you as well.
+    if (model.complete) { if (idx === 0) model.reconcileNow(); else model.commitAfter(); }
     clearTimeout(measuredTimer); measuredTimer = setTimeout(() => { if (!dead) { writeCache(currentKey); onUpdate?.(); } }, 300);
   }
 
