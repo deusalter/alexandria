@@ -354,6 +354,7 @@ function stand(o) {
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
       avoidReading: !o.about.chosen ? () => visibleReadingRects(P) : null,
       preferMargin: true,
+      preferFacing: true,
       marginRects: () => visibleReadingRects(P),
       fullHeight: true,
       scrollSelector: '.dl-said',
@@ -594,11 +595,14 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
+  const fromEl = o.from && !o.from.checkVisibility?.() && o.from.closest?.('.gloss.folded')?.checkVisibility?.()
+    ? o.from.closest('.gloss.folded')
+    : o.from;
   const backTo = o.own && o.at.item?.el?.isConnected
     ? (o.at.item.el.classList.contains('folded')
         ? o.at.item.el
         : [...o.at.item.el.querySelectorAll('.gloss-toggle, button, a')].find(x => x.checkVisibility?.()) || o.at.item.el)
-    : o.from;
+    : fromEl;
   giveBack(backTo);
 }
 /** Closes a docked Ask box softly when the user presses beside it inside an embedded frame (such as Graph). */
@@ -738,6 +742,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
+    quick: about.place === 'reader' ? () => switchToQuick(o) : null,
     work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
     through: () => through(o.about),
@@ -817,6 +822,7 @@ async function findWho(o, force = false) {
   try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = usableAgents(list), last = lastOf(o);
   o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
+  if (o.view.words.trim()) heed(o);
   draw(o);
 }
 
@@ -921,7 +927,11 @@ async function workOn(o, q, a) {
   try {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
     if (open !== o) return;
-    if (!preview.allowed) return draw(o, 'This answer is private.');
+    if (!preview.allowed) {
+      return draw(o, preview.leftOut
+        ? `${preview.leftOut.label || 'This'} is left out for this book.`
+        : 'This answer is private.');
+    }
     const typed = o.view.words;
     const draft = {
       agent: a.by, source,
@@ -929,6 +939,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -940,11 +957,27 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
+function switchToQuick(o) {
+  if (open !== o) return;
+  const about = { ...o.about };
+  const from = o.from;
+  const words = o.view.words.trim();
+  const agent = o.view.agent;
+  o.view.words = '';
+  closeAsk();
+  const carried = [words, draftFor()].filter(Boolean).join('\n');
+  if (about.P && about.block?.isConnected && about.quote) {
+    const r = wordsIn(about.P, about.block, about);
+    if (r) about.range = r;
+  }
+  openQuickAsk({ about, from, words: carried, agent });
+}
+
 let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
-export async function openQuickAsk() {
-  const about = passage();
-  const from = cameFrom();
+export async function openQuickAsk(opts = {}) {
+  const about = opts?.about || passage();
+  const from = opts?.from !== undefined ? opts.from : cameFrom();
   closeAsk();
   // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
   const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
@@ -952,10 +985,12 @@ export async function openQuickAsk() {
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
-  if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
-  if (!still()) return;
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaid(opts.words); toast('That did not open. Try again.'); return; }
+  if (!still()) { if (opts?.words) unsaid(opts.words); return; }
+  const carried = [opts?.words, draftFor()].filter(Boolean).join('\n');
   const have = usableAgents(list);
-  const agent = usualAgent(have);
+  const named = addressee(carried, have);
+  const agent = named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -972,7 +1007,12 @@ export async function openQuickAsk() {
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
     preferMargin: Boolean(about.P && about.place === 'reader'),
+    preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
+    initialWords: carried,
+    onSaveDraft(words) {
+      if (words) unsaid(words);
+    },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
     place: about.place,
@@ -1026,6 +1066,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
+  if (o.view.words.trim()) heed(o);
   requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
 

@@ -1,29 +1,286 @@
-/* What you see of a graph while it is being drawn: its picture as it was the last time, or your books in pencil when there is
-   none yet. The server keeps the pictures beside its other caches, one for each graph by day and by night. */
+/* What you see of a graph while it is being drawn: its picture as it was the last time in this theme and light,
+   or that graph's own pencil sketch when there is none yet (or when the window shape differs too much).
+   For the Atlas, the pencil sketch shows its lands and their names at their real places (the last kept layout,
+   or the one the server has); if no layout is known yet, only the empty ground. */
 import { A, api } from '../archive.js';
-import { booksOf, sketch } from './graph-sketch.js';
+import { layLands, readLands } from '../../graphs/atlas/js/lands.js';
+import { booksOf, sketch, sketchAtlas } from './graph-sketch.js';
 
+export const SIGHT_VERSION = 2;
+const SHAPE_TOLERANCE = 1.18; // reject cached pictures whose aspect ratio differs by more than 18% from the live stage
+const ATLAS_PRELOAD_WAIT = 180; // never stall a cold build waiting for a sketch
+const theme = () => document.documentElement.dataset.theme || 'mordant';
 const light = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
-const addressOf = graph => `/api/graph/sight?graph=${graph}&light=${light()}`;
+export const addressOf = graph =>
+  `/api/graph/sight?graph=${encodeURIComponent(graph)}&theme=${encodeURIComponent(theme())}&light=${light()}&v=${SIGHT_VERSION}`;
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const REST = 60; // seconds a slow computer may take until everything has its place
 
-/** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
-export async function show(veil, graph, waits, hang) {
-  const res = await fetch(addressOf(graph), { cache: 'no-store' }).catch(() => null),
-    last = res?.status === 200 ? await res.blob() : null;
-  if (!waits()) return true;
-  const books = last ? [] : booksOf(A);
-  if (last) {
-    const src = URL.createObjectURL(last),
-      pic = hang(src);
-    pic.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
-    await pic.decode().catch(() => {});
-  } else if (books.length) {
-    const { width, height } = veil.getBoundingClientRect();
-    if (width && height) veil.append(sketch(graph, books, Math.round(width), Math.round(height)));
+const archiveKey = () => {
+  const meta = typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META;
+  const id = typeof meta?.archive === 'string' && meta.archive ? meta.archive : 'default';
+  return `alexandria:atlas-layout:${id}`;
+};
+let atlasMem = null;
+
+/** Keep the Atlas's top-level land boxes in client cache so theme switches and reloads sketch the real places at once. */
+export function saveAtlasLayout(lands) {
+  if (!Array.isArray(lands) || !lands.length) {
+    atlasMem = null;
+    try { localStorage.removeItem(archiveKey()); } catch {}
+    return;
   }
-  return !!last || books.length > 0;
+  const clean = lands
+    .filter(l => l && typeof l.id === 'string' && Number.isFinite(l.x) && Number.isFinite(l.y))
+    .slice(0, 80)
+    .map(l => ({
+      id: l.id,
+      name: String(l.name || ''),
+      x: Math.round(l.x * 10) / 10,
+      y: Math.round(l.y * 10) / 10,
+      r: Math.round((Number(l.r) || 40) * 10) / 10,
+      inner: Math.round((Number(l.inner) || Number(l.r) * 0.72 || 30) * 10) / 10,
+      em: Math.round((Number(l.em) || 18) * 10) / 10,
+      minX: Math.round((Number.isFinite(l.minX) ? l.minX : l.x - (Number(l.r) || 40)) * 10) / 10,
+      maxX: Math.round((Number.isFinite(l.maxX) ? l.maxX : l.x + (Number(l.r) || 40)) * 10) / 10,
+      minY: Math.round((Number.isFinite(l.minY) ? l.minY : l.y - (Number(l.r) || 40)) * 10) / 10,
+      maxY: Math.round((Number.isFinite(l.maxY) ? l.maxY : l.y + (Number(l.r) || 40)) * 10) / 10,
+      count: Math.max(1, Number(l.count) || 1),
+    }));
+  if (!clean.length) return;
+  atlasMem = clean;
+  try { localStorage.setItem(archiveKey(), JSON.stringify(clean)); } catch {}
+}
+
+function readAtlasLayout() {
+  if (atlasMem && atlasMem.length) return atlasMem;
+  try {
+    const raw = localStorage.getItem(archiveKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length) {
+      atlasMem = parsed;
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+/** Derive top-level Atlas lands at their exact starting places from server graph + kept places + saved moves. */
+export function atlasLandsFromData(graph, kept, savedState) {
+  const g = graph?.data || graph;
+  if (g && Array.isArray(g.nodes) && g.nodes.length) {
+    const nodes = g.nodes, edges = g.edges || [], N = nodes.length;
+    const deg = new Float32Array(N);
+    for (const e of edges) {
+      if (e.source === e.target) continue;
+      const w = e.kind === 'mentions' ? 0.35 : 1;
+      deg[e.source] += w; deg[e.target] += w;
+    }
+    const weight = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const sq = Math.sqrt(deg[i]);
+      weight[i] = nodes[i].type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+    }
+    const { lands, landOf } = readLands(nodes, g.lands || []);
+    if (!lands.length) return null;
+    const place = layLands(nodes, lands, landOf, weight);
+    const before = kept?.nodes || {};
+    const was = nodes.map(n => before[n.id] || null);
+    const share = was.filter(Boolean).length / Math.max(1, N);
+    if (share >= 0.5) {
+      lands.forEach(l => {
+        const p = l.parent < 0 ? null : lands[l.parent];
+        const [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)];
+        const known = l.own.filter(i => was[i]);
+        const mx = known.reduce((s, i) => s + was[i][0], 0) / (known.length || 1);
+        const my = known.reduce((s, i) => s + was[i][1], 0) / (known.length || 1);
+        l.x = x; l.y = y; l.hx = x - (p ? p.x : 0); l.hy = y - (p ? p.y : 0);
+        if (known.length) { l.ox = mx - x; l.oy = my - y; }
+        l.own.forEach((i, nth) => {
+          const [a, b] = was[i] || [x + l.ox + Math.cos(nth * 2.4) * (6 + (nth % 9)), y + l.oy + Math.sin(nth * 2.4) * (6 + (nth % 9))];
+          place[2 * i] = a; place[2 * i + 1] = b;
+        });
+      });
+    }
+    const rawAtlas = savedState?.state?.atlas || {};
+    const savedMoved = rawAtlas.moved && typeof rawAtlas.moved === 'object' && !Array.isArray(rawAtlas.moved) ? rawAtlas.moved : {};
+    const shift = (k, dx, dy) => {
+      const l = lands[k];
+      l.x += dx; l.y += dy;
+      for (const i of l.own) { place[2 * i] += dx; place[2 * i + 1] += dy; }
+      for (const c of l.kids) shift(c, dx, dy);
+    };
+    lands.forEach((l, idx) => {
+      const mv = savedMoved[l.id];
+      if (!Array.isArray(mv) || mv.length < 2 || !Number.isFinite(mv[0]) || !Number.isFinite(mv[1])) return;
+      shift(idx, mv[0] - l.x, mv[1] - l.y);
+    });
+    const out = [];
+    const boundsOf = (k, acc) => {
+      const l = lands[k];
+      for (const i of l.own) {
+        const x = place[2 * i], y = place[2 * i + 1];
+        if (x < acc.minX) acc.minX = x; if (x > acc.maxX) acc.maxX = x;
+        if (y < acc.minY) acc.minY = y; if (y > acc.maxY) acc.maxY = y;
+      }
+      for (const c of l.kids) boundsOf(c, acc);
+    };
+    for (let k = 0; k < lands.length; k++) {
+      const l = lands[k];
+      if (l.parent >= 0 || !l.name) continue;
+      const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      boundsOf(k, acc);
+      if (acc.minX > acc.maxX) { acc.minX = l.x - l.r; acc.maxX = l.x + l.r; acc.minY = l.y - l.r; acc.maxY = l.y + l.r; }
+      out.push({
+        id: l.id, name: l.name, x: l.x, y: l.y, r: l.r, inner: l.inner, em: l.em,
+        minX: acc.minX, maxX: acc.maxX, minY: acc.minY, maxY: acc.maxY, count: l.all,
+      });
+    }
+    return out.length ? out : null;
+  }
+  // Fallback when server has atlas-places.json ready even before graph JSON finishes:
+  // estimate each top-level land's real bounds and count from kept.nodes so relative sizes match live Atlas.
+  if (kept?.lands && typeof kept.lands === 'object') {
+    const entries = Object.entries(kept.lands).filter(([id, v]) => id && id !== '.' && !id.includes('/') && Array.isArray(v) && v.length >= 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]));
+    if (!entries.length) return null;
+    const out = entries.map(([id, [x, y]]) => ({
+      id,
+      name: id === '::books' ? 'Books' : id,
+      x, y,
+      minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity,
+      count: 0,
+    }));
+    const nodeVals = kept.nodes && typeof kept.nodes === 'object' ? Object.values(kept.nodes) : [];
+    const stride = Math.max(1, Math.floor(nodeVals.length / 900));
+    for (let idx = 0; idx < nodeVals.length; idx += stride) {
+      const pt = nodeVals[idx];
+      if (!Array.isArray(pt) || pt.length < 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+      let best = 0, bestD = Infinity;
+      for (let k = 0; k < out.length; k++) {
+        const d = (pt[0] - out[k].x) ** 2 + (pt[1] - out[k].y) ** 2;
+        if (d < bestD) { bestD = d; best = k; }
+      }
+      const l = out[best];
+      if (pt[0] < l.minX) l.minX = pt[0];
+      if (pt[0] > l.maxX) l.maxX = pt[0];
+      if (pt[1] < l.minY) l.minY = pt[1];
+      if (pt[1] > l.maxY) l.maxY = pt[1];
+      l.count += stride;
+    }
+    for (const l of out) {
+      if (l.minX > l.maxX) {
+        l.minX = l.x - 45; l.maxX = l.x + 45; l.minY = l.y - 45; l.maxY = l.y + 45;
+      }
+      const rx = Math.max(24, (l.maxX - l.minX) / 2);
+      const ry = Math.max(24, (l.maxY - l.minY) / 2);
+      l.r = Math.max(rx, ry);
+      l.inner = l.r * 0.78;
+      l.em = Math.max(14, Math.min(0.21 * l.inner, (1.5 * l.inner) / (0.56 * Math.max(3, l.name.length))));
+      l.count = Math.max(1, l.count);
+    }
+    return out;
+  }
+  return null;
+}
+
+async function resolveAtlasLands(preload) {
+  const cached = readAtlasLayout();
+  // Prefer fresh server places+graph when they resolve quickly; fall back to cached client layout.
+  if (preload) {
+    const fast = await Promise.race([
+      Promise.all([
+        preload.graphP?.catch?.(() => null) ?? null,
+        preload.placesP?.catch?.(() => null) ?? null,
+        preload.stateP?.catch?.(() => null) ?? null,
+      ]),
+      wait(cached ? 30 : ATLAS_PRELOAD_WAIT).then(() => null),
+    ]);
+    if (fast) {
+      const computed = atlasLandsFromData(fast[0], fast[1], fast[2]);
+      if (computed) {
+        saveAtlasLayout(computed);
+        return computed;
+      }
+    }
+    if (!cached && preload.placesP) {
+      const placesOnly = await Promise.race([preload.placesP.catch(() => null), wait(40).then(() => null)]);
+      if (placesOnly) {
+        const fromPlaces = atlasLandsFromData(null, placesOnly, null);
+        if (fromPlaces) return fromPlaces;
+      }
+    }
+  }
+  return cached;
+}
+
+/** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
+export async function show(veil, graph, waits, hang, preload = null) {
+  const want = addressOf(graph);
+  const res = await fetch(want, { cache: 'no-store' }).catch(() => null),
+    last = res?.status === 200 ? await res.blob() : null;
+  if (!waits() || addressOf(graph) !== want) return true;
+  if (last) {
+    const src = URL.createObjectURL(last);
+    const probe = new Image();
+    probe.src = src;
+    const decoded = await probe.decode().then(() => true, () => false);
+    if (!waits() || addressOf(graph) !== want) {
+      URL.revokeObjectURL(src);
+      return true;
+    }
+    const { width, height } = veil.getBoundingClientRect();
+    const rImg = probe.naturalWidth / Math.max(1, probe.naturalHeight);
+    const rVeil = width / Math.max(1, height);
+    const fits = decoded && probe.naturalWidth > 0 && probe.naturalHeight > 0 &&
+      (!(width > 0 && height > 0) || Math.max(rImg / rVeil, rVeil / rImg) <= SHAPE_TOLERANCE);
+    if (fits) {
+      const pic = hang(src);
+      if (pic) {
+        pic.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
+        await pic.decode().catch(() => {});
+      } else {
+        URL.revokeObjectURL(src);
+      }
+      return true;
+    }
+    URL.revokeObjectURL(src);
+  }
+  if (graph === 'atlas') {
+    const paintAtlas = lands => {
+      if (!lands || !waits() || addressOf(graph) !== want || veil.querySelector('.gv-sketch, .gv-pic')) return;
+      const { width, height } = veil.getBoundingClientRect();
+      const svg = width && height ? sketchAtlas(lands, Math.round(width), Math.round(height)) : null;
+      if (svg) veil.append(svg);
+    };
+    const lands = await resolveAtlasLands(preload);
+    if (lands) {
+      paintAtlas(lands);
+    } else if (preload?.graphP) {
+      // Never block iframe startup on a cold build, but if the server layout arrives while still loading, sketch it in place.
+      Promise.all([
+        preload.graphP.catch(() => null),
+        preload.placesP?.catch?.(() => null) ?? null,
+        preload.stateP?.catch?.(() => null) ?? null,
+      ]).then(([g, p, s]) => {
+        const computed = atlasLandsFromData(g, p, s);
+        if (computed) {
+          saveAtlasLayout(computed);
+          paintAtlas(computed);
+        }
+      }).catch(() => {});
+    }
+    // For Atlas, when no layout is known yet, show only the empty ground (no globe, no placeholder title).
+    return true;
+  }
+  const books = booksOf(A);
+  if (books.length) {
+    const { width, height } = veil.getBoundingClientRect();
+    const svg = width && height ? sketch(graph, books, Math.round(width), Math.round(height)) : null;
+    if (svg) veil.append(svg);
+    return Boolean(svg);
+  }
+  return false;
 }
 
 /** Takes its picture once it rests, if you have touched nothing by then: the next time it opens, it looks like that. */

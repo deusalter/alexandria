@@ -155,12 +155,51 @@ await Promise.all([
         { before: '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n', after: '\uFEFFOne.\r\n\r\nThree.\r\n', removed: 'Two.', anchorBefore: 'One.', anchorAfter: 'Three.', whole: true },
         '\uFEFFOne.\r\n\r\nThree.\r\n\r\nFour.\r\n',
       );
-      return { withExternal, withTyping, onConflict, crlfBom };
+      // Cross-paragraph cut leaving a joined line: typing after, before, or inside the joined line still restores both paragraphs whole
+      const pBefore = 'Morning came over the quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The lamps were lit.';
+      const pAfter = 'Morning came over the quay came back. The lamps were lit.';
+      const pRec = {
+        before: pBefore,
+        after: pAfter,
+        removed: 'and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats ',
+        anchorBefore: 'Morning came over the quay',
+        anchorAfter: 'came back. The lamps were lit.',
+        whole: false,
+      };
+      const typedAfter = restoreRemoval(pRec, pAfter + ' Then rain.');
+      const typedBefore = restoreRemoval(pRec, 'Early ' + pAfter);
+      const typedInside = restoreRemoval(pRec, 'Morning came over the old quay came back. The bright lamps were lit.');
+      // Several cuts in a row: second cut restored, then first cut restored on top of that
+      const multi0 = 'Alpha starts here and ends there.\n\nBeta follows soon. Gamma holds on.\n\nDelta closes cleanly.';
+      const multi1 = 'Alpha starts here Gamma holds on.\n\nDelta closes cleanly.';
+      const multi2 = 'Alpha starts here Gamma holds on.\n\nDelta cleanly.';
+      const rec1 = { before: multi0, after: multi1, removed: 'and ends there.\n\nBeta follows soon. ', anchorBefore: 'Alpha starts here', anchorAfter: 'Gamma holds on.', whole: false };
+      const rec2 = { before: multi1, after: multi2, removed: 'closes ', anchorBefore: 'Delta', anchorAfter: 'cleanly.', whole: false };
+      const afterStep2 = restoreRemoval(rec2, multi2 + ' Tonight.');
+      const afterStep1 = restoreRemoval(rec1, afterStep2);
+      return { withExternal, withTyping, onConflict, crlfBom, typedAfter, typedBefore, typedInside, afterStep2, afterStep1 };
     });
     equal(res.withExternal, 'One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive from disk.\n', 'external line kept alongside restored paragraphs');
     equal(res.withTyping, 'One.\n\nTwo.\n\nThree.\n\nFour with extra words.\n', 'later typed words kept alongside restored paragraphs');
     ok(res.onConflict.includes('Beta.') && res.onConflict.includes('Inserted right here.') && res.onConflict.includes('Alpha.') && res.onConflict.includes('Gamma.'), 'conflict fallback keeps both pieces: ' + JSON.stringify(res.onConflict));
     equal(res.crlfBom, '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n\r\nFour.\r\n', 'CRLF and UTF-8 BOM preserved');
+    equal(
+      res.typedAfter,
+      'Morning came over the quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The lamps were lit. Then rain.',
+      'typing after joined line restores both paragraphs whole',
+    );
+    equal(
+      res.typedBefore,
+      'Early Morning came over the quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The lamps were lit.',
+      'typing before joined line restores both paragraphs whole',
+    );
+    equal(
+      res.typedInside,
+      'Morning came over the old quay and the boats went out. The keeper slept.\n\nAt noon the wind turned and the boats came back. The bright lamps were lit.',
+      'typing inside joined line restores both paragraphs whole',
+    );
+    equal(res.afterStep2, 'Alpha starts here Gamma holds on.\n\nDelta closes cleanly. Tonight.', 'second cut restored with trailing words');
+    equal(res.afterStep1, 'Alpha starts here and ends there.\n\nBeta follows soon. Gamma holds on.\n\nDelta closes cleanly. Tonight.', 'first cut restored after second cut');
   }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {
