@@ -844,17 +844,11 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
     if (outside?.to && liveAt(outside.to)) resolved.add(`${NOTE_PREFIX}${outside.to}`);
   }
 
-  // 5. Former paths recorded by `moved-outside.mjs`.
-  //    When a new open file has since taken this name (`fEntry.here`), only follow the
-  //    former-name link for turns recorded at or before the move (`turnAt <= fEntry.at`).
-  const fEntry = scan.formerByLow.get(sameName(rel));
-  if (fEntry) {
-    const turnMs = typeof turnAt === 'string' && turnAt ? Date.parse(turnAt) : NaN;
-    const gaveUpMs = typeof fEntry.at === 'number'
-      ? fEntry.at
-      : (typeof fEntry.at === 'string' && fEntry.at ? Date.parse(fEntry.at) : NaN);
-    const afterNewPage = hereNow && fEntry.here && Number.isFinite(turnMs) && Number.isFinite(gaveUpMs) && turnMs > gaveUpMs;
-    if (!afterNewPage) {
+  // 5. Former paths recorded by `moved-outside.mjs` (only when the old place is empty; when
+  //    a file stands here now, `matchKept` -> `matchFormer` already applies the exact timestamp rule).
+  if (!hereNow) {
+    const fEntry = scan.formerByLow.get(sameName(rel));
+    if (fEntry) {
       for (const p of fEntry.now) {
         if (liveAt(p)) resolved.add(`${prefix}${p}`);
       }
