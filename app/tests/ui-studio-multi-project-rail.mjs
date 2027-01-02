@@ -129,7 +129,7 @@ try {
     assert.ok(!railFolder.items.includes('People') && !railFolder.items.includes('Days'), `unexpected People/Days in folder rail: ${railFolder.items.join(', ')}`);
     assert.ok(railFolder.items.includes('In Notes'), `missing In Notes link: ${railFolder.items.join(', ')}`);
 
-    // All projects: left bar shows projects list, never one manuscript's chapters, People, or Days
+    // All projects: the page names them all, so the left bar does not; never one manuscript's chapters, People, or Days
     await page.evaluate(() => window.AX.go('#studio/projects'));
     await page.waitForSelector('.page.studio-projects');
     await page.waitForSelector('#rail-here .rh-scroll[data-studio-view="projects"]');
@@ -140,7 +140,9 @@ try {
     }));
     assert.equal(railAll.hasChapters, 0, 'All projects must not show one manuscript chapters');
     assert.equal(railAll.hasToolsGrid, false, 'All projects must not show one manuscript People/Days');
-    assert.ok(railAll.items.includes('The Salt Road') && railAll.items.includes('Winter Harbour'), `All projects rail must list manuscripts: ${railAll.items.join(', ')}`);
+    assert.deepEqual(railAll.items, ['All projects', 'Sources'], 'the bar does not say again what the page says');
+    const named = await page.locator('.page.studio-projects .sp-name').allTextContents();
+    assert.ok(named.includes('The Salt Road') && named.includes('Winter Harbour'), `the page names every project: ${named.join(', ')}`);
 
     // New project: left bar never shows another manuscript's chapters, People, or Days
     await page.evaluate(() => window.AX.go('#studio/new'));

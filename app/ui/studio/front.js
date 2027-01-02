@@ -348,9 +348,20 @@ function clickedOffsetInSheet(e, proseEl, rawProse, fallbackOffset) {
 const BESIDE = 12;
 
 /** Wrap a chapter title into at most 2 lines that fit `maxW` on canvas 2D context, never splitting a word. */
-function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
-  const words = String(title || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length || maxW <= 8) return [];
+function wrapTitleLines(ctx2d, title, maxW, maxLines) {
+  if (maxW <= 8) return [];
+  // A word wider than the column goes on to the next line with a hyphen: nothing is cut off.
+  const words = String(title || '').trim().split(/\s+/).filter(Boolean).flatMap((word) => {
+    const parts = [];
+    while (word.length > 2 && ctx2d.measureText(word).width > maxW) {
+      let n = word.length - 1;
+      while (n > 1 && ctx2d.measureText(`${word.slice(0, n)}-`).width > maxW) n--;
+      parts.push(`${word.slice(0, n)}-`);
+      word = word.slice(n);
+    }
+    return [...parts, word];
+  });
+  if (!words.length) return [];
   const lines = [];
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -877,12 +888,41 @@ export function mountFront(host, route, ctx) {
       ? Math.min(190, (W - gap * (n - 1)) / n)
       : Math.min(190, (W - gap * (perRow - 1)) / perRow);
     const dense = rows === 2 || cw < 68;
-    const labelH = dense ? 24 : (cw < 100 ? 60 : 56);
+    let labelH = dense ? 24 : (cw < 100 ? 60 : 56);
+    const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
+    // The names, before the strokes: where one needs more room it is set smaller, or under its number, and the row
+    // gives it the lines it takes.
+    let names = null;
+    if (!dense) {
+      g.font = `400 ${numPx}px ${fLabel}`;
+      const pads = chs.map((_, i) => Math.max(cw < 95 ? 14 : 18, Math.ceil(g.measureText(String(i + 1)).width) + (cw < 95 ? 5 : 8)));
+      const titles = chs.map((c) => c.title?.trim() || '');
+      const widthOf = (i, beside) => cw - (beside ? pads[i] : 0) + (i === n - 1 ? -1 : Math.min(gap * 0.25, 4));
+      const fits = (beside) => titles.every((title, i) => title.split(/\s+/).every((word) => g.measureText(word).width <= widthOf(i, beside)));
+      const full = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
+      let px = full, beside = true, found = false;
+      for (const b of [true, false]) {
+        for (let size = full; !found && size >= 11; size -= 0.5) {
+          g.font = `400 ${size}px ${fText}`;
+          if (fits(b)) { px = size; beside = b; found = true; }
+        }
+      }
+      if (!found) { px = 11; beside = false; }
+      g.font = `400 ${px}px ${fText}`;
+      const lines = titles.map((title, i) => wrapTitleLines(g, title, widthOf(i, beside), 5));
+      const step = px + 3.5, deep = Math.max(1, ...lines.map((l) => l.length + (beside || !l.length ? 0 : 1)));
+      names = { px, step, beside, pads, lines };
+      labelH = Math.max(labelH, Math.ceil(23 + (deep - 1) * step + 6));
+    }
     const rowGap = rows === 2 ? 12 : 0;
     const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
     const strokeAreaH = Math.max(40, rowTotalH - labelH);
     const baseLh = rows === 2 ? 2.5 : (H_avail < 210 ? 2.8 : 3.5);
     const strokeH = strokeWeight(theme, rows === 2);
+    // One scale for the whole row: the longest chapter sets it, and each chapter is one column as wide as the others.
+    const room = strokeAreaH - 2, longest = Math.max(1, ...allSents.map((s) => s.length));
+    const lh = Math.min(baseLh, Math.max(strokeH + 0.5, room / longest));
+    const column = { lh, every: Math.max(1, longest / Math.max(1, Math.floor(room / lh))) };
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
     layoutBoxes = [];
@@ -904,7 +944,7 @@ export function mountFront(host, route, ctx) {
         // Planned or empty chapter: quiet dotted outline sitting on the baseline.
         drawPlanned(g, { x, cw, baselineY, height: strokeAreaH, colour: isFocusedCh ? accent : rule, width: isFocusedCh ? 1.5 : 1 });
       } else {
-        strokeRects = drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx });
+        strokeRects = drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx, column });
         drawMarks(g, pen, marks, { n: ch.n, sents, rects: strokeRects, x });
       }
 
@@ -928,8 +968,6 @@ export function mountFront(host, route, ctx) {
       // Chapter number and (when not dense) up to two wrapped lines of chapter title.
       const numStr = String(i + 1);
       const showNum = !dense || cw >= 18 || isNow || isFocusedCh || i === 0 || i === n - 1 || (i + 1) % 5 === 0;
-      const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
-      const titlePx = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
       const labelBaseY = baselineY + (dense ? 18 : 23);
 
       g.save();
@@ -937,35 +975,20 @@ export function mountFront(host, route, ctx) {
       g.rect(x - 1, baselineY, cw + Math.min(gap * 0.55, 10), labelH + 2);
       g.clip();
 
-      let numW = 0;
       if (showNum) {
         g.font = `400 ${numPx}px ${fLabel}`;
         g.fillStyle = isNow || isFocusedCh ? accent : soft;
         g.textBaseline = 'alphabetic';
         g.fillText(numStr, x, labelBaseY);
-        numW = Math.ceil(g.measureText(numStr).width);
       }
 
-      if (!dense) {
-        const title = ch.title?.trim() || '';
-        if (title) {
-          let drawTitlePx = titlePx;
-          g.font = `400 ${drawTitlePx}px ${fText}`;
-          g.fillStyle = ink;
-          g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
-          g.textBaseline = 'alphabetic';
-          const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
-          const maxTitleW = i === n - 1 ? cw - numPad - 1 : cw - numPad + Math.min(gap * 0.25, 4);
-          let lines = wrapTitleLines(g, title, maxTitleW, 2);
-          // If a title still truncates at 2 lines (e.g. wider serif faces at 1280×800), step down slightly and allow 3 lines before ellipsizing.
-          if (lines.at(-1)?.endsWith('…') && !title.endsWith('…')) {
-            drawTitlePx = Math.max(10.5, titlePx - 1.5);
-            g.font = `400 ${drawTitlePx}px ${fText}`;
-            lines = wrapTitleLines(g, title, maxTitleW, 3);
-          }
-          const lineStep = lines.length >= 3 ? drawTitlePx + 2.5 : drawTitlePx + 3.5;
-          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * lineStep));
-        }
+      if (names?.lines[i].length) {
+        g.font = `400 ${names.px}px ${fText}`;
+        g.fillStyle = ink;
+        g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
+        g.textBaseline = 'alphabetic';
+        const left = x + (names.beside ? names.pads[i] : 0), top = labelBaseY + (names.beside ? 0 : names.step);
+        names.lines[i].forEach((ln, li) => g.fillText(ln, left, top + li * names.step));
       }
       g.restore();
 

@@ -12,7 +12,7 @@ await check('one column to a chapter, whole names, nothing past its own column',
   const ctx = await t.context();
   // What was last drawn on the strip, as it was asked for.
   await ctx.addInitScript(() => {
-    const seen = (window.strip = { bars: [], words: [] }), of = CanvasRenderingContext2D.prototype;
+    const seen = (window.strip = { bars: [], words: [] }), of = Object.getPrototypeOf(document.createElement('canvas').getContext('2d'));
     const mine = (g) => g.canvas.classList.contains('sf-gait-canvas');
     const keep = (name, take) => { const was = of[name]; of[name] = function (...args) { if (mine(this)) take(this, ...args); return was.apply(this, args); }; };
     keep('clearRect', () => { seen.bars.length = 0; seen.words.length = 0; });

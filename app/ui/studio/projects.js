@@ -17,14 +17,14 @@ const homeOf = (p, w) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#st
 const linesOf = (p) => (p.notesOnly || !(p.works?.length > 1) ? [{ p, w: p.leadWork, name: p.title || UNTITLED }] : p.works.map((w) => ({ p, w, name: w.title || UNTITLED })));
 
 export function mountProjects(host, route, ctx) {
-  let dead = false, delegatedHome = null, projects = [], quickBar = null, notice = '', unfolded = false;
+  let dead = false, delegatedHome = null, projects = [], quickBar = null, notice = '', unfolded = null;
   let books = null, sized = null, width = 0;
   const root = h('div', { class: 'page studio studio-projects even' });
   host.append(root);
 
   /** How tall the strokes stand: a few works share the page, many are each lower. */
   function size() {
-    const count = root.querySelectorAll('.sp-open .sp-item').length;
+    const count = root.querySelectorAll(root.querySelector('.sp-open') ? '.sp-open .sp-item' : '.sp-item').length;
     const tall = Math.max(0.85, Math.min(1.5, window.innerHeight / 900));
     let lead, rest;
     if (count <= 4) {
@@ -112,14 +112,11 @@ export function mountProjects(host, route, ctx) {
       emit('studio:project');
       return;
     }
-    if (!projects.length) {
-      root.replaceChildren(h('div', { class: 'sp-empty' }, h('a', { class: 'sp-continue-btn', href: '#studio/new' }, 'New project')));
-      return;
-    }
+    // With no project there is nothing to list: this is then the Studio's blank first page.
+    if (!projects.length) { location.replace('#studio'); return; }
 
     const active = projects.filter((p) => p.stage === 'active');
-    const open = active.length ? active : projects.slice(0, 2);
-    const quiet = projects.filter((p) => !open.includes(p));
+    const quiet = projects.filter((p) => !active.includes(p));
 
     const thoughtBtn = h('button', {
       type: 'button', class: 'sf-have-read sp-bar-btn sp-divider-thought', 'aria-expanded': String(Boolean(quickBar)),
@@ -127,7 +124,7 @@ export function mountProjects(host, route, ctx) {
         if (quickBar) { quickBar = null; render(); return; }
         notice = '';
         const bar = makeQuickThoughtBar({
-          api: ctx.api, projects, defaultKey: (open[1] || open[0]).key,
+          api: ctx.api, projects, defaultKey: (active[1] || active[0] || projects[0]).key,
           onClose: () => { if (quickBar === bar) { quickBar = null; render(); } },
           onKept: (res, target) => {
             if (res?.error) return;
@@ -164,17 +161,17 @@ export function mountProjects(host, route, ctx) {
       ...some.flatMap(linesOf).map((line, i) => item(line, rows, first && i === 0)));
 
     // The one you wrote in last comes first, and within it the piece you wrote in.
-    const ordered = open.map((p) => (p.works?.length > 1 ? { ...p, works: [...p.works].sort((a, b) => Number(b.id === p.leadWork?.id) - Number(a.id === p.leadWork?.id)) } : p));
+    const ordered = active.map((p) => (p.works?.length > 1 ? { ...p, works: [...p.works].sort((a, b) => Number(b.id === p.leadWork?.id) - Number(a.id === p.leadWork?.id)) } : p));
     const stages = new Set(quiet.map((p) => p.stage));
     const heading = !stages.has('resting') && stages.has('finished') ? 'Finished' : !stages.has('finished') ? 'Resting' : 'Resting and finished';
     const quietEl = quiet.length
-      ? h('details', { class: 'sp-quiet', open: unfolded, ontoggle: (e) => { unfolded = e.currentTarget.open; books?.draw(); } }, h('summary', null, heading), list(quiet, heading, 'sp-resting'))
+      ? h('details', { class: 'sp-quiet', open: unfolded ?? !active.length, ontoggle: (e) => { unfolded = e.currentTarget.open; books?.draw(); } }, h('summary', null, heading), list(quiet, heading, 'sp-resting', !active.length))
       : null;
 
     const had = root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
     const scrolled = root.scrollTop;
     books?.destroy();
-    root.replaceChildren(...[head, quickEl, list(ordered, 'Projects', 'sp-open', true), quietEl].filter(Boolean));
+    root.replaceChildren(...[head, quickEl, active.length ? list(ordered, 'Projects', 'sp-open', true) : null, quietEl].filter(Boolean));
     size();
     books = bookRows({ api: (url) => ctx.api('GET', url), rows, scroller: root });
     books.draw();

@@ -1,7 +1,9 @@
 // All projects (#studio/projects):
 // - one project alone passes through to its front page
-// - several are a line each: name and the last words you wrote in it, the one you were in last first
-// - what rests and what is finished lies folded beneath
+// - several are each their name, the last words you wrote in it and the whole work in strokes, all to one scale
+// - a press on the strokes, or Left, Right and Enter, opens that chapter
+// - what rests and what is finished lies folded beneath, and unfolded where there is nothing else
+// - with no project at all it is the Studio’s blank first page
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -127,6 +129,73 @@ await check('several projects are a line each with the last words you wrote, res
   await p.waitForSelector('.page.studio-front .sf-title');
   equal(await p.locator('.sf-title').textContent(), 'Winter Ferry');
   await p.close();
+});
+
+await check('strokes stand to one scale under a title where the front page has its own, and lead to their chapter', async () => {
+  const text = (n) => Array.from({ length: n }, (_, i) => `The tide came ${'in and '.repeat(i % 4)}in.`).join(' ');
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: text(200) }, { n: 2, title: 'White Ground', text: text(200) }, { n: 3, title: 'Later', text: '' }] });
+  const id = (await a.api('POST', '/api/manuscripts', { title: 'Short Essay', kind: 'essay' })).manuscript.id;
+  const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
+  await a.api('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])), orderRev: d0.orderRev, order: [{ n: 1, title: 'One' }], texts: { '01': text(20) } });
+
+  const p = await open(a, `#studio/${t.MS}/home`, 'proof');
+  const box = (sel) => p.locator(sel).first().boundingBox();
+  await p.waitForSelector('.page.studio-front .sf-title');
+  const there = await box('.page.studio-front .sf-title');
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
+  await p.waitForSelector('.sp-item[data-drawn="strokes"]');
+  const here = await box('.page.studio-projects .sf-title');
+  equal(await p.locator('.page.studio-projects .sf-title').textContent(), 'Projects');
+  ok(Math.abs(here.x - there.x) < 1.5 && Math.abs(here.y - there.y) < 1.5, `the title stands where the front page’s does: ${JSON.stringify([here, there])}`);
+
+  // How far each canvas is painted: the long work fills the width, the essay is a small part of it.
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  const reach = await p.evaluate(() => [...document.querySelectorAll('.sp-item')].map((li) => {
+    const c = li.querySelector('canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let far = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) far = Math.max(far, ((i - 3) / 4) % c.width);
+    return { name: li.querySelector('.sp-name').textContent, far: far / c.width };
+  }));
+  const of = (name) => reach.find((r) => r.name === name).far;
+  ok(of('Long Work') > 0.9 && of('Short Essay') < 0.15, `one scale: ${JSON.stringify(reach)}`);
+
+  const long = p.locator('.sp-item', { hasText: 'Long Work' });
+  const strip = await long.locator('.sp-strokes').boundingBox();
+  await p.mouse.move(strip.x + 8, strip.y + strip.height / 2);
+  equal(await long.locator('.sp-words').textContent(), '1 · The Quay');
+  await p.mouse.click(strip.x + 8, strip.y + strip.height / 2);
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForFunction((h) => location.hash === h, `#studio/${t.MS}/01`);
+
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
+  await p.waitForSelector('.sp-item[data-drawn="strokes"]');
+  await long.locator('.sp-row').focus();
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowRight');
+  equal(await long.locator('.sp-words').textContent(), '3 · Later', 'Right goes along the chapters and stops at the last');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('Enter');
+  await p.waitForFunction((h) => location.hash === h, `#studio/${t.MS}/02`);
+  await p.close();
+});
+
+await check('with only resting and finished ones they are unfolded, and with none it is the blank first page', async () => {
+  const a = await t.archive({ title: 'Old Harbour', chapters: [{ n: 1, title: 'One', text: 'The harbour slept.' }] });
+  await a.api('PATCH', `/api/manuscripts/${t.MS}`, { stage: 'resting' });
+  const id = (await a.api('POST', '/api/manuscripts', { title: 'Salt Letters', kind: 'novel' })).manuscript.id;
+  await a.api('PATCH', `/api/manuscripts/${id}`, { stage: 'finished' });
+  const p = await open(a);
+  await p.waitForSelector('.sp-quiet .sp-row:visible');
+  equal(await p.locator('.sp-quiet .sp-row:visible').count(), 2, 'nothing else to show, so they are open');
+  await p.close();
+
+  const empty = await t.archive(null);
+  const q = await open(empty);
+  await q.waitForSelector('.blank-sheet');
+  equal(await q.evaluate(() => location.hash), '#studio');
+  equal(await q.locator('.page.studio-projects').count(), 0);
+  await q.close();
 });
 
 await t.finish();

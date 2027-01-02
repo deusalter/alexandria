@@ -95,7 +95,7 @@ try {
     equal(await p.locator('.lt-knot').count(), 3, 'the stranger’s way can be followed already');
     ok(/#studio\/ms-asking\/letters\/l-/.test(p.url()), 'the letter has an address: ' + p.url());
     go(); await p.waitForSelector('.lt-letter', { timeout: 30000 });
-    equal([await text(p, '.lt-who'), await text(p, '.lt-you')], ['Claude read “The pour” · today', 'Is the moon mine?']);
+    equal([await text(p, '.lt-who'), await text(p, '.lt-you')], ['Claude read “The pour”\u00a0· today', 'Is the moon mine?']);
     equal(await p.locator('.lt-letter p').count(), 3); unchanged(id); await p.context().close();
   });
 
@@ -141,7 +141,7 @@ try {
     const { id, letter, p } = await written('ms-cold', { cold: true });
     equal(await p.locator('.lt-letter h3').allInnerTexts(), ['What happens', 'Who', 'What it is about', 'What stays']); equal(await p.locator('.lt-m:not([hidden])').count(), 3); ok(await apart(p), 'the moments stand apart');
     await p.click('.lt-knot[data-felt="lost"]'); equal(await text(p, '.lt-m.is-open'), 'I no longer knew who was speaking. I read on for the yard.');
-    await p.click('.lt-head >> text=The Founders'); await p.waitForSelector('.sf-letter.lt-card'); equal(await text(p, '.sf-letter .lt-who'), 'A stranger read “The pour” · today'); await p.click('text=Read the letter'); await p.waitForSelector('.lt-letter'); ok(p.url().endsWith(letter)); unchanged(id); await p.context().close();
+    await p.click('.lt-head >> text=The Founders'); await p.waitForSelector('.sf-letter.lt-card'); equal(await text(p, '.sf-letter .lt-who'), 'A stranger read “The pour”\u00a0· today'); await p.click('text=Read the letter'); await p.waitForSelector('.lt-letter'); ok(p.url().endsWith(letter)); unchanged(id); await p.context().close();
   });
 
   await check('what could not go on says so and goes on where it was', async () => {
