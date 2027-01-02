@@ -13,8 +13,8 @@ import {
 import { notifyArchiveChanged } from '../archive.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../check/files.mjs';
 import { computeSourceHash, withWorkLock } from './common.mjs';
-import { mendScanFaultsInBookAsync } from './mend-scan.mjs';
-import { buildBookVocabularyAsync, mendBrokenWordsInBookAsync } from './mend-words.mjs';
+import { mendScanFaultsInBook } from './mend-scan.mjs';
+import { mendBrokenWordsInBook } from './mend-words.mjs';
 import { wordsOfBook } from './same-words.mjs';
 import { replayFurtherOnChapter, replayOffsetOnChapter, replaySpanOnChapter } from './mend-places.mjs';
 import {
@@ -41,15 +41,76 @@ const gunzipAsync = promisify(zlib.gunzip);
 const BACKUP_FILE = 'as-it-was.json.gz';
 const PLAN_FILE = '.mend-plan.json';
 const LEGACY_JOURNAL_FILE = '.mend-journal.json';
+const CLEAN_CACHE_REL = '.alexandria/mend-clean.json';
 const CACHE_VERSION = 1;
 const LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
+
+// Per-archive cache of books already verified clean (keyed by meta + chapter stat stamp).
+// Stored in .alexandria/mend-clean.json (deletable cache; never touches any user book file).
+const cleanCaches = new Map();
+
+async function loadCleanCache(base) {
+  let entry = cleanCaches.get(base);
+  if (entry?.loaded) return entry;
+  if (!entry) {
+    entry = { loaded: false, dirty: false, timer: null, books: Object.create(null) };
+    cleanCaches.set(base, entry);
+  }
+  const data = await readJsonIfExists(safeResolve(base, CLEAN_CACHE_REL), null).catch(() => null);
+  if (data && data.version === CACHE_VERSION && data.books && typeof data.books === 'object') {
+    for (const [k, v] of Object.entries(data.books)) {
+      if (typeof v === 'string' && !(k in entry.books)) entry.books[k] = v;
+    }
+  }
+  entry.loaded = true;
+  return entry;
+}
+
+async function flushCleanCache(base) {
+  const entry = cleanCaches.get(base);
+  if (!entry || !entry.dirty) return;
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  entry.dirty = false;
+  const target = safeResolve(base, CLEAN_CACHE_REL);
+  await fs.mkdir(path.dirname(target), { recursive: true }).catch(() => {});
+  await atomicWriteJson(target, { version: CACHE_VERSION, books: entry.books }).catch(() => {});
+}
+
+function noteCleanBook(base, workId, stamp) {
+  if (!stamp) return;
+  let entry = cleanCaches.get(base);
+  if (!entry) {
+    entry = { loaded: true, dirty: false, timer: null, books: Object.create(null) };
+    cleanCaches.set(base, entry);
+  }
+  if (entry.books[workId] === stamp) return;
+  entry.books[workId] = stamp;
+  entry.dirty = true;
+  if (!entry.timer) {
+    entry.timer = setTimeout(() => { entry.timer = null; void flushCleanCache(base); }, 1000);
+    if (typeof entry.timer.unref === 'function') entry.timer.unref();
+  }
+}
+
+function clearCleanBook(base, workId) {
+  const entry = cleanCaches.get(base);
+  if (!entry || !(workId in entry.books)) return;
+  delete entry.books[workId];
+  entry.dirty = true;
+}
+
+function dropCleanCache(base) {
+  const entry = cleanCaches.get(base);
+  if (!entry) return;
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  cleanCaches.delete(base);
+}
 
 const QUICK_LOOK_RE = /[\u00AC\u00AD\uFB00-\uFB06^]|[-\u2010\u2011][ \t]+|[ \t]{2,}|[ \t]+[,;?!:]|\b(?:tlie|tliat|witli|liis|liad|liave|tliis|tlien|tliere|wliich|wlien|wliere)\b/i;
 const BARE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*\d{1,4}\s*[-—–[\]().]*|(?:page|p\.)\s*\d{1,4})\s*$/i;
 const KNOWN_BOOK_FILES = new Set(['meta.json', 'story.json', 'knows-left-out.json', BACKUP_FILE, PLAN_FILE, LEGACY_JOURNAL_FILE]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 /** Deterministic gzip bytes across platforms and clocks (zeroed mtime and neutral OS byte). */
 async function deterministicGzip(buf) {
@@ -519,7 +580,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
       newChaptersById.set(ch.id, ch);
       newBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
     }
-    await yieldTurn();
   }
 
   for (const intoId of plan.exclusionsToAdd || []) {
@@ -537,7 +597,6 @@ async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBefore
     if (onBeforeStep) await onBeforeStep(`chapter:${f.filename}`);
     await withLockRetry(() => copyToTrash(base, absPath));
     await withLockRetry(() => atomicWriteFile(absPath, f.newRaw, 'utf8'));
-    await yieldTurn();
   }
 
   // 2. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
@@ -935,6 +994,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
 
     const metaPath = path.join(bookDir, 'meta.json');
+    const metaSt = await fs.lstat(metaPath).catch(() => null);
     const metaRaw = await readTextOrNull(metaPath);
     if (metaRaw === null) return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
     let meta;
@@ -947,11 +1007,20 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const names = (await fs.readdir(textDir)).filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     if (meta.id !== workId || !names.length) return { status: 'skipped', why: 'empty', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
 
-    // Never force cloud download of online-only chapter files.
+    // Never force cloud download of online-only chapter files; build stat stamp at the same time.
+    const stampParts = metaSt ? [`m:${metaSt.size}:${Math.round(metaSt.mtimeMs)}`] : [];
     for (const name of names) {
       const st = await fs.lstat(path.join(textDir, name)).catch(() => null);
       if (!st?.isFile() || isOnlineOnly(st, inCloud)) {
         return { status: 'skipped', why: 'online-only', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
+      }
+      if (stampParts.length) stampParts.push(`${name}:${st.size}:${Math.round(st.mtimeMs)}`);
+    }
+    const bookStamp = stampParts.length ? stampParts.join('|') : '';
+    if (!force && !dryRun && bookStamp) {
+      const cleanCache = await loadCleanCache(base);
+      if (cleanCache.books[workId] === bookStamp) {
+        return { status: 'skipped', why: 'clean', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
       }
     }
 
@@ -961,11 +1030,11 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       let data;
       try { data = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 }; }
       origFiles.push({ filename: name, raw, data });
-      await yieldTurn();
     }
 
     // Quick-look filter: books with no candidate faults do zero dictionary/reference work.
     if (!chaptersNeedMendLook(origFiles.map((f) => f.data))) {
+      if (!dryRun && bookStamp) noteCleanBook(base, workId, bookStamp);
       return { status: 'skipped', why: 'clean', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
     }
 
@@ -982,30 +1051,23 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
     const refs = await scanArchiveBlockReferences(base, workId, textIds, meta);
 
-    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation, yielding between chapters.
+    // Clone chapters & meta into memory and run the two menders with strict block-ID preservation and reference guards.
     const metaCopy = structuredClone(meta);
-    const builtTexts = [];
-    for (const f of origFiles) {
-      builtTexts.push({ filename: f.filename, data: structuredClone(f.data) });
-      await yieldTurn();
-    }
+    const builtTexts = origFiles.map((f) => ({ filename: f.filename, data: structuredClone(f.data) }));
     const report = { removed: new Set(), ops: [] };
 
     const canRemoveBlock = (b) => !refs.refuseRemove.has(b.id);
     const canMergeBlocks = (_prev, next) => !refs.refuseJoinTarget.has(next.id);
 
-    const vocab = await buildBookVocabularyAsync(builtTexts.map((t) => t.data), yieldTurn);
-    const scanRes = await mendScanFaultsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true, vocab, yieldTurn,
-    });
-    const wordRes = await mendBrokenWordsInBookAsync(metaCopy, builtTexts, {
-      preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, vocab, yieldTurn,
-    });
+    const scanRes = mendScanFaultsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true });
+    const wordRes = mendBrokenWordsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report });
     const rawCount = scanRes.count + wordRes.count;
 
     if (rawCount === 0) {
+      if (!dryRun && bookStamp) noteCleanBook(base, workId, bookStamp);
       return { status: 'skipped', why: 'clean', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
     }
+    if (!dryRun) clearCleanBook(base, workId);
 
     const opsByChapter = new Map();
     for (const op of report.ops) {
@@ -1096,7 +1158,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
           if (op.type === 'merge') safeMergedMap.set(op.fromId, op.intoId);
         }
       }
-      await yieldTurn();
     }
     for (const [k, v] of safeMergedMap) {
       let cur = v;
@@ -1362,7 +1423,7 @@ export function startBookMendScheduler(archiveDir, {
   isBusy = () => false,
   isBookOpen = () => false,
   subscribeBookClosed = null,
-  initialDelayMs = Number.isFinite(Number(process.env.ALEXANDRIA_MEND_DELAY_MS)) ? Number(process.env.ALEXANDRIA_MEND_DELAY_MS) : 1500,
+  initialDelayMs = Number.isFinite(Number(process.env.ALEXANDRIA_MEND_DELAY_MS)) ? Number(process.env.ALEXANDRIA_MEND_DELAY_MS) : 15_000,
   betweenBooksMs = Number.isFinite(Number(process.env.ALEXANDRIA_MEND_STEP_MS)) ? Number(process.env.ALEXANDRIA_MEND_STEP_MS) : 200,
 } = {}) {
   const base = path.resolve(archiveDir);
@@ -1416,6 +1477,7 @@ export function startBookMendScheduler(archiveDir, {
       }
     } finally {
       running = false;
+      await flushCleanCache(base);
       if (!stopped && [...deferred].some((id) => !isBookOpen(id))) schedule(50, flushDeferred);
     }
   };
@@ -1444,6 +1506,7 @@ export function startBookMendScheduler(archiveDir, {
       clearTimeout(timer);
       timer = null;
       deferred.clear();
+      dropCleanCache(base);
       unsub();
     },
   };
