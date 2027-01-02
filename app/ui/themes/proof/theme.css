@@ -725,36 +725,9 @@ html[data-theme=proof][data-light=night] .page.graph .gfoot .gfoot-find::placeho
 
 /* Proof hover & active craft */
 html[data-theme=proof] .page.studio-table .tb-sheet:hover,
-html[data-theme=proof] .page.studio-table .tb-open-sheet:hover,
-html[data-theme=proof] .page.studio-projects .sp-folio-visual:hover .sp-leaf-front,
-html[data-theme=proof] .page.studio-projects .sp-folio-visual:hover .sp-thought-slip {
+html[data-theme=proof] .page.studio-table .tb-open-sheet:hover {
   border-color: var(--p-you);
 }
-html[data-theme=proof] .page.studio-projects {
-  --sp-draft-paper: var(--pf-sheet, var(--leaf));
-  --sp-draft-edge: var(--pf-edge, var(--rule));
-  --sp-draft-pile: color-mix(in srgb, var(--pf-sheet, var(--leaf)) 82%, var(--ground));
-  --sp-draft-shadow: var(--pf-shadow, rgba(0, 0, 0, .18));
-  --sp-meter-ink: var(--p-you);
-}
-html[data-theme=proof] .page.studio-projects .sp-folio.is-last .sp-leaf-front::before,
-html[data-theme=proof] .page.studio-projects .sp-folio.is-last .sp-leaf-front::after {
-  content: "";
-  position: absolute;
-  width: 9px;
-  height: 9px;
-  pointer-events: none;
-  border-color: color-mix(in srgb, var(--p-you) 62%, transparent);
-  border-style: solid;
-  border-width: 0;
-}
-html[data-theme=proof] .page.studio-projects .sp-folio.is-last .sp-leaf-front::before {
-  top: 5px; left: 5px; border-top-width: 1px; border-left-width: 1px;
-}
-html[data-theme=proof] .page.studio-projects .sp-folio.is-last .sp-leaf-front::after {
-  right: 5px; bottom: 5px; border-right-width: 1px; border-bottom-width: 1px;
-}
-html[data-theme=proof] .page.studio-projects .sp-leaf-caret { background: var(--p-you); }
 html[data-nav="left"][data-theme=proof] .rh-item.on::before {
   background: var(--p-you);
 }

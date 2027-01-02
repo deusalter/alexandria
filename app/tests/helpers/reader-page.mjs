@@ -121,7 +121,13 @@ await t.together(mine([
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line [role=radio]:text-is("Turn")'); await press(p, 'Escape'); await settle(p);
     await p.waitForFunction(() => AX.state.page.page.classList.contains('spread')).catch(() => { throw new Error('two pages'); }); await settle(p); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
     const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
-    for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
+    for (let i = a.sheets; i > 3; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-42');
+    // The next chapter begins on the very next page: on the right of this last opening, or on the left of the one after. A
+    // short one may stand there whole, and then the turn goes to the chapter after it.
+    const [begun, whole] = await p.evaluate(() => { const c = document.querySelector('.book.partner:not(.off)[data-text="t-moby-dick-43"] .column'); return [Boolean(c), Boolean(c) && c.scrollWidth <= c.clientWidth + 1]; });
+    await press(p, 'PageDown'); await active(p, whole ? 't-moby-dick-44' : 't-moby-dick-43'); equal((await at(p)).sheet, begun && !whole ? 2 : 1, 'the next turn goes on from there, and no page twice');
+    if (begun) { await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-43'); equal([(await at(p)).sheet, await p.evaluate(() => document.querySelector('.book.partner:not(.off)')?.dataset.text)], [1, 't-moby-dick-42'], 'back to the opening the two share'); }
+    await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets - (begun ? 1 : 0), 'and back is the opening before it');
   }),
   () => check('with turned pages the keyboard opens the page it comes to, whole, and back again', async () => {
     const p = await t.page(M + '32'); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); [...document.querySelectorAll('.book.turned p.blk')].slice(0, 40).forEach((e, i) => { if (i % 6 === 3) e.insertAdjacentHTML('beforeend', '<a href="#" class="fnref">*</a>'); }); }); await settle(p);   // a book from elsewhere has notes on many pages

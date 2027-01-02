@@ -45,6 +45,7 @@ import {
 } from './turn-sources.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
+import { afterNow } from '../readers/material.mjs';
 
 export const KNOWS_MAX_BLOCK_CHARS = 2_400;
 export const KNOWS_MAX_CHARS = 12_000;
@@ -3273,11 +3274,15 @@ export async function gatherContext(
       }
     }
 
+    // What the person said the work is after, and the remarks they set aside. Without their own aim a judgement has only the usual one.
+    const after = anchorLeftOut ? null : await afterNow(resolvedArchiveDir, msId, chapNum, Math.min(isQuick ? 600 : 2400, Math.max(0, maxTotalChars - aChars)));
+    const afterChars = after?.text.length || 0;
+
     const msQuote = (!anchorLeftOut && typeof anchor?.quote === 'string') ? anchor.quote.trim() : '';
     const searchTerms = extractSearchTerms(isQuick && msQuote ? '' : combinedText, '', prompt, msQuote);
     const bBudget = isQuick
-      ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - aChars))
-      : Math.min(CAP_B, SHARE_B + Math.max(0, aBudget - aChars), Math.max(0, maxTotalChars - aChars));
+      ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - aChars - afterChars))
+      : Math.min(CAP_B, SHARE_B + Math.max(0, aBudget - aChars), Math.max(0, maxTotalChars - aChars - afterChars));
     const partB = await loadEarlierThreadsForRef(resolvedArchiveDir, {
       summonRows,
       scopeId: msId,
@@ -3302,12 +3307,12 @@ export async function gatherContext(
     let mentionedChapters = [];
     let omittedChapters = [];
     let rejectedChanges = [];
-    let fChars = 0;
+    let fChars = afterChars;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
-      if (chapterPlan && fRoom > 200) {
-        if (chapterPlan.text.length > Math.min(2000, fRoom)) {
-          chapterPlan = { ...chapterPlan, text: clipText(chapterPlan.text, Math.min(2000, fRoom)) };
+      if (chapterPlan && fRoom - fChars > 200) {
+        if (chapterPlan.text.length > Math.min(2000, fRoom - fChars)) {
+          chapterPlan = { ...chapterPlan, text: clipText(chapterPlan.text, Math.min(2000, fRoom - fChars)) };
         }
         fChars += chapterPlan.text.length;
       } else {
@@ -3358,6 +3363,7 @@ export async function gatherContext(
       ...msBlocks,
       ...partB.relevant,
       ...partB.otherQuestions,
+      ...(after ? [after] : []),
       ...(chapterPlan ? [chapterPlan] : []),
       ...mentionedChapters,
       ...namedNotes,
@@ -3380,6 +3386,10 @@ export async function gatherContext(
       for (const q of allQ) {
         receiptItems.push({ kind: 'question', part: 'b', ref: q.id, label: clipText(q.question, 80), by: q.by, date: q.date, place: q.place, href: q.href || `#studio/${q.anchorRef?.split(':')[0] || msId}` });
       }
+    }
+    if (after) {
+      receiptParts.push('what it is after');
+      receiptItems.push({ kind: 'after', part: 'f', ref: after.ref, label: after.title, href: `#studio/${msId}/letters/after` });
     }
     if (chapterPlan) {
       receiptParts.push('chapter plan');
@@ -3416,6 +3426,7 @@ export async function gatherContext(
       blocks: msBlocks,
       earlierThreads: partB.relevant,
       otherQuestions: partB.otherQuestions,
+      after,
       chapterPlan,
       mentionedChapters,
       omittedChapters,

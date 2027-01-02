@@ -224,10 +224,10 @@ async function run(archiveDir, ms, id, signal) {
     const before = i && signs(cold.slice(0, i + 1).flat()) <= room ? cold.slice(0, i).flat() : i && signs([...cold[i - 1], ...cold[i]]) <= room ? cold[i - 1] : [];
     const got = await readable(() => call([...before, ...cold[i]], strangerPrompt({ before, now: cold[i], said: account, last: i === cold.length - 1 }), { derived: account.length ? JSON.stringify(account) : '' }), (t) => accountFrom(t, paragraphs), name);
     account.push(got);
-    await keep('cold', (x) => { x.took.account = account; });
+    await keep('cold', (x) => { x.took.account = account; x.took.moments = momentsOf(account); });
   }
   const stranger = account.map((a) => JSON.stringify(a)).join('\n');
-  const moments = account.flatMap((a) => a.moments).map((m, i) => ({ id: `c${i + 1}`, state: m.state, says: m.says, ...placed(m) }));
+  const moments = momentsOf(account);
   if (it.cold) return finish({ moments, account: summary(account) });
 
   // What the editor is told besides is looked up when the stranger is done, and written down before anybody hears of it.
@@ -265,6 +265,7 @@ async function run(archiveDir, ms, id, signal) {
     reading: { bet: reading.bet, laws: reading.laws.map((l) => ({ law: l.law, ...(l.place && placed(l.place)) })), standing: reading.standing, chief: reading.chief, possibility: reading.possibility, kin: reading.kin, question: reading.question, remarks, dropped: reading.dropped.map((d) => ({ kind: d.kind, says: d.says, why: d.why, quote: d.quote })) },
   });
 
+  function momentsOf(list) { return list.flatMap((a) => a.moments).map((m, i) => ({ id: `c${i + 1}`, state: m.state, says: m.says, ...placed(m) })); }
   function placed(r) { const p = paragraphs.find((x) => x.n === r.p), c = chapters.find((x) => x.n === p.chapter); return { n: c.n, place: placeIn(c.raw, p, p.text.slice(r.from, r.to)) }; }
   async function finish(what) { await changeLetter(archiveDir, ms, id, (x) => { Object.assign(x, what, { state: 'done', ended: now(), seen: false }); delete x.took; delete x.step; delete x.problem; }); }
 }
@@ -281,8 +282,9 @@ function together(list) {
 
 /** One letter, its places looked up in the chapters as they are today. */
 export async function letterNow(archiveDir, ms, id) {
-  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took: _, own: __, heard: ___, shut: ____, ...out } = it;
+  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took, own: _, heard: __, shut: ___, ...out } = it;
   if (out.talk) out.talk = out.talk.map(({ own: _, ...t }) => t);
+  if (took?.moments && !out.moments) out.moments = took.moments; // while the others are still at it, what the stranger said can be read
   const text = (n) => draft.texts[formatChapterKey(n)]?.text, on = (x) => { const place = text(x.n) === undefined ? null : standsNow(text(x.n), x.place); return { ...x, place: place || x.place, there: Boolean(place) }; };
   return { ...out, ...(out.moments && { moments: out.moments.map(on) }), ...(out.reading && { reading: { ...out.reading, remarks: out.reading.remarks.map(on) } }), changed: Object.entries(out.read || {}).some(([n, r]) => draft.texts[formatChapterKey(Number(n))]?.rev !== r.rev) };
 }
@@ -290,7 +292,7 @@ export async function letterNow(archiveDir, ms, id) {
 export async function lettersNow(archiveDir, ms) {
   const draft = await getDraft(archiveDir, ms), texts = new Map(draft.manuscript.chapters.map((c) => [c.n, draft.texts[formatChapterKey(c.n)]?.text]));
   return (await listLetters(archiveDir, ms)).map((l) => shown(archiveDir, ms, l)).map((l) => ({
-    id: l.id, date: l.date, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
+    id: l.id, date: l.date, at: l.at, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
     begins: l.letter ? l.letter.split(/\n\n+/).slice(0, 2).join('\n\n') : l.account?.stays || '',
     remarks: (l.reading?.remarks || []).filter((r) => r.state === 'open' && texts.get(r.n) !== undefined).map((r) => { const p = standsNow(texts.get(r.n), r.place); return p && { id: r.id, n: r.n, at: p.at, kind: r.kind }; }).filter(Boolean),
   }));

@@ -45,16 +45,16 @@ try {
     }),
     runner.check('where the days of a draft or a book beside it stand before a coast, nothing of that coast is left over', async () => {
       const page = await open(full, 'studio/ms-tide', 1280, 800); await page.getByText('The water went out.').first().waitFor();
-      for (let i = 0; i < 5 && !await page.locator('.desk-days').isVisible(); i++) { await page.keyboard.press('Alt+j'); await page.locator('.desk-days').waitFor({ timeout: 2000 }).catch(() => {}); }
+      for (let i = 0; i < 5 && !await page.locator('.desk-panel[aria-label="History"]').isVisible(); i++) { await page.keyboard.press('Alt+j'); await page.locator('.desk-panel[aria-label="History"]').waitFor({ timeout: 2000 }).catch(() => {}); }
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'hidden'], 'The coasts');
       await page.keyboard.press('Alt+j'); await page.locator('.read-foot button:text-is("Beside")').click(); await page.waitForSelector('.desk-beside');
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');
     }),
     runner.check('primary actions use Admiralty sounding-teal by day and night, and Studio and Search carry double neatlines', async () => {
-      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.tb-write-btn.primary');
+      const page = await open(full, 'studio/ms-tide/table', 1920, 1080); await page.waitForSelector('.sf-write');
       const checkAct = () => page.evaluate(() => {
-        const b = document.querySelector('.tb-write-btn.primary'), cs = getComputedStyle(b);
-        const sheet = document.querySelector('.tb-open-sheet'), sc = getComputedStyle(sheet);
+        const b = document.querySelector('.sf-write'), cs = getComputedStyle(b);
+        const sheet = document.querySelector('.sf-sheet'), sc = getComputedStyle(sheet);
         return { bg: cs.backgroundColor, color: cs.color, outline: sc.outlineStyle };
       });
       const day = await checkAct();

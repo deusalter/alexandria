@@ -109,6 +109,7 @@ export function mount(main, r, ctx) {
   ctx.onKey(['['], () => turn(-1));
   return {
     leaf: own ? leaf : null,
+    focus: () => page.querySelector('.cm-content, .md-edit, .sheet') || (own ? leaf : null),
     canWork: () => Boolean(P.work?.hasNovel?.()),
     work: draft => Boolean(P.work?.draft?.(draft)),
     key: e => Boolean(P.key?.(e)),
