@@ -292,7 +292,7 @@ export async function letterNow(archiveDir, ms, id) {
 export async function lettersNow(archiveDir, ms) {
   const draft = await getDraft(archiveDir, ms), texts = new Map(draft.manuscript.chapters.map((c) => [c.n, draft.texts[formatChapterKey(c.n)]?.text]));
   return (await listLetters(archiveDir, ms)).map((l) => shown(archiveDir, ms, l)).map((l) => ({
-    id: l.id, date: l.date, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
+    id: l.id, date: l.date, at: l.at, ended: l.ended || null, agent: l.agent, ...(l.model && { model: l.model }), about: l.about, cold: l.cold === true, state: l.state, step: l.step || null, made: l.made || 0, calls: l.calls || 0, problem: l.problem || null, seen: l.seen !== false, ask: l.ask || '',
     begins: l.letter ? l.letter.split(/\n\n+/).slice(0, 2).join('\n\n') : l.account?.stays || '',
     remarks: (l.reading?.remarks || []).filter((r) => r.state === 'open' && texts.get(r.n) !== undefined).map((r) => { const p = standsNow(texts.get(r.n), r.place); return p && { id: r.id, n: r.n, at: p.at, kind: r.kind }; }).filter(Boolean),
   }));

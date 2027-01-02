@@ -8,7 +8,7 @@
 .lt-card[data-agent="stranger"], .lt-side[data-agent="stranger"], .lt-sheet[data-agent="stranger"], .lt-others b[data-agent="stranger"] { --lt-v: var(--ink-soft); }
 /* The letter stands on the ground, your pages on the leaf. Where the two are not of one light, each has its own ink. */
 .lt-card, .lt-side { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
-html[data-theme=zwischenraum][data-light=day] .lt-sheet { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; }
+html[data-theme=zwischenraum][data-light=day] :is(.lt-sheet, .desk-dock > .lt-near) { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; }
 
 .lt-who { margin: 0 0 .7em; font: 400 var(--lt-small)/1.45 var(--f-label); letter-spacing: var(--label-track, .02em); color: var(--lt-v); text-wrap: pretty; }
 .lt-new { display: inline-block; width: 7px; height: 7px; margin-right: .6em; border-radius: 50%; background: var(--lt-v); vertical-align: .12em; }

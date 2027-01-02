@@ -26,11 +26,11 @@ I counted seven. There are eight. I counted them again with my lips moving, as m
 Put your face down here, Lorn said. It is only slow.`;
 const CART = 'The cart came on Tuesday and nobody had swept the yard.\n\nLorn sat on the wheel and ate an onion, and would not say whose it was.';
 const made = new Map();
-function draft(id, title = 'The Founders') {
-  const at = path.join(dir, 'manuscripts', id), file = (n) => path.join(at, `0${n}.md`);
+function draft(id, { texts = [POUR, CART], title = 'The Founders' } = {}) {
+  const at = path.join(dir, 'manuscripts', id), two = (n) => String(n).padStart(2, '0'), file = (n) => path.join(at, `${two(n)}.md`);
   fs.mkdirSync(at, { recursive: true });
-  [POUR, CART].forEach((t, i) => fs.writeFileSync(file(i + 1), t));
-  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel', chapters: ['The pour', 'The cart'].map((name, i) => ({ id: `${id}/0${i + 1}`, n: i + 1, title: name, file: `0${i + 1}.md` })) }));
+  texts.forEach((t, i) => fs.writeFileSync(file(i + 1), t));
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel', chapters: texts.map((_, i) => ({ id: `${id}/${two(i + 1)}`, n: i + 1, title: ['The pour', 'The cart'][i] || `The bell ${i + 1}`, file: `${two(i + 1)}.md` })) }));
   made.set(id, () => [1, 2].map((n) => fs.readFileSync(file(n), 'utf8')));
   return id;
 }
@@ -68,10 +68,14 @@ async function open(hash, { width = 1920, height = 1080, agents = ['claude', 'co
   await p.goto(`${srv.baseUrl}/?theme=mordant&nohint#studio/${hash}`); await p.waitForSelector(until);
   return p;
 }
+async function ask(id, n, cold = false) {
+  const { letter } = await api('POST', `/api/manuscripts/${id}/letters`, { agent: 'claude', about: { chapters: [n] }, cold });
+  for (let i = 0; i < 400; i++) { const now = await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`); if (now.letter.state !== 'running') break; await new Promise((r) => setTimeout(r, 20)); }
+  return letter;
+}
 /** A letter that has been written, and its page. */
 async function written(id, { cold = false, writing = false, ...o } = {}) {
-  draft(id); const { letter } = await api('POST', `/api/manuscripts/${id}/letters`, { agent: 'claude', about: { chapters: [1] }, cold });
-  for (let i = 0; i < 400; i++) { const now = await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`); if (now.letter.state !== 'running') break; await new Promise((r) => setTimeout(r, 20)); }
+  draft(id); const letter = await ask(id, 1, cold);
   return { id, letter: letter.id, p: await open(writing ? `${id}/01` : `${id}/letters/${letter.id}`, { ...o, ...(writing && { until: writing }) }), now: async () => (await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`)).letter, meant: async () => (await api('GET', `/api/manuscripts/${id}/poetics`)).entries };
 }
 const text = (p, s) => p.locator(s).first().innerText(), unchanged = (id) => equal(made.get(id)(), [POUR, CART], 'the pages are as they were');
@@ -169,9 +173,25 @@ try {
     await p.reload(); await p.waitForSelector(NEAR); await p.waitForTimeout(300); equal(await p.locator(NEAR).evaluateAll((l) => l.map((e) => e.dataset.kind)), ['more'], 'words that are no longer there have nothing beside them');
     await p.click(NEAR + ' .lt-r-says'); await p.click('.lt-near.is-open >> text=Answer'); await p.waitForSelector('.lt-write .lt-of'); ok(await p.evaluate(() => document.activeElement.matches('.lt-answer')), 'you can answer at once'); equal((await now()).reading.remarks.map((r) => r.state), ['meant', 'open', 'open']); await p.context().close();
   });
+  await check('one that is opened low in the window is there whole, and goes with words you take out until you step back', async () => {
+    const { id, p } = await written('ms-near-foot', { writing: NEAR, height: 620 });
+    await p.evaluate((near) => { const e = document.querySelector(near + '[data-kind="fails"]'), box = e.closest('.cm-scroller') || document.querySelector('.cm-scroller'); box.scrollTop += e.getBoundingClientRect().top - (innerHeight - 110); }, NEAR);
+    await waitInPage(p, (near) => { const r = document.querySelector(near + '[data-kind="fails"]')?.getBoundingClientRect(); return r && r.top > innerHeight - 260 && r.top < innerHeight - 60; }, NEAR, 'it stands low in the window'); await p.click(NEAR + '[data-kind="fails"] .lt-r-says');
+    await waitInPage(p, () => { const r = document.querySelector('.lt-near.is-open .lt-acts')?.getBoundingClientRect(); return r && r.height > 0 && r.bottom <= innerHeight - 50; }, null, 'all of it and what you can do about it are in sight'); ok(await apart(p));
+    const [from, to] = await p.evaluate(() => { const all = [...[...CSS.highlights.get('remark')][0].getClientRects()].filter((r) => r.width > 1), a = all[0], b = all.at(-1); return [[a.left + .5, a.top + a.height / 2], [b.right - .5, b.top + b.height / 2]]; });
+    await p.mouse.click(...from); await p.keyboard.down('Shift'); await p.mouse.click(...to); await p.keyboard.up('Shift'); await p.keyboard.press('Delete');
+    await waitInPage(p, () => !/purse of eternity/.test(document.querySelector('.cm-content').textContent) && !document.querySelector('.lt-near[data-kind="fails"]:not([hidden])') && !CSS.highlights.has('remark'), null, 'without its words it is gone');
+    await p.keyboard.press('Control+z'); await waitInPage(p, (moon) => [...(CSS.highlights.get('remark') || [])].map((r) => r.toString()).join('') === moon && document.querySelector('.lt-near[data-kind="fails"]:not([hidden])'), MOON, 'with them it is back');
+    await p.context().close();
+  });
+  await check('every chapter has what its newest letter said, also when there are more letters than a dozen', async () => {
+    const id = draft('ms-near-all', { texts: Array(14).fill(POUR) }); for (let n = 1; n <= 14; n++) await ask(id, n);
+    const p = await open(`${id}/01`, { until: NEAR }); equal(await p.locator(NEAR + ':not([hidden])').count(), 3); await p.context().close();
+  });
   await check('without margins its sign stands at the words, and the remark at the foot', async () => {
     const { id, p } = await written('ms-near-narrow', { writing: '.said-spot[data-sign]', width: 820, height: 900 });
     await p.click('.said-spot[data-sign] >> nth=0'); await p.waitForSelector('.desk-dock > .lt-near .lt-acts'); await waitInPage(p, () => CSS.highlights.has('remark'), null, 'its words are lit'); equal(await lit(p), MOON);
+    await p.click('.desk-dock > .lt-near .lt-r-says'); await waitInPage(p, () => !document.querySelector('.desk-dock > .lt-near:not([hidden])') && document.activeElement.matches('.said-spot[data-sign]'), null, 'pressed again it is put away'); await p.keyboard.press('Enter'); await p.waitForSelector('.desk-dock > .lt-near .lt-acts');
     await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]'); await p.click('.desk-dock >> text=Open again'); await p.waitForSelector('.desk-dock > .lt-near[data-state="open"]'); await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]');
     await p.keyboard.press('Escape'); await waitInPage(p, () => !document.querySelector('.desk-dock > .lt-near:not([hidden])') && document.querySelectorAll('.said-spot[data-sign]').length === 2, null, 'it is put away, and its sign with it'); unchanged(id); await p.context().close();
   });
