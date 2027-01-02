@@ -592,7 +592,7 @@ function protectedCaret(text, pos) {
   }
   return false;
 }
-const divider = /^(?:\s*=+\s*|\s*\|\s*:?-+:?\s*\|\s*|\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*)$/;
+const divider = /^\s*(?:=+|\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)\s*$/;
 function prose(out, x, base, text, a, b) {
   if (divider.test(text)) return;
   let start = 0;
@@ -612,6 +612,14 @@ function prose(out, x, base, text, a, b) {
     const wrapped = spans.some(s => s.openEnd <= lo && hi <= s.closeStart);
     if (wrapped && t.startsWith('`')) {
       if (a >= lo && b <= hi) return;
+      if (a > lo && a < hi) a = hi;
+      if (b > lo && b < hi) b = lo;
+      continue;
+    }
+    if (wrapped && t.startsWith('[[') && t.includes('|')) {
+      const label = lo + t.indexOf('|') + 1;
+      if (a >= lo && b <= label) return;
+      if (a < hi && b > label) { a = Math.min(a, lo); b = Math.max(b, hi); }
       continue;
     }
     if (wrapped && t.startsWith('[') && t.includes('](')) {

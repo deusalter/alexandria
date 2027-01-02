@@ -26,7 +26,7 @@ const NOTE_BODY = [
   'Farther out beyond the pier a red light blinked across the water.',
 ].join('\n');
 const CRLF_NOTE = '---\r\ntitle: Untouched\r\n---\r\n\r\nLine with\ttab and trailing space.  \r\n\r\nSecond paragraph.\r\n';
-fs.writeFileSync(path.join(notesDir, 'Harbour.md'), NOTE_BODY + '\n\n[[Resting|**the other**]]');
+fs.writeFileSync(path.join(notesDir, 'Harbour.md'), NOTE_BODY + '\n\nSee [[Resting|**the other**]] now.');
 fs.writeFileSync(path.join(notesDir, 'Resting.md'), NOTE_BODY);
 fs.writeFileSync(path.join(notesDir, 'Untouched.md'), CRLF_NOTE);
 fs.writeFileSync(
@@ -57,6 +57,16 @@ try {
       await p.waitForSelector('.sheet .md-block');
       await p.waitForSelector('.sheet .wl strong');
       equal(await p.locator('.sheet .wl strong').first().textContent(), 'the other', 'styled alias');
+      await p.evaluate(() => {
+        const tail = document.querySelector('.sheet .wl strong').closest('.md-block').lastChild;
+        const i = tail.data.indexOf('now');
+        getSelection().setBaseAndExtent(tail, i, tail, i + 3);
+      });
+      await p.waitForSelector(BAR + ':not([hidden])');
+      await p.keyboard.press('Control+b');
+      await p.waitForSelector('.sheet .md-block strong:text-is("now")');
+      equal(await p.locator('.sheet .wl strong').first().textContent(), 'the other', 'formatting after a styled alias leaves it intact');
+      await p.keyboard.press('Escape');
       // Opening an existing note does not auto-focus an editor.
       equal(await p.locator('.sheet .md-edit').count(), 0, 'no auto-open editor on load');
 

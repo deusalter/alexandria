@@ -582,7 +582,7 @@ check('plain-text Notes adapter handles frontmatter, code fences, tasks, callout
 check('format only prose, preserving destinations, code and table syntax', () => {
   for (const [kind, left, right] of [['em', '*', '*'], ['strong', '**', '**'], ['underline', '<u>', '</u>'], ['mark', '==', '==']]) {
     const f = t => left + t + right;
-    for (const [body, word] of [['[here](url)', 'here'], ['two `a ** b` three', 'three']]) {
+    for (const [body, word] of [['[[Other|the other]]', 'the other'], ['[here](url)', 'here'], ['two `a ** b` three', 'three']]) {
       const src = 'One ' + f(body) + ' four';
       const ed = make(src);
       ed.pick(word);
@@ -590,9 +590,15 @@ check('format only prose, preserving destinations, code and table syntax', () =>
       const start = src.indexOf(word);
       const result = toggleFormatInText(src, start, start + word.length, kind);
       equal(result?.text, ed.text(), kind + ' same result in both editors');
-      equal(ed.text(), 'One ' + (word === 'here' ? body : f('two `a ** b`') + ' three') + ' four', kind + ' remove across protected content');
+      equal(ed.text(), 'One ' + (word !== 'three' ? body : f('two `a ** b`') + ' three') + ' four', kind + ' remove across protected content');
       ed.undo();
       equal(ed.text(), src, kind + ' restore protected content');
+    }
+    const protectedLine = 'One ' + f('two `foo` three') + ' four.';
+    for (const [pick, expected] of [['two `fo', 'two ' + f('`foo` three')], ['oo` three', f('two `foo`') + ' three']]) {
+      const start = protectedLine.indexOf(pick);
+      equal(toggleFormatInText(protectedLine, start, start + pick.length, kind)?.text,
+        'One ' + expected + ' four.', kind + ' clips at inline code');
     }
     const phrase = 'two `a ** b` three';
     const marked = 'One ' + f(phrase) + ' four';
