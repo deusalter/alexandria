@@ -600,9 +600,9 @@ export function openLeaf(o = {}) {
         el.style.width = mw + 'px';
         const pinTop = Math.max(box.top, anc.top);
         const belowPin = box.bottom - pinTop;
-        const marginCap = belowPin >= Math.round(COMFORT_H * sc)
+        const marginCap = !o.fullHeight && belowPin >= Math.round(COMFORT_H * sc)
           ? Math.min(boxH, Math.floor(belowPin))
-          : boxH;
+          : fullCap;
         const snapped = applyMaxHeight(marginCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
@@ -618,30 +618,6 @@ export function openLeaf(o = {}) {
         syncScrollFade();
         syncMarginAside();
         return;
-      }
-      if (o.preferFacing && isSpread) {
-        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
-        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
-        if (fRight - fLeft >= MIN_W) {
-          el.classList.remove('is-narrow');
-          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
-          el.style.width = fw + 'px';
-          const snapped = applyMaxHeight(fullCap, sc);
-          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-          const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
-          const x = Math.round(ancOnLeft ? fLeft + inset : fRight - fw - inset);
-          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-          el.style.left = x + 'px';
-          el.style.top = y + 'px';
-          el.dataset.side = 'facing';
-          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
-          el.style.setProperty('--lf-oy', '0%');
-          el.style.setProperty('--lf-from-y', '-6px');
-          chosenSide = 'facing';
-          if (populated) sideLocked = true;
-          syncScrollFade();
-          return;
-        }
       }
     }
 

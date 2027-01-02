@@ -1368,5 +1368,7 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"] #head,
+  html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
+  html[data-nav="left"][data-rail-peek="true"] #head,
   html[data-nav="left"] #rail-edge::after { transition: none; }
 }
