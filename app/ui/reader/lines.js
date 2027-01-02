@@ -104,7 +104,6 @@ function widthMapFor(letters) {
 }
 
 export function makeLines() {
-  let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */
   function free(els) {
     for (const el of els) {
@@ -119,9 +118,11 @@ export function makeLines() {
     for (const { node, len } of list) { const from = i; for (let n = 0; i < had.length && (n < len || had[i] === SHY); i++) if (had[i] !== SHY) n++; if (node.data !== had.slice(from, i)) node.data = had.slice(from, i); }
   }
 
-  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
-  function* steps(col, els, letters) {
-    free(els); if (letters !== face) { face = letters; known = widthMapFor(letters); }
+  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another.
+      opts.widths: optional private Map owned by one measuring job so concurrent jobs and live pages never share a width table. */
+  function* steps(col, els, letters, opts = null) {
+    free(els);
+    const known = opts?.widths || widthMapFor(letters);
     const isIdleMeasure = Boolean(col.closest?.('.idle-measure'));
     const SLICE = isIdleMeasure ? 7 : 12, LEAD_SLICE = isIdleMeasure ? 7 : 10;
     let finished = false;
@@ -311,6 +312,6 @@ export function makeLines() {
       if (!finished) free(els);
     }
   }
-  function set(...args) { for (const _ of steps(...args)) { /* called on an open page */ } }
+  function set(col, els, letters, opts = null) { for (const _ of steps(col, els, letters, opts)) { /* called on an open page */ } }
   return { steps, set, free };
 }

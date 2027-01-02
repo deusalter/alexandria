@@ -11,7 +11,6 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 let sharedLines = null;
 let linesPromise = null;
-let measureBox = null;
 
 /** Shared Knuth-Plass line compositor (shares module-level WIDTH_CACHE with flow.js). */
 export function getLines() {
@@ -281,19 +280,21 @@ export function fillOpeningAndStanzas(P, g, recompose, fontGen = 0) {
   }
 }
 
-export function removeMeasureBox() {
-  if (measureBox) {
-    measureBox.remove();
-    measureBox = null;
-  }
+function envSignature() {
+  if (typeof document === 'undefined' || !document.documentElement) return '';
+  const root = document.documentElement;
+  const cs = getComputedStyle(root);
+  return [
+    root.dataset.theme || '',
+    Math.round(window.innerWidth || 0),
+    Math.round(window.innerHeight || 0),
+    cs.fontSize || '',
+    cs.getPropertyValue('--u').trim(),
+  ].join('|');
 }
 
-export function ensureMeasureBox(mg, { edge = 'even', numbers = false, readerFace = '', u = '' } = {}) {
-  const theme = typeof document !== 'undefined' ? (document.documentElement.dataset.theme || '') : '';
+function createMeasureBox(mg, { edge = 'even', numbers = false, readerFace = '', u = '' } = {}) {
   const uVal = u || (typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--u').trim() : '');
-  const sig = `${mg.W}|${mg.H}|${mg.read}|${mg.line}|${mg.measure}|${mg.fold}|${mg.pageH}|${mg.spread ? 1 : 0}|${mg.narrow ? 1 : 0}|${mg.fullBook ? 1 : 0}|${edge}|${numbers ? 1 : 0}|${readerFace}|${uVal}|${theme}`;
-  if (measureBox?.isConnected && measureBox._sig === sig) return measureBox;
-  removeMeasureBox();
   const box = document.createElement('div');
   box.className = 'reading-host turning idle-measure' + (mg.fullBook ? ' full-book' : '');
   box.setAttribute('aria-hidden', 'true');
@@ -334,9 +335,7 @@ export function ensureMeasureBox(mg, { edge = 'even', numbers = false, readerFac
   box.append(pageEl);
   box._page = pageEl;
   box._col = col;
-  box._sig = sig;
   document.body.append(box);
-  measureBox = box;
   return box;
 }
 
@@ -450,8 +449,13 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
   const skipFirstHead = N > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
   const softenBase = edge === 'ragged' ? plain : hyphenatorHere(own.lang).soften;
   const lettersKey = `${mg.letters || ''},${fontGen}`;
+  // Every measuring job owns its own width table and its own hidden DOM box so concurrent jobs or live pages never interfere.
+  const jobWidths = new Map();
+  const linesOpts = { widths: jobWidths };
+  const startEnv = envSignature();
+  const startBookId = book?.id || chapter.workId || '';
 
-  const setM = (target, list) => { if (lines?.set) lines.set(target.col, proseOfEls(list), lettersKey); };
+  const setM = (target, list) => { if (lines?.set) lines.set(target.col, proseOfEls(list), lettersKey, linesOpts); };
   const composeM = (target) => {
     const all = [...target.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
     const split = new Set((target.kept || []).map((k) => k.el));
@@ -474,7 +478,9 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
       }
     }
     P._chunks = [{ start: 0, end: Math.min(N, chunkFirst), spacerH: 0, textIndent: null, carryLong: false, globalColStart: 0, showStart: 0, showEnd: 0, ownedPages: 0, exact: false, nextSpec: null }];
+    let box = createMeasureBox(mg, { edge, numbers, readerFace, u });
     let cur = null;
+    let aborted = false;
     const outBreaks = wantBreaks ? [] : null;
     const setSingleCol = (col) => {
       col.style.columnWidth = 'auto';
@@ -487,22 +493,30 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
       col.style.width = '';
       col.style.height = mg.pageH + 'px';
     };
+    const destroyBox = () => {
+      if (box) { box.remove(); box = null; }
+      jobWidths.clear();
+    };
+    const disturbed = () => aborted || Boolean(isDead?.()) || !box?.isConnected || envSignature() !== startEnv || (book?.id || chapter.workId || '') !== startBookId;
     const abort = () => {
+      aborted = true;
       if (cur?.gen) { try { cur.gen.return(); } catch {} cur.gen = null; }
       restoreCol(cur?.col);
       cur = null;
+      destroyBox();
     };
     return {
       done: false,
       abort,
       step(sliceStart = performance.now(), budget = 10) {
-        if (isDead?.()) { abort(); return { done: true, count: null, exact: false, breaks: null }; }
+        if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
         const over = () => performance.now() - sliceStart >= budget;
         if (!cur) {
           let ci = P._chunks.findIndex((c) => !c.exact);
           if (ci < 0) {
             const last = P._chunks.at(-1);
             if (!last || last.end >= N || !last.nextSpec) {
+              if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
               P._chunksComplete = true;
               saveChunkCache?.(P, mg);
               const total = Math.max(1, last ? last.globalColStart + last.showEnd : 1);
@@ -510,13 +524,13 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
                 while (outBreaks.length < total - 1) outBreaks.push([N, 0]);
                 outBreaks.length = Math.max(0, total - 1);
               }
+              destroyBox();
               return { done: true, count: total, exact: true, breaks: outBreaks };
             }
             P._chunks.push({ ...last.nextSpec });
             ci = P._chunks.length - 1;
           }
           const chunk = P._chunks[ci];
-          const box = ensureMeasureBox(mg, { edge, numbers, readerFace, u });
           const pageEl = box._page, col = box._col;
           setSingleCol(col);
           pageEl.lang = own.lang || 'en';
@@ -572,7 +586,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
             const pEls = proseOfEls([...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')));
             M.setting = setting;
             if (pEls.length) {
-              cur.gen = lines.steps(col, pEls, lettersKey);
+              cur.gen = lines.steps(col, pEls, lettersKey, linesOpts);
               cur.phase = 'lines';
             } else {
               restoreCol(col);
@@ -646,6 +660,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
           }
           cur = null;
           if (res.done) {
+            if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
             P._chunksComplete = true;
             saveChunkCache?.(P, mg);
             const total = Math.max(1, chunk.globalColStart + chunk.showEnd);
@@ -653,6 +668,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
               while (outBreaks.length < total - 1) outBreaks.push([N, 0]);
               outBreaks.length = Math.max(0, total - 1);
             }
+            destroyBox();
             return { done: true, count: total, exact: true, breaks: outBreaks };
           }
           if (res.nextSpec) {
@@ -665,7 +681,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
     };
   }
 
-  const box = ensureMeasureBox(mg, { edge, numbers, readerFace, u });
+  let box = createMeasureBox(mg, { edge, numbers, readerFace, u });
   const pageEl = box._page, col = box._col;
   const M = { page: pageEl, col, own, soften: softenBase, blocks: new Map(), kept: [], setting: null, end: null, _evenHead: '' };
   const ways = differing(blocks.map(wordsOf), own);
@@ -685,6 +701,11 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
     col.style.width = '';
     col.style.height = mg.pageH + 'px';
   };
+  const destroyBox = () => {
+    if (box) { box.remove(); box = null; }
+    jobWidths.clear();
+  };
+  const disturbed = () => phase === 'done' || Boolean(isDead?.()) || !box?.isConnected || envSignature() !== startEnv || (book?.id || chapter.workId || '') !== startBookId;
   const needsFullLines = (c) => {
     if (wantBreaks) return true;
     if (col.querySelector(':scope > .plate.sized')) return true;
@@ -707,13 +728,14 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
     if (gen) { try { gen.return(); } catch {} gen = null; }
     restoreCol();
     phase = 'done';
+    destroyBox();
   };
 
   return {
     done: false,
     abort,
     step(sliceStart = performance.now(), budget = 10) {
-      if (isDead?.() || phase === 'done') { abort(); return { done: true, count: null, exact: false, breaks: null }; }
+      if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
       const over = () => performance.now() - sliceStart >= budget;
       if (phase === 'build') {
         if (bi === 0) {
@@ -762,7 +784,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
           pageEl.classList.remove('close');
           pageEl.style.removeProperty('--sink');
           setSingleCol();
-          gen = lines.steps(col, pEls, lettersKey);
+          gen = lines.steps(col, pEls, lettersKey, linesOpts);
           phase = 'lines';
         } else {
           M.setting = '';
@@ -773,14 +795,16 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
           isRtl = rtlOf(M);
           count = measureTotalCols(col, isRtl, mg);
           if (!needsFullLines(count)) {
+            if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
             phase = 'done';
+            destroyBox();
             return { done: true, count, exact: true, breaks: null };
           }
           M.setting = setting;
           pageEl.classList.remove('close');
           pageEl.style.removeProperty('--sink');
           setSingleCol();
-          gen = lines.steps(col, pEls, lettersKey);
+          gen = lines.steps(col, pEls, lettersKey, linesOpts);
           phase = 'lines';
         }
         if (over()) return { done: false };
@@ -808,7 +832,9 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
         isRtl = rtlOf(M);
         count = measureTotalCols(col, isRtl, mg);
         if (!wantBreaks || count <= 1) {
+          if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
           phase = 'done';
+          destroyBox();
           return { done: true, count, exact: true, breaks: wantBreaks ? [] : null };
         }
         one = mg.measure + mg.fold;
@@ -845,9 +871,14 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
           if (breakIdx < elsByIdx.length && nextPage < count && over()) return { done: false };
         }
         while (nextPage < count) { outBreaks[nextPage - 1] = [N, 0]; nextPage++; }
+        if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
         phase = 'done';
+        destroyBox();
         return { done: true, count, exact: true, breaks: outBreaks };
       }
+      if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
+      phase = 'done';
+      destroyBox();
       return { done: true, count, exact: true, breaks: outBreaks };
     },
   };
@@ -859,7 +890,11 @@ export function measureChapterSync(chapter, mg, opts = {}) {
   if (!job) return null;
   if (job.done) return job;
   let res = { done: false };
-  while (!res.done) res = job.step(performance.now(), Infinity);
+  try {
+    while (!res.done) res = job.step(performance.now(), Infinity);
+  } finally {
+    if (!res?.done) job.abort?.();
+  }
   return res;
 }
 
@@ -883,10 +918,14 @@ export async function measureChapterAsync(chapter, mg, opts = {}) {
     }
   });
   let res = { done: false };
-  while (!res.done) {
-    if (opts.isDead?.()) { job.abort?.(); return null; }
-    res = job.step(performance.now(), budget);
-    if (!res.done) await yieldStep();
+  try {
+    while (!res.done) {
+      if (opts.isDead?.()) { job.abort?.(); return null; }
+      res = job.step(performance.now(), budget);
+      if (!res.done) await yieldStep();
+    }
+  } finally {
+    if (!res?.done) job.abort?.();
   }
-  return res;
+  return res?.aborted ? null : res;
 }

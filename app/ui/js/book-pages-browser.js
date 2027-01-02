@@ -19,7 +19,7 @@ import { fitScale, scale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { fit } from '../reader/type.js';
 import { shapeRawChapter } from '../reader/book.js';
-import { measureChapterAsync, readyForMeasure, removeMeasureBox } from '../reader/measure-chapter.js';
+import { measureChapterAsync, readyForMeasure } from '../reader/measure-chapter.js';
 
 const POS_CACHE = new Map();
 const BREAKS_CACHE = new Map();
@@ -126,8 +126,9 @@ export function cachedChapterBreaks(pageModel, chId, work = null) {
 /**
  * Measure one chapter's exact page breaks using the shared Reader measurer (app/ui/reader/measure-chapter.js),
  * after ensuring Reader CSS, fonts, hyphenators, and line compositor are loaded.
+ * Aborts immediately and writes nothing to cache if the caller leaves the page or the layout changes mid-job.
  */
-export async function measureChapterBreaksAsync(pageModel, chId, rawChapter, work = null) {
+export async function measureChapterBreaksAsync(pageModel, chId, rawChapter, work = null, { isDead = null } = {}) {
   if (!chId || !rawChapter?.blocks?.length || typeof document === 'undefined' || !document.body) return null;
   const w = work || workOf(pageModel, chId) || (rawChapter.workId ? A?.get?.(rawChapter.workId) : null);
   const workId = w?.id || rawChapter.workId || '';
@@ -136,11 +137,18 @@ export async function measureChapterBreaksAsync(pageModel, chId, rawChapter, wor
     const pos = buildBlockPositions(rawChapter.blocks, { chapterIndex: chInfo?.index || 0 });
     if (pos) { POS_CACHE.set(chId, pos); trimCache(POS_CACHE); }
   }
-  const cacheKey = `${chId}|${layoutSignature(pageModel, workId)}`;
+  const startSig = layoutSignature(pageModel, workId);
+  const startKey = w ? countKey(w) : '';
+  const cacheKey = `${chId}|${startSig}`;
   if (BREAKS_CACHE.has(cacheKey)) return BREAKS_CACHE.get(cacheKey);
+  const disturbed = () => Boolean(isDead?.())
+    || layoutSignature(pageModel, workId) !== startSig
+    || (w && countKey(w) !== startKey);
+  if (disturbed()) return null;
   const shaped = shapeRawChapter(w, chId, rawChapter, { annotations: A?.annotationsOn?.(chId) || [] });
   const langs = [shaped.lang, ...(shaped.blocks || []).map((b) => b.lang)].filter(Boolean);
   await readyForMeasure(langs, { css: true });
+  if (disturbed()) return null;
   // Re-probe font metrics now that page.css and web fonts are guaranteed loaded.
   FONT_METRICS_CACHE.clear();
   const mg = measureGeoOf(w, pageModel);
@@ -157,8 +165,9 @@ export async function measureChapterBreaksAsync(pageModel, chId, rawChapter, wor
     isLast: chList.length > 0 && idx === chList.length - 1,
     info: chInfo ? { title: chInfo.label } : null,
     css: true,
+    isDead: disturbed,
   });
-  if (!res?.exact) return null;
+  if (!res?.exact || res.aborted || disturbed()) return null;
   const out = Array.isArray(res.breaks) ? res.breaks : [];
   BREAKS_CACHE.set(cacheKey, out);
   trimCache(BREAKS_CACHE);
@@ -187,26 +196,33 @@ export function measuredChapterMaps(pageModel, chId, blocks = null) {
 }
 
 /** Loads a chapter's blocks if needed and measures exact Reader breaks asynchronously. */
-export function ensureChapterMeasured(pageModel, chId, work = null) {
+export function ensureChapterMeasured(pageModel, chId, work = null, { isDead = null } = {}) {
   if (!chId || !pageModel?.hasPages || pageModel.cachedBreaks?.[chId]) return Promise.resolve(false);
   const w = work || workOf(pageModel, chId);
   const key = `${chId}|${layoutSignature(pageModel, w?.id || '')}`;
   if (BREAKS_CACHE.has(key)) return Promise.resolve(false);
-  if (LOADING_CHAPTERS.has(key)) return LOADING_CHAPTERS.get(key);
+  const waiter = isDead || (() => false);
+  const existingJob = LOADING_CHAPTERS.get(key);
+  if (existingJob) {
+    existingJob.waiters.add(waiter);
+    return existingJob.promise;
+  }
+  const waiters = new Set([waiter]);
+  const allDead = () => [...waiters].every((fn) => fn());
   const existing = A?.get?.(chId);
   const fetchCh = existing?.blocks?.length
     ? Promise.resolve(existing)
     : api('GET', '/api/texts/' + encodeURIComponent(chId));
-  const job = fetchCh
+  const promise = fetchCh
     .then(async (ch) => {
-      if (!ch?.blocks?.length) return false;
-      const b = await measureChapterBreaksAsync(pageModel, chId, ch, w);
+      if (allDead() || !ch?.blocks?.length) return false;
+      const b = await measureChapterBreaksAsync(pageModel, chId, ch, w, { isDead: allDead });
       return Array.isArray(b);
     })
     .catch(() => false)
     .finally(() => { LOADING_CHAPTERS.delete(key); });
-  LOADING_CHAPTERS.set(key, job);
-  return job;
+  LOADING_CHAPTERS.set(key, { waiters, promise });
+  return promise;
 }
 
 registerBookPageModel(createBookPageModel, {
@@ -354,9 +370,11 @@ export function scheduleQuietSample(w) {
       if (countKey(w) !== key || hasQuietSample(w)) return;
       quietRunning = true;
       QUIET_INFLIGHT.add(key);
+      const startSig = layoutSignature(null, w.id);
+      const disturbed = () => state.route?.surface === 'reader' || countKey(w) !== key || layoutSignature(null, w.id) !== startSig;
       try {
         await readyForMeasure([w.lang || w.language], { css: true });
-        if (state.route?.surface === 'reader' || countKey(w) !== key) return;
+        if (disturbed()) return;
         FONT_METRICS_CACHE.clear();
         const mg = pageBoxOf(w);
         const t = clampedType();
@@ -364,13 +382,13 @@ export function scheduleQuietSample(w) {
         const indices = pickSampleIndices(chapters);
         const measured = new Map();
         for (const idx of indices) {
-          if (state.route?.surface === 'reader' || countKey(w) !== key) break;
+          if (disturbed()) break;
           const ch = chapters[idx];
           if (!ch?.id) continue;
           const loaded = A?.get?.(ch.id)?.blocks?.length
             ? A.get(ch.id)
             : await api('GET', '/api/texts/' + encodeURIComponent(ch.id)).catch(() => null);
-          if (!loaded?.blocks?.length || loaded.blocks.length >= 600) continue;
+          if (disturbed() || !loaded?.blocks?.length || loaded.blocks.length >= 600) continue;
           const shaped = shapeRawChapter(w, ch.id, loaded, { annotations: A?.annotationsOn?.(ch.id) || [] });
           const res = await measureChapterAsync(shaped, mg, {
             wantBreaks: false,
@@ -382,13 +400,12 @@ export function scheduleQuietSample(w) {
             isLast: idx === chapters.length - 1,
             info: { title: ch.label },
             css: true,
-            isDead: () => state.route?.surface === 'reader' || countKey(w) !== key,
+            isDead: disturbed,
           });
-          if (res?.exact && Number.isInteger(res.count) && res.count >= 1) measured.set(idx, res.count);
+          if (!disturbed() && res?.exact && !res.aborted && Number.isInteger(res.count) && res.count >= 1) measured.set(idx, res.count);
         }
-        if (measured.size && countKey(w) === key) recordQuietSample(w, measured);
+        if (measured.size && !disturbed()) recordQuietSample(w, measured);
       } finally {
-        removeMeasureBox();
         QUIET_INFLIGHT.delete(key);
         quietRunning = false;
       }

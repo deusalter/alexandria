@@ -664,7 +664,7 @@ export function mountDetails(page, app, w, route = null) {
         if (pos) { blockPositions.set(ch.id, pos); updated = true; }
       }
       if (!pageModel.cachedBreaks?.[ch.id] && !breaksByChapter.has(ch.id)) {
-        const b = await measureChapterBreaksAsync(pageModel, ch.id, ch, w);
+        const b = await measureChapterBreaksAsync(pageModel, ch.id, ch, w, { isDead: () => dead || !page.isConnected });
         if (dead) return;
         if (Array.isArray(b)) { breaksByChapter.set(ch.id, b); updated = true; }
       }

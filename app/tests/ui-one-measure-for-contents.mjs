@@ -390,6 +390,146 @@ try {
     await runScenario({ label: 'Mordant 1280x800 s26', theme: 'mordant', light: 'day', viewport: { width: 1280, height: 800 }, size: 26 });
   });
 
+  await runner.check('Switching quickly between book pages (60/150/250 ms) aborts cleanly and never corrupts mark pages', async () => {
+    const viewport = { width: 1280, height: 800 };
+    const theme = 'proof', light = 'night', size = 20;
+    const walden = BOOKS[0], frank = BOOKS[1];
+    const countsFile = path.join(tmpDir, '.alexandria', 'book-pages.json');
+    await fs.rm(countsFile, { force: true });
+    await putState(srv, 'theme', theme);
+    await putState(srv, 'light', light);
+    await putState(srv, 'type', { size, ownSize: true, leading: 1.56, chars: 66, edge: 'even', turned: true });
+
+    // Count both books in the live Reader and record exact ground-truth mark pages.
+    const truth = new Map();
+    const ctxTruth = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+    await authenticateContext(ctxTruth, srv);
+    try {
+      for (const b of [walden, frank]) {
+        truth.set(b.id, await measureReaderGroundTruth(ctxTruth, srv, { theme, light, workId: b.id, ch1Id: b.ch1Id, marks: b.marks }));
+      }
+    } finally {
+      await ctxTruth.close();
+    }
+
+    // Strip every breaks map while keeping exact chapter counts.
+    const rawRows = JSON.parse(await fs.readFile(countsFile, 'utf8'));
+    await fs.writeFile(countsFile, JSON.stringify(rawRows.map((r) => { const c = { ...r }; delete c.breaks; return c; }), null, 2) + '\n');
+
+    const readSlips = async (page, expectIds) => {
+      await page.waitForSelector('.bs-item .bs-pg', { timeout: 20000 });
+      await page.waitForFunction((ids) => {
+        const rows = new Map([...document.querySelectorAll('.bs-item')].map((el) => [el.dataset.slipId, el.querySelector('.bs-pg')?.textContent?.trim() || '']));
+        return ids.every((id) => { const t = rows.get(id); return Boolean(t) && !t.startsWith('~'); });
+      }, expectIds, { timeout: 30000 });
+      return page.evaluate(() => ({
+        slips: [...document.querySelectorAll('.bs-item')].map((el) => {
+          const txt = el.querySelector('.bs-pg')?.textContent?.trim() || '';
+          return { id: el.dataset.slipId, text: txt, approx: txt.startsWith('~'), page: parseInt(txt.replace(/[^\d]/g, ''), 10) || 0 };
+        }),
+        leakedBoxes: document.querySelectorAll('.idle-measure').length,
+      }));
+    };
+
+    for (const delayMs of [60, 150, 250]) {
+      const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(patient(30000));
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+      try {
+        // 1. Open Walden's page, then leave for Frankenstein's after delayMs while Walden is mid-measure.
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library/${encodeURIComponent(walden.id)}/details`, { waitUntil: 'load' });
+        await page.waitForTimeout(delayMs);
+        await page.evaluate((id) => { location.hash = `#library/${encodeURIComponent(id)}/details`; }, frank.id);
+        const frankGot = await readSlips(page, frank.marks.map((m) => m.id));
+        const frankMap = new Map(frankGot.slips.map((s) => [s.id, s]));
+        const frankDiffs = [];
+        for (const m of frank.marks) {
+          const s = frankMap.get(m.id), want = truth.get(frank.id).get(m.id);
+          if (!s || s.approx || s.page !== want) frankDiffs.push({ target: m.target, got: s?.text || null, want });
+        }
+        assert.deepEqual(frankDiffs, [], `delay=${delayMs}ms Frankenstein marks wrong after leaving Walden: ${JSON.stringify(frankDiffs)}`);
+
+        // 2. Return to Walden's page: every mark must match the live Reader (never p. 2 from an interfered box).
+        await page.evaluate((id) => { location.hash = `#library/${encodeURIComponent(id)}/details`; }, walden.id);
+        const waldenGot = await readSlips(page, walden.marks.map((m) => m.id));
+        const waldenMap = new Map(waldenGot.slips.map((s) => [s.id, s]));
+        const waldenDiffs = [];
+        for (const m of walden.marks) {
+          const s = waldenMap.get(m.id), want = truth.get(walden.id).get(m.id);
+          if (!s || s.approx || s.page !== want) waldenDiffs.push({ target: m.target, got: s?.text || null, want });
+        }
+        assert.deepEqual(waldenDiffs, [], `delay=${delayMs}ms Walden marks wrong on return: ${JSON.stringify(waldenDiffs)}`);
+        assert.equal(waldenGot.leakedBoxes, 0, `delay=${delayMs}ms: zero leaked .idle-measure boxes`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  await runner.check('Opening book page then Reader 300/700 ms later never corrupts book-pages.json for any chapter', async () => {
+    const viewport = { width: 1280, height: 800 };
+    const theme = 'proof', light = 'night', size = 20;
+    const walden = BOOKS[0];
+    const countsFile = path.join(tmpDir, '.alexandria', 'book-pages.json');
+    const { texts: waldenTexts } = await apiJson(srv, 'GET', `/api/works/${encodeURIComponent(walden.id)}/texts`);
+    const ch13 = waldenTexts[Math.min(12, waldenTexts.length - 1)];
+
+    for (const delayMs of [300, 700]) {
+      await fs.rm(countsFile, { force: true });
+      await putState(srv, 'theme', theme);
+      await putState(srv, 'light', light);
+      await putState(srv, 'type', { size, ownSize: true, leading: 1.56, chars: 66, edge: 'even', turned: true });
+
+      const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(patient(30000));
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+      try {
+        // 1. Cold open Walden's book page (with marks, no counts yet), then open chapter 13 in the Reader after delayMs.
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library/${encodeURIComponent(walden.id)}/details`, { waitUntil: 'load' });
+        await page.waitForTimeout(delayMs);
+        await page.evaluate((cid) => { location.hash = `#reader/${encodeURIComponent(cid)}`; }, ch13.id);
+        await page.waitForFunction((cid) => {
+          const P = window.AX?.state?.page;
+          return P?.id === cid && P.bookPages?.complete && P.bookPages?.certain && (!P._chunked || P._chunksComplete);
+        }, ch13.id, { timeout: 60000 });
+        await page.evaluate(() => window.AX.store.settled());
+
+        // Wait for complete exact row on disk.
+        let savedRow = null;
+        await waitForCondition(async () => {
+          try {
+            const rows = JSON.parse(await fs.readFile(countsFile, 'utf8'));
+            savedRow = rows.find((r) => r.id === walden.id && Array.isArray(r.exact) && r.exact.length === waldenTexts.length && r.exact.every((n) => Number.isInteger(n) && n >= 1));
+            return Boolean(savedRow);
+          } catch { return false; }
+        }, `complete book-pages.json for Walden after ${delayMs}ms transition`, 20000);
+
+        // 2. Compare every chapter in book-pages.json against what the live Reader sets for that chapter.
+        const diffs = [];
+        for (let i = 0; i < waldenTexts.length; i++) {
+          const cid = waldenTexts[i].id;
+          await page.evaluate((id) => window.AX.state.page.flow.go(id), cid);
+          await page.waitForFunction((id) => {
+            const fl = window.AX?.state?.page?.flow;
+            return fl?.active?.id === id && fl.active.wordPages >= 1 && (!fl.active._chunked || fl.active._chunksComplete) && !fl.leafBusy;
+          }, cid, { timeout: 25000 });
+          const livePages = await page.evaluate(() => window.AX.state.page.flow.active.wordPages);
+          if (savedRow.exact[i] !== livePages) {
+            diffs.push({ idx: i, id: cid, saved: savedRow.exact[i], live: livePages });
+          }
+        }
+        assert.deepEqual(diffs, [], `delay=${delayMs}ms: book-pages.json exact counts disagreed with live Reader: ${JSON.stringify(diffs)}`);
+        assert.equal(await page.evaluate(() => document.querySelectorAll('.idle-measure').length), 0, `delay=${delayMs}ms: zero leaked .idle-measure boxes`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
   await runner.check('no page errors', () => {
     assert.deepEqual(pageErrors, []);
   });
