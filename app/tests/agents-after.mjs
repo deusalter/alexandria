@@ -62,6 +62,14 @@ await check('work you ask for on a chapter is done by it, and nothing of it goes
   p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(!p[0].includes(reply) && !p[0].includes(HERE), 'nor once it was told what you do not say any more'); await a.ms('PATCH', `/poetics/${its.id}`, { says: HERE }); p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(p[0].includes(reply), 'said again, it goes on');
   await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' });
   p = answering(reply); await work({ after: first.id, ask: 'And now?' }); equal(p.length, 1); ok(!/<after-|<kept-/.test(p[0]) && !p[0].includes('does the grieving'), 'neither it nor what was answered with it');
+  // Another name for the chapter holds nothing back. A statement in quotation marks is a statement, and gone when you take it out.
+  const b = await open(), on = async (more = {}) => { const r = await b.ms('POST', '/asked', { agent: 'claude', ask: 'Make the founding clearer.', about: { n: 1 }, ...more }); equal(r.status, 202, r.error); return until(async () => { const { asked } = await b.ms('GET', `/asked/${r.asked.id}`); return asked.state !== 'running' && asked; }, 'the work is done'); };
+  standIn(); const letter = await b.read(); await b.ms('PATCH', `/letters/${letter.id}/remarks/r1`, { state: 'left' }); await mean(b, HERE, 1); const said = await mean(b, '“The millstone hides the ledger.”');
+  p = answering(reply); const one = await on(); equal(one.state, 'done', one.problem); ok(p[0].includes('“The millstone hides the ledger.”'));
+  const g = path.join(b.at, 'manuscript.json'), book = JSON.parse(fs.readFileSync(g, 'utf8')); book.chapters[0].title = 'The foundry'; fs.writeFileSync(g, JSON.stringify(book)); p = answering(reply); await on({ after: one.id, ask: 'And now?' }); ok(p[0].includes(reply), 'with another name too');
+  const page = b.file(1); fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace('Put your face', '<!-- The writer was told of these words, and keeps them --> Put your face')); p = answering(reply); const two = await on(); equal([two.state, p.length], ['done', 1], 'a note to yourself in our own words stops nothing');
+  p = answering('{}'); await on({ agents: ['claude', 'codex'] }); ok(p.length > 0); for (const x of p) ok(!/<after-\w+>\n/.test(x) || x.includes('is what the writer says the work is after'), 'each step is told what it is');
+  await b.ms('DELETE', `/poetics/${said}`); p = answering(reply); await on({ after: one.id, ask: 'And now?' }); ok(!p[0].includes(reply) && !p[0].includes('millstone'), 'taken out, it is gone');
 });
 
 // An answer that says what it was told, and what becomes of it when that changes: asked further, asked anew, worked on.
