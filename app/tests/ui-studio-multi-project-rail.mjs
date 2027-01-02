@@ -85,8 +85,10 @@ try {
     assert.deepEqual(railA.chapters, ['Low Water', 'Breakwater']);
     assert.equal(railA.questionsHref, `#questions/${MS_A}`);
 
-    // Switch to Manuscript B via left bar Projects list
-    await page.locator('#rail-here .rh-proj-list a', { hasText: 'Winter Harbour' }).click();
+    // Switch to Manuscript B via the front page title switcher
+    await page.locator('.page.studio-front .sf-switch').click();
+    await page.waitForSelector('.tb-switcher-menu:not([hidden])');
+    await page.locator('.tb-switcher-menu .sh-works-item', { hasText: 'Winter Harbour' }).click();
     await page.waitForFunction((id) => document.querySelector('.page.studio-front')?.dataset?.ms === id, MS_B);
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
 
@@ -106,12 +108,13 @@ try {
     await page.waitForSelector('.writing-page .cm-content');
     assert.ok(page.url().includes(`#studio/${MS_B}/`), `People button opened wrong manuscript: ${page.url()}`);
 
-    // Going to Sources from Winter Harbour keeps the left bar on Winter Harbour
+    // Going to Sources from Winter Harbour keeps the left bar on Winter Harbour (Sources stays hidden in the bar until cited or open)
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_B);
     await page.waitForFunction((id) => document.querySelector('.page.studio-front')?.dataset?.ms === id, MS_B);
-    await page.locator('#rail-here .rh-tools-grid a', { hasText: 'Sources' }).click();
+    await page.evaluate(() => window.AX.go('#sources'));
     await page.waitForFunction(() => location.hash === '#sources');
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
+    assert.ok(await page.locator('#rail-here .rh-tools-grid a.on', { hasText: 'Sources' }).isVisible(), 'Sources stays visible and active in the bar while on #sources');
 
     // Notes-only folder project: left bar shows that folder, never another manuscript's chapters, People, or Days
     await page.evaluate(() => window.AX.go('#studio/folder/Field%20Sketches'));
@@ -126,7 +129,7 @@ try {
     assert.equal(railFolder.title, 'Field Sketches');
     assert.equal(railFolder.hasChapters, 0, 'folder project must not show chapters of another manuscript');
     assert.equal(railFolder.hasToolsGrid, false, 'folder project must not show People/Days of another manuscript');
-    assert.ok(!railFolder.items.includes('People') && !railFolder.items.includes('Days'), `unexpected People/Days in folder rail: ${railFolder.items.join(', ')}`);
+    assert.ok(!railFolder.items.includes('People') && !railFolder.items.includes('History') && !railFolder.items.includes('Days'), `unexpected People/History in folder rail: ${railFolder.items.join(', ')}`);
     assert.ok(railFolder.items.includes('In Notes'), `missing In Notes link: ${railFolder.items.join(', ')}`);
 
     // All projects: left bar shows projects list, never one manuscript's chapters, People, or Days

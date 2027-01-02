@@ -489,62 +489,72 @@ export function mountFront(host, route, ctx) {
     openChapterAt(ch.n, saved != null ? saved : prose.length);
   }
 
+  let headNodes = null;
   function renderHead() {
     if (!draft?.manuscript) return;
     const title = draft.manuscript.title || UNTITLED;
-    const switchBtn = h('button', {
-      type: 'button',
-      class: 'sf-switch',
-      'aria-label': 'Switch project',
-      'aria-haspopup': 'menu',
-      'aria-expanded': String(!switcher.menuEl.hidden),
-      onclick: (e) => {
-        e.stopPropagation();
-        if (switcher.menuEl.hidden) switcher.openSwitcher({ focusFirst: false });
-        else switcher.closeSwitcher();
-        switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+    if (!headNodes) {
+      const titleEl = h('h1', { class: 'sf-title' }, title);
+      const switchBtn = h('button', {
+        type: 'button',
+        class: 'sf-switch',
+        'aria-label': 'Switch project',
+        'aria-haspopup': 'menu',
+        'aria-expanded': String(!switcher.menuEl.hidden),
+        onclick: (e) => {
+          e.stopPropagation();
+          if (switcher.menuEl.hidden) switcher.openSwitcher({ focusFirst: false });
+          else switcher.closeSwitcher();
+          switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+        },
       },
-    },
-      (() => {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('width', '14');
-        svg.setAttribute('height', '9');
-        svg.setAttribute('viewBox', '0 0 9 6');
-        svg.setAttribute('aria-hidden', 'true');
-        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
-        p.setAttribute('fill', 'currentColor');
-        svg.append(p);
-        return svg;
-      })()
-    );
-
-    const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
-      h('h1', { class: 'sf-title' }, title),
-      switchBtn,
-      switcher.menuEl
-    );
-
-    const writeBtn = h('button', {
-      type: 'button',
-      class: 'sf-write primary',
-      onclick: () => openStoppedForWriting(),
-    }, 'Write');
-
-    const haveReadLink = letterAvailable && !letterHandle?.has
-      ? h('a', {
-          class: 'sf-have-read',
-          href: `#studio/${encodeURIComponent(msId)}/letters`,
-          onclick: (e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            ctx.go(`#studio/${encodeURIComponent(msId)}/letters`);
-          },
-        }, 'Have it read')
-      : null;
-
-    const actions = h('div', { class: 'sf-head-actions' }, haveReadLink, writeBtn);
-    headEl.replaceChildren(titleWrap, actions);
+        (() => {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', '14');
+          svg.setAttribute('height', '9');
+          svg.setAttribute('viewBox', '0 0 9 6');
+          svg.setAttribute('aria-hidden', 'true');
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
+          p.setAttribute('fill', 'currentColor');
+          svg.append(p);
+          return svg;
+        })()
+      );
+      const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
+        titleEl,
+        switchBtn,
+        switcher.menuEl
+      );
+      const writeBtn = h('button', {
+        type: 'button',
+        class: 'sf-write primary',
+        onclick: () => openStoppedForWriting(),
+      }, 'Write');
+      const haveReadLink = h('a', {
+        class: 'sf-have-read',
+        href: `#studio/${encodeURIComponent(msId)}/letters`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          ctx.go(`#studio/${encodeURIComponent(msId)}/letters`);
+        },
+      }, 'Have it read');
+      const actions = h('div', { class: 'sf-head-actions' }, writeBtn);
+      headNodes = { titleEl, switchBtn, writeBtn, haveReadLink, actions };
+      headEl.replaceChildren(titleWrap, actions);
+    } else if (headNodes.titleEl.textContent !== title) {
+      headNodes.titleEl.textContent = title;
+    }
+    headNodes.switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+    const wantHaveRead = Boolean(letterAvailable && !letterHandle?.has);
+    if (wantHaveRead) {
+      if (headNodes.haveReadLink.parentNode !== headNodes.actions) {
+        headNodes.actions.insertBefore(headNodes.haveReadLink, headNodes.writeBtn);
+      }
+    } else if (headNodes.haveReadLink.parentNode) {
+      headNodes.haveReadLink.remove();
+    }
   }
 
   function buildPageEl({ ch, chIdx, rawText, maskedText = null, blocks, caretOff, showHeading, roleClass, label }) {

@@ -23,7 +23,7 @@ async function openFront(a, msId = t.MS) {
   return p;
 }
 
-await check('title switcher (click and Alt+P) lists other projects, Bring in, New project, All projects, and quick thought saves without leaving', async () => {
+await check('title switcher (click and Alt+P) lists other projects, Bring in, New, All projects, and quick thought saves without leaving', async () => {
   const a = await t.archive({
     title: 'The Salt Assize',
     chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }],
@@ -38,10 +38,12 @@ await check('title switcher (click and Alt+P) lists other projects, Bring in, Ne
   await p.locator('.sf-switch').click();
   await p.waitForSelector('.tb-switcher-menu:not([hidden])');
   const menuItems = await p.locator('.tb-switcher-menu .sh-works-item').allTextContents();
-  ok(menuItems.includes('Glass Islands'), `lists other project: ${menuItems.join(', ')}`);
+  const projectNames = await p.locator('.tb-switcher-menu .sh-works-name').allTextContents();
+  ok(projectNames.includes('Glass Islands'), `lists other project: ${projectNames.join(', ')}`);
   ok(menuItems.includes('All projects'), 'lists All projects');
   ok(menuItems.includes('Note a thought'), 'lists Note a thought');
-  ok(menuItems.includes('New project'), 'lists New project');
+  ok(menuItems.includes('New'), 'lists New');
+  equal(await p.locator('.tb-switcher-menu .sh-works-new').getAttribute('href'), '#studio/new', 'New leads to #studio/new');
   ok(menuItems.includes('Bring in'), 'lists Bring in');
   await p.keyboard.press('Escape');
   await p.waitForSelector('.tb-switcher-menu', { state: 'hidden' });
