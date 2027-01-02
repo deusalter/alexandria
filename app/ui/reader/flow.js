@@ -3839,7 +3839,7 @@ export function makeFlow(scroller, o) {
   }
 
   function measureOptsFor(chapter, opts = {}) {
-    const { wantBreaks = false, isDead: callerDead = null } = opts;
+    const { wantBreaks = false, isDead: callerDead = null, widths = null } = opts;
     const hostEl = scroller.parentElement;
     const refCs = getComputedStyle(active?.page || hostEl || document.documentElement);
     const u = refCs.getPropertyValue('--u').trim();
@@ -3861,6 +3861,7 @@ export function makeFlow(scroller, o) {
       keys: o.keys,
       fontGen,
       lines,
+      widths,
       chunkThreshold: CHUNK_THRESHOLD,
       chunkFirst: CHUNK_FIRST,
       chunkStep: CHUNK_STEP,

@@ -1179,6 +1179,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     }
     const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
+    const runWidths = new Map();
     let longJob = null;
     let activeJob = null;
 
@@ -1217,6 +1218,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       currentLongJob = null;
       activeJob = null;
       longJob = null;
+      runWidths.clear();
       refining = false;
       removeMeasureBox();
       if (!dead && scrollerReady()) {
@@ -1291,7 +1293,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
             }
             const wantBreaks = !breaks.has(ch.id) && Boolean(shaped.marks?.length);
             if (flow.startMeasureChapter) {
-              const job = flow.startMeasureChapter(shaped, { wantBreaks, isDead: disturbed });
+              const job = flow.startMeasureChapter(shaped, { wantBreaks, isDead: disturbed, widths: runWidths });
               if (job) {
                 if (job.done) {
                   if (job.aborted || disturbed()) { stopAndRetry(); return; }
@@ -1306,7 +1308,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
               }
             }
             if (res == null && !longJob) {
-              res = flow.measureChapter(shaped, { wantBreaks, isDead: disturbed });
+              res = flow.measureChapter(shaped, { wantBreaks, isDead: disturbed, widths: runWidths });
               if (res?.aborted || disturbed()) { stopAndRetry(); return; }
               if (res && res.breaks && !breaks.has(ch.id)) {
                 breaks.set(ch.id, res.breaks);
@@ -1314,7 +1316,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
               }
             }
             if (res == null && !longJob && flow.startMeasureLong) {
-              const job = flow.startMeasureLong(shaped, { isDead: disturbed });
+              const job = flow.startMeasureLong(shaped, { isDead: disturbed, widths: runWidths });
               if (job) {
                 if (job.done) {
                   if (job.aborted || disturbed()) { stopAndRetry(); return; }
@@ -1361,6 +1363,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       if (longJob || activeJob || queue.length) {
         scheduleStep(runSlice);
       } else {
+        runWidths.clear();
         refining = false;
         removeMeasureBox();
         if (pendingLayoutReconcile && model.complete) {

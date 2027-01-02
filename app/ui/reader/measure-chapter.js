@@ -432,6 +432,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
     keys = null,
     fontGen = 0,
     lines = sharedLines,
+    widths = null,
     chunkThreshold = 600,
     chunkFirst = 84,
     chunkStep = 84,
@@ -449,8 +450,10 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
   const skipFirstHead = N > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
   const softenBase = edge === 'ragged' ? plain : hyphenatorHere(own.lang).soften;
   const lettersKey = `${mg.letters || ''},${fontGen}`;
-  // Every measuring job owns its own width table and its own hidden DOM box so concurrent jobs or live pages never interfere.
-  const jobWidths = new Map();
+  // Every measuring job owns its own hidden DOM box and its own width table (either per-chapter or owned by a single
+  // undisturbed counting sweep) so concurrent jobs or live pages never interfere.
+  const ownWidths = !widths;
+  const jobWidths = widths || new Map();
   const linesOpts = { widths: jobWidths };
   const startEnv = envSignature();
   const startBookId = book?.id || chapter.workId || '';
@@ -495,7 +498,7 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
     };
     const destroyBox = () => {
       if (box) { box.remove(); box = null; }
-      jobWidths.clear();
+      if (ownWidths) jobWidths.clear();
     };
     const disturbed = () => aborted || Boolean(isDead?.()) || !box?.isConnected || envSignature() !== startEnv || (book?.id || chapter.workId || '') !== startBookId;
     const abort = () => {
@@ -613,6 +616,10 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
           if (over()) return { done: false };
         }
         if (cur.phase === 'finish') {
+          col.style.display = 'none';
+          void col.offsetHeight;
+          col.style.display = '';
+          if (cur.headClone) { M._evenHead = ''; evenHead(M, mg, true, fontGen); }
           largePlates(M);
           fillOpeningAndStanzas(M, mg, composeM, fontGen);
           fitPictures(M, false, mg);
@@ -703,27 +710,9 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
   };
   const destroyBox = () => {
     if (box) { box.remove(); box = null; }
-    jobWidths.clear();
+    if (ownWidths) jobWidths.clear();
   };
   const disturbed = () => phase === 'done' || Boolean(isDead?.()) || !box?.isConnected || envSignature() !== startEnv || (book?.id || chapter.workId || '') !== startBookId;
-  const needsFullLines = (c) => {
-    if (wantBreaks) return true;
-    if (col.querySelector(':scope > .plate.sized')) return true;
-    let lastRect = null;
-    for (let k = col.children.length - 1; k >= 0; k--) {
-      const chEl = col.children[k];
-      if (chEl.classList.contains('blank')) continue;
-      const rs = chEl.getClientRects();
-      if (rs.length) { lastRect = rs[rs.length - 1]; break; }
-    }
-    if (!lastRect) return true;
-    const colTop = col.getBoundingClientRect().top;
-    const usedLines = (lastRect.bottom - colTop) / Math.max(1, mg.line);
-    const totalLines = mg.pageH / Math.max(1, mg.line);
-    const freeLines = totalLines - usedLines;
-    const band = Math.min(4, Math.max(2, Math.ceil(c * 0.12)));
-    return (c > 1 && usedLines <= band) || freeLines <= band;
-  };
   const abort = () => {
     if (gen) { try { gen.return(); } catch {} gen = null; }
     restoreCol();
@@ -779,27 +768,8 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
         if (!pEls.length) {
           M.setting = setting || '';
           phase = 'finish';
-        } else if (wantBreaks) {
-          M.setting = setting;
-          pageEl.classList.remove('close');
-          pageEl.style.removeProperty('--sink');
-          setSingleCol();
-          gen = lines.steps(col, pEls, lettersKey, linesOpts);
-          phase = 'lines';
         } else {
-          M.setting = '';
-          largePlates(M);
-          fillOpeningAndStanzas(M, mg, () => {}, fontGen);
-          fitPictures(M, false, mg);
-          fitPictures(M, true, mg);
-          isRtl = rtlOf(M);
-          count = measureTotalCols(col, isRtl, mg);
-          if (!needsFullLines(count)) {
-            if (disturbed()) { abort(); return { done: true, count: null, exact: false, breaks: null, aborted: true }; }
-            phase = 'done';
-            destroyBox();
-            return { done: true, count, exact: true, breaks: null };
-          }
+          // Always run the full line compositor and keepWhole pass so background counts match live Reader layout to the page.
           M.setting = setting;
           pageEl.classList.remove('close');
           pageEl.style.removeProperty('--sink');
@@ -823,6 +793,11 @@ export function startMeasureChapter(chapter, mg, opts = {}) {
         if (over()) return { done: false };
       }
       if (phase === 'finish') {
+        col.style.display = 'none';
+        void col.offsetHeight;
+        col.style.display = '';
+        M._evenHead = '';
+        evenHead(M, mg, true, fontGen);
         largePlates(M);
         fillOpeningAndStanzas(M, mg, composeM, fontGen);
         fitPictures(M, false, mg);

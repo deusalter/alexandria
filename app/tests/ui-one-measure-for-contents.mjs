@@ -533,6 +533,96 @@ try {
     }
   });
 
+  await runner.check('Opening Walden and Frankenstein directly at chapter 13 matches live Reader to the exact page in Proof and Mordant (1280 single and 1920 facing)', async () => {
+    const countsFile = path.join(tmpDir, '.alexandria', 'book-pages.json');
+    const chunksFile = path.join(tmpDir, '.alexandria', 'chunk-cuts.json');
+    // Remove all marks so every chapter is measured via the unmarked background path (wantBreaks = false).
+    for (const b of BOOKS) {
+      for (const m of b.marks) {
+        await fetch(`${srv.baseUrl}/api/annotations/${encodeURIComponent(m.id)}`, { method: 'DELETE', headers: srv.headers }).catch(() => {});
+      }
+    }
+    const bookTexts = new Map();
+    for (const b of BOOKS) {
+      const { texts } = await apiJson(srv, 'GET', `/api/works/${encodeURIComponent(b.id)}/texts`);
+      bookTexts.set(b.id, texts);
+    }
+
+    const matrix = [
+      { label: 'Proof night 1280 single', theme: 'proof', light: 'night', viewport: { width: 1280, height: 800 }, wantSpread: false },
+      { label: 'Proof night 1920 facing', theme: 'proof', light: 'night', viewport: { width: 1920, height: 1080 }, wantSpread: true },
+      { label: 'Mordant day 1280 single', theme: 'mordant', light: 'day', viewport: { width: 1280, height: 800 }, wantSpread: false },
+      { label: 'Mordant day 1920 facing', theme: 'mordant', light: 'day', viewport: { width: 1920, height: 1080 }, wantSpread: true },
+    ];
+
+    for (const cfg of matrix) {
+      await fs.rm(countsFile, { force: true });
+      await fs.rm(chunksFile, { force: true });
+      await putState(srv, 'theme', cfg.theme);
+      await putState(srv, 'light', cfg.light);
+      await putState(srv, 'type', { size: 20, ownSize: true, leading: 1.56, chars: 66, edge: 'even', turned: true });
+
+      const ctx = await browser.newContext({ viewport: cfg.viewport, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(patient(30000));
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+      try {
+        for (const b of BOOKS) {
+          const texts = bookTexts.get(b.id);
+          const ch13 = texts[Math.min(12, texts.length - 1)];
+          await page.goto(`${srv.baseUrl}/ui/index.html?theme=${cfg.theme}&light=${cfg.light}&nohint#reader/${encodeURIComponent(ch13.id)}`, { waitUntil: 'load' });
+          await page.waitForFunction((cid) => {
+            const P = window.AX?.state?.page;
+            return P?.id === cid && P.bookPages?.complete && (!P._chunked || P._chunksComplete);
+          }, ch13.id, { timeout: 90000 });
+          await page.evaluate(() => window.AX.store.settled());
+
+          const bgInfo = await page.evaluate(() => {
+            const P = window.AX.state.page;
+            return {
+              spread: Boolean(P.flow?.geo?.spread),
+              total: P.bookPages.total,
+              leakedBoxes: document.querySelectorAll('.idle-measure').length,
+            };
+          });
+          assert.equal(bgInfo.spread, cfg.wantSpread, `${cfg.label} ${b.title}: expected spread=${cfg.wantSpread}`);
+          assert.equal(bgInfo.leakedBoxes, 0, `${cfg.label} ${b.title}: leaked .idle-measure boxes`);
+
+          let savedRow = null;
+          await waitForCondition(async () => {
+            try {
+              const rows = JSON.parse(await fs.readFile(countsFile, 'utf8'));
+              savedRow = rows.find((r) => r.id === b.id && Array.isArray(r.exact) && r.exact.length === texts.length && r.exact.every((n) => Number.isInteger(n) && n >= 1));
+              return Boolean(savedRow);
+            } catch { return false; }
+          }, `${cfg.label} ${b.title}: book-pages.json persisted`, 20000);
+
+          const bgSum = savedRow.exact.reduce((a, n) => a + n, 0);
+          const diffs = [];
+          let liveSum = 0;
+          for (let i = 0; i < texts.length; i++) {
+            const cid = texts[i].id;
+            await page.evaluate((id) => window.AX.state.page.flow.go(id), cid);
+            await page.waitForFunction((id) => {
+              const fl = window.AX?.state?.page?.flow;
+              return fl?.active?.id === id && fl.active.wordPages >= 1 && (!fl.active._chunked || fl.active._chunksComplete) && !fl.leafBusy;
+            }, cid, { timeout: 25000 });
+            const livePages = await page.evaluate(() => window.AX.state.page.flow.active.wordPages);
+            liveSum += livePages;
+            if (savedRow.exact[i] !== livePages) {
+              diffs.push({ idx: i, id: cid, bg: savedRow.exact[i], live: livePages });
+            }
+          }
+          assert.deepEqual(diffs, [], `${cfg.label} ${b.title}: background count (${bgSum}) differed from live Reader (${liveSum}): ${JSON.stringify(diffs)}`);
+          assert.equal(bgSum, liveSum, `${cfg.label} ${b.title}: total mismatch bg=${bgSum} vs live=${liveSum}`);
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
   await runner.check('no page errors', () => {
     assert.deepEqual(pageErrors, []);
   });
