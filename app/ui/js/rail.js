@@ -2218,10 +2218,22 @@ function drawStudioRail(host, seq) {
   const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
   sourcesLink.hidden = r.surface !== 'sources';
   questionsLink.hidden = r.surface !== 'questions';
+  const historyHref = `#studio/${ms.id}/history` + (isHome ? '?from=home' : '');
+  const historyLink = link('History', historyHref, r.surface === 'studio' && arg.endsWith('/history'));
+  historyLink.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
+    go(historyHref);
+  });
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
     word('People', 'people'),
     notesLink,
-    link('History', `#studio/${ms.id}/history` + (isHome ? '?from=home' : ''), r.surface === 'studio' && arg.endsWith('/history')),
+    historyLink,
     link('Export', '#export/' + ms.id, r.surface === 'export'),
     sourcesLink,
     questionsLink,

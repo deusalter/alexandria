@@ -768,7 +768,7 @@ export function mount(host, route, ctx) {
     } finally { closingPanels = was; }
   };
   const work = draft => { if (desk) { returnHome = null; ctx.letGo?.(); shut(null); wake(); onPage(() => draft ? desk.asked.draft(draft) : desk.asked.begin()); } };
-  const uncover = () => { returnHome = null; asked = null; pendingKeys = []; const was = closingPanels; closingPanels = true; try { people?.close(true); if (versions?.covers) versions.close(); } finally { closingPanels = was; } }, onPage = (fn) => { uncover(); fn(); };
+  const uncover = () => { returnHome = null; asked = null; pendingKeys = []; const was = closingPanels; closingPanels = true; try { people?.close(true); versions?.close(); } finally { closingPanels = was; } }, onPage = (fn) => { uncover(); fn(); };
   // Whatever changes the words, or goes to a place in them, does it where you can see it. Not the words of a note you had just written, nor what comes from the archive.
   const seen = (t) => (t.docChanged || t.selection || t.isUserEvent('suggestion')) && t.annotation(Transaction.addToHistory) !== false && !['input.note', 'delete.note', 'structure.kept'].some((x) => t.isUserEvent(x));
   // People, Versions, Days and the second chapter are fetched when you first open them, or once the Studio has stood open for a
@@ -1074,7 +1074,7 @@ export function mount(host, route, ctx) {
     if (coverSpot && u.docChanged) coverSpot = mapWordPlace(coverSpot, u);
     if (besideSpot && u.docChanged) besideSpot = mapWordPlace(besideSpot, u);
     keepUp(u);
-    if ((asked || versions?.covers) && u.transactions.some(seen)) uncover();
+    if ((asked || versions?.open) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     if (u.docChanged) { anchored = null; trackToday(u); }
     draft.changed(u); checkEmptiedChapters(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
