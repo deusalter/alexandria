@@ -69,19 +69,21 @@ try {
     }, null, { timeout: 25000 }).catch(() => {});
     await page.waitForTimeout(300);
 
-    // Reload at #library in the SAME context (keeping localStorage atlas-layout cache), then open #graph:
+    // Open a fresh page in the SAME context (keeping localStorage atlas-layout cache, fresh G.frames), then open #graph:
     // the cached lands must appear on the veil within 500 ms and match the live Atlas lands without jumping.
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.page.library .shelf', { timeout: 20000 });
+    const page2 = await ctx.newPage();
+    page2.on('pageerror', e => errors.push(e.message));
+    await page2.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'domcontentloaded' });
+    await page2.waitForSelector('.page.library .shelf', { timeout: 25000 });
     // Delay the iframe HTML briefly so we can measure the veil's exact land positions before live Atlas takes over.
     let releaseIframe = () => {};
     const iframeHold = new Promise(r => { releaseIframe = r; });
-    await page.route(/\/graphs\/atlas\/index\.html/, async route => {
+    await page2.route(/\/graphs\/atlas\/index\.html/, async route => {
       await iframeHold;
       await route.continue().catch(() => {});
     });
 
-    await page.evaluate(() => {
+    await page2.evaluate(() => {
       window.__tOpen0 = performance.now();
       window.__veilMs = null;
       const obs = new MutationObserver(() => {
@@ -96,8 +98,8 @@ try {
       location.hash = '#graph';
     });
 
-    await page.waitForFunction(() => window.__veilMs != null, null, { timeout: 5000 });
-    const veilInfo = await page.evaluate(() => ({
+    await page2.waitForFunction(() => window.__veilMs != null, null, { timeout: 5000 });
+    const veilInfo = await page2.evaluate(() => ({
       ms: Math.round(window.__veilMs),
       hasSketch: Boolean(document.querySelector('#graph-host .gv-sketch')),
       hasPic: Boolean(document.querySelector('#graph-host .gv-pic')),
@@ -107,7 +109,7 @@ try {
     assert.ok(veilInfo.hasPic || veilInfo.landCount >= 5, `expected kept picture or >= 5 sketched lands, got ${JSON.stringify(veilInfo)}`);
 
     releaseIframe();
-    await page.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 25000 });
+    await page2.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 25000 });
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
