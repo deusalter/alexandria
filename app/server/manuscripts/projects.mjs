@@ -35,16 +35,22 @@ export function momentOf(raw, fileMtimeMs = 0) {
 }
 const STOP_WORDS = new Set(['The', 'And', 'But', 'Who', 'What', 'When', 'Where', 'Does', 'Chapter', 'Act', 'Part', 'Low', 'Water', 'Winter', 'Spring', 'White', 'Ground', 'Rain', 'Salt', 'Third', 'North', 'October', 'Monday', 'Every', 'Memory', 'Compare', 'Commissioners', 'Michaelmas', 'Easter']);
 
-function cleanText(raw, maxLen = 280) {
+function cleanFormatted(raw, maxLen = 280) {
   const s = String(raw || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\[\^[^\]]*\]/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/^#{1,6}[ \t]+/gm, '')
-    .replace(/^>[ \t]?/gm, '').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+    .replace(/^>[ \t]?/gm, '').replace(/\s+/g, ' ').trim();
   if (!s || s.length <= maxLen) return s;
   return s.slice(0, maxLen).replace(/\s+\S*$/, '').trim() || s.slice(0, maxLen).trim();
 }
 
-function lastPageExcerpt(prose, maxChars = 420) {
-  const paras = String(prose || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => cleanText(p, Infinity)).filter(Boolean);
+function cleanText(raw, maxLen = 280) {
+  const s = cleanFormatted(raw, Infinity).replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+  if (!s || s.length <= maxLen) return s;
+  return s.slice(0, maxLen).replace(/\s+\S*$/, '').trim() || s.slice(0, maxLen).trim();
+}
+
+function lastPageExcerpt(prose, maxChars = 420, cleanFn = cleanText) {
+  const paras = String(prose || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => cleanFn(p, Infinity)).filter(Boolean);
   if (!paras.length) return [];
   const chosen = [];
   for (let i = paras.length - 1, total = 0; i >= 0; i--) {
@@ -209,14 +215,17 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
   const stoppedIdx = chapters.findIndex((c) => Number(c.n) === stoppedN);
   const stoppedTitle = stoppedCh?.title || (stoppedCh ? `Chapter ${Math.max(1, stoppedIdx + 1)}` : '');
   const chosenProse = proseByN.get(stoppedN) || (savedCh ? '' : latestDraftText);
-  let lastPage = lastPageExcerpt(chosenProse, 420), lastPageKind = 'prose';
-  if (!lastPage.length && latestDraftText && !savedCh) lastPage = lastPageExcerpt(latestDraftText, 420);
+  let lastPage = lastPageExcerpt(chosenProse, 420), lastPageFormatted = lastPageExcerpt(chosenProse, 420, cleanFormatted), lastPageKind = 'prose';
+  if (!lastPage.length && latestDraftText && !savedCh) {
+    lastPage = lastPageExcerpt(latestDraftText, 420);
+    lastPageFormatted = lastPageExcerpt(latestDraftText, 420, cleanFormatted);
+  }
   if (!lastPage.length) {
     const ordered = savedCh ? [savedCh, ...chapters.filter((c) => c !== savedCh)] : chapters;
     for (const ch of ordered) {
       const p = plans[formatChapterKey(Number(ch.n) || 1)];
       const candidate = p?.questions?.[0] || p?.plan || p?.scenes?.[0] || p?.lines?.[0] || ch.summary || '';
-      if (candidate) { lastPage = [cleanText(candidate, 240)]; lastPageKind = 'thought'; break; }
+      if (candidate) { lastPage = [cleanText(candidate, 240)]; lastPageFormatted = [cleanFormatted(candidate, 240)]; lastPageKind = 'thought'; break; }
     }
   }
 
@@ -225,7 +234,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null)
     words: totalWords || Number(meta.words || 0), targetWords: Number(meta.targetWords || 0) || null,
     chapterCount: chapters.length, draftedCount: gatherings.filter((g) => g.form === 'draft').length,
     plannedCount: gatherings.filter((g) => g.form === 'plan').length, thoughtCount: gatherings.filter((g) => g.form === 'thought').length,
-    gatherings, strands: collectStrands(gatherings, plans, cast), lastPage, lastPageKind, stoppedN, stoppedTitle,
+    gatherings, strands: collectStrands(gatherings, plans, cast), lastPage, lastPageFormatted, lastPageKind, stoppedN, stoppedTitle,
     lastEdited, lastEditedAt, lastEditedMs, stage: stageOfWork({ ...meta, lastEdited }, lastEditedMs, nowMs),
     folders: belongs.folders || [], guessedFolder: Boolean(belongs.guessed),
   };
