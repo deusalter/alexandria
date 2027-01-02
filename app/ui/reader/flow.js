@@ -49,7 +49,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer); neighborFrame = neighborTimer = 0; stopAllSteps(); };
   const afterPaint = (fn) => {
@@ -650,7 +651,20 @@ export function makeFlow(scroller, o) {
         const gt = it.el.querySelector(':scope > .gloss-toggle');
         if (gt && gt._narrowLabel) { gt.removeAttribute('aria-label'); delete gt._narrowLabel; }
       }
+      const scrolledPast = !type.turned && P.page.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + 2;
+      const wasH = scrolledPast ? P.page.offsetHeight : 0;
+      const wasTop = scrolledPast ? scroller.scrollTop : 0;
+      const kept = scrolledPast && !strayed();
       layoutMargins(P, { view: view(P) });
+      if (scrolledPast) {
+        const d = P.page.offsetHeight - wasH;
+        if (d) {
+          scroller.scrollTop = wasTop + d;
+          still = kept ? scroller.scrollTop : still + d;
+          tall = scroller.scrollHeight;
+          if (active?.page?.isConnected) into = still - active.page.offsetTop;
+        }
+      }
     } else if (geo.fullBook) {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         if (it.el.classList.contains('under')) continue;

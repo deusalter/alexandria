@@ -17,7 +17,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { themes, turn, userSetTheme } from '../themes.js';
 import { commitDefaultTaken, fetchAgents, setAgentTaken, takenIds } from '../yours.js';
-import { applyPendingPharosMark } from './mark.js';
+import { bringTheTen, getTenProgress, onTenProgress } from '../places/classics.js';
 
 const SIX_LOOKS = [
   { id: 'mordant', dayLight: 'day' },
@@ -100,11 +100,35 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
   // ---- Band 1: On this computer (real discovered sources + always-offered ten starter books) ----
   let discovered = [];
   let showAllSources = false;
+  const initTen = getTenProgress();
   let broughtTen = null;
-  let bringingTen = false;
+  let bringingTen = initTen.running;
   let allStartersHere = false;
   let tenBtnEl = null;
-  let tenProgress = '';
+  let tenProgress = initTen.running ? (initTen.done ? `${initTen.done} of ${initTen.total}\u2026` : 'Bringing them in\u2026') : '';
+
+  const offTen = onTenProgress((st) => {
+    bringingTen = st.running;
+    tenProgress = st.running ? (st.done ? `${st.done} of ${st.total}\u2026` : 'Bringing them in\u2026') : '';
+    if (!page.isConnected) return;
+    if (st.running) {
+      if (tenBtnEl) { tenBtnEl.disabled = true; tenBtnEl.textContent = tenProgress; }
+      return;
+    }
+    if (st.total > 0 && st.done >= st.total && !st.missed) {
+      allStartersHere = true;
+      broughtTen = st.titles.length ? st.titles : null;
+      renderSources(discovered);
+      syncWindows();
+      const active = document.activeElement;
+      if (!active || active === document.body || active.tagName === 'IFRAME' || !page.contains(active)) {
+        openBtn.focus({ preventScroll: true });
+      }
+    } else if (tenBtnEl) {
+      tenBtnEl.disabled = false;
+      tenBtnEl.textContent = 'Bring them in';
+    }
+  });
 
   const bringTenBooks = async (btn) => {
     if (bringingTen || !btn || btn.disabled) return;
@@ -112,40 +136,15 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
     tenProgress = 'Bringing them in\u2026';
     if (tenBtnEl) { tenBtnEl.disabled = true; tenBtnEl.textContent = tenProgress; }
     try {
-      const res = await api('GET', '/api/starters');
-      const books = Array.isArray(res?.books) ? res.books : [];
-      const wanted = books.filter((b) => !b.workId);
-      let done = books.length - wanted.length;
-      let mobyWorkId = books.find((b) => b.name === 'moby-dick')?.workId || null;
-      for (const b of wanted) {
-        if (!page.isConnected) return;
-        const addedRes = await api('POST', '/api/starters/' + encodeURIComponent(b.name));
-        if (b.name === 'moby-dick' && addedRes?.work?.id) mobyWorkId = addedRes.work.id;
-        done++;
-        tenProgress = `${done} of ${books.length}\u2026`;
-        if (page.isConnected && tenBtnEl) tenBtnEl.textContent = tenProgress;
-      }
-      await refresh();
-      if (mobyWorkId) await applyPendingPharosMark(mobyWorkId).catch(() => {});
-      if (!page.isConnected) return;
-      allStartersHere = true;
-      broughtTen = books.map((b) => b.short || b.title).filter(Boolean);
-      emit('import:kept');
-      if (onBringIn) onBringIn();
-      renderSources(discovered);
-      syncWindows();
-      const active = document.activeElement;
-      if (!active || active === document.body || active.tagName === 'IFRAME' || !page.contains(active)) {
-        openBtn.focus({ preventScroll: true });
-      }
+      await bringTheTen({ onComplete: () => { if (onBringIn) onBringIn(); } });
     } catch (e) {
-      if (page.isConnected) {
-        tenProgress = '';
-        if (tenBtnEl) { tenBtnEl.disabled = false; tenBtnEl.textContent = 'Bring them in'; }
-        toast(e?.message || 'Could not bring in the ten books.', 6000);
-      }
-    } finally {
       bringingTen = false;
+      tenProgress = '';
+      if (page.isConnected && tenBtnEl) {
+        tenBtnEl.disabled = false;
+        tenBtnEl.textContent = 'Bring them in';
+      }
+      toast(e?.message || 'Could not bring in the ten books.', 6000);
     }
   };
   const bringSource = async (src, btn) => {
@@ -480,6 +479,7 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
     destroy() {
       paintGen++;
       clearTimeout(revealTimer);
+      offTen();
       offBack();
       offTheme();
       ro?.disconnect();

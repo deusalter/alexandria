@@ -234,11 +234,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -494,6 +490,7 @@ function queueRailFace() {
 function isRailInteractionBusy(host = document.getElementById('rail-here')) {
   if (!host) return false;
   if (menuOpen() && document.querySelector('#head [aria-expanded="true"]')) return true;
+  if (host.querySelector('.nt-col.is-dragging-tree')) return true;
   const active = document.activeElement;
   if (active && host.contains(active) && active.matches('input, textarea, [contenteditable]')) return true;
   return false;
@@ -816,6 +813,7 @@ function barUseRemainingMs({ ignoreLinkFocus = false } = {}) {
   const head = document.getElementById('head');
   if (!head) return 0;
   if (railPointerDown || railDragging) return Infinity;
+  if (head.querySelector('.nt-col.is-dragging-tree')) return Infinity;
   if (menuOpen()) return Infinity;
   if (document.querySelector('.tb-notes-leaf:not([hidden])')) return 240;
   const active = document.activeElement;
@@ -1331,10 +1329,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -2361,7 +2356,7 @@ export function initRail() {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
-    const dest = e.target?.closest?.('a[href], #places .rail-fill');
+    const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill');
     if (dest) {
       leaveAfterPlace();
       return;

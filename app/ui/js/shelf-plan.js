@@ -67,7 +67,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       const span = Math.max(top, ...pile.map(b => Math.min(top * 1.4, measure(b.title, 15 * u) + 38 * u)));
       const fitsPile = pile.length && pile.every(b => b.title.length <= 52 && linesOfWords(wordsOf(b), 16 * u, (span - 14 * u) * .82, measure) <= 2);
       for (const [i, b] of g.books.entries()) {
-        const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
+        const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
         let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;

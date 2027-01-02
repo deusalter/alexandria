@@ -132,10 +132,10 @@ try {
     must((await page.locator('.nb .m-name').allInnerTexts()).join() === 'Notes,Your days,Stays behind', 'the names under it: ' + (await page.locator('.nb .m-name').allInnerTexts()));
     must(/^8 notes · 2 other files/.test(await all()), 'every note is counted once: ' + (await all()));
     await take('Tides');
-    must(/4 notes · 2019–2026/.test(await strip()), 'the count of a folder holds the ones in it: ' + (await strip()));
+    must((await strip()).includes(`4 notes · 2019–${new Date().getFullYear()}`), 'the count of a folder holds the ones in it: ' + (await strip()));
     must(/Spring tide\s+High water\. See Neap tide and Nowhere\./.test(await strip()), 'the note written last does not lie open: ' + (await strip()));
     const slip = page.locator('.nb [role=option][aria-label^="Tides"] .nb-slip');
-    must(/2019\s*2026/.test(await slip.textContent()) || (await page.locator('.nb [role=option][aria-label^="Tides"]').textContent()).includes('2019–2026'), 'it does not say how old it is');
+    must(new RegExp(`2019\\s*${new Date().getFullYear()}`).test(await slip.textContent()) || (await page.locator('.nb [role=option][aria-label^="Tides"]').textContent()).includes(`2019–${new Date().getFullYear()}`), 'it does not say how old it is');
     await take('Days');
     must(/Your days/.test(await strip()), 'dated notes are your days');
   });
@@ -260,7 +260,7 @@ try {
     await page.goBack();
     await page.waitForSelector('.ar-lead');
     await page.click('text=Open them');
-    await page.locator('.nc-tree').getByText('Tides', { exact: true }).first().click();
+    await page.locator('.nc-way .nc-here', { hasText: 'Tides' }).click();
     await page.waitForSelector('.fp-row >> text=Spring tide');
   });
 
