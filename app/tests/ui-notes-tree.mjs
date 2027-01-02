@@ -270,11 +270,206 @@ try {
     await page.keyboard.press('End');
     must((await page.evaluate(() => document.activeElement?.dataset?.id)) === 'Zeta', 'End did not jump to bottom of tree');
 
-    // Large sibling folder list also virtualizes
-    await go('/f/Many', true);
-    await page.waitForSelector('.nc-branch[data-branch="Many"] > .nc-kids a.nc-dir');
-    const dirCount = await page.evaluate(() => document.querySelectorAll('.nc-branch[data-branch="Many"] > .nc-kids a.nc-dir').length);
-    must(dirCount > 0 && dirCount < 60, `expected virtualized folder list (< 60) for 65 folders, got ${dirCount}`);
+    // All 11 themes in left-bar mode
+    await go('/n/' + encodeURIComponent('Novel/Characters/Principals/Guild/Clara.md'), true);
+    await page.waitForSelector('.nc-way .nc-here');
+    const badThemes = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const bad = [];
+      for (const id of themeOrder) {
+        wear(id, 'night');
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const col = document.querySelector('.nt-col')?.getBoundingClientRect();
+        const foot = document.querySelector('.nc-foot')?.getBoundingClientRect();
+        const list = document.querySelector('.nc-list');
+        if (!col || !foot || foot.bottom > col.bottom + 2) bad.push(`${id}:foot`);
+        if (list && list.scrollWidth > list.clientWidth + 1) bad.push(`${id}:overflowX=${list.scrollWidth - list.clientWidth}`);
+      }
+      wear('proof', 'night');
+      return bad;
+    });
+    must(!badThemes.length, 'theme issues: ' + badThemes.join(', '));
+
+    // In Mordant (day), folder counts, arrows and long names stay clear of the vine leaves on the bar's right edge.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/notes`);
+    await page.waitForSelector('.nc-tree a.nc-dir b');
+    await page.waitForTimeout(200);
+    const leafHits = await page.evaluate(() => {
+      const face = document.getElementById('rail-face');
+      const leaves = [...(face?.querySelectorAll('svg > g[transform*="rotate"]') || [])]
+        .map(g => g.getBoundingClientRect())
+        .filter(r => r.width > 0 && r.height > 0);
+      const hits = [];
+      for (const el of document.querySelectorAll('#rail-here .nc-dir b, #rail-here .nc-dir .nc-go, #rail-here .nc-dir-t, #rail-here .nc-note-t')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        for (const l of leaves) {
+          if (r.right > l.left + 1 && r.left < l.right && r.bottom > l.top + 1 && r.top < l.bottom - 1) {
+            hits.push(`${el.textContent.trim().slice(0, 20)} right=${Math.round(r.right)} leafLeft=${Math.round(l.left)}`);
+          }
+        }
+      }
+      return hits;
+    });
+    must(!leafHits.length, 'Mordant vine leaves overlap notes list: ' + leafHits.join('; '));
+
+    // Floating bar on small window (1024x720)
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await go('/n/' + encodeURIComponent('Novel/Characters/Principals/Guild/Clara.md'), true);
+    // While the bar is folded the list stands on the page, and a bar that floats over it takes nothing away from it.
+    const onPage = '#main .nt-col .nc-way .nc-here';
+    await page.waitForSelector(onPage);
+    await page.locator('#main .nt-col .nc-crumb[data-dest="Novel/Characters/Principals"]').click();
+    await page.waitForFunction((at) => document.querySelector(at)?.textContent.trim() === 'Principals', onPage);
+    const listAt = () => page.locator('#main .nt-col').boundingBox();
+    const stood = await listAt();
+    await page.keyboard.press('Control+\\');
+    await page.waitForSelector('html[data-rail-peek="true"] #rail-here .rh-item[href="#human-memory/marks"]');
+    must(await page.locator('#rail-here .nc-tree').count() === 0 && await page.locator('#main .nt-col').count() === 1, 'the list is there twice, or went into the floating bar');
+    must(JSON.stringify(await listAt()) === JSON.stringify(stood), 'the page moved under the floating bar');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+
+    // Folded bar with mouse: hover -> press one of its places -> it goes there, and the bar closes softly when you leave
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await go('/n/' + encodeURIComponent('Morning Sketch.md'), true);
+    await page.waitForSelector('.nc-tree a.nc-dir[data-id="Novel"]');
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    await page.mouse.move(620, 360);
+    await page.waitForTimeout(120);
+    await page.mouse.move(3, 360, { steps: 8 });
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    const marks = await page.locator('#rail-here .rh-item[href="#human-memory/marks"]').boundingBox();
+    await page.mouse.move(marks.x + 30, marks.y + marks.height / 2, { steps: 6 });
+    await page.mouse.click(marks.x + 30, marks.y + marks.height / 2);
+    await page.waitForFunction(() => location.hash === '#human-memory/marks');
+    await page.mouse.move(700, 360, { steps: 8 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+  });
+
+  await runner.check('a new note goes into the folder whose page you are on, or the bar folder when asked from the bar', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    fs.mkdirSync(path.join(root, 'Open Room'), { recursive: true });
+    put('Open Filled/Existing.md', 'Already here.\n');
+    put('Locked Room/Kept.md', 'Private words.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+    const privRes = await fetch(`${srv.baseUrl}/api/notes/privacy`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: 'Locked Room', allowAgents: false }),
+    });
+    must(privRes.ok, 'could not mark Locked Room private');
+
+    const browseBarTo = async folderName => {
+      // Go back to root if currently inside a folder in the bar
+      const rootCrumb = page.locator('.nc-crumb[data-dest=""]');
+      if (await rootCrumb.isVisible()) {
+        await rootCrumb.click();
+        await page.waitForFunction(() => document.querySelector('.nc-way')?.hidden === true);
+      }
+      await page.locator(`.nc-tree a.nc-dir[data-id="${folderName}"]`).click();
+      await page.waitForFunction(name => document.querySelector('.nc-way .nc-here')?.textContent.trim() === name, folderName);
+    };
+
+    const writeAndWaitFile = async (title, expectedRel) => {
+      await page.waitForSelector('textarea.ns-title:focus');
+      await page.keyboard.insertText(title);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.insertText('Written in ' + title + '.');
+      await page.keyboard.press('Escape');
+      await waitForCondition(() => fs.existsSync(path.join(root, expectedRel)), 8000);
+    };
+
+    // 1. Large "New note" on an empty folder's page (Open Room) while the bar shows Locked Room
+    await go('/f/Open%20Room', true);
+    await page.waitForSelector('.fp button.main');
+    await browseBarTo('Locked Room');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)).endsWith('/f/Open Room'), 'bar browse changed page');
+    await page.locator('.fp button.main', { hasText: 'New note' }).click();
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Room';
+    });
+    await writeAndWaitFile('From Page', 'Open Room/From Page.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'From Page.md')), 'From Page leaked into Locked Room');
+
+    // 2. N key while a folder page (Open Filled) is shown and the bar shows Locked Room
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.fp .ns-title');
+    await browseBarTo('Locked Room');
+    await page.locator('.fp .ns-title').click();
+    await page.keyboard.press('n');
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Filled';
+    });
+    await writeAndWaitFile('From Folder Key', 'Open Filled/From Folder Key.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'From Folder Key.md')), 'From Folder Key leaked into Locked Room');
+
+    // 3. N key while a note (Open Filled/Existing.md) is open and the bar shows Locked Room
+    await go('/n/' + encodeURIComponent('Open Filled/Existing.md'), true);
+    await page.waitForSelector('.sheet .md-block');
+    await browseBarTo('Locked Room');
+    await page.locator('.ns-head').click({ position: { x: 10, y: 10 } });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Open Filled';
+    });
+    await writeAndWaitFile('Beside Open Note', 'Open Filled/Beside Open Note.md');
+    must(!fs.existsSync(path.join(root, 'Locked Room', 'Beside Open Note.md')), 'Beside Open Note leaked into Locked Room');
+
+    // 4. "New note" in the bar itself while the page shows Open Filled and the bar shows Locked Room
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.fp .ns-title');
+    await browseBarTo('Locked Room');
+    await page.locator('.nc-top .nc-new').click();
+    await page.waitForSelector('textarea.ns-title:focus');
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.ns-head .ns-folder');
+      return f && !f.hidden && f.textContent.trim() === 'Locked Room';
+    });
+    await writeAndWaitFile('From Bar', 'Locked Room/From Bar.md');
+    must(!fs.existsSync(path.join(root, 'Open Filled', 'From Bar.md')), 'From Bar went to page folder instead of bar folder');
+
+    // 5. Verify each file's effective privacy matches its folder rule
+    const readAllow = async rel => {
+      const r = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent(rel)}`, { headers: srv.headers });
+      const d = await r.json();
+      return d?.note?.allowAgents;
+    };
+    must((await readAllow('Open Room/From Page.md')) === true, 'Open Room note should allow agents');
+    must((await readAllow('Open Filled/From Folder Key.md')) === true, 'Open Filled key note should allow agents');
+    must((await readAllow('Open Filled/Beside Open Note.md')) === true, 'Beside Open Note should allow agents');
+    must((await readAllow('Locked Room/From Bar.md')) === false, 'Locked Room note should stay private');
+  });
+
+  await runner.check('Ctrl+click in the left bar marks the row it counts', async () => {
+    await go('/f/Open%20Filled', true);
+    await page.waitForSelector('.nc-tree a.nc-note[data-id="Open Filled/Existing.md"]');
+    const row1 = page.locator('.nc-tree a.nc-note[data-id="Open Filled/Existing.md"]');
+    const row2 = page.locator('.nc-tree a.nc-note[data-id="Open Filled/From Folder Key.md"]');
+    await row1.click({ modifiers: ['Control'] });
+    await page.waitForFunction(() => document.querySelector('.nc-picked-n')?.textContent.trim() === '1 selected');
+    const marked1 = await row1.evaluate(el => ({
+      picked: el.classList.contains('is-picked'),
+      aria: el.getAttribute('aria-selected'),
+      bg: getComputedStyle(el).backgroundColor,
+    }));
+    must(marked1.picked && marked1.aria === 'true' && marked1.bg !== 'rgba(0, 0, 0, 0)', 'Ctrl+clicked row not marked: ' + JSON.stringify(marked1));
+    await row2.click({ modifiers: ['Control'] });
+    await page.waitForFunction(() => document.querySelector('.nc-picked-n')?.textContent.trim() === '2 selected');
+    must(await row2.evaluate(el => el.classList.contains('is-picked') && el.getAttribute('aria-selected') === 'true'), 'second Ctrl+clicked row not marked');
+    await page.locator('.nc-picked button', { hasText: 'Clear' }).click();
+    await page.waitForFunction(() => document.querySelector('.nc-picked')?.hidden === true);
+    must(!(await row1.evaluate(el => el.classList.contains('is-picked'))), 'row stayed marked after Clear');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));

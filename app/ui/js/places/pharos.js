@@ -80,6 +80,11 @@ export function mount(main, route, ctx) {
   let sunrise = null;
   let sunriseWrap = null;
   let setup = null;
+  let lastKey = false;
+  const onAnyKey = () => { lastKey = true; };
+  const onAnyPtr = () => { lastKey = false; };
+  document.addEventListener('keydown', onAnyKey, true);
+  document.addEventListener('pointerdown', onAnyPtr, true);
 
   const scene = createPharosScene(canvas, {
     reducedMotion: reduced || pinnedTime != null || pinnedStation != null,
@@ -206,6 +211,7 @@ export function mount(main, route, ctx) {
 
   const stations = createPharosStations(root, {
     reduced,
+    isKeyboard: () => lastKey,
     onStation(idx) {
       root.dataset.station = String(idx);
       scene.setStation(idx);
@@ -246,8 +252,15 @@ export function mount(main, route, ctx) {
     scene.renderAt(pinnedTime);
   } else {
     if (trackFirstRun) noteProgress(1);
-    if (reduced) { showStill(0); scheduleReducedAdvance(); }
-    else scene.start(0);
+    if (reduced) {
+      showStill(0);
+      scheduleReducedAdvance();
+      requestAnimationFrame(() => {
+        if (phase === 'night' && stations.active === 0 && root.isConnected && (document.activeElement === document.body || !document.activeElement)) {
+          skip.focus({ preventScroll: true });
+        }
+      });
+    } else scene.start(0);
   }
 
   const advance = () => {
@@ -296,6 +309,18 @@ export function mount(main, route, ctx) {
     destroy() {
       clearTimeout(stepTimer);
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('keydown', onAnyKey, true);
+      document.removeEventListener('pointerdown', onAnyPtr, true);
+      if (phase === 'setup' && setup && !setup.leavingForImport) {
+        const nextSurf = state.route?.surface || '';
+        const nextArg = state.route?.arg || '';
+        const goingToApp = ['library', 'reader', 'studio', 'graph', 'morning'].includes(nextSurf)
+          || (nextSurf === 'human-memory' && nextArg !== 'movein');
+        if (goingToApp) {
+          setup.commitDefaults();
+          markDone();
+        }
+      }
       setup?.destroy();
       sunrise?.destroy();
       stations.destroy();

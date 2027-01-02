@@ -376,4 +376,39 @@ await t.runner.check('typing in a 100,000-word chapter stays fast and only re-pa
     ok(bench.avgMs < 50, `fast typing in 100k-word chapter: avg ${bench.avgMs}ms, max ${bench.maxMs}ms`);
   });
 
+  await t.runner.check('a space after a hidden closing sign does not sit at the start of a wrapped line', async () => {
+    const wrapped = await p.evaluate(() => {
+      const make = (span) => `Alpha beta gamma delta epsilon zeta eta theta iota ${span} while Hale set down the lantern near the wall.`;
+      const spans = ['<u>winter tide</u>', '*winter tide*', '**winter tide**', '==winter tide==', '~~winter tide~~', '<span class="smallcaps">winter tide</span>', '[[Ref|winter tide]]'];
+      openDoc(['Intro paragraph.', ...spans.map(make)].join('\n\n'));
+      const s = M.section(v.state, 0);
+      v.dispatch({ selection: { anchor: s.name } });
+      const page = document.querySelector('.writing-page');
+      const prevMeasure = page.style.getPropertyValue('--measure');
+      const lines = [...v.contentDOM.querySelectorAll('.cm-line.ed-p')].slice(1);
+      const padLeft = parseFloat(getComputedStyle(lines[0]).paddingLeft) || 0;
+      const bad = [];
+      try {
+        for (let w = 420; w <= 680; w += 1) {
+          page.style.setProperty('--measure', w + 'px');
+          lines.forEach((el, idx) => {
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let wn = null, wo = -1;
+            for (let n; (n = walk.nextNode());) { const i = n.data.indexOf('while'); if (i >= 0) { wn = n; wo = i; break; } }
+            if (!wn) return;
+            const r = document.createRange(); r.setStart(wn, wo); r.setEnd(wn, wo + 5);
+            const br = r.getBoundingClientRect(), lr = el.getBoundingClientRect();
+            const x = br.left - lr.left, y = br.top - lr.top;
+            if (y > 10 && x > padLeft + 1 && x < padLeft + 16) bad.push({ span: spans[idx], w, x: Math.round(x * 10) / 10 });
+          });
+        }
+      } finally {
+        if (prevMeasure) page.style.setProperty('--measure', prevMeasure);
+        else page.style.removeProperty('--measure');
+      }
+      return bad;
+    });
+    equal(wrapped, [], 'no leading space on wrapped lines after hidden closing signs');
+  });
+
 await t.finish();

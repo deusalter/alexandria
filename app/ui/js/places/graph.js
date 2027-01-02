@@ -12,12 +12,12 @@ import { h, picture } from '../dom.js';
 import { watchNames } from '../names.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
-import { commandFor, keyName, optionWrites, run } from '../commands.js';
+import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -226,6 +226,10 @@ const room = gid => {
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
   G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0, night: isNight() }, gid);
 };
+const graphRest = () => {
+  const which = document.querySelector('.gfoot-which');
+  return which?.getClientRects().length ? which : document.querySelector('.graph-stage');
+};
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
@@ -250,7 +254,8 @@ window.addEventListener('message', ev => {
     G.frame.blur();
     window.focus();
     // Asked for in Search, there was no such place: its line had gone.
-    (before?.isConnected && before !== document.body ? before : document.querySelector('.gfoot-which'))?.focus({ preventScroll: true });
+    const target = before?.isConnected && before !== document.body && before.getClientRects().length ? before : graphRest();
+    target?.focus({ preventScroll: true });
     return;
   }
   if (!G.shown || !card) return;
@@ -426,12 +431,12 @@ function forwardKeys(win) {
       return;
     }
     if (forwardingD || (searching() && e.key !== 'Escape')) return;
-    if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
-    if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
+    if (typing(e.target) && !heldKey(e)) return;
+    if (e.ctrlKey || e.metaKey) { const c = commandOf(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (e.altKey && e.key === 'ArrowRight') { stop(e); forward(); return; }
     if (e.key === 'BrowserBack' || e.key === 'BrowserForward') { stop(e); if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key'); return; }
-    if (!e.altKey && PLACES[e.key - 1]) { stop(e); go('#' + PLACES[e.key - 1].id); return; }
+    if (!e.altKey && PLACES[e.key - 1]) { stop(e); goPlace(PLACES[e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
@@ -506,24 +511,12 @@ function wide(on) {
   document.body.classList.toggle('graph-wide', on);
   place();
 }
-const drawings = () => {
-  const cur = G.gid || currentGraph();
-  return Object.values(GRAPHS).map(g => ({
-    label: g.name,
-    on: g.id === cur,
-    act: () => {
-      if (g.id !== cur) push(state.route.hash);
-      store.set('graph.' + state.theme, g.id);
-      hand.graphChosen();
-      if (worn()) wear(null);
-      if (state.route) {
-        state.route.restored = false;
-        state.route.state = null;
-      }
-      redraw({ keepScroll: false });
-    },
-  }));
-};
+export function chooseGraph(gid) {
+  if (!GRAPHS[gid]) return;
+  store.set('graph.' + state.theme, gid);
+  hand.graphChosen();
+  if (worn()) wear(null);
+}
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 // While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
@@ -597,26 +590,36 @@ export function mount(main, route, app) {
   if (!dayByDay) daysHere().catch(() => {});
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
   if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
-  const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
-  const which = h(
-    'button',
-    { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
-    h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
-    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
-    arrow(),
-  );
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  const which = made
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'mbt gfoot-which',
+          'data-worn': 'true',
+          onclick: e => openMenu(e.currentTarget, [{
+            label: hand.layout.laid.worn ? 'Step back' : 'Take off',
+            act: () => (hand.layout.laid.worn ? hand.stepBack() : takesOff()),
+          }]),
+        },
+        h('span', { class: 'gn' }, made.title),
+        h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
+        arrow(),
+      )
+    : null;
   const more = bare
       ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
       : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
     line = h('div', { class: 'gfoot even' }, which, more),
-    stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, line); // application: a screen reader hands the arrows over
+    stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph', tabindex: '-1' }, line); // application: a screen reader hands the arrows over
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = parts.graphCard(stage, tell, {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
-    onCloseFocus: () => which.focus({ preventScroll: true }),
+    onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
   });
   find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
@@ -635,7 +638,8 @@ export function mount(main, route, app) {
     page.append(days.el);
     onKey([' '], () => days.play());
   }
-  pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  const sameGraph = !rs?.gid || rs.gid === gid;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
@@ -649,7 +653,7 @@ export function mount(main, route, app) {
   let { theme, light } = state;
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
-    focus: () => which,
+    focus: () => graphRest(),
     snapshot() {
       if (pendingOpenSnap) {
         const snap = pendingOpenSnap;

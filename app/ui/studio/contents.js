@@ -79,7 +79,7 @@ export function makeContents(o) {
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
-  const commit = () => { const all = [...written]; written.clear(); for (const x of all) x.dispatchEvent(new Event('change')); };
+  const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -96,7 +96,11 @@ export function makeContents(o) {
     list.hidden = isNotes;
     if (isNotes) notes.show(focus); else { notes.hide(); if (focus) list.focus({ preventScroll: true }); }
   }
-  function syncDrawerFoot() { for (const k of ['versions', 'people', 'days']) footBtns[k].hidden = !hasTool[k]; }
+  function syncDrawerFoot() {
+    for (const k of ['versions', 'people', 'days']) footBtns[k].hidden = !hasTool[k];
+    const shown = Object.values(footBtns).filter((b) => !b.hidden).length;
+    drawerFoot.classList.toggle('two-rows', shown > 4);
+  }
   async function probeTools() {
     syncDrawerFoot(); if (!o.api || !o.msId) return; const gen = ++toolsGen;
     const [vers, ppl, dys] = await Promise.all([draft.versions().catch(() => []), o.total() > 0 ? o.api('GET', `/api/manuscripts/${encodeURIComponent(o.msId)}/people?now=1`).catch(() => null) : Promise.resolve(null), draft.days().catch(() => null)]);

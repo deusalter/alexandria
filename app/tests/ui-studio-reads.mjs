@@ -4,6 +4,8 @@
 import { equal, ok } from './helpers/studio.mjs';
 import { DRAFT, LINK, ONE, doc, head, line, put, settle, shown, readsSuite } from './helpers/studio-reads.mjs';
 
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+const ALT = process.platform === 'darwin' ? 'Control+Meta' : 'Alt';
 await readsSuite(({ check, open }) => [
 () => check('a chapter reads like prose: one line for its properties, no brackets, no sign of a callout', async () => {
   const { a, p } = await open();
@@ -33,7 +35,7 @@ await readsSuite(({ check, open }) => [
   equal(await line(p, 'stood'), LINK, 'past it they go again');
   await put(p, 'Ilse]] stood', 4); await p.keyboard.type('a');
   equal(await line(p, 'stood'), '[[Ilse Varnham|Ilsea]] stood at the wall, as in Tam Reed and the almanac.', 'typed inside');
-  await p.keyboard.press('Control+z'); equal(await doc(p).then((d) => d.includes('[[Ilse Varnham|Ilse]] stood')), true, 'undone');
+  await p.keyboard.press(`${MOD}+z`); equal(await doc(p).then((d) => d.includes('[[Ilse Varnham|Ilse]] stood')), true, 'undone');
   await put(p, 'Broken');
   equal(await line(p, 'stood'), LINK, 'away from it, words again');
   await p.waitForTimeout(1200); equal(a.files()['01'], ONE, 'the file is as it was');
@@ -50,7 +52,7 @@ await readsSuite(({ check, open }) => [
   await p.mouse.up();
   await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent.includes('[[People/Tam Reed]]')));
   await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(), a = d.indexOf('[[Ilse Varnham|'), b = d.indexOf('stood at'); v.dispatch({ selection: { anchor: a, head: b + 5 } }); v.focus(); });
-  await p.keyboard.press('Control+c');
+  await p.keyboard.press(`${MOD}+c`);
   equal(await p.evaluate(() => navigator.clipboard.readText()), '[[Ilse Varnham|Ilse]] stood', 'copied as in the file');
 }),
 
@@ -69,7 +71,7 @@ await readsSuite(({ check, open }) => [
 
 () => check('a chapter without a name is known in Contents by its words, not by the signs of a remark or a link', async () => {
   const { p } = await open(2);
-  await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here');
+  await p.keyboard.press(`${ALT}+c`); await p.waitForSelector('.desk-panel .pp-row.here');
   const rows = await p.locator('.desk-panel .pp-row').allInnerTexts();
   ok(rows.some((x) => x.includes('אמר אילזה לאיש')) && !rows.some((x) => /\[|\||!note/.test(x)), JSON.stringify(rows));
 }),
@@ -108,7 +110,7 @@ await readsSuite(({ check, open }) => [
   const { p } = await open();
   await put(p, 'Ilse]] stood', 1); await p.keyboard.press('Alt+Enter');
   await p.waitForFunction(() => document.querySelector('.desk-beside:not([hidden])')?.textContent.includes('Keeps the sluice'));
-  await p.keyboard.press('Alt+b');
+  await p.keyboard.press(`${ALT}+b`);
   await put(p, 'Broken');
   await p.locator('.writing-page .ed-link', { hasText: 'Ilse' }).click({ modifiers: ['Control'] });
   await p.waitForFunction(() => document.querySelector('.desk-beside:not([hidden])')?.textContent.includes('Keeps the sluice'));
@@ -116,11 +118,11 @@ await readsSuite(({ check, open }) => [
 
 () => check('what you write right behind the properties begins below them, and deleting never runs into them', async () => {
   const { a, p } = await open(3);
-  await put(p, 'Nobody rang'); await p.keyboard.press('Control+Backspace'); await p.waitForTimeout(1200);
+  await put(p, 'Nobody rang'); await p.keyboard.press(process.platform === 'darwin' ? 'Alt+Backspace' : 'Control+Backspace'); await p.waitForTimeout(1200);
   equal(a.files()['03'], DRAFT.chapters[2].text, 'nothing is deleted');
   await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(), at = d.indexOf('\n---\n\n# The ferry') + 4; v.dispatch({ selection: { anchor: at }, userEvent: 'select' }); v.focus(); });
   await p.keyboard.type('So.'); ok((await doc(p)).includes('\n---\n\nSo.\n\n# The ferry'), JSON.stringify(await doc(p)));
-  await p.keyboard.press('Control+z'); ok((await doc(p)).includes('\n---\n\n# The ferry'), 'one undo takes it back');
+  await p.keyboard.press(`${MOD}+z`); ok((await doc(p)).includes('\n---\n\n# The ferry'), 'one undo takes it back');
 }),
 
 ...[true, false].map((key) => () => check('letters put together from several keys go below the properties too' + (key ? '' : ', also when no key said that they come'), async () => {

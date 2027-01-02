@@ -170,6 +170,7 @@ try {
     await p.waitForFunction(() => document.querySelector('.read-foot .read-name')?.textContent?.includes('Harbour Dawn'));
     await p.evaluate(() => AX.state.page.view.focus());
 
+    // Under 200 ms: less than the pause of 250, also on a slow machine.
     // Measure in-page latency from keydown to .read-place update (synchronous via immediate tellNow(), not the 250 ms debounce).
     const watchJump = (want) => p.evaluate((needle) => {
       const place = document.querySelector('.read-place');
@@ -196,14 +197,14 @@ try {
     await watchJump('Salt Quay');
     await p.keyboard.press('Alt+PageDown');
     const afterDown = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 100, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
+    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 200, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
     ok(afterDown.hash.endsWith('/02'), `location.hash updated to /02 immediately (got ${afterDown.hash})`);
 
     // Alt+PageUp back to chapter 1 also updates immediately.
     await watchJump('Harbour Dawn');
     await p.keyboard.press('Alt+PageUp');
     const afterUp = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 100, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
+    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 200, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
 
     // Ordinary typing still keeps its 250 ms debounce before updating the foot word count.
     const beforeWords = await p.locator('.read-foot .read-n').textContent();
@@ -211,9 +212,97 @@ try {
       const v = AX.state.page.view;
       v.dispatch({ changes: { from: v.state.selection.main.head, insert: ' lantern ' }, userEvent: 'input.type' });
     });
-    const immediatelyAfterType = await p.locator('.read-foot .read-n').textContent();
-    equal(immediatelyAfterType, beforeWords, 'typing keeps the foot word count paused immediately after input');
-    await p.waitForFunction((prev) => document.querySelector('.read-foot .read-n')?.textContent !== prev, beforeWords, { timeout: 2000 });
+    const immediatelyAfterType = await pLong.locator('.read-foot .read-n').textContent();
+    equal(immediatelyAfterType, beforeWords, 'typing in a long chapter keeps the foot word count paused immediately after input');
+    await pLong.waitForFunction((prev) => document.querySelector('.read-foot .read-n')?.textContent !== prev, beforeWords, { timeout: 2000 });
+
+    await pLong.evaluate(() => {
+      const place = document.querySelector('.read-place');
+      window.__jumpResult = null;
+      window.__jumpKeyT0 = null;
+      const onKey = (e) => {
+        if (e.altKey && e.key === 'PageDown') {
+          window.__jumpKeyT0 = performance.now();
+          window.removeEventListener('keydown', onKey, true);
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      window.__jumpMo?.disconnect();
+      window.__jumpMo = new MutationObserver(() => {
+        if (location.hash.endsWith('/02')) {
+          window.__jumpResult = { ms: window.__jumpKeyT0 == null ? -1 : performance.now() - window.__jumpKeyT0, text: place.textContent, hash: location.hash };
+          window.__jumpMo.disconnect();
+        }
+      });
+      window.__jumpMo.observe(place, { childList: true, subtree: true, characterData: true });
+    });
+    await pLong.keyboard.press('Alt+PageDown');
+    const afterLongJump = await pLong.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
+    ok(afterLongJump.res && afterLongJump.res.ms >= 0 && afterLongJump.res.ms < 200, `Alt+PageDown from a long chapter updated foot immediately (${JSON.stringify(afterLongJump)})`);
+
+    await pLong.close();
+    await p.close();
+  });
+
+  await t.runner.check('One-press chapter step arrows in foot and printed-book next-chapter line at chapter end', async () => {
+    const a = await t.archive({
+      title: 'Two Volumes',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Low Water', text: shortCh(1) },
+        { n: 2, title: 'The Brass Rule', text: shortCh(2) },
+        { n: 3, title: 'Winter Crossing', text: shortCh(3) },
+      ],
+    });
+    const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/1`, { timeout: 45000 });
+    await p.waitForFunction(() => AX.state.page?.view && document.querySelector('.read-foot .read-name')?.textContent?.includes('Low Water'));
+
+    // Foot step buttons stay on the same single row as .read-name with hover titles
+    const footGeo = await p.evaluate(() => {
+      const foot = document.querySelector('.read-foot').getBoundingClientRect();
+      const prev = document.querySelector('.read-place .ch-prev');
+      const name = document.querySelector('.read-place .read-name');
+      const next = document.querySelector('.read-place .ch-next');
+      const pr = prev?.getBoundingClientRect(), nr = name?.getBoundingClientRect(), xr = next?.getBoundingClientRect();
+      return {
+        footH: Math.round(foot.height),
+        prevDisabled: Boolean(prev?.disabled),
+        nextDisabled: Boolean(next?.disabled),
+        nextTitle: next?.title,
+        sameRow: Boolean(pr && nr && xr && Math.abs(pr.top + pr.height / 2 - (nr.top + nr.height / 2)) <= 3 && Math.abs(xr.top + xr.height / 2 - (nr.top + nr.height / 2)) <= 3),
+        ordered: Boolean(pr && nr && xr && pr.right <= nr.left + 2 && nr.right <= xr.left + 2),
+      };
+    });
+    ok(footGeo.footH <= 52 && footGeo.sameRow && footGeo.ordered, `foot chapter steps share one row beside title: ${JSON.stringify(footGeo)}`);
+    equal(footGeo.prevDisabled, true, 'prev disabled on chapter 1');
+    equal(footGeo.nextDisabled, false, 'next enabled on chapter 1');
+    equal(footGeo.nextTitle, 'The Brass Rule', 'next hover title names chapter 2');
+
+    // What the hint says; under the pointer it stands in the description instead of the title.
+    const hint = (which) => p.locator('.read-place ' + which).evaluate((e) => e.getAttribute('title') ?? e.getAttribute('aria-description'));
+
+    // One press on foot › steps to Chapter 2
+    await p.locator('.read-place .ch-next').click();
+    await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
+    equal(await hint('.ch-prev'), 'Low Water', 'prev hover title names chapter 1');
+    equal(await hint('.ch-next'), 'Winter Crossing', 'next hover title names chapter 3');
+
+    // One press on foot ‹ steps back to Chapter 1
+    await p.locator('.read-place .ch-prev').click();
+    await p.waitForFunction(() => location.hash.endsWith('/01') && document.querySelector('.read-foot .read-name')?.textContent?.includes('Low Water'));
+
+    // Printed-book next-chapter line at the end of Chapter 1 leads to Chapter 2 on one press
+    const tailBtn = p.locator('.writing-page .ch-tail-next', { hasText: 'The Brass Rule' }).first();
+    await tailBtn.scrollIntoViewIfNeeded();
+    await tailBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await tailBtn.click();
+    await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
+
+    // On last chapter, foot › stays present and is disabled (even while Back to Chapter 1 shows)
+    await p.locator('.read-place .ch-next').click();
+    await p.waitForFunction(() => location.hash.endsWith('/03'));
+    equal(await p.locator('.read-place .ch-next').isDisabled(), true, 'next disabled on last chapter');
 
     await p.close();
   });

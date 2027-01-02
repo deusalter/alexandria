@@ -6,6 +6,7 @@
 //   3. Writing: light falls on an empty sheet beside the waiting mark, ready to quote; what you write
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
 import { api, refresh } from '../archive.js';
+import { isMac } from '../commands.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
 import { currentTheme } from '../themes.js';
@@ -129,7 +130,7 @@ async function keepNoteInArchive(rawContent, ownText = '') {
   return res?.note || null;
 }
 
-export function createPharosStations(root, { reduced = false, onStation, onDone } = {}) {
+export function createPharosStations(root, { reduced = false, isKeyboard = null, onStation, onDone } = {}) {
   const layer = h('div', { class: 'ph-stage', 'aria-live': 'polite' });
   root.append(layer);
 
@@ -218,7 +219,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
     let marked = false;
-    let keyboardAim = false;
+    let keyboardAim = Boolean(isKeyboard?.());
 
     const updateAim = (show = false) => {
       const vis = visibleSentences();
@@ -577,7 +578,7 @@ function engravedStar(name, isLit) {
 
     editor.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); finish(); }
-      else if (e.altKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quoteIntoSheet(); }
+      else if (!isMac && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quoteIntoSheet(); }
     });
     keyHandler = (e) => {
       if (saving) return true;
