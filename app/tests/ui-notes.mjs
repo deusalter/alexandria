@@ -371,7 +371,7 @@ try {
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
-    must(!has('Garden/Beds/Sunny wall.md'), 'it is still in its folder');
+    await waitForCondition(() => !has('Garden/Beds/Sunny wall.md'), 'it is still in its folder');
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');

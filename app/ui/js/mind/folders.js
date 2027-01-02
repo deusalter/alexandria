@@ -15,7 +15,7 @@ import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
 import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
-import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
+import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
@@ -80,6 +80,169 @@ export const forget = folder => {
   allFolderList = null;
   emit('notes:changed'); // Search asks again
 };
+
+/** Invalidates only the touched folders and their ancestors, leaving unrelated cached folders intact. */
+export const forgetFolders = (foldersToDrop, { deep = false } = {}) => {
+  firstFolder = null;
+  allFolderList = null;
+  for (const raw of foldersToDrop) {
+    const f = normFolder(raw);
+    levels.delete(f);
+    for (const anc of ancestorsOf(f)) levels.delete(anc);
+    levels.delete('');
+    if (deep && f) {
+      const prefix = f + '/';
+      for (const k of [...levels.keys()]) if (k === f || k.startsWith(prefix)) levels.delete(k);
+    }
+  }
+  emit('notes:changed');
+};
+
+// Serialized queue for move/trash/undo mutations so rapid consecutive moves and immediate Step back never race.
+let opQueue = Promise.resolve();
+let pendingOps = 0;
+let toastGen = 0;
+const dirtyFolders = new Set();
+let dirtyDeep = false;
+const pendingRemoved = new Set(); // paths optimistically moved away or trashed until server settles
+const pendingAdded = new Map(); // folder -> Map<path, noteEntry> optimistically moved into folder
+
+function enqueueOp(fn) {
+  pendingOps++;
+  const run = opQueue.then(fn, fn);
+  opQueue = run.then(() => {}, () => {});
+  return run.finally(() => { pendingOps--; });
+}
+
+function markDirty(foldersToMark, { deep = false } = {}) {
+  for (const f of foldersToMark) dirtyFolders.add(normFolder(f));
+  if (deep) dirtyDeep = true;
+}
+
+function flushDirty() {
+  if (pendingOps > 0 || !dirtyFolders.size) return;
+  const list = [...dirtyFolders], deep = dirtyDeep;
+  dirtyFolders.clear();
+  dirtyDeep = false;
+  forgetFolders(list, { deep });
+}
+
+function bumpFolderCount(folderPath, delta) {
+  if (!delta) return;
+  let cur = normFolder(folderPath);
+  while (cur) {
+    const par = normFolder(parent(cur));
+    const lvl = levels.get(par);
+    const row = lvl?.folders?.find(f => normFolder(f.path) === cur);
+    if (row) row.notes = Math.max(0, (row.notes || 0) + delta);
+    cur = par;
+  }
+}
+
+function sortLevel(lvl) {
+  lvl.folders.sort((a, b) => onlyPictures(a) - onlyPictures(b));
+  lvl.files = byName(lvl.files, f => called(f.name));
+  lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
+}
+
+function removeFromLevel(folderPath, itemPath, isFolder) {
+  const lvl = levels.get(normFolder(folderPath));
+  if (!lvl) return null;
+  const list = isFolder ? lvl.folders : isNote(itemPath) ? lvl.notes : lvl.files;
+  const idx = list.findIndex(x => x.path === itemPath);
+  if (idx < 0) return null;
+  return list.splice(idx, 1)[0];
+}
+
+function insertIntoLevel(folderPath, entry, isFolder) {
+  const lvl = levels.get(normFolder(folderPath));
+  if (!lvl || !entry) return;
+  const list = isFolder ? lvl.folders : isNote(entry.path) ? lvl.notes : lvl.files;
+  if (!list.some(x => x.path === entry.path)) {
+    list.push(entry);
+    sortLevel(lvl);
+  }
+}
+
+function patchMoveItem(from, to, isFolder) {
+  const fromDir = normFolder(parent(from)), toDir = normFolder(parent(to));
+  const base = to.split('/').pop();
+  const removed = removeFromLevel(fromDir, from, isFolder);
+  const delta = isFolder ? (removed?.notes || 0) : (isNote(from) ? 1 : 0);
+  const movedEntry = removed
+    ? { ...removed, path: to, name: base, ...(isFolder ? {} : { folder: toDir }) }
+    : (isFolder
+      ? { path: to, name: base, notes: 0, pictures: 0, attachments: 0 }
+      : { path: to, name: base, title: stem(to), folder: toDir });
+  insertIntoLevel(toDir, movedEntry, isFolder);
+  if (fromDir !== toDir && delta) {
+    bumpFolderCount(fromDir, -delta);
+    bumpFolderCount(toDir, delta);
+  }
+  const shiftedSublevels = [];
+  if (isFolder) {
+    const fromNorm = normFolder(from), toNorm = normFolder(to), prefix = fromNorm + '/';
+    for (const [k, v] of [...levels.entries()]) {
+      if (k === fromNorm || k.startsWith(prefix)) {
+        const nk = toNorm + k.slice(fromNorm.length);
+        shiftedSublevels.push([k, nk]);
+        levels.delete(k);
+        levels.set(nk, v);
+      }
+    }
+  }
+  pendingRemoved.add(from);
+  let map = pendingAdded.get(toDir);
+  if (!map) pendingAdded.set(toDir, (map = new Map()));
+  map.set(to, { ...movedEntry, _isFolder: isFolder });
+  return { from, to, isFolder, fromDir, toDir, removed, movedEntry, delta, shiftedSublevels, reverted: false };
+}
+
+function settleMovePatch(p) {
+  pendingRemoved.delete(p.from);
+  const map = pendingAdded.get(p.toDir);
+  if (map) {
+    map.delete(p.to);
+    if (!map.size) pendingAdded.delete(p.toDir);
+  }
+}
+
+function revertMoveItem(p) {
+  if (!p || p.reverted) return;
+  p.reverted = true;
+  settleMovePatch(p);
+  removeFromLevel(p.toDir, p.to, p.isFolder);
+  if (p.removed) insertIntoLevel(p.fromDir, p.removed, p.isFolder);
+  else {
+    const base = p.from.split('/').pop();
+    insertIntoLevel(p.fromDir, { ...p.movedEntry, path: p.from, name: base, ...(p.isFolder ? {} : { folder: p.fromDir }) }, p.isFolder);
+  }
+  if (p.fromDir !== p.toDir && p.delta) {
+    bumpFolderCount(p.toDir, -p.delta);
+    bumpFolderCount(p.fromDir, p.delta);
+  }
+  for (const [oldK, newK] of p.shiftedSublevels) {
+    const v = levels.get(newK);
+    if (v) { levels.delete(newK); levels.set(oldK, v); }
+  }
+}
+
+function patchTrashItem(path, isFolder) {
+  const dir = normFolder(parent(path));
+  const removed = removeFromLevel(dir, path, isFolder);
+  const delta = isFolder ? (removed?.notes || 0) : (isNote(path) ? 1 : 0);
+  if (delta) bumpFolderCount(dir, -delta);
+  pendingRemoved.add(path);
+  return { path, isFolder, dir, removed, delta, reverted: false };
+}
+
+function revertTrashItem(p) {
+  if (!p || p.reverted) return;
+  p.reverted = true;
+  pendingRemoved.delete(p.path);
+  if (p.removed) insertIntoLevel(p.dir, p.removed, p.isFolder);
+  if (p.delta) bumpFolderCount(p.dir, p.delta);
+}
 let moving = null, // array of { path, isFolder } being moved, or null
   movingFocusDest = false,
   movingQuery = '',
@@ -188,11 +351,19 @@ async function level(folder, again) {
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
     trail: tree.trail || [],
-    folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
-    files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
-    notes: byName((tree.files || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
+    folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
+    files: byName((tree.files || []).filter(f => !isNote(f.path) && !pendingRemoved.has(f.path)), f => called(f.name)),
+    notes: byName((tree.files || []).filter(n => isNote(n.path) && !pendingRemoved.has(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
+  const added = pendingAdded.get(key);
+  if (added?.size) {
+    for (const entry of added.values()) {
+      const list = entry._isFolder ? it.folders : isNote(entry.path) ? it.notes : it.files;
+      if (!list.some(x => x.path === entry.path)) list.push(entry);
+    }
+    sortLevel(it);
+  }
   levels.set(key, it);
   return it;
 }
@@ -1423,31 +1594,42 @@ async function applyMoveRecord({ from, to, isFolder }) {
   renamed(place => newName(place, { from, to }));
   casts?.castMoved(from, to);
 }
-async function undoBatch(completed) {
+async function undoBatch(completed, { alreadyReverted = false } = {}) {
   const portraits = cast().catch(() => null);
   await openPage?.save?.();
+  const revPatches = alreadyReverted ? [] : [...completed].reverse().map(it => patchMoveItem(it.to, it.from, it.isFolder));
+  if (!alreadyReverted) openPage?.redrawColumn?.().catch(() => {});
   const undone = [];
   let anyFollowed = false, failedErr = null;
-  for (const it of [...completed].reverse()) {
-    const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
-      one = { over: false };
-    one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
-    moves.push(one);
-    try {
-      const done = await posted;
-      await portraits;
-      await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
-      undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
-      if (done.followed) anyFollowed = true;
-    } catch (e) {
-      failedErr = e;
+  await enqueueOp(async () => {
+    for (let i = 0; i < completed.length; i++) {
+      const it = completed[completed.length - 1 - i];
+      const p = revPatches[i];
+      const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
+        one = { over: false };
+      one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
+      moves.push(one);
+      try {
+        const done = await posted;
+        await portraits;
+        await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+        if (p) settleMovePatch(p);
+        markDirty([parent(it.to), parent(it.from)], { deep: it.isFolder });
+        undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+        if (done.followed) anyFollowed = true;
+      } catch (e) {
+        if (p) revertMoveItem(p);
+        failedErr = e;
+      }
     }
-  }
+  });
   if (!undone.length) {
     if (failedErr) failed(failedErr);
+    openPage?.redrawColumn?.().catch(() => {});
+    openPage?.redrawFolder?.().catch(() => {});
     return;
   }
-  forget();
+  flushDirty();
   if (anyFollowed) refresh().catch(e => console.error(e));
   await openPage?.shift?.();
   const cur = openPage;
@@ -1472,7 +1654,7 @@ async function undoBatch(completed) {
   toast(failedErr ? 'Some items could not be put back.' : 'Put back.');
 }
 async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
-  const here = openPage, portraits = cast().catch(() => null);
+  const here = openPage, startHash = location.hash, portraits = cast().catch(() => null);
   const dest = normFolder(destFolder);
   const plan = pruneNested(items).filter(it => {
     const p = normFolder(it.path);
@@ -1484,40 +1666,92 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     return [];
   }
   await openPage?.save?.(); // the last words go with it
+
+  // Show the move immediately (< 100 ms) from cached folder levels, then run server moves sequentially.
+  const patches = plan.map(it => {
+    const name = it.path.split('/').pop(), to = (dest ? dest + '/' : '') + name;
+    return patchMoveItem(it.path, to, it.isFolder);
+  });
+  const hadMoveBanner = Boolean(openPage?.col?.querySelector('.nc-dest'));
+  if (hadMoveBanner) drawnAgain();
+  else if (openPage?.page?.isConnected) {
+    openPage.redrawColumn?.().catch(() => {});
+    for (const it of plan) {
+      const rowEl = openPage.leaf?.querySelector(`.fp-row[data-id="${CSS.escape(it.path)}"]`);
+      if (rowEl && normFolder(openPage.folder) === normFolder(parent(it.path))) rowEl.remove();
+    }
+  }
+
+  const destLabel = dest ? dest.split('/').pop() : 'Notes';
+  const allNotesPlan = plan.every(x => !x.isFolder);
+  const initialMsg = plan.length === 1
+    ? `Moved “${stem(plan[0].path)}” to ${destLabel}.`
+    : `Moved ${plan.length} ${allNotesPlan ? 'notes' : 'items'} to ${destLabel}.`;
+
+  let steppedBack = false;
   const completed = [];
   const updatedNotePaths = new Set(), updatedBeyondPaths = new Set();
   let anyFollowed = false, failedErr = null;
-  for (const it of plan) {
-    const name = it.path.split('/').pop(),
-      to = (dest ? dest + '/' : '') + name;
-    const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
-      one = { over: false };
-    one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
-    moves.push(one);
-    try {
-      const done = await posted;
-      await portraits;
-      await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
-      completed.push({ from: it.path, to, isFolder: it.isFolder, undoId: done.undoId || null });
-      for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
-      for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
-      if (done.followed) anyFollowed = true;
-    } catch (e) {
-      failedErr = e;
+  let resolveServer;
+  const serverDone = new Promise(r => (resolveServer = r));
+
+  const onStepBack = () => {
+    if (steppedBack) return;
+    steppedBack = true;
+    for (const p of [...patches].reverse()) revertMoveItem(p);
+    openPage?.redrawColumn?.().catch(() => {});
+    openPage?.redrawFolder?.().catch(() => {});
+    serverDone.then(() => {
+      if (completed.length) void undoBatch(completed, { alreadyReverted: true });
+    });
+  };
+  const myToast = ++toastGen;
+  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
+
+  await enqueueOp(async () => {
+    for (let i = 0; i < plan.length; i++) {
+      const it = plan[i], p = patches[i];
+      const name = it.path.split('/').pop(),
+        to = (dest ? dest + '/' : '') + name;
+      const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
+        one = { over: false };
+      one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
+      moves.push(one);
+      try {
+        const done = await posted;
+        await portraits;
+        await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
+        settleMovePatch(p);
+        markDirty([parent(it.path), dest], { deep: it.isFolder });
+        completed.push({ from: it.path, to, isFolder: it.isFolder, undoId: done.undoId || null });
+        for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+        for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
+        if (done.followed) anyFollowed = true;
+      } catch (e) {
+        revertMoveItem(p);
+        failedErr = e;
+      }
     }
-  }
+  });
+  resolveServer();
+
+  if (steppedBack) return completed;
+
   if (!completed.length) {
+    flushDirty();
     if (failedErr) failed(failedErr);
-    if (here && here.page?.isConnected) drawnAgain();
+    if (openPage && openPage.page?.isConnected) {
+      await Promise.all([openPage.redrawColumn?.(), openPage.redrawFolder?.()]).catch(() => {});
+    }
     return [];
   }
-  forget();
+  flushDirty();
   if (anyFollowed) refresh().catch(e => console.error(e));
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
   if (openMoved && completed.length === 1) {
     const only = completed[0];
-    if (openPage === here) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
+    if (location.hash === startHash && openPage?.page?.isConnected) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
     else if (openPage && !openPage.shift) follow(openPage, only);
     else {
       openPage?.redrawColumn?.().catch(() => {});
@@ -1543,15 +1777,16 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       if (openPage.col?.querySelector('.nc-dest')) drawnAgain();
     }
   }
-  const destLabel = dest ? dest.split('/').pop() : 'Notes';
   const allNotes = completed.every(x => !x.isFolder);
   const totalLinks = updatedNotePaths.size + updatedBeyondPaths.size, anyBeyond = updatedBeyondPaths.size > 0;
-  let msg = completed.length === 1
-    ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
-    : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
-  if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
-  if (failedErr) msg += ' Some could not be moved.';
-  toast(msg, 12000, { label: 'Step back', run: () => undoBatch(completed) });
+  if ((totalLinks || failedErr || completed.length !== plan.length) && myToast === toastGen) {
+    let msg = completed.length === 1
+      ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
+      : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
+    if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
+    if (failedErr) msg += ' Some could not be moved.';
+    toast(msg, 12000, { label: 'Step back', run: onStepBack });
+  }
   return completed;
 }
 async function putHere(P) {
@@ -1573,25 +1808,71 @@ function drawnAgain() {
   if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
 }
 export async function throwAway(path, then) {
-  const from = openPage;
+  const from = openPage, wasHash = location.hash;
   try {
     await openPage?.save?.();
-    const { trashed } = await api('POST', '/api/notes/trash', { path });
-    clearLastOpened(path);
-    const open = readOpen();
-    let pruned = false;
-    for (const p of [...open]) if (p === path || p.startsWith(path + '/')) { open.delete(p); pruned = true; }
-    if (pruned) writeOpen(open);
-    forget();
-    if (openPage === from) go(then, { replace: true });
-    sayUndo('In the trash.', async () => {
-      const here = openPage; // none when you have left your notes: you are not brought back
-      const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
-      forget();
-      if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
-    }, 'trash:' + trashed.id);
   } catch (e) {
     failed(e);
+    return;
+  }
+  const dir = normFolder(parent(path));
+  const isFolder = Boolean(levels.get(dir)?.folders?.some(f => f.path === path)) || (!isNote(path) && !/\.[a-z0-9]+$/i.test(path.split('/').pop()));
+  const prevOpen = readOpen();
+  const patch = patchTrashItem(path, isFolder);
+  clearLastOpened(path);
+  const open = new Set(prevOpen);
+  let pruned = false;
+  for (const p of [...open]) if (p === path || p.startsWith(path + '/')) { open.delete(p); pruned = true; }
+  if (pruned) writeOpen(open);
+
+  if (openPage === from) {
+    if (location.hash === then) {
+      openPage?.redrawColumn?.().catch(() => {});
+      const rowEl = openPage?.leaf?.querySelector(`.fp-row[data-id="${CSS.escape(path)}"]`);
+      if (rowEl) rowEl.remove();
+    } else {
+      go(then, { replace: true });
+    }
+  } else {
+    openPage?.redrawColumn?.().catch(() => {});
+  }
+
+  const myToast = ++toastGen, pendingKey = 'trash-pending:' + myToast;
+  let undone = false;
+  const trashReq = enqueueOp(() => api('POST', '/api/notes/trash', { path }));
+  sayUndo('In the trash.', async () => {
+    if (undone) return;
+    undone = true;
+    const here = openPage; // none when you have left your notes: you are not brought back
+    revertTrashItem(patch);
+    if (pruned) writeOpen(prevOpen);
+    openPage?.redrawColumn?.().catch(() => {});
+    const res = await trashReq.catch(() => null);
+    if (!res?.trashed) return;
+    const { restored } = await enqueueOp(() => api('POST', '/api/notes/trash/restore', { id: res.trashed.id }));
+    markDirty([parent(restored.path)], { deep: restored.isDir });
+    flushDirty();
+    if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
+    else openPage?.redrawColumn?.().catch(() => {});
+  }, pendingKey);
+
+  try {
+    const res = await trashReq;
+    if (!undone && res?.trashed?.id) rekeyToast(pendingKey, 'trash:' + res.trashed.id);
+    pendingRemoved.delete(path);
+    markDirty([dir], { deep: isFolder });
+    flushDirty();
+  } catch (e) {
+    if (undone) return;
+    revertTrashItem(patch);
+    if (pruned) writeOpen(prevOpen);
+    failed(e);
+    if (openPage && location.hash === then && wasHash !== then) {
+      go(wasHash, { replace: true });
+    } else {
+      openPage?.redrawColumn?.().catch(() => {});
+      openPage?.redrawFolder?.().catch(() => {});
+    }
   }
 }
 
@@ -1755,8 +2036,10 @@ export async function contents(P) {
     asked += notes.length;
     come.set(P.folder, asked);
     const left = total - asked;
+    const extra = [...(pendingAdded.get(normFolder(P.folder))?.values() || [])].filter(a => !notes.some(n => n.path === a.path));
+    const shown = [...extra, ...notes.filter(n => !pendingRemoved.has(n.path))];
     return [
-      ...notes
+      ...shown
         .filter(n => isNote(n.path))
         .map(n => {
           const now = n.mtimeMs ? when(n.mtimeMs) : '',
