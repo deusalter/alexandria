@@ -13,6 +13,7 @@ import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { parseConflictFilename } from '../server/sync/names.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
+import { setIdenticalCopyQuietMs } from '../server/sync/identical-hold.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -207,7 +208,8 @@ try {
       '# Tide\n\nHigh water at six.\nThe quay stones were dark.\nBoats rocked on their ropes.\nLanterns burned in the fog.\nMac evening sentence.\n',
       'utf8'
     );
-    // Two empty files with Mac suffix still clean up as identical
+    // Two empty files with Mac suffix are hidden from conflicts at once and wait on disk
+    // until two separate passes past the quiet hold before retiring.
     await atomicWriteFile(path.join(peerDir, 'memory', 'notes', 'Blank.md'), '', 'utf8');
     await atomicWriteFile(path.join(peerDir, 'memory', 'notes', 'Blank-Elenas-MacBook-Pro.md'), '', 'utf8');
 
@@ -219,7 +221,16 @@ try {
         'memory/notes/Tide-Elenas-MacBook-Pro.md',
       ]
     );
-    assert.equal(await fs.stat(path.join(peerDir, 'memory', 'notes', 'Blank-Elenas-MacBook-Pro.md')).then(() => true, () => false), false);
+    assert.equal(await fs.stat(path.join(peerDir, 'memory', 'notes', 'Blank-Elenas-MacBook-Pro.md')).then(() => true, () => false), true);
+
+    setIdenticalCopyQuietMs(25);
+    try {
+      await new Promise((r) => setTimeout(r, 40));
+      await reconcileSyncArchive(peerDir, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(await fs.stat(path.join(peerDir, 'memory', 'notes', 'Blank-Elenas-MacBook-Pro.md')).then(() => true, () => false), false);
+    } finally {
+      setIdenticalCopyQuietMs(null);
+    }
 
     srv = await startServer({ archiveDir: peerDir, port: 0 });
     listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {

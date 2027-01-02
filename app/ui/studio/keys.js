@@ -5,6 +5,7 @@ import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemir
 import { indexAt, places, propsEnd, section, unseen } from './text.js';
 import { opened } from './caret.js';
 import { DEF, LEAD, lines, pieces } from './setting.js';
+import { signedNote } from './word-note.js';
 import { shift } from './shift.js';
 import { toggleFormat } from './format.js';
 
@@ -74,17 +75,78 @@ function softBreak({ state: st, dispatch }) {
   const { here } = around(st, st.selection.main.from); if (here.e) return enter({ state: st, dispatch });
   dispatch(st.update(st.replaceSelection('\n' + (here.kind === 'q' ? '> ' : '')), { userEvent: 'input', scrollIntoView: true })); return true;
 }
-// A footnote's number, or the mark of a note to self, is chosen first and goes with the second press, with its words.
+// A footnote's number, or the mark of a note to self (or Word comment chain), is chosen first and goes with the second press.
 function sign({ state: st, dispatch }, side) {
   const { empty, head } = st.selection.main, l = st.doc.lineAt(head); if (!empty) return false;
-  const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
-  dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
+  const list = pieces(l.text, l.from);
+  for (const x of list) {
+    if (x.kind !== 'ref' && !(x.kind === 'note' && !x.text.startsWith('ax-'))) continue;
+    let to = x.to;
+    const ends = [x.to];
+    if (x.kind === 'note' && x.text.startsWith('Word')) {
+      const signed = signedNote(x.text, l.text.slice(x.to - l.from));
+      if (signed?.parent != null) {
+        const replyEnd = x.to + signed.endLength;
+        if (side === 'from' && x.from === head) {
+          dispatch(st.update({ selection: { anchor: replyEnd, head: x.from }, userEvent: 'select' }));
+          return true;
+        }
+        continue;
+      }
+      if (signed) {
+        to = x.to + signed.endLength;
+        ends.push(to);
+        for (const q of list) {
+          if (q.from < to) continue;
+          if (q.from > to) break;
+          if (q.kind !== 'note' || !q.text.startsWith('Word')) break;
+          const reply = signedNote(q.text, l.text.slice(q.to - l.from));
+          if (!reply || reply.parent == null) break;
+          ends.push(q.to);
+          to = q.to + reply.endLength;
+          ends.push(to);
+        }
+      }
+    }
+    if (side === 'to' ? ends.includes(head) : x.from === head) {
+      dispatch(st.update({ selection: side === 'to' ? { anchor: x.from, head: to } : { anchor: to, head: x.from }, userEvent: 'select' }));
+      return true;
+    }
+  }
+  return false;
+}
+function wordAnchorDeletes(st, from, to) {
+  const slice = st.doc.sliceString(from, to), endKeys = new Set();
+  for (const m of slice.matchAll(/<!-- ax-word-end (\d+) /g)) endKeys.add(m[1]);
+  if (!endKeys.size) return null;
+  const lo = Math.max(0, from - 65536);
+  const before = st.doc.sliceString(lo, to);
+  const stacks = new Map(), extra = [], used = new Set();
+  for (const m of before.matchAll(/<!-- ax-word-(start|end) (\d+)(?: [^>]*?)? -->/g)) {
+    const kind = m[1], key = m[2];
+    if (!endKeys.has(key)) continue;
+    const a = lo + m.index, b = a + m[0].length;
+    if (kind === 'start') {
+      let list = stacks.get(key);
+      if (!list) stacks.set(key, list = []);
+      list.push({ from: a, to: b });
+    } else {
+      const start = stacks.get(key)?.pop();
+      if (a >= from && b <= to && start && (start.to <= from || start.from >= to) && !used.has(start.from)) {
+        used.add(start.from);
+        extra.push(start);
+      }
+    }
+  }
+  return extra.length ? [{ from, to }, ...extra].sort((a, b) => a.from - b.from) : null;
 }
 // Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, a footnote, or a heading
 // that is not shown. The
 // number of an item goes whole, as a dash does, and those below count back.
 function back({ state: st, dispatch }) {
-  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, unseen, lead } = around(st, r.head), l = here.line;
+  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main;
+  if (!r.empty) { const changes = wordAnchorDeletes(st, r.from, r.to); if (!changes) return false; dispatch(st.update({ changes, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
+  const { here, before, notes, unseen, lead } = around(st, r.head), l = here.line;
   const it = here.li && inList(st, r.head)?.it; if (it?.n && it.x.line.from === l.from && r.head === l.from + it.m[0].length) { dispatch(st.update({ changes: [{ from: l.from, to: r.head }, ...countOn(st, it, l, it.n - 1)], userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
@@ -94,7 +156,9 @@ function back({ state: st, dispatch }) {
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
 }
 function ahead({ state: st, dispatch }) {
-  if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
+  if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main;
+  if (!r.empty) { const changes = wordAnchorDeletes(st, r.from, r.to); if (!changes) return false; dispatch(st.update({ changes, userEvent: 'delete.forward', scrollIntoView: true })); return true; }
+  const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
   let n = l.number + 1, notes = false, next = null;
   for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def' || x.kind === 'again'; }
   if (!next || next.e || notes || around(st, r.head).here.e) return true;
@@ -118,8 +182,8 @@ function all({ state: st, dispatch }) {
 export const curl = Facet.define({ combine: (v) => v[0] ?? true });
 const curly = EditorView.inputHandler.of((view, from, to, text) => {
   const st = view.state; if (!st.facet(curl) || view.composing || !['"', "'", '-'].includes(text) || from <= propsEnd(st, section(st, indexAt(st, from)))) return false;   // properties are written plain
-  const before = st.doc.sliceString(Math.max(0, from - 1), from), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(st.doc.sliceString(st.doc.lineAt(from).from, from)), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(st.doc.sliceString(Math.max(0, from - 2), from - 1))));
-  if (text === '-') { const typed = st.doc.sliceString(st.doc.lineAt(from).from, from); if (before !== '-' || /^\s*-+$|<!-$|<!--(?!.*-->)/.test(typed)) return false; }   // a rule, or a note to self written by hand
+  const rawBefore = st.doc.sliceString(st.doc.lineAt(from).from, from), visibleBefore = rawBefore.replace(/<!--[\s\S]*?-->/g, ''), before = visibleBefore.slice(-1), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(visibleBefore), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(visibleBefore.slice(-2, -1))));
+  if (text === '-') { if (rawBefore.slice(-1) !== '-' || /^\s*-+$|<!-$|<!--(?!.*-->)/.test(rawBefore)) return false; }   // a rule, or a note to self written by hand
   const now = text === '"' ? (opens ? '“' : '”') : text === "'" ? (opens ? '‘' : '’') : '—';
   view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
   view.dispatch({ changes: { from: text === '-' ? from - 1 : from, to: from + 1, insert: now }, selection: { anchor: (text === '-' ? from - 1 : from) + 1 }, userEvent: 'input.curl', annotations: isolateHistory.of('before'), scrollIntoView: true }); return true;

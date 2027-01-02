@@ -97,6 +97,15 @@ export const routes = [
   },
   {
     method: 'GET',
+    path: '/api/works/:id/backlinks',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const { getBookBacklinks } = await import('../notes/book-links.mjs');
+      sendJson(res, 200, await getBookBacklinks(archiveDir, params.id));
+    },
+  },
+  {
+    method: 'GET',
     path: '/api/collections',
     async handler(_req, res, { archiveDir, sendJson }) {
       const result = await listCollectionsAndTags(archiveDir);

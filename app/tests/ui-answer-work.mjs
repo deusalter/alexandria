@@ -18,16 +18,28 @@ const teamLastTime = p => p.evaluate(async () => {
 });
 
 await run([
-  () => check('quick Enter waits for the Studio plan and still means Work', async () => {
+  () => check('quick Enter on an edit request waits for the Studio plan and means Work; a plain question goes to Answer at once', async () => {
     const a = await studio(), { p } = a, wait = held();
     await p.route('**/asked/plan', async r => { await wait.wait(); await r.continue(); });
     await nav.clickHead(p, '#ask');
-    await p.fill('.thr-ask', 'Count all the carts.');
+    equal(await primary(p), 'Answer', 'Studio opens on Answer, not Work');
+    equal(await p.isVisible('.thr-mode'), false, 'Change it / Show me first stays hidden on open');
+    await p.fill('.thr-ask', 'What is Bram hiding?');
+    equal(await primary(p), 'Answer', 'plain question keeps Answer primary');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.dl-work');
+    equal(a.text(2), TWO, 'plain question never touches the chapter');
+    equal(a.said.seen.length, 1, 'answered read-only');
+    await p.click('.dl-close');
+
+    await nav.clickHead(p, '#ask');
+    await p.fill('.thr-ask', 'Tighten the opening sentence.');
+    equal(await primary(p), 'Work', 'edit request switches Enter to Work');
     await p.press('.thr-ask', 'Enter');
     wait.go();
     await p.waitForSelector('.thr[data-state=done]');
-    equal(a.record().ask, 'Count all the carts.', 'one job');
-    equal(a.said.seen.length, 1, 'only Work');
+    equal(a.record().ask, 'Tighten the opening sentence.', 'one Work job');
+    equal(a.said.seen.length, 2, 'sent once as Work');
   }),
   () => check('a copied question is still subject to what you closed', async () => {
     const a = await studio(), { p } = a;
@@ -63,9 +75,11 @@ await run([
       v.focus();
     });
     await field(p);
-    equal(await primary(p), 'Work', 'Studio starts with Work');
+    equal(await primary(p), 'Answer', 'Studio opens on Answer');
+    equal(await p.isVisible('.thr-mode'), false, 'Change it stays hidden until a change is asked');
     await p.fill('.thr-ask', 'Why does the tally matter?');
-    await p.click('.thr-answer');
+    equal(await primary(p), 'Answer', 'question keeps Answer on Enter');
+    await p.press('.thr-ask', 'Enter');
     await p.waitForSelector('.dl-work');
     equal(a.text(2), TWO, 'the text stands');
     equal(a.said.seen.length, 1, 'one answer');
@@ -80,21 +94,52 @@ await run([
     equal(a.record().about.part.words, 'The horse ate a hat.', 'same place');
     ok(a.record().source.replyToTurnId, 'the earlier reply is recorded');
   }),
-  () => check('the foot and top use the same choice on return', async () => {
-    const { p } = await studio();
+  () => check('words decide between Answer and Work in both foot and top Ask, never stuck on Work', async () => {
+    const a = await studio(), { p } = a;
     await p.click('.read-foot button:text-is("Ask")');
-    await p.fill('.thr-ask', 'How late is it?');
-    await p.click('.thr-answer');
-    await p.waitForSelector('.dl-work');
-    await p.click('.dl-close');
+    await p.waitForSelector('.thr-with button');
+    equal(await primary(p), 'Answer', 'foot Ask opens on Answer');
+    await p.fill('.thr-ask', 'Tighten the crossing line.');
+    equal(await primary(p), 'Work', 'edit words flip primary to Work');
+    equal(await p.isVisible('.thr-mode'), true, 'Change it / Show me first appears for Work');
+    equal(await p.getAttribute('.thr-mode .thr-direct', 'aria-checked'), 'true', 'direct change remains default for Work');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.thr[data-state=done]');
     await teamLastTime(p);
     await field(p);
-    equal(await primary(p), 'Answer', 'the last choice');
-    await p.fill('.thr-ask', 'And at the crossing?');
+    equal(await primary(p), 'Answer', 'next Ask opens back on Answer, never stuck on Work or Team');
+    equal(await p.isVisible('.thr-mode'), false, 'Change it hidden again on open');
+    await p.fill('.thr-ask', 'What is Bram hiding?');
+    equal(await primary(p), 'Answer', 'plain question stays Answer after a Work job');
     await p.press('.thr-ask', 'Enter');
     await p.waitForSelector('.dl-work');
+    equal(a.text(2), TWO, 'plain question leaves chapter untouched');
+    await p.click('.dl-close');
+
+    // A question beginning with a verb ("cut the last line or not?") or opinion ("Would you cut this line?") stays Answer.
+    for (const q of ['cut the last line or not?', 'Would you cut this line?']) {
+      await field(p);
+      await p.fill('.thr-ask', q);
+      equal(await primary(p), 'Answer', `${q} stays Answer`);
+      equal(await p.isVisible('.thr-mode'), false, `Change it stays hidden for ${q}`);
+      await p.press('.thr-ask', 'Enter');
+      await p.waitForSelector('.dl-work');
+      equal(a.text(2), TWO, `${q} leaves chapter untouched`);
+      await p.click('.dl-close');
+    }
+
+    // With Team chosen, a plain question still goes out as Answer and never changes the chapter.
+    await field(p);
+    await p.click('.thr-together');
+    await p.waitForSelector('.thr-together[aria-checked=true]');
+    await p.fill('.thr-ask', 'What is Bram hiding?');
+    equal(await primary(p), 'Answer', 'Team with a plain question keeps Answer primary');
+    equal(await p.isVisible('.thr-mode'), false, 'Team with a plain question hides Change it');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.dl-work');
+    equal(a.text(2), TWO, 'Team with a plain question leaves chapter untouched');
   }),
-  () => check('Ask in a project note starts with Answer and remembers Work', async () => {
+  () => check('Ask in a project note lets your words decide and keeps explicit Work click', async () => {
     const a = await open({ answer, at: INES, ready: p => p.waitForSelector('.ns-work:not([hidden])') }), { p } = a;
     await teamLastTime(p);
     await field(p);
@@ -104,7 +149,9 @@ await run([
     await p.waitForSelector('.thr[data-state=done]');
     equal(a.record().about.path, 'The Salt Assize/People/Ines.md', 'that note');
     await field(p);
-    equal(await primary(p), 'Work', 'last choice on a note');
+    equal(await primary(p), 'Answer', 'next Ask in a note still opens on Answer');
+    await p.fill('.thr-ask', 'Update Ines with the tally.');
+    equal(await primary(p), 'Work', 'edit request in a note flips Enter to Work');
   }),
   () => check('Reader brings a reply to the project as a draft and rechecks the book before sending', async () => {
     const a = await studio(), { p } = a;
@@ -195,6 +242,8 @@ await run([
     await p.locator('.thr-asking .thr-with button').first().click();
 
     // 2. Slow /asked/plan arriving after switching to Show me first must not overwrite the saved choice.
+    await p.fill('.thr-ask', 'Tighten this paragraph.');
+    await p.waitForSelector('.thr-mode:not([hidden])');
     const slowPlan = held();
     let heldOnce = false;
     await p.route('**/asked/plan', async r => {

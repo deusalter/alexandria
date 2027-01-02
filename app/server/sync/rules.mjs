@@ -13,6 +13,7 @@ import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
+import { getIdenticalCopyQuietMs } from './identical-hold.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -29,11 +30,12 @@ const textOf = (x) => JSON.stringify(x);
 function oneOf(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, closedAt: _c, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
+  const closedAt = [a.closedAt, b.closedAt].filter((d) => typeof d === 'string' && d).sort().at(-1);
   const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
   const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(closedAt ? { closedAt } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
@@ -149,10 +151,12 @@ async function readAll(archiveDir) {
   for (const name of names) {
     if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
     try {
-      const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
+      const copyPath = path.join(dir, name);
+      const copyText = await fs.readFile(copyPath, 'utf8');
+      const other = parsed(copyText);
       if (!isObject(other)) continue;
       rules = joinRules(rules || {}, other);
-      copies.push(path.join(dir, name));
+      copies.push({ path: copyPath, identicalToPrimary: text !== null && copyText === text });
     } catch {
       // It has not come whole yet; the sync says so.
     }
@@ -172,12 +176,23 @@ export async function readRules(archiveDir, { asWritten = false } = {}) {
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
 export async function settleRules(archiveDir) {
   const { file, rules, copies, two } = await readAll(archiveDir);
-  if (!copies.length && !two) return false;
+  const now = Date.now();
+  const quietMs = getIdenticalCopyQuietMs();
+  const retireable = [];
+  for (const copy of copies) {
+    if (copy.identicalToPrimary) {
+      const st = await fs.stat(copy.path).catch(() => null);
+      const touched = st ? Math.max(st.mtimeMs, st.ctimeMs || 0) : now;
+      if (now - touched < quietMs) continue;
+    }
+    retireable.push(copy.path);
+  }
+  if (!retireable.length && !two) return false;
   const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
   await copyToTrash(archiveDir, file).catch(() => {});
   await atomicWriteJson(file, rules);
   await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
-  for (const copy of copies) await moveToTrash(archiveDir, copy);
+  for (const copyPath of retireable) await moveToTrash(archiveDir, copyPath);
   if (before?.ready) {
     await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
   }

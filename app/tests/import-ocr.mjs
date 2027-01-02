@@ -602,6 +602,32 @@ async function main() {
         await srv.close();
       }
     });
+    await test('startWorkOcr with startPage begins on that page and wraps around to earlier pages', async () => {
+      const dir = await makeTmp('alex-ocr-mid-');
+      const scannedPdf = buildScannedImagePdf([['PAGE ONE'], ['PAGE TWO'], ['PAGE THREE'], ['PAGE FOUR']]);
+      const imp = await importPdfBuffer(dir, scannedPdf, 'mid-start.pdf');
+      const seenOrder = [];
+      const mockProvider = {
+        getCapabilities: async () => ({
+          available: true,
+          engine: 'mock-ocr',
+          platform: process.platform,
+          languages: [{ tag: 'en-US', name: 'English (United States)' }],
+          unavailableReason: null,
+        }),
+        createSession: () => ({
+          async recognizePdfPage(_pdf, pageNum) {
+            seenOrder.push(pageNum);
+            return { lines: [{ text: `Page ${pageNum} recognised text.`, x: 40, y: 60, w: 420, h: 16, confidence: 0.96 }] };
+          },
+          close() {},
+        }),
+      };
+      const started = await startWorkOcr(dir, imp.work.id, { startPage: 3, _provider: mockProvider });
+      await started._job.donePromise;
+      assert.deepEqual(seenOrder, [3, 4, 1, 2], `Expected OCR to begin on page 3 and wrap, got ${JSON.stringify(seenOrder)}`);
+    });
+
   } finally {
     shutdownAllOcrWorkers();
     for (const d of cleanupDirs) {

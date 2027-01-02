@@ -92,7 +92,7 @@ const SECONDS = {
   'ui-graph-atlas-land-menu': 55, 'ui-graph-field-books': 55, 'ui-graph-stays-d': 55, 'ui-evening': 54,
   'ui-peek-still-page': 54, 'ui-reader-notes-c': 54, 'ui-desk-sources': 53, 'ui-live-changes-b': 53, 'ui-proof-folder': 53, 'ui-search-finds': 53,
   'ui-bars-and-place-home': 52, 'ui-morning': 52, 'ui-quiet-margin': 52, 'ui-reader-still-a': 52, 'ui-studio-bare': 52,
-  'ui-reader-book': 51, 'ui-search-answers': 51, 'agents-closed-names': 50, 'ui-graph-leave-loading': 50, 'ui-month': 50,
+  'ui-reader-book': 51, 'ui-reader-open-book-default': 32, 'ui-search-answers': 51, 'agents-closed-names': 50, 'ui-graph-leave-loading': 50, 'ui-month': 50,
   'ui-answer-work': 49, 'ui-crop-whole-proof-b': 49, 'ui-days-led-to': 49, 'ui-graph-past': 49, 'ui-graph-waits': 49,
   'self-check-books': 48, 'ui-adding': 48, 'ui-folded-corner-a': 48, 'ui-graph-scale-polish': 48, 'ui-left-ways': 48, 'ui-desk-questions': 47,
   'ui-graph-sight': 47, 'ui-note-follows': 47, 'notes-any-steps': 46, 'ui-desk-suggesting': 46, 'ui-first-run-stopping': 46,

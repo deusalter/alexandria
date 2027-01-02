@@ -51,7 +51,7 @@ export function mount(host, route, ctx) {
   let desk = null, deskStarted = false, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, parked = Boolean(ctx.startParked), draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
 
   // ---- the parts ----
-  const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
+  const page = h('div', { class: 'page reading studio writing-page even', 'data-ms': ms.id }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
   const word = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : {}), onclick: (e) => fn(e.currentTarget) }, name);
   const splitHere = (fromKey = true) => {
     if (!view) return;
@@ -151,53 +151,84 @@ export function mount(host, route, ctx) {
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
     fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
-    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
+    root.classList.remove('closer', 'cramped'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
     const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 : 0;
     const wordsRoom = Math.max(24 + least() / geo.scale, wbRoom), middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
-    const steps = wb ? ['tight', ...spare, 'closer'] : ['tight', 'closer', ...spare];
+    const steps = wb ? ['tight', ...spare, 'closer', 'cramped'] : ['tight', 'closer', ...spare, 'cramped'];
     for (const more of steps) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
   const full = new ResizeObserver(() => { if (!dead && !parked) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
   // Only while something comes to stand beside the page: at any other time a new width or a new face leaves the page where you have it.
-  let making = false;
+  let making = false, besideSpot = null, besideClearFrame = 0;
+  function captureBesideSpot() {
+    if (dead || parked || !view || !shown() || aimed) return;
+    if (!besideSpot) besideSpot = wordPlace();
+    cancelAnimationFrame(besideClearFrame);
+    besideClearFrame = requestAnimationFrame(() => requestAnimationFrame(() => {
+      besideClearFrame = 0;
+      if (!dressing && !resizeFrame) besideSpot = null;
+    }));
+  }
+  function openingTop(s) {
+    if (!view || !s) return null;
+    const pos = Math.min(s.pos, st().doc.length);
+    const dom = view.domAtPos(pos).node;
+    const el = (dom?.nodeType === 1 ? dom : dom?.parentElement)?.closest?.('.cm-line');
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      return r.top + pad;
+    }
+    return view.coordsAtPos(pos)?.top ?? null;
+  }
   function besides(show) {
     if (beside.open) return show();
+    captureBesideSpot();
     making = true; show();
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!dead && beside.open) keepHeadingInView(); making = false; }));
   }
   function keepHeadingInView() {
-    if (!view || !shown()) return;
+    if (!view || !shown()) return false;
     const s = now();
-    if (!s) return;
-    const top = view.coordsAtPos(s.pos), end = view.coordsAtPos(s.head), box = view.scrollDOM.getBoundingClientRect();
-    if (!top || !end) return;
-    if (top.top < box.top + 4 && end.bottom > box.top) {
-      view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (top.top - box.top - 16));
+    if (!s) return false;
+    const topY = openingTop(s), end = view.coordsAtPos(s.head), box = view.scrollDOM.getBoundingClientRect();
+    if (topY == null || !end) return false;
+    if (topY < box.top + 12 && end.bottom > box.top) {
+      cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+      view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (topY - box.top - 16));
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
+      return true;
     }
+    return false;
   }
   let dressFrame = 0;
   function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
     if (!view) { measure(); return; }
     requestAnimationFrame(() => fits(foot, status));
-    if (aimed && missed(aimed.pos)) return again();
+    if (aimed && missed(aimed)) return again();
+    const keepSpot = besideSpot;
     const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
     if (aimed && textChanged) { dressing = false; return again(); }
     const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
-    if (textChanged) {
+    if (textChanged && !keepSpot) {
       view.requestMeasure();
       if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
       // At once, not only with the next frame: a press in between would find the words of another place under it.
       if (shown()) { view.coordsAtPos(from); rest(); }
+    } else if (keepSpot) {
+      view.requestMeasure();
     }
     cancelAnimationFrame(dressFrame);
     dressFrame = requestAnimationFrame(() => {
       dressFrame = 0;
       if (dead) return;
-      if (!aimed && textChanged) rest();
+      const spot = besideSpot;
+      besideSpot = null;
+      if (!aimed && spot) restoreWordPlace(spot, { uncut });
+      else if (!aimed && textChanged) rest();
       else if (!aimed && uncut) keepHeadingInView();
       dressing = false;
       sides.dress();
@@ -210,14 +241,59 @@ export function mount(host, route, ctx) {
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0, glances = 0;
-  function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
+  function aim(a, more = 2) {
+    aimed = a; glances = more; cancelAnimationFrame(aiming);
+    const soon = (n) => {
+      aiming = requestAnimationFrame(() => {
+        if (dead) return;
+        if (n) return soon(n - 1);
+        if (!shown()) return;
+        if (glances && missed(a)) {
+          view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) });
+          return aim(a, glances - 1);
+        }
+        if (a.section) {
+          const s = sectionOf(st(), a.section.kind, a.section.n);
+          if (s) {
+            const b = view.scrollDOM.getBoundingClientRect(), topY = openingTop(s), end = view.coordsAtPos(Math.min(s.head, st().doc.length));
+            if (topY != null && topY < b.top + 12 && (a.opening || (end && end.bottom > b.top))) {
+              const shift = topY - (b.top + 20);
+              const caretR = a.caret != null ? view.coordsAtPos(Math.min(a.caret, st().doc.length)) : null;
+              if (a.opening || !caretR || caretR.bottom - shift <= b.bottom - 24) {
+                view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + shift);
+              }
+            }
+          }
+        }
+        aimed = null;
+        anchored = { ...stood(), top: view.scrollDOM.scrollTop };
+      });
+    };
+    soon(2);
+  }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
-  const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
+  const missed = (a) => {
+    const pos = typeof a === 'number' ? a : a.pos;
+    const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect();
+    if (!r || r.bottom < b.top || r.top > b.bottom) return true;
+    if (a?.opening && a.section) {
+      const s = sectionOf(st(), a.section.kind, a.section.n);
+      const topY = openingTop(s);
+      if (topY != null && topY < b.top + 12) return true;
+    }
+    return false;
+  };
   function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); desk?.near.again(); panelWidth(); paint(); days?.draw(); }); }
   // The line at the head of the page and how far into it the page begins, in lines. Kept through several changes in a row.
   // While the page is set anew it is nowhere for a moment, and what it shows then is not your place.
   let anchored = null, dressing = false; const shown = () => page.isConnected && page.clientHeight > 0, inset = () => parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
-  function stood() { const y = view.scrollDOM.scrollTop; if (anchored && (dressing || Math.abs(anchored.top - y) < 2) && anchored.from <= st().doc.length) return anchored; const b = view.lineBlockAtHeight(Math.max(0, y - inset() + 4)); return { from: b.from, off: Math.max(-inset(), y - inset() - b.top) / (geo?.line || 1) }; }
+  function stood() {
+    const y = view.scrollDOM.scrollTop;
+    if (anchored && (dressing || Math.abs(anchored.top - y) < 2) && anchored.from <= st().doc.length) return anchored;
+    const b = view.lineBlockAtHeight(Math.max(0, y - inset() + 4));
+    const lb = view.lineBlockAt(b.from);
+    return { from: lb.from, off: Math.max(-inset() - (lb.top - b.top), y - inset() - lb.top) / (geo?.line || 1) };
+  }
 
   // ---- names ----
   const st = () => view.state, now = () => section(st(), indexAt(st(), st().selection.main.head));
@@ -463,9 +539,9 @@ export function mount(host, route, ctx) {
   }
   function go(pos, { focus = true, to = pos, markTo = null, y, jumpFrom = null, immediate = false } = {}) {
     if (returnHome && !closingPanels) returnHome = null;
-    coverSpot = null; cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    coverSpot = null; besideSpot = null; cancelAnimationFrame(restoreFrame); restoreFrame = 0;
     pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos && markTo == null ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
-    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
+    const a = { pos: opening ? s.pos : pos, caret: pos, opening: Boolean(opening), section: s ? { kind: s.kind, n: s.n } : null, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
     const effects = [EditorView.scrollIntoView(a.pos, a.how)];
     if (markTo != null && markTo > pos) effects.push(LAND.of({ from: pos, to: Math.min(markTo, st().doc.length) }));
     view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects }); aim(a); if (focus) view.focus();
@@ -489,10 +565,10 @@ export function mount(host, route, ctx) {
         const probeY = r.top + Math.min(r.height * 0.25, 160);
         const pos = view.posAtCoords({ x: r.left + r.width / 2, y: probeY }, false);
         if (pos != null) {
-          const line = st().doc.lineAt(Math.min(pos, st().doc.length));
-          const c = view.coordsAtPos(line.from);
-          const s = section(st(), indexAt(st(), line.from));
-          if (c && s) return { kind: s.kind, n: s.n, at: Math.max(0, line.from - s.pos), screenY: c.top - r.top };
+          const p = Math.min(pos, st().doc.length);
+          const c = view.coordsAtPos(p);
+          const s = section(st(), indexAt(st(), p));
+          if (c && s) return { kind: s.kind, n: s.n, at: Math.max(0, p - s.pos), screenY: c.top - r.top };
         }
       }
     }
@@ -511,7 +587,7 @@ export function mount(host, route, ctx) {
     const mapped = u.changes.mapPos(Math.min(oldS.end, oldS.pos + p.at), 1);
     return { ...p, at: Math.max(0, Math.min(newS.end - newS.pos, mapped - newS.pos)) };
   }
-  function restoreWordPlace(place) {
+  function restoreWordPlace(place, { uncut = false } = {}) {
     if (!place || !view) return;
     const s = sectionOf(st(), place.kind, place.n);
     if (!s) return;
@@ -519,7 +595,7 @@ export function mount(host, route, ctx) {
     cancelAnimationFrame(aiming); aimed = null;
     cancelAnimationFrame(restoreFrame); restoreFrame = 0;
     const yMargin = Math.max(0, Math.round(place.screenY ?? 0));
-    let tries = 0, steady = 0;
+    let tries = 0, steady = 0, heldHeading = false;
     const setTop = () => {
       if (dead || !view || !shown()) return false;
       const cur = sectionOf(st(), place.kind, place.n);
@@ -540,23 +616,24 @@ export function mount(host, route, ctx) {
         diff = Math.abs(target - view.scrollDOM.scrollTop);
         if (diff >= 1) view.scrollDOM.scrollTop = target;
       }
+      if (uncut && keepHeadingInView()) { heldHeading = true; return true; }
       anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
     };
     const settle = () => {
       restoreFrame = 0;
-      if (dead || !view) return;
+      if (dead || !view || heldHeading) return;
       view.requestMeasure();
       const ok = setTop();
       steady = ok ? steady + 1 : 0;
-      if (steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
+      if (!heldHeading && steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
     };
     view.requestMeasure();
     if (pos < view.viewport.from || pos > view.viewport.to) {
       view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin }) });
     }
     setTop();
-    restoreFrame = requestAnimationFrame(settle);
+    if (!heldHeading) restoreFrame = requestAnimationFrame(settle);
   }
   let kept = null;
   const spot = () => {
@@ -827,7 +904,7 @@ export function mount(host, route, ctx) {
     if (live.beside()) { beside.close(); view?.focus(); return true; }
     return false;
   }
-  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, onNoteCreated: () => contents?.refreshNotes?.(), scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
+  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, onBeforeResize: captureBesideSpot, onNoteCreated: () => contents?.refreshNotes?.(), scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); noteAside('beside'); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // What a link in the page names stands beside it: your note, or the chapter it has become.
   async function follow(target) {
@@ -989,6 +1066,7 @@ export function mount(host, route, ctx) {
       if (kept.selRef) kept.selRef = mapWordPlace(kept.selRef, u);
     }
     if (coverSpot && u.docChanged) coverSpot = mapWordPlace(coverSpot, u);
+    if (besideSpot && u.docChanged) besideSpot = mapWordPlace(besideSpot, u);
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
@@ -1082,12 +1160,12 @@ export function mount(host, route, ctx) {
       openNote: (p) => {
         if (!beside) return ctx.go?.('#human-memory/n/' + p.split('/').map(encodeURIComponent).join('/'));
         if (!contents?.embedded && host.clientWidth < 1500 * (ctx.scale?.() || 1)) contents?.close(true);
-        wake(); noteAside('beside'); beside.bring({ note: p }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+        wake(); noteAside('beside'); besides(() => beside.bring({ note: p })); press(buttons.beside, true); store.set('beside.' + ms.id, true);
       },
       newNote: (called = '') => {
         if (!beside) return ctx.go?.('#human-memory/new');
         if (!contents?.embedded && host.clientWidth < 1500 * (ctx.scale?.() || 1)) contents?.close(true);
-        wake(); noteAside('beside'); beside.bring({ called }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+        wake(); noteAside('beside'); besides(() => beside.bring({ called })); press(buttons.beside, true); store.set('beside.' + ms.id, true);
       },
       openTool: (what) => (what === 'export' ? openExport() : toggle(what)),
       bringDraft: ctx.bring,
@@ -1111,7 +1189,7 @@ export function mount(host, route, ctx) {
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => { toggle('versions', null, { day, n, back: () => { toggle('days', null, day); } }); }, onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; besideSpot = null; cancelAnimationFrame(restoreFrame); restoreFrame = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
     if (!parked) {
       const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
       const fromHome = route.query?.get?.('from') === 'home';
@@ -1187,7 +1265,7 @@ export function mount(host, route, ctx) {
       if (view) contents?.commit();
       if (view && telling && !dead && now()) keepPlace(now());
       clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(waking);
-      cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); dressFrame = 0; resizeFrame = 0; resizeAnchor = null; resizeUncut = false;
+      cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(besideClearFrame); dressFrame = 0; resizeFrame = 0; besideClearFrame = 0; resizeAnchor = null; resizeUncut = false; besideSpot = null;
       shut(null); closeExport(true); selection?.hide(); desk?.asked?.close?.();
       if (only) onlyPage(false);
       away(false);
@@ -1269,6 +1347,6 @@ export function mount(host, route, ctx) {
       return true;
     },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; if (!store.get('studio.selectionBar', true)) selection?.hide(); setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(true); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); exportPress?.redraw?.(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); const draftSave = more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); return plans ? Promise.all([draftSave, plans.settle()]).then(([a, b]) => Boolean(a) && Boolean(b)) : draftSave; },
-    destroy() { returnHome = null; if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(restoreFrame); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); document.removeEventListener('wheel', onCoverWheel, true); document.removeEventListener('touchstart', onCoverTouch, true); document.removeEventListener('touchmove', onCoverTouch, true); document.removeEventListener('pointerdown', onCoverPointer, true); document.removeEventListener('mousedown', onCoverPointer, true); document.removeEventListener('keydown', onCoverKey, true); view?.scrollDOM?.removeEventListener('scroll', onScroll); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
+    destroy() { returnHome = null; if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(restoreFrame); cancelAnimationFrame(besideClearFrame); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); document.removeEventListener('wheel', onCoverWheel, true); document.removeEventListener('touchstart', onCoverTouch, true); document.removeEventListener('touchmove', onCoverTouch, true); document.removeEventListener('pointerdown', onCoverPointer, true); document.removeEventListener('mousedown', onCoverPointer, true); document.removeEventListener('keydown', onCoverKey, true); view?.scrollDOM?.removeEventListener('scroll', onScroll); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }

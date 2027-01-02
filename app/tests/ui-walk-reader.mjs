@@ -75,6 +75,13 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
+  // Explicitly select scrolled mode for this scrolled-Reader walk
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'type', value: { turned: false } }),
+  });
+
   // 1. Open from Library
   await runner.check('Reader: open book from Library', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });

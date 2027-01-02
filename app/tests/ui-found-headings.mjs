@@ -519,12 +519,14 @@ try {
     await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'Mara', null, 'Shape A [ steps back to Mara');
 
     // Switch to Facing Pages (p) and check foot still shows Mara
-    await page.keyboard.press('p');
+    if (!(await page.locator('.book.turned').count())) await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned .blk');
     await page.waitForTimeout(300);
     const pagesFoot = await page.evaluate(() => document.querySelector('.read-foot .read-name')?.textContent?.trim() || '');
     if (pagesFoot !== 'Mara') throw new Error(`expected Mara in facing pages foot, got ${JSON.stringify(pagesFoot)}`);
     // Toggle back to Scroll
-    await page.keyboard.press('p');
+    if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.scrolled .blk');
     await page.waitForTimeout(200);
 
     // Return to Book Details -> open button says "Continue on page N" and Where you paused names Mara (never Pages 41–80)

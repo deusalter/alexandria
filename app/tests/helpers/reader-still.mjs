@@ -11,12 +11,12 @@ const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-tex
 
 await check('a sheet that comes while you read leaves the words alone', async () => {
   // What is fetched once the app is at rest is held back here, and then comes all at once.
-  const p = await t.page('#reader/' + ID, { init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await faces(p); const all = await size(p); let n = 0;
+  const p = await t.page('#reader/' + ID, { scroll: true, init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await faces(p); const all = await size(p); let n = 0;
   const come = await styled(p, async () => { n = await p.evaluate(async () => { const late = [...document.querySelectorAll('link[data-lazy]')].filter((l) => !l.getAttribute('href')); await Promise.all(late.map((l) => new Promise((done, no) => { l.onload = done; l.onerror = no; l.href = l.dataset.lazy; }))); return late.length; }); await still(p); });
   ok(n > 5, n + ' sheets came late'); ok(come.sum < all / 4, come.why); await p.close();
 });
 await check('in every theme a list opened and closed, words chosen and marked, a note begun, a hand over the margin and a page turned touch only what they change', async () => {
-  const p = await t.page('#reader/' + ID), wrong = []; let turned = false; await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); equal(THEMES.length, half ? 5 : 6, 'themes');
+  const p = await t.page('#reader/' + ID, { scroll: true }), wrong = []; let turned = false; await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); equal(THEMES.length, half ? 5 : 6, 'themes');
   const lie = async (yes) => { if (yes !== turned) await p.evaluate((yes) => { AX.state.page.flow.setType({ turned: yes }); }, turned = yes); await still(p); await still(p); };
   for (const theme of THEMES) {
     await p.evaluate(async (id) => { (await import('/ui/js/themes.js')).userSetTheme(id, { quiet: true, show: (f) => f() }); }, theme); await faces(p); const all = await size(p);

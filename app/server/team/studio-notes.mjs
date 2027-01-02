@@ -1,14 +1,40 @@
 // The part of a book's notes that Studio Home has room for. Matching is
 // against the chapter and plan on the screen, including changes just made.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { savedRuleChoices } from '../agents/project-rules.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { folderTier } from '../../ui/studio/living.js';
+import { classifyLooseNote, LOOSE_GROUP_LABELS, makeLooseKey } from '../../ui/studio/loose-groups.js';
 import { mentionsIn, mentionsName } from '../../ui/studio/mentions.js';
 import { httpError } from '../http.mjs';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { inFolders, novelOf } from './novel.mjs';
+
+const normName = (s) => String(s || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().replace(/^the\s+/, '');
+
+async function readCachedCast(archiveDir, id) {
+  if (!id || /[\\/]/.test(id)) return null;
+  try {
+    const raw = await fs.readFile(path.join(archiveDir, '.alexandria', 'people', `${id}.json`), 'utf8');
+    const parsed = JSON.parse(raw);
+    const lines = Array.isArray(parsed?.lines) ? parsed.lines : [];
+    const people = new Set(), places = new Set();
+    for (const l of lines) {
+      const target = l.kind === 'people' ? people : l.kind === 'places' ? places : null;
+      if (!target) continue;
+      for (const name of [l.name, ...(Array.isArray(l.also) ? l.also : [])]) {
+        const k = normName(name);
+        if (k) target.add(k);
+      }
+    }
+    return people.size || places.size ? { people, places } : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function homeNotes(archiveDir, request, res) {
   const { id, others = [], title = '', haystack = '', paths = [], find, folder, everywhere = false } = request || {};
@@ -18,6 +44,15 @@ export async function homeNotes(archiveDir, request, res) {
   const belongs = await novelOf(archiveDir, id, rows);
   const pool = rows.filter(n => inFolders(n.path, belongs.folders));
   const searchPool = pool.length || !everywhere ? pool : rows;
+  const rootSet = new Set((belongs.folders || []).map(f => String(f || '').replace(/\/+$/, '').toLowerCase()).filter(Boolean));
+  const hasLooseAtRoot = pool.some(n => rootSet.has(String(n.folder || '').toLowerCase()));
+  const cast = hasLooseAtRoot ? await readCachedCast(archiveDir, id) : null;
+  const subByKey = new Map();
+  for (const n of pool) {
+    const f = String(n.folder || '');
+    if (f && !subByKey.has(f.toLowerCase())) subByKey.set(f.toLowerCase(), f);
+  }
+  const looseKindOf = (n) => (rootSet.has(String(n.folder || '').toLowerCase()) ? classifyLooseNote(n, { cast }) : null);
   async function cards(notes) {
     if (!notes.length) return [];
     // Resolve permissions last, after the matching loop has yielded.
@@ -26,11 +61,24 @@ export async function homeNotes(archiveDir, request, res) {
       path: n.path, title: n.title, opening: n.opening, folder: n.folder, mtime_ms: n.mtime_ms || 0, allowAgents: access(n.path).allowed,
     }));
   }
-  const group = n => folderTier(n.path, belongs.folders) === 2 ? '__old_paper__' : n.folder;
+  const group = n => {
+    if (folderTier(n.path, belongs.folders) === 2) return '__old_paper__';
+    const kind = looseKindOf(n);
+    if (kind) {
+      const existingSub = subByKey.get(`${String(n.folder || '').toLowerCase()}/${LOOSE_GROUP_LABELS[kind].toLowerCase()}`);
+      return existingSub || makeLooseKey(n.folder, kind);
+    }
+    return n.folder;
+  };
   if (find && request.dashboard) {
     const rules = new Set((await savedRuleChoices(archiveDir)).map(r => r.path));
-    return { belongs, notes: pool.filter(n => !rules.has(n.path)).map(({path, title, folder, opening, mtime_ms, words}) =>
-      ({path, title, folder, opening, mtime_ms, words})) };
+    return { belongs, notes: pool.filter(n => !rules.has(n.path)).map((n) => {
+      const looseKind = looseKindOf(n);
+      return {
+        path: n.path, title: n.title, folder: n.folder, opening: n.opening, mtime_ms: n.mtime_ms, words: n.words,
+        ...(looseKind ? { looseKind } : {}),
+      };
+    }) };
   }
   if (find) return { belongs, notes: await cards(pool) };
   const opened = [];

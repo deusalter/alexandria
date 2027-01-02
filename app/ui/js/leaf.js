@@ -110,18 +110,19 @@ export function openLeaf(o = {}) {
     const minBand = Math.min(lr.height, Math.round(180 * sc));
 
     // 1. Stay in the same margin below or above the focused note when there is comfortable room.
-    const belowTop = fr.bottom + gap;
+    const sameTopFloor = clearCornerTop(lr.left, lr.width, box.top);
+    const belowTop = Math.max(sameTopFloor, fr.bottom + gap);
     const belowRoom = box.bottom - belowTop;
     const aboveBot = fr.top - gap;
-    const aboveRoom = aboveBot - box.top;
+    const aboveRoom = aboveBot - sameTopFloor;
     if (Math.max(belowRoom, aboveRoom) >= minBand) {
       const useBelow = belowRoom >= lr.height || belowRoom >= aboveRoom;
       const room = Math.floor(useBelow ? belowRoom : aboveRoom);
       const snapped = applyMaxHeight(Math.min(fullCap, room), sc);
       const actualH = Math.min(el.offsetHeight || lr.height, snapped);
       const y = useBelow
-        ? Math.round(clamp(belowTop, box.top, Math.max(box.top, box.bottom - actualH)))
-        : Math.round(clamp(aboveBot - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
+        ? Math.round(clamp(belowTop, sameTopFloor, Math.max(sameTopFloor, box.bottom - actualH)))
+        : Math.round(clamp(aboveBot - actualH, sameTopFloor, Math.max(sameTopFloor, box.bottom - actualH)));
       el.style.top = y + 'px';
       dodgedForFocus = true;
       syncScrollFade();
@@ -165,10 +166,11 @@ export function openLeaf(o = {}) {
     const mw = Math.round(clamp(prefW, Math.min(destNarrow ? NARROW_MARGIN_W : MIN_W, availW), availW));
     el.classList.toggle('is-narrow', destNarrow && mw < Math.round(270 * sc));
     el.style.width = mw + 'px';
-    const snapped = applyMaxHeight(fullCap, sc);
-    const actualH = Math.min(el.offsetHeight || lr.height, snapped);
     const x = onLeft ? Math.round(clamp(destL, vp.left, vp.right - mw)) : Math.round(clamp(destR - mw, vp.left, vp.right - mw));
-    const y = Math.round(clamp(fr.top, box.top, Math.max(box.top, box.bottom - actualH)));
+    const destTopFloor = clearCornerTop(x, mw, box.top);
+    const snapped = applyMaxHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - destTopFloor)), sc);
+    const actualH = Math.min(el.offsetHeight || lr.height, snapped);
+    const y = Math.round(clamp(fr.top, destTopFloor, Math.max(destTopFloor, box.bottom - actualH)));
     el.style.left = x + 'px';
     el.style.top = y + 'px';
     dodgedForFocus = true;
@@ -357,6 +359,22 @@ export function openLeaf(o = {}) {
   setBody(o.body);
   setFoot(o.foot);
 
+  function cornerObstruction() {
+    const corner = document.getElementById('rail-corner');
+    if (!corner || corner.hidden) return null;
+    const cs = getComputedStyle(corner);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+    const r = corner.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  function clearCornerTop(left, width, minTop) {
+    const c = cornerObstruction();
+    if (!c) return minTop;
+    const overlapsX = left < c.right + 8 && left + width > c.left - 8;
+    return overlapsX ? Math.max(minTop, Math.ceil(c.bottom) + 8) : minTop;
+  }
+
   function viewportEdges() {
     const hs = headSpace();
     const footEl = document.querySelector('.reading-host > .read-foot:not([hidden])');
@@ -440,10 +458,12 @@ export function openLeaf(o = {}) {
     }
 
     if (!anc) {
-      const cap = Math.max(MIN_H, Math.min(vhCap, boxH));
-      applyMaxHeight(cap, sc);
       const x = Math.round(clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w)));
-      const y = Math.round(clamp(box.top + Math.min(48 * sc, boxH * 0.14), box.top, Math.max(box.top, box.bottom - (el.offsetHeight || MIN_H))));
+      const topFloor = clearCornerTop(x, w, box.top);
+      const availH = Math.max(MIN_H, box.bottom - topFloor);
+      const cap = Math.max(MIN_H, Math.min(vhCap, availH));
+      applyMaxHeight(cap, sc);
+      const y = Math.round(clamp(topFloor + Math.min(48 * sc, availH * 0.14), topFloor, Math.max(topFloor, box.bottom - (el.offsetHeight || MIN_H))));
       el.style.left = x + 'px';
       el.style.top = y + 'px';
       el.style.setProperty('--lf-ox', '50%');
@@ -479,11 +499,13 @@ export function openLeaf(o = {}) {
       const minMarginW = NARROW_MARGIN_W;
 
       const placeAt = (left, top, width, maxH, side, ox = '50%', oy = '0%', fromY = '-6px') => {
+        const topFloor = clearCornerTop(left, width, box.top);
+        const capH = Math.max(MIN_H, Math.min(maxH, box.bottom - topFloor));
         el.classList.toggle('is-narrow', side === 'margin' && width < Math.round(270 * sc));
         el.style.width = Math.round(width) + 'px';
-        const snapped = applyMaxHeight(maxH, sc);
+        const snapped = applyMaxHeight(capH, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-        const y = Math.round(clamp(top, box.top, Math.max(box.top, box.bottom - actualH)));
+        const y = Math.round(clamp(top, topFloor, Math.max(topFloor, box.bottom - actualH)));
         el.style.left = Math.round(left) + 'px';
         el.style.top = y + 'px';
         el.dataset.side = side;
@@ -508,7 +530,7 @@ export function openLeaf(o = {}) {
           const mLeft = useRight ? textRight + gap : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
           const mw = clamp(prefW, minMarginW, mRight - mLeft);
-          placeAt(useRight ? mLeft : mRight - mw, box.top + Math.round(12 * sc), mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');
+          placeAt(useRight ? mLeft : mRight - mw, anc.top, mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');
           return;
         }
 
@@ -522,27 +544,28 @@ export function openLeaf(o = {}) {
           const rPageL = mid + EDGE, rPageR = Math.min(vp.right, hRect.right - EDGE);
           const lPageL = Math.max(vp.left, hRect.left + EDGE), lPageR = mid - EDGE;
           const candidates = [];
-          const addPageZones = (pL, pR, pRects, first) => {
+          const addPageZones = (pL, pR, pRects) => {
             if (pR - pL < MIN_W) return;
             const pw = clamp(prefW, Math.min(MIN_W, pR - pL), pR - pL);
-            const px = first ? pL + Math.min(24 * sc, Math.max(0, (pR - pL - pw) / 2)) : pR - pw - Math.min(24 * sc, Math.max(0, (pR - pL - pw) / 2));
+            const px = Math.round(pL + Math.max(0, (pR - pL - pw) / 2));
+            const topFloor = clearCornerTop(px, pw, box.top);
             if (!pRects.length) {
-              candidates.push({ left: px, top: box.top + Math.round(12 * sc), w: pw, maxH: fullCap, side: 'clear' });
+              candidates.push({ left: px, top: topFloor + Math.round(12 * sc), w: pw, maxH: Math.min(fullCap, box.bottom - topFloor), side: 'clear' });
               return;
             }
-            const topGap = Math.min(...pRects.map((r) => r.top)) - gap - box.top;
-            const botTop = Math.max(...pRects.map((r) => r.bottom)) + gap;
+            const topGap = Math.min(...pRects.map((r) => r.top)) - gap - topFloor;
+            const botTop = Math.max(topFloor, Math.max(...pRects.map((r) => r.bottom)) + gap);
             const botGap = box.bottom - botTop;
             if (botGap >= clearH) candidates.push({ left: px, top: botTop, w: pw, maxH: Math.min(fullCap, botGap), side: 'clear' });
-            if (topGap >= clearH) candidates.push({ left: px, top: box.top, w: pw, maxH: Math.min(fullCap, topGap), side: 'clear' });
+            if (topGap >= clearH) candidates.push({ left: px, top: topFloor, w: pw, maxH: Math.min(fullCap, topGap), side: 'clear' });
           };
           // Prefer empty space on the facing page first, then the current page
           if (ancOnLeft) {
-            addPageZones(rPageL, rPageR, rightRects, true);
-            addPageZones(lPageL, lPageR, leftRects, false);
+            addPageZones(rPageL, rPageR, rightRects);
+            addPageZones(lPageL, lPageR, leftRects);
           } else {
-            addPageZones(lPageL, lPageR, leftRects, false);
-            addPageZones(rPageL, rPageR, rightRects, true);
+            addPageZones(lPageL, lPageR, leftRects);
+            addPageZones(rPageL, rPageR, rightRects);
           }
           if (candidates.length) {
             const pick = candidates[0];
@@ -555,19 +578,20 @@ export function openLeaf(o = {}) {
           const fRight = ancOnLeft ? rPageR : lPageR;
           if (fRight - fLeft >= MIN_W) {
             const fw = clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft);
-            const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
-            const fx = ancOnLeft ? fLeft + inset : fRight - fw - inset;
-            placeAt(fx, box.top + Math.round(12 * sc), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
+            const fx = Math.round(fLeft + Math.max(0, (fRight - fLeft - fw) / 2));
+            const topFloor = clearCornerTop(fx, fw, box.top);
+            placeAt(fx, topFloor + Math.round(12 * sc), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
             return;
           }
         } else {
-          const topGap = Math.min(...rects.map((r) => r.top)) - gap - box.top;
-          const botTop = Math.max(...rects.map((r) => r.bottom)) + gap;
-          const botGap = box.bottom - botTop;
           const x = clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w));
+          const topFloor = clearCornerTop(x, w, box.top);
+          const topGap = Math.min(...rects.map((r) => r.top)) - gap - topFloor;
+          const botTop = Math.max(topFloor, Math.max(...rects.map((r) => r.bottom)) + gap);
+          const botGap = box.bottom - botTop;
           if (botGap >= clearH) { placeAt(x, botTop, w, Math.min(fullCap, botGap), 'clear'); return; }
-          if (topGap >= clearH) { placeAt(x, box.top, w, Math.min(fullCap, topGap), 'clear'); return; }
-          placeAt(x, box.bottom - fullCap, w, fullCap, 'over-end', '50%', '100%', '8px');
+          if (topGap >= clearH) { placeAt(x, topFloor, w, Math.min(fullCap, topGap), 'clear'); return; }
+          placeAt(x, box.bottom, w, fullCap, 'over-end', '50%', '100%', '8px');
           return;
         }
       }
@@ -621,15 +645,17 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, NARROW_MARGIN_W, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        const pinTop = Math.max(box.top, anc.top);
+        const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
+        const topFloor = clearCornerTop(x, mw, box.top);
+        const availH = Math.max(MIN_H, box.bottom - topFloor);
+        const pinTop = Math.max(topFloor, anc.top);
         const belowPin = box.bottom - pinTop;
         const marginCap = !o.fullHeight && belowPin >= Math.round(COMFORT_H * sc)
-          ? Math.min(boxH, Math.floor(belowPin))
-          : fullCap;
+          ? Math.min(availH, Math.floor(belowPin))
+          : Math.min(fullCap, availH);
         const snapped = applyMaxHeight(marginCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-        const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
-        const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+        const y = Math.round(clamp(anc.top, topFloor, Math.max(topFloor, box.bottom - actualH)));
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.dataset.side = 'margin';
@@ -655,11 +681,11 @@ export function openLeaf(o = {}) {
           el.classList.remove('is-narrow');
           const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
           el.style.width = fw + 'px';
-          const snapped = applyMaxHeight(fullCap, sc);
+          const x = Math.round(fLeft + Math.max(0, (fRight - fLeft - fw) / 2));
+          const topFloor = clearCornerTop(x, fw, box.top);
+          const snapped = applyMaxHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor)), sc);
           const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-          const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
-          const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
-          const y = Math.round(clamp(box.top + Math.round(12 * sc), box.top, Math.max(box.top, box.bottom - actualH)));
+          const y = Math.round(clamp(topFloor + Math.round(12 * sc), topFloor, Math.max(topFloor, box.bottom - actualH)));
           el.style.left = x + 'px';
           el.style.top = y + 'px';
           el.dataset.side = 'facing';
@@ -736,10 +762,11 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, minMarginW, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        const actualH = fitFallbackHeight(fullCap);
         const anchorTop = mSide === 'right' && rightChoice ? rightChoice.top : (leftChoice ? leftChoice.top : anc.top);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
-        const y = Math.round(clamp(anchorTop, box.top, Math.max(box.top, box.bottom - actualH)));
+        const topFloor = clearCornerTop(x, mw, box.top);
+        const actualH = fitFallbackHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor)));
+        const y = Math.round(clamp(anchorTop, topFloor, Math.max(topFloor, box.bottom - actualH)));
         return finishFallback('margin', x, y, mSide === 'left' ? '100%' : '0%', '0%', '-6px');
       }
 
@@ -780,10 +807,10 @@ export function openLeaf(o = {}) {
         if (fRight - fLeft >= MIN_W) {
           const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
           el.style.width = fw + 'px';
-          const actualH = fitFallbackHeight(fullCap);
-          const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
-          const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
-          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
+          const x = Math.round(fLeft + Math.max(0, (fRight - fLeft - fw) / 2));
+          const topFloor = clearCornerTop(x, fw, box.top);
+          const actualH = fitFallbackHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor)));
+          const y = Math.round(clamp(anc.top, topFloor, Math.max(topFloor, box.bottom - actualH)));
           return finishFallback('facing', x, y, ancOnLeft ? '0%' : '100%', '0%', '-6px');
         }
       }
@@ -795,10 +822,13 @@ export function openLeaf(o = {}) {
       const endR = spansBoth && isSpread ? Math.min(vp.right, hRect.right - EDGE) : box.right;
       const ew = Math.round(clamp(w, Math.min(MIN_W, endR - endL), Math.max(MIN_W, endR - endL)));
       el.style.width = ew + 'px';
-      const overCap = spansBoth ? fullCap : Math.max(MIN_H, Math.min(fullCap, Math.max(floorH, Math.floor(box.bottom - (anc.top + Math.round(48 * sc))))));
-      const actualH = fitFallbackHeight(overCap);
       const x = Math.round(clamp(endChoice.left - Math.round(16 * sc), endL, Math.max(endL, endR - ew)));
-      const y = Math.round(clamp(box.bottom - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
+      const topFloor = clearCornerTop(x, ew, box.top);
+      const overCap = spansBoth
+        ? Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor))
+        : Math.max(MIN_H, Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor), Math.max(floorH, Math.floor(box.bottom - (anc.top + Math.round(48 * sc))))));
+      const actualH = fitFallbackHeight(overCap);
+      const y = Math.round(clamp(box.bottom - actualH, topFloor, Math.max(topFloor, box.bottom - actualH)));
       return finishFallback('over-end', x, y, '50%', '100%', '8px');
     };
 
@@ -826,14 +856,16 @@ export function openLeaf(o = {}) {
     chosenSide = side;
 
     el.classList.remove('is-narrow');
-    const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(side === 'below' ? belowRoom : aboveRoom)));
+    // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds and viewport.
+    const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
+    const topFloor = clearCornerTop(x, w, box.top);
+    const sideRoom = side === 'below' ? belowRoom : Math.max(0, (anc.top - gap) - topFloor);
+    const avail = Math.max(MIN_H, Math.min(vhCap, Math.floor(sideRoom)));
     const snapped = applyMaxHeight(avail, sc);
     const actualH = Math.min(el.offsetHeight || naturalH, snapped);
 
-    // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds and viewport.
-    const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
     const rawY = side === 'below' ? anc.bottom + gap : anc.top - gap - actualH;
-    const y = Math.round(clamp(rawY, box.top, Math.max(box.top, box.bottom - actualH)));
+    const y = Math.round(clamp(rawY, topFloor, Math.max(topFloor, box.bottom - actualH)));
 
     el.style.left = x + 'px';
     el.style.top = y + 'px';
@@ -1003,11 +1035,14 @@ export function openLeaf(o = {}) {
     });
   };
 
+  const onFonts = () => { if (isOpen && el.isConnected) onRailChange(); };
+
   document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   document.addEventListener('focusin', onDocFocusIn, true);
   document.addEventListener('focusout', onDocFocusOut, true);
   addEventListener('resize', onResize);
+  document.fonts?.addEventListener('loadingdone', onFonts);
   headElRef?.addEventListener('transitionend', onHeadTransition);
   const offRail = on('rail:layout', onRailChange);
   const offNav = on('nav:changed', onRailChange);
@@ -1033,6 +1068,7 @@ export function openLeaf(o = {}) {
     document.removeEventListener('focusin', onDocFocusIn, true);
     document.removeEventListener('focusout', onDocFocusOut, true);
     removeEventListener('resize', onResize);
+    document.fonts?.removeEventListener('loadingdone', onFonts);
     if (activeByHost.get(host) === api) activeByHost.delete(host);
     offRail();
     offNav();

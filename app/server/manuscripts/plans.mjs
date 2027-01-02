@@ -14,6 +14,7 @@ import { httpError } from '../http.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { FIRST, numberingOf } from './chapter-numbers.mjs';
 import { recoverPendingPlanRenames } from './chapter-ties.mjs';
+import { acknowledgeLocalFileChange } from '../sync/identical-hold.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -427,6 +428,7 @@ async function writePlanUnlocked(
   if (!formatted) {
     if (cur.file) {
       await moveToTrash(archiveDir, safeResolve(dir, cur.file), { lastLook: preCommitSync });
+      await acknowledgeLocalFileChange(archiveDir, `manuscripts/${meta.id}`, { prefix: true }).catch(() => {});
     }
     return { plan: summarizePlan(n, parsePlan(''), null, EMPTY_REV), file: null };
   }
@@ -437,6 +439,7 @@ async function writePlanUnlocked(
   const fullPath = safeResolve(dir, file);
   const buf = Buffer.from(formatted, 'utf8');
   await atomicWriteFile(fullPath, buf, null, { lastLook: preCommitSync });
+  await acknowledgeLocalFileChange(archiveDir, `manuscripts/${meta.id}`, { prefix: true }).catch(() => {});
   return {
     plan: summarizePlan(n, parsePlan(formatted), file, hashBytes(buf)),
     file,

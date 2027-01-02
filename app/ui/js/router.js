@@ -50,6 +50,7 @@ const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', mark
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  if ((kind === 'notes' || kind === 'marks') && rest[0]) return bookName(rest[0]) || PARTS[kind] || '';
   const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
@@ -881,9 +882,25 @@ export function readableId(id) {
   const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
   return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
 }
+/** A book or chapter that has actually been opened before (never an unopened default fallback). */
+function openedReaderId() {
+  const direct = [store.get('visiting', null)?.textId, store.get('last.reader', null)].find(readableId);
+  if (direct) return direct;
+  let best = null, bestAt = -1;
+  for (const w of A.works || []) {
+    if (w.id.startsWith('ms-') || !readableId(w.id)) continue;
+    const at = Math.max(store.when('place.' + w.id), store.when('last.' + w.id), Date.parse(w.lastOpened || '') || 0);
+    const hasHistory = at > 0 || (w.progress || 0) > 0 || (w.timesRead || 0) > 0
+      || /read|finish/i.test(String(w.status || '').replace(/\bunread\b/gi, ''));
+    if (hasHistory && at > bestAt) { bestAt = at; best = w.id; }
+  }
+  return best;
+}
 /** Single source for what Reader opens (and what the left bar names beside Reader). */
-export function readerTarget(arg = null) {
-  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+export function readerTarget(arg = null, { openedOnly = false } = {}) {
+  const id = openedOnly
+    ? ([arg, openedReaderId()].find(readableId) || null)
+    : ([arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null);
   if (!id) return null;
   const obj = known(id);
   const work = obj

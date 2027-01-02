@@ -155,15 +155,33 @@ export function createNames(canvas, init) {
       }
       splits.sort((a, b) => a.mx - b.mx || a.bal - b.bal);
     }
+    const splits3 = [];
+    if (words.length >= 3) {
+      for (let s1 = 1; s1 < words.length - 1; s1++) {
+        const l1 = words.slice(0, s1).join(' ');
+        const w1 = pen.measureText(l1).width / 100;
+        for (let s2 = s1 + 1; s2 < words.length; s2++) {
+          const l2 = words.slice(s1, s2).join(' ');
+          const l3 = words.slice(s2).join(' ');
+          const w2 = pen.measureText(l2).width / 100;
+          const w3 = pen.measureText(l3).width / 100;
+          const mx = Math.max(w1, w2, w3);
+          const mn = Math.min(w1, w2, w3);
+          splits3.push({ lines: [l1, l2, l3], mx, bal: mx - mn });
+        }
+      }
+      splits3.sort((a, b) => a.mx - b.mx || a.bal - b.bal);
+    }
     pen.letterSpacing = '0px';
-    m = { full, words, wordW, space, ellip, splits };
+    m = { full, words, wordW, space, ellip, splits, splits3 };
     landMetricsCache.set(key, m);
     return m;
   };
   const renderLandSprite = (k, l, lines, wide, high, lineStep, usePx, on, col, zooming, freshLands) => {
     const qPx = Math.round(usePx * 2) / 2;
+    const small = usePx < SMALL;
     const textKey = lines.join('\n');
-    const key = `${l.id}|${textKey}|${qPx}|${on ? 1 : 0}|${col}`;
+    const key = `${l.id}|${textKey}|${qPx}|${small ? 1 : 0}|${on ? 1 : 0}|${col}`;
     let sp = landSprites.get(key);
     if (sp) {
       landSprites.delete(key);
@@ -174,14 +192,24 @@ export function createNames(canvas, init) {
     const prev = landSpriteByLand.get(k);
     // While wheeling/zooming (or past the per-frame sprite budget), reuse the last rasterized sprite scaled smoothly
     // so large strokeText glyphs never stall zoom frames; re-rasterize crisp once the wheel rests.
-    if (prev && prev.textKey === textKey && prev.on === on && prev.col === col
+    if (prev && prev.textKey === textKey && prev.on === on && prev.col === col && prev.small === small
         && prev.px >= usePx * 0.5 && prev.px <= usePx * 2.0
         && (zooming || freshLands.count >= freshLands.limit)) {
       return { sp: prev, stale: true };
     }
     freshLands.count++;
+    const font = landFont(l, qPx, small);
+    const ls = `${spaced(l) * qPx}px`;
+    pen.font = font;
+    pen.letterSpacing = ls;
+    let measuredWide = wide;
+    for (let li = 0; li < lines.length; li++) {
+      const lw = pen.measureText(lines[li]).width;
+      if (lw > measuredWide) measuredWide = lw;
+    }
+    pen.letterSpacing = '0px';
     const pad = Math.ceil(Math.max(10, qPx * 0.35));
-    const cw = Math.max(2, Math.ceil(wide + 2 * pad));
+    const cw = Math.max(2, Math.ceil(measuredWide + 2 * pad));
     const ch = Math.max(2, Math.ceil(high + 2 * pad));
     const c = document.createElement('canvas');
     c.width = Math.ceil(cw * dpr);
@@ -191,8 +219,8 @@ export function createNames(canvas, init) {
     p.textBaseline = 'middle';
     p.textAlign = 'center';
     p.lineJoin = 'round';
-    p.font = landFont(l, qPx);
-    p.letterSpacing = `${spaced(l) * qPx}px`;
+    p.font = font;
+    p.letterSpacing = ls;
     const cx = cw / 2 + (spaced(l) * qPx) / 2;
     const cy = ch / 2;
     const y0 = cy - ((lines.length - 1) * lineStep) / 2;
@@ -200,9 +228,9 @@ export function createNames(canvas, init) {
       const ly = y0 + li * lineStep;
       p.strokeStyle = inks.paper; p.lineWidth = Math.max(6, qPx * 0.28); p.strokeText(lines[li], cx, ly);
       p.fillStyle = p.strokeStyle = col; p.fillText(lines[li], cx, ly);
-      if (look.fine && qPx >= SMALL) { p.lineWidth = 0.35 + qPx * 0.009; p.strokeText(lines[li], cx, ly); }
+      if (look.fine && !small) { p.lineWidth = 0.35 + qPx * 0.009; p.strokeText(lines[li], cx, ly); }
     }
-    sp = { c, w: cw, h: ch, px: qPx, textKey, on, col };
+    sp = { c, w: cw, h: ch, px: qPx, small, textKey, on, col };
     landSprites.set(key, sp);
     if (landSprites.size > LAND_SPRITES_MAX) landSprites.delete(landSprites.keys().next().value);
     landSpriteByLand.set(k, sp);
@@ -285,7 +313,10 @@ export function createNames(canvas, init) {
         const c = all[l.kids[ki]];
         if (c.shown) put(c.x - c.w / 2, c.x + c.w / 2, c.y - (c.px * 0.62) / k);
       }
-      const w = (wide * px) / k;
+      const wRaw = (wide * px) / k;
+      const w = l.name && l.name.includes(' ') && wRaw > Math.max(span * 1.15, (px * 12) / k)
+        ? Math.min(wRaw, Math.max(span * 1.1, wRaw * 0.56))
+        : wRaw;
       let x = (left + right) / 2, top = Infinity, bot = -Infinity;
       for (let s = 0; s < n; s++) {
         if (left + (span * (s + 1)) / n >= x - w / 2 && left + (span * s) / n <= x + w / 2) {
@@ -301,18 +332,19 @@ export function createNames(canvas, init) {
       if (g.counts) {
         const cx = (left + right) / 2, cy = (topMin + botMax) / 2, counts = g.counts;
         const prev = said[i].side;
+        const sidePen = w > span * 1.15 ? 3.5 : 0.85;
         const sides = [
           { side: 'top', score: counts.top + (prev === 'top' ? -2.5 : 0), x: cx, y: top - shore - (px * 0.55) / k },
           { side: 'bottom', score: counts.bottom + 0.35 + (prev === 'bottom' ? -2.5 : 0), x: cx, y: bot + shore + (px * 0.55) / k },
-          { side: 'right', score: counts.right + 0.85 + (prev === 'right' ? -2.5 : 0), x: right + shore + w / 2, y: cy },
-          { side: 'left', score: counts.left + 0.85 + (prev === 'left' ? -2.5 : 0), x: left - shore - w / 2, y: cy },
+          { side: 'right', score: counts.right + sidePen + (prev === 'right' ? -2.5 : 0), x: right + shore + w / 2, y: cy },
+          { side: 'left', score: counts.left + sidePen + (prev === 'left' ? -2.5 : 0), x: left - shore - w / 2, y: cy },
         ];
         sides.sort((a, b) => a.score - b.score);
         said[i].side = sides[0].side;
         x = sides[0].x;
         y = sides[0].y;
       }
-      all[i] = { px, x, w, y, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
+      all[i] = { px, x, w, y, shore, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
     }
     return all;
   }
@@ -758,11 +790,67 @@ export function createNames(canvas, init) {
       const subSignpostCap = Math.max(13, Math.min(16, Math.round(14 * unit)));
       let standingMaxPx = 0;
 
+      // Screen-space contour rectangles for every land (including shut islands) so a land's name
+      // never stands nearer to another land than to its own, nor floats detached in empty space.
+      const islandRectByLand = new Map();
+      for (let ii = 0; ii < islandBoxes.length; ii++) {
+        const ib = islandBoxes[ii];
+        islandRectByLand.set(ib[0], { l: ib[1], t: ib[2], r: ib[3], b: ib[4], w: Math.max(1, ib[3] - ib[1]), h: Math.max(1, ib[4] - ib[2]), shut: true });
+      }
+      const landBounds = new Array(lands.length);
+      for (let j = 0; j < lands.length; j++) {
+        const ib = islandRectByLand.get(j);
+        if (ib) { landBounds[j] = ib; continue; }
+        if (lands[j].there < 0.05) continue;
+        const g = laying[j];
+        const l = (g.left - cam.x) * cam.k + w / 2, r = (g.right - cam.x) * cam.k + w / 2;
+        const t = (g.topMin - cam.y) * cam.k + h / 2, b = (g.botMax - cam.y) * cam.k + h / 2;
+        landBounds[j] = { l, t, r, b, w: Math.max(1, r - l), h: Math.max(1, b - t), shut: false };
+      }
+      const ptToRect = (px, py, R) => {
+        const dx = px < R.l ? R.l - px : px > R.r ? px - R.r : 0;
+        const dy = py < R.t ? R.t - py : py > R.b ? py - R.b : 0;
+        return Math.hypot(dx, dy);
+      };
+      const rectToRect = (bl, bt, br, bb, R) => {
+        const dx = br < R.l ? R.l - br : bl > R.r ? bl - R.r : 0;
+        const dy = bb < R.t ? R.t - bb : bt > R.b ? bt - R.b : 0;
+        return Math.hypot(dx, dy);
+      };
+      const ownsSpot = (k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNb) => {
+        const ownR = landBounds[k];
+        if (!ownR) return true;
+        const ownCenterD = ptToRect(cx, cy, ownR);
+        const ownEdgeD = rectToRect(bl, bt, br, bb, ownR);
+        // Never float detached in empty space away from own land.
+        if (ownEdgeD > maxEdgeGap) return false;
+        const maxCenterReach = isNb
+          ? Math.max(96, Math.max(ownR.w, ownR.h) * 0.65 + 48)
+          : Math.max(68, Math.max(ownR.w, ownR.h) * 0.52 + 30);
+        if (ownCenterD > maxCenterReach) return false;
+        // Never drift diagonally off a corner of own land when not clamped for an off-screen neighbour.
+        if (!isNb && (cx < ownR.l - 18 || cx > ownR.r + 18) && (cy < ownR.t - 18 || cy > ownR.b + 18)) return false;
+        const ownDepth = lands[k].depth;
+        for (let j = 0; j < lands.length; j++) {
+          if (j === k) continue;
+          const otherR = landBounds[j];
+          if (!otherR) continue;
+          if (ownDepth === 0 && lands[j].depth > 0 && !otherR.shut) continue;
+          if (isAncOf(k, j) || isAncOf(j, k)) continue;
+          const otherCenterD = ptToRect(cx, cy, otherR);
+          const otherEdgeD = rectToRect(bl, bt, br, bb, otherR);
+          if (otherCenterD <= ownCenterD + 4) return false;
+          if (otherEdgeD <= ownEdgeD + 2) return false;
+          if (otherEdgeD <= 2) return false;
+        }
+        return true;
+      };
+
       for (let oi = 0; oi < landOrder.length; oi++) {
         const k = landOrder[oi];
         const l = lands[k];
         // The largest lands always say who they are; those in them as soon as they are large enough to be looked for.
-        const { px: size_, named, half, x: wx, y: wy, left: wl, right: wr, topMin: wt, botMax: wb } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
+        const { px: size_, named, half, x: wx, y: wy, shore: worldShore, side: prefSide, left: wl, right: wr, topMin: wt, botMax: wb } = laying[k], s = said[k], ax = wx - at[2 * (n0 + k)], ay = wy - at[2 * (n0 + k) + 1], ease_ = Number.isNaN(s.dx) ? 1 : 1 - Math.exp(-dt / 0.12);
         if (Number.isNaN(s.dx)) (s.dx = ax), (s.dy = ay);
         s.dx += (ax - s.dx) * ease_; s.dy += (ay - s.dy) * ease_;
         const stillDrifting = (Math.abs(ax - s.dx) + Math.abs(ay - s.dy)) * cam.k > 0.35;
@@ -825,6 +913,9 @@ export function createNames(canvas, init) {
         const visLandT = Math.max(6, landT), visLandB = Math.min(h - 6, landB);
         const visCx = visLandL <= visLandR ? (visLandL + visLandR) / 2 : Math.max(6, Math.min(end - 6, x));
         const visCy = visLandT <= visLandB ? (visLandT + visLandB) / 2 : Math.max(6, Math.min(h - 6, y));
+        const landCx = (landL + landR) / 2, landCy = (landT + landB) / 2;
+        const shoreScreen = Math.max(8, Math.min(26, (worldShore || (l.depth ? 10 : 24)) * cam.k));
+        const maxEdgeGap = l.depth ? 18 : Math.max(24, shoreScreen + 14);
         const groupWide = Math.min(localCap, Math.max(isNeighbour ? 120 : 160, isNeighbour ? Math.max(0, visLandR - visLandL) : landR - landL));
         const minPx = Math.max(10.5, (l.depth ? 10.5 : 12) * unit);
 
@@ -836,48 +927,55 @@ export function createNames(canvas, init) {
           if (m.wide > end - 12) return null;
           const inBounds = (cx, cy) => cx - m.wide / 2 >= 4 && cx + m.wide / 2 <= end - 4 && cy - m.high * 0.55 >= 4 && cy + m.high * 0.55 <= h - 4;
           const cands = [];
-          const padY = l.depth ? 8 : 14;
+          const padY = l.depth ? 8 : Math.max(10, Math.min(18, shoreScreen * 0.7));
+          const padX = l.depth ? 8 : Math.max(10, Math.min(18, shoreScreen * 0.7));
+          const clampX = v => Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, v));
+          const clampY = v => Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, v));
           if (isNeighbour) {
             // Keep neighbour signposts anchored cleanly at their own visible edge, never pulled across the viewport.
-            const edgeX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, visCx));
-            const edgeY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, visCy));
-            if (Math.abs(x - visCx) <= Math.max(80, (visLandR - visLandL) * 0.5 + m.wide * 0.5)
-                && Math.abs(y - visCy) <= Math.max(80, (visLandB - visLandT) * 0.5 + m.high * 0.5)) {
-              cands.push([Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, x)), Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, y))]);
-            }
-            if (landT > 6 + m.high + padY) cands.push([edgeX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)]);
-            if (landB < h - 6 - m.high - padY) cands.push([edgeX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)]);
+            const edgeX = clampX(visCx);
+            const edgeY = clampY(visCy);
+            if (landT > 6 + m.high + padY) cands.push([edgeX, landT - padY - m.high / 2]);
+            if (landB < h - 6 - m.high - padY) cands.push([edgeX, landB + padY + m.high / 2]);
             if (visCx < end / 2) {
               if (landL < 60) cands.push([6 + m.wide / 2 + 4, edgeY]);
-              if (landR < end - m.wide - 14) cands.push([landR + 10 + m.wide / 2, edgeY]);
+              if (landR < end - m.wide - 14) cands.push([landR + padX + m.wide / 2, edgeY]);
             } else {
               if (landR > end - 60) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
-              if (landL > m.wide + 14) cands.push([landL - 10 - m.wide / 2, edgeY]);
+              if (landL > m.wide + 14) cands.push([landL - padX - m.wide / 2, edgeY]);
             }
             cands.push([edgeX, edgeY]);
           } else {
-            let pxX = x, pxY = y;
-            if (pxX - m.wide / 2 < 6 || pxX + m.wide / 2 > end - 6) {
-              const minX = Math.max(6 + m.wide / 2, landL + m.wide / 2 - 12);
-              const maxX = Math.min(end - 6 - m.wide / 2, landR - m.wide / 2 + 12);
-              if (minX <= maxX) pxX = Math.max(minX, Math.min(maxX, pxX));
-              else if (landVisible && m.wide <= end - 12) pxX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, pxX));
+            // Anchor every side directly to this land's own contour using this candidate's actual width/height.
+            const topCand = [clampX(landVisible ? visCx : landCx), landT - padY - m.high / 2];
+            const botCand = [clampX(landVisible ? visCx : landCx), landB + padY + m.high / 2];
+            const rightCand = [landR + padX + m.wide / 2, clampY(landVisible ? visCy : landCy)];
+            const leftCand = [landL - padX - m.wide / 2, clampY(landVisible ? visCy : landCy)];
+            const bySide = { top: topCand, bottom: botCand, right: rightCand, left: leftCand };
+            const sideOrder = [prefSide || 'top', 'top', 'bottom', 'right', 'left'];
+            const seenSide = new Set();
+            for (const sd of sideOrder) {
+              if (seenSide.has(sd) || !bySide[sd]) continue;
+              seenSide.add(sd);
+              cands.push(bySide[sd]);
             }
-            if (landVisible && (pxY - m.high / 2 < 6 || pxY + m.high / 2 > h - 6) && m.high <= h - 12) {
-              pxY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, pxY));
+            // Also try left/right-aligned along top & bottom edges (still hugging own land) if centered is blocked.
+            const topEdgeY = landT - padY - m.high / 2;
+            const botEdgeY = landB + padY + m.high / 2;
+            if (landR - landL > 20) {
+              cands.push([clampX(landL + m.wide / 2), topEdgeY]);
+              cands.push([clampX(landR - m.wide / 2), topEdgeY]);
+              cands.push([clampX(landL + m.wide / 2), botEdgeY]);
+              cands.push([clampX(landR - m.wide / 2), botEdgeY]);
             }
-            cands.push([pxX, pxY]);
-            cands.push([pxX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)]);
-            cands.push([pxX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)]);
-            cands.push([Math.min(end - 6 - m.wide / 2, landR + 12 + m.wide / 2), (landT + landB) / 2]);
-            cands.push([Math.max(6 + m.wide / 2, landL - 12 - m.wide / 2), (landT + landB) / 2]);
-            if (landVisible) cands.push([Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, visCx)), Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, visCy))]);
+            if (landVisible) cands.push([clampX(visCx), clampY(visCy)]);
           }
           let bestFallback = null, bestScore = Infinity;
           for (let ci = 0; ci < cands.length; ci++) {
             const [cx, cy] = cands[ci];
             const bl = cx - m.wide / 2, bt = cy - m.high * 0.45, br = cx + m.wide / 2, bb = cy + m.high * 0.45;
             if (!inBounds(cx, cy) || !free(bl, bt, br, bb)) continue;
+            if (!ownsSpot(k, cx, cy, bl, bt, br, bb, maxEdgeGap, isNeighbour)) continue;
             const bm = hitsBookMark(bl, bt, br, bb);
             const ns = otherNotesScore(k, bl, bt, br, bb);
             if (!bm && ns === 0) return { x: cx, y: cy, ...m };
@@ -889,11 +987,11 @@ export function createNames(canvas, init) {
           return strictNotes ? null : bestFallback;
         };
 
-        // Never cut a land's name while it can be shown whole:
-        // (1) single line as wide as the group itself (up to localCap),
-        // (2) two whole balanced lines at natural size,
-        // (3) smaller letters down to minPx (single line or two whole lines, up to localCap),
-        // (4) only if it still cannot fit whole, cut at a word boundary with "…".
+        // Strict placement order:
+        // 1. Natural size: try all sides on 1 line, then 2 lines, then 3 lines.
+        // 2. Smaller sizes down to minPx: at each size try 1 line, then 2 lines, then 3 lines across all sides.
+        // 3. Only for names longer than ~30 characters that still could not wrap whole, allow a clean ellipsis cut.
+        // 4. Otherwise leave the name out until you come nearer (never place it nearer to another land).
         const tryWholeAt = (pxTry, maxW, strictNotes) => {
           const m = landMetrics(l, pxTry < SMALL);
           const singleW = m.full * pxTry;
@@ -902,10 +1000,21 @@ export function createNames(canvas, init) {
             if (p1) return p1;
           }
           if (m.splits.length) {
-            const sp = m.splits[0];
-            if (sp.mx * pxTry <= maxW) {
-              const p2 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
-              if (p2) return p2;
+            for (let si = 0; si < Math.min(2, m.splits.length); si++) {
+              const sp = m.splits[si];
+              if (sp.mx * pxTry <= maxW) {
+                const p2 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
+                if (p2) return p2;
+              }
+            }
+          }
+          if (m.splits3.length) {
+            for (let si = 0; si < Math.min(2, m.splits3.length); si++) {
+              const sp = m.splits3[si];
+              if (sp.mx * pxTry <= maxW) {
+                const p3 = tryPlace(makeBox(pxTry, sp.lines, sp.mx * pxTry), strictNotes);
+                if (p3) return p3;
+              }
             }
           }
           return null;
@@ -918,26 +1027,25 @@ export function createNames(canvas, init) {
           if (p <= minPx + 0.4) break;
         }
         const searchLayout = (strictNotes) => {
-          let res = tryWholeAt(topPx, groupWide, strictNotes);
-          if (!res) {
-            for (let si = 1; si < sizes.length && !res; si++) {
-              res = tryWholeAt(sizes[si], groupWide, strictNotes);
-            }
+          // 1. At natural size: first try all sides on 1 line, then 2 lines, then 3 lines.
+          let res = tryWholeAt(topPx, localCap, strictNotes);
+          if (res) return res;
+          // 2. Step down to smaller sizes (trying 1, 2, then 3 lines across all sides at each size).
+          for (let si = 1; si < sizes.length; si++) {
+            res = tryWholeAt(sizes[si], localCap, strictNotes);
+            if (res) return res;
           }
-          if (!res && localCap > groupWide + 1) {
-            for (let si = 0; si < sizes.length && !res; si++) {
-              res = tryWholeAt(sizes[si], localCap, strictNotes);
-            }
-          }
-          if (!res) {
-            for (let si = sizes.length - 1; si >= 0 && !res; si--) {
+          // 3. Only if > 30 chars (e.g. unbreakable single token or very long heading) still could not fit whole:
+          if (l.name.length > 30) {
+            for (let si = sizes.length - 1; si >= 0; si--) {
               const p = sizes[si];
-              const cutRes = wrapLandNameCut(l, p, localCap);
+              const cutRes = wrapLandNameCut(l, p, Math.min(localCap, Math.max(groupWide, 180)));
               res = tryPlace(makeBox(p, cutRes.lines, cutRes.wide), strictNotes);
-              if (res) break;
+              if (res) return res;
             }
           }
-          return res;
+          // 4. Leave out until you come nearer.
+          return null;
         };
         // First pass always requires zero overlap with other groups' notes and book marks.
         // Neighbours never fall back onto another group's notes; current/whole-view lands only fall back with minimal overlap.

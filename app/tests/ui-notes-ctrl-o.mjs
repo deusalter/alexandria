@@ -32,6 +32,8 @@ try {
   put('Novel/character-audits/2026-12-29 — Harbour Tide-Table Continuity Audit.md', '# Harbour Tide-Table Continuity Audit\n\nBeacon audit entry.\n');
   put('Research/Optics.md', '# Optics\n\nBeacon refraction and prism angles.\n');
   put('Archive/Old Beacon.md', '# Old Beacon\n\nEarlier beacon sketch.\n');
+  put('Science/Optics/Spectroscopy/Lines/Fraunhofer.md', '# Fraunhofer\n\nDark absorption lines in the solar spectrum.\n');
+  put('Science/Optics/Spectroscopy/Lines/Fraunhofer Notes.md', '# Fraunhofer Notes\n\nPrism measurements beside the window.\n');
 
   srv = await srv.restart();
   must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
@@ -170,6 +172,74 @@ try {
     must(!scopedState.allTruncated, 'All notes truncated in scoped view');
     must(scopedState.gap >= 6, 'scope labels collided in scoped view: gap=' + scopedState.gap);
     must(scopedState.inTitle === 'In character-audits', 'scoped span missing full title: ' + scopedState.inTitle);
+  });
+
+  await runner.check('Find in the bar: Enter opens the first deep note found and arrow keys step through results', async () => {
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/Archive`);
+    await page.waitForSelector('.nc-find');
+
+    // Type "fraunh" to find notes four folders deep, then press Enter right in the find field -> opens the first found note.
+    await page.locator('.nc-find').focus();
+    await page.locator('.nc-find').fill('fraunh');
+    await page.waitForSelector('.nc-hit');
+    const firstHref = await page.locator('.nc-hit').first().getAttribute('href');
+    must(firstHref && decodeURIComponent(firstHref).includes('Science/Optics/Spectroscopy/Lines/Fraunhofer'),
+      'expected four-folder-deep Fraunhofer hit first, got ' + firstHref);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      want => decodeURIComponent(location.hash) === decodeURIComponent(want),
+      firstHref,
+      { timeout: 6000 },
+    );
+
+    // ArrowDown steps through the hits and ArrowUp steps back up to the field; Enter opens the chosen hit.
+    await page.waitForFunction(() => document.querySelectorAll('.nc-hit').length >= 2);
+    await page.locator('.nc-find').focus();
+    const hits = await page.evaluate(() => [...document.querySelectorAll('.nc-hit')].map(el => ({
+      href: el.getAttribute('href'),
+      title: el.querySelector('.nc-t')?.textContent?.trim() || '',
+    })));
+    must(hits.length >= 2, 'expected at least 2 Fraunhofer hits: ' + JSON.stringify(hits));
+
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(want => document.activeElement?.getAttribute('href') === want, hits[0].href, { timeout: 3000 });
+    const active1 = await page.evaluate(() => document.activeElement?.getAttribute('href'));
+    must(active1 === hits[0].href, `ArrowDown #1 expected ${hits[0].href}, got ${active1}`);
+
+    await page.keyboard.press('ArrowDown');
+    const active2 = await page.evaluate(() => document.activeElement?.getAttribute('href'));
+    must(active2 === hits[1].href, `ArrowDown #2 expected ${hits[1].href}, got ${active2}`);
+
+    await page.keyboard.press('ArrowUp');
+    const back1 = await page.evaluate(() => document.activeElement?.getAttribute('href'));
+    must(back1 === hits[0].href, `ArrowUp #1 expected ${hits[0].href}, got ${back1}`);
+
+    await page.keyboard.press('ArrowUp');
+    const backToInput = await page.evaluate(() => document.activeElement?.classList?.contains('nc-find'));
+    must(backToInput, 'ArrowUp from first hit should return focus to .nc-find');
+
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      want => decodeURIComponent(location.hash) === decodeURIComponent(want),
+      hits[1].href,
+      { timeout: 6000 },
+    );
+
+    // Fast type + immediate Enter (before the 70 ms debounce fires) still opens the first matching note.
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/Archive`);
+    await page.waitForSelector('.nc-find');
+    await page.locator('.nc-find').focus();
+    await page.locator('.nc-find').fill('fraunh');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => decodeURIComponent(location.hash).includes('Science/Optics/Spectroscopy/Lines/Fraunhofer'),
+      null,
+      { timeout: 6000 },
+    );
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));

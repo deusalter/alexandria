@@ -97,6 +97,26 @@ export function normalizePlaces(body) {
 
   const out = { nodes, lands, view };
   if (body.tidied !== undefined) out.tidied = Boolean(body.tidied);
+  if (body.hues !== undefined && body.hues !== null) {
+    if (!isPlainObject(body.hues)) {
+      throw httpError(400, 'hues must be an object.');
+    }
+    const hues = {};
+    for (const [theme, byLand] of Object.entries(body.hues)) {
+      if (FORBIDDEN_KEYS.has(theme) || !theme || !isPlainObject(byLand)) {
+        throw httpError(400, 'Invalid theme entry in hues.');
+      }
+      const cleanMap = {};
+      for (const [landId, fam] of Object.entries(byLand)) {
+        if (FORBIDDEN_KEYS.has(landId) || !landId || typeof fam !== 'string' || !fam || fam.length > 32) {
+          throw httpError(400, 'Invalid land hue entry in places.');
+        }
+        cleanMap[landId] = fam;
+      }
+      if (Object.keys(cleanMap).length) hues[theme] = cleanMap;
+    }
+    if (Object.keys(hues).length) out.hues = hues;
+  }
   return out;
 }
 
@@ -235,7 +255,27 @@ export async function getPlaces(archiveDir, graph) {
     else dropped = true;
   }
 
-  const out = { nodes, lands, view: parsed.view, ...(parsed.tidied !== undefined ? { tidied: parsed.tidied } : {}) };
+  let hues = parsed.hues;
+  if (hues && isPlainObject(hues)) {
+    const nextHues = {};
+    for (const [theme, byLand] of Object.entries(hues)) {
+      const keptTheme = {};
+      for (const [landId, fam] of Object.entries(byLand)) {
+        if (liveLands.has(landId)) keptTheme[landId] = fam;
+        else dropped = true;
+      }
+      if (Object.keys(keptTheme).length) nextHues[theme] = keptTheme;
+    }
+    hues = Object.keys(nextHues).length ? nextHues : undefined;
+  }
+
+  const out = {
+    nodes,
+    lands,
+    view: parsed.view,
+    ...(parsed.tidied !== undefined ? { tidied: parsed.tidied } : {}),
+    ...(hues ? { hues } : {}),
+  };
   if (dropped) {
     // Keep the on-disk cache tidy without blocking or failing the GET.
     enqueueWrite(archiveQueueKey(archiveDir, `graph-places:${graph}`), async () => {
@@ -378,11 +418,24 @@ export async function followAtlasFolderRename(archiveDir, fromRaw, toRaw) {
       }
     }
     for (const [k, v] of movedNodes) nextNodes[k] = v;
-    if (!landsRes.changed && !nodesChanged) return;
+    let huesChanged = false;
+    let nextHues = parsed.hues;
+    if (parsed.hues && isPlainObject(parsed.hues)) {
+      const updated = {};
+      for (const [theme, byLand] of Object.entries(parsed.hues)) {
+        const res = rekeyFolderMap(byLand, from, to);
+        if (res.changed) huesChanged = true;
+        updated[theme] = res.value;
+      }
+      if (huesChanged) nextHues = updated;
+    }
+    if (!landsRes.changed && !nodesChanged && !huesChanged) return;
     await atomicWriteJson(file, {
       nodes: nodesChanged ? nextNodes : parsed.nodes,
       lands: landsRes.value,
       view: parsed.view,
+      ...(parsed.tidied !== undefined ? { tidied: parsed.tidied } : {}),
+      ...(nextHues ? { hues: nextHues } : {}),
     });
   }).catch(() => {});
 

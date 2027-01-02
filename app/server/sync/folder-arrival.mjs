@@ -102,9 +102,8 @@ export async function inspectRulesSig(base) {
   const entries = await fs.readdir(privDir, { withFileTypes: true }).catch(() => []);
   const fileNames = entries.filter((e) => e.isFile()).map((e) => e.name).sort();
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
-  const parts = [];
-  let exists = false;
-  let maxUpdatedMs = 0;
+  const parsedFiles = [];
+  let primaryHash = null;
 
   for (const name of fileNames) {
     const abs = path.join(privDir, name);
@@ -120,13 +119,24 @@ export async function inspectRulesSig(base) {
       const parsed = JSON.parse(text);
       const updatedMs = typeof parsed?.updated === 'string' ? Date.parse(parsed.updated) : NaN;
       const fileTimeMs = Number.isFinite(updatedMs) ? updatedMs : (st ? st.mtimeMs : 0);
-      if (fileTimeMs > maxUpdatedMs) maxUpdatedMs = fileTimeMs;
       const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
-      parts.push(`${name}:${buf.length}:${st ? Math.floor(st.mtimeMs) : 0}:${h}`);
-      exists = true;
+      if (name === RULES_NAME) primaryHash = h;
+      parsedFiles.push({ name, len: buf.length, mtime: st ? Math.floor(st.mtimeMs) : 0, h, fileTimeMs });
     } catch {
       if (name === RULES_NAME) return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
+  }
+
+  const parts = [];
+  let exists = false;
+  let maxUpdatedMs = 0;
+  for (const f of parsedFiles) {
+    // An identical conflict copy of `exclusions.json` (first half of a split sync write) carries no new
+    // settings from another computer and must not change `sig` or release waiting folders/files.
+    if (f.name !== RULES_NAME && primaryHash !== null && f.h === primaryHash) continue;
+    if (f.fileTimeMs > maxUpdatedMs) maxUpdatedMs = f.fileTimeMs;
+    parts.push(`${f.name}:${f.len}:${f.mtime}:${f.h}`);
+    exists = true;
   }
 
   if (!exists) return { ready: true, exists: false, sig: 'none', maxUpdatedMs: 0 };
@@ -486,11 +496,17 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
 }
 
 /**
- * Explicitly release folder(s) (plus any waiting descendant folders and files inside them)
- * from `arrived` into `known` when the person on this computer sets an explicit rule on them.
- * Passing `''` or `'.'` releases all waiting arrived folders and files under `memory/notes/`.
+ * Explicitly release folder(s) from `arrived` into `known` when the person on this computer sets
+ * an explicit rule on them.
+ * - `recursive: true` (default, when the folder or scope was really closed until this moment):
+ *   releases the folder(s) plus any waiting descendant folders and files inside them; passing `''`
+ *   or `'.'` releases all waiting arrived folders and files under `memory/notes/`.
+ * - `recursive: false` (when the folder was already open by rules): releases ONLY target folders
+ *   that are actually waiting themselves (in `arrived` or not yet in `known`) and what arrived
+ *   inside those waiting folders — pressing open on an already-open folder releases nothing that
+ *   waits inside it.
  */
-export async function releaseArrivedFolders(archiveDir, folderRelList) {
+export async function releaseArrivedFolders(archiveDir, folderRelList, { recursive = true } = {}) {
   if (!archiveDir) return;
   const rawList = Array.isArray(folderRelList) ? folderRelList : [folderRelList];
   let releaseAll = false;
@@ -499,7 +515,7 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
     if (item === null || item === undefined) continue;
     const norm = normalizeRel(item);
     if (!norm || norm === '.') {
-      releaseAll = true;
+      if (recursive) releaseAll = true;
     } else {
       list.push(norm);
     }
@@ -509,11 +525,20 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
   const { identity, state } = await readOrMigrateState(base, { materialize: true });
   if (!state) return;
 
-  const targetKeys = new Set(list.map(sameName));
+  const knownKeys = new Set(state.known.map(sameName));
+  const arrivedFolderKeys = new Set(Object.keys(state.arrived).map(sameName));
+  const effectiveList = recursive
+    ? list
+    : list.filter((f) => {
+        const k = sameName(f);
+        return arrivedFolderKeys.has(k) || !knownKeys.has(k);
+      });
+  if (!releaseAll && !effectiveList.length) return;
+
+  const targetKeys = new Set(effectiveList.map(sameName));
   const matchesFolder = (key) => releaseAll || targetKeys.has(key) || hasAncestorInSet(key, targetKeys);
   const matchesFile = (key) => releaseAll || hasAncestorInSet(key, targetKeys);
 
-  const knownKeys = new Set(state.known.map(sameName));
   if (!state.knownFiles) state.knownFiles = [];
   const knownFileKeys = new Set(state.knownFiles.map(sameName));
 

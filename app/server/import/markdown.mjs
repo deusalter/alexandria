@@ -503,12 +503,17 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
 }
 
 /**
- * Lines of the text that only look like properties: who speaks in a scene, a dedication, a title with a colon. None has a
- * name that is known. One begins with a capital and has several words, or something is said after it. What is in doubt
- * stays in the book.
+ * Lines between two `---` rules are metadata only when they contain a known property key
+ * (allowing spaced Obsidian keys like `date created:` alongside `title:`/`author:`) or when
+ * there are at least two plain lowercase ASCII single-word keys (`status:`, `rating:`).
+ * Names in any script, capitalized labels, multi-word phrases without a known key, or prose
+ * stay in the book. When in doubt, it stays text.
  */
-const looksWritten = (typed, values) => typed.some((name) => !/^["']/.test(name) && /[^\w.-]/.test(name) && !/^\p{Ll}/u.test(name)) ||
-  (typed.some((name) => /^\p{Lu}/u.test(name)) && values.some((v) => typeof v === 'string' && /[.!?…—–]["'”’»]?$/u.test(v)));
+const PLAIN_ASCII_KEY_RE = /^[a-z][a-z0-9_.-]*$/;
+const META_TOKEN_RE = /^(?:[a-z0-9][a-z0-9_.-]*|#[a-z0-9_/-]+|\/\S+|(?:https?|ftp|mailto|file):\/\/\S+)$/;
+const TYPED_META_SCALAR_RE = /^(?:-?\d+(?:\.\d+)?|true|false|(?:https?|ftp|mailto|file):\/\/\S+|\/\S+|#[a-z0-9_/-]+|\d{4}-\d{2}(?:-\d{2})?(?:[T ]\S+)?|[a-z0-9]+[_-][a-z0-9_.-]*)$/;
+const isNonProseMetaValue = (v) => v === null || typeof v !== 'string' || META_TOKEN_RE.test(v);
+const isTypedMetaValue = (v) => v === null || typeof v !== 'string' || TYPED_META_SCALAR_RE.test(v);
 
 function parseFrontmatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
@@ -525,6 +530,7 @@ function parseFrontmatter(text) {
 
   const keys = Object.keys(res.value);
   if (keys.length === 0) return { fm: {}, body: text };
+  const typed = meta.typed || [];
   const hasKnownKey = keys.some((k) => KNOWN_FM_KEYS.has(k));
   // Guard against prose like `---\nWarning: ...\n...\n` or `---\nNote: ...\n  continued.\n---`
   if (closeFence === '...' && keys.length < 2 && !hasKnownKey) {
@@ -533,9 +539,20 @@ function parseFrontmatter(text) {
   if (meta.hadTopContinuation && keys.length === 1 && !hasKnownKey) {
     return { fm: {}, body: text };
   }
-  // A scene between two rules, with who speaks before each line
-  if (!hasKnownKey && looksWritten(meta.typed || [], Object.values(res.value))) {
+  // A lone Date:/Year: line with prose rather than a date/year stays as text.
+  if (keys.length === 1 && (keys[0] === 'date' || keys[0] === 'year') && typeof res.value[keys[0]] === 'string' && !/\d/.test(res.value[keys[0]])) {
     return { fm: {}, body: text };
+  }
+  // Without a known key, only plainly structured lowercase ASCII properties count as metadata;
+  // names in any script (Маша:, Zoë:, 太郎:, Korean), lowercase speakers (mom:/dad:),
+  // lowercase phrases (for my mother:), capitalized labels (Alice:), and lone unknown keys stay text.
+  if (!hasKnownKey) {
+    const vals = Object.values(res.value);
+    const hasSpokenPunct = vals.some((v) => typeof v === 'string' && /[?!？！]["'”’»]?$/u.test(v));
+    const hasMetaShape = vals.some(isTypedMetaValue) || vals.every(isNonProseMetaValue);
+    if (keys.length < 2 || typed.some((name) => !PLAIN_ASCII_KEY_RE.test(name)) || hasSpokenPunct || !hasMetaShape) {
+      return { fm: {}, body: text };
+    }
   }
 
   return { fm: res.value, body: text.slice(match[0].length) };

@@ -50,7 +50,7 @@ export function noteRule(P, revision) {
     const skill = /\/skill\.md$/i.test(P.path);
     const folder = folderOf(P);
     const selected = own && own.folder === folder;
-    return [{ label: selected ? 'Remove folder rule' : 'Make a folder rule', act: async () => {
+    return [{ label: skill ? (selected ? 'Remove folder skill' : 'Make a folder skill') : (selected ? 'Remove folder rule' : 'Make a folder rule'), act: async () => {
       await P.save();
       if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : skill ? 'skill' : 'always');
     } }];

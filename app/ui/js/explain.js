@@ -5,7 +5,7 @@
 import { A, agentName, api, putSummons, refresh } from './archive.js';
 import { emit } from './bus.js';
 import { h, lead } from './dom.js';
-import { plainMarkdown } from './plain-markdown.js';
+import { plainLine } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
 import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
@@ -80,7 +80,7 @@ async function keepExplanationNote(source, content) {
   return res;
 }
 
-const firstWords = (text, n = 22) => lead(plainMarkdown(text, { collapse: true }), n).lead;
+const firstWords = (text, n = 22) => lead(plainLine(text, { ellipsis: false }), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');

@@ -139,7 +139,7 @@ try {
   await check('stopped where it was asked, it is over at once and is not brought back', async () => {
     p = await open(c, reader, page);
     await ask(p, 'Is it over?');
-    await p.keyboard.press('Escape');
+    await p.locator('.dl-foot button', { hasText: 'Stop' }).click();
     await waitForCondition(() => statusOf('Is it over?') === 'stopped' && calls[0].signal.aborted, 'it is not stopped');
     await p.reload(); await p.waitForSelector(page);
     await p.waitForSelector('.margin.left .gloss.mk-agent');

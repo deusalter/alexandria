@@ -473,21 +473,21 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(40 * var(--u)) 0 0;
-    padding: 0 var(--rail-pad);
-    max-width: 100%;
-    min-height: 0;
-    line-height: 1.3;
-    font-size: min(var(--t-4), 7.2cqi);
+    margin: 0 0 0 calc(104 * var(--u));
+    padding: 0 var(--s-2) 0 0;
+    max-width: calc(100% - 104 * var(--u));
+    min-height: calc(32 * var(--u));
+    line-height: calc(32 * var(--u));
+    font-size: min(var(--t-3), 6cqi);
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(40 * var(--u)) 0 0;
-  padding: 0 var(--rail-pad);
-  max-width: 100%;
-  min-height: 0;
-  line-height: 1.3;
-  font-size: min(var(--t-3), 7cqi);
+  margin: 0 0 0 calc(104 * var(--u));
+  padding: 0 var(--s-2) 0 0;
+  max-width: calc(100% - 104 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-size: min(var(--t-3), 6cqi);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #head .wordmark {
   margin: 0;
@@ -750,7 +750,9 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
   padding: 3px 0;
   margin: 0;
   background: transparent;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -764,7 +766,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-drawer-foot {
   display: none;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs-row {
   margin: var(--s-1) 0 0;
   padding: 0;
 }
@@ -821,10 +823,10 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.p
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row :is(.pp-cell, .pp-more) {
   display: none;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) :is(.pp-cell, .pp-more) {
   display: inline-flex;
   opacity: 1;
   pointer-events: auto;

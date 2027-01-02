@@ -176,36 +176,82 @@ html[data-theme=tacet] .page.library .shelf {
   margin: 6px 0 0;
 }
 
-/* Repertoire: engraved Urtext score-edition bindings */
+/* Repertoire: engraved Urtext score-edition bindings on a five-line musical staff */
 html[data-theme=tacet] .st-book {
+  --tc-plate-bg: #F2EFE6;
+  --tc-plate-ink: #14171E;
+  --tc-plate-border: rgba(20, 23, 30, .42);
+  --tc-plate-inner: rgba(20, 23, 30, .24);
   background-color: var(--tc-bg, var(--leaf));
-  background-image: linear-gradient(90deg, rgba(255, 255, 255, .10) 0, transparent 14%, rgba(0, 0, 0, .14) 100%);
+  background-image: linear-gradient(90deg,
+    rgba(255, 255, 255, .13) 0%, rgba(255, 255, 255, .04) 22%,
+    transparent 52%, rgba(0, 0, 0, .14) 84%, rgba(0, 0, 0, .24) 100%);
   color: var(--tc-ink, var(--ink));
   border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
-  box-shadow: 2px 3px 6px rgba(14, 17, 22, .14);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .10), 0 2px 0 rgba(14, 17, 22, .22);
   transition: translate var(--m-2);
 }
 html[data-theme=tacet][data-light=night] .st-book {
-  border-color: rgba(227, 223, 211, .2);
-  box-shadow: 2px 4px 10px rgba(0, 0, 0, .44);
+  --tc-plate-bg: #DCD8CC;
+  --tc-plate-ink: #12151C;
+  --tc-plate-border: rgba(18, 21, 28, .55);
+  --tc-plate-inner: rgba(18, 21, 28, .28);
+  border-color: rgba(227, 223, 211, .18);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .08), 0 2px 0 rgba(0, 0, 0, .54);
 }
 html[data-theme=tacet] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=tacet] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=tacet] .st-bound { --bk-spine: var(--tc-bg, var(--bk-book-spine, #2f3842)); --bk-edge: #e4e7e6; --bk-edge-rule: rgba(18, 20, 25, .22); }
+html[data-theme=tacet][data-light=night] .st-bound { --bk-edge: #72767b; --bk-edge-rule: rgba(12, 14, 18, .40); }
 html[data-theme=tacet] .t-stave-top,
 html[data-theme=tacet] .t-stave-bot {
-  position: absolute; left: 0; right: 0; height: calc(7 * var(--u)); pointer-events: none;
+  position: absolute; left: 0; right: 0; height: calc(5 * var(--u)); pointer-events: none;
   background: repeating-linear-gradient(180deg, var(--tc-rule, var(--rule)) 0 1px, transparent 1px 2px);
-  opacity: .85;
+  opacity: .72;
 }
 html[data-theme=tacet] .t-stave-top { top: 0; }
 html[data-theme=tacet] .t-stave-bot { bottom: 0; }
+/* Quarter-bound spine strip on bare covers */
+html[data-theme=tacet] .t-quarter {
+  position: absolute; left: 0; top: 0; bottom: 0; width: clamp(6px, 6.5%, calc(13 * var(--u))); pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .10) 0%, rgba(0, 0, 0, .06) 72%, rgba(0, 0, 0, .36) 90%, rgba(255, 255, 255, .14) 100%),
+    color-mix(in srgb, var(--tc-bg, var(--leaf)) 72%, #11151C);
+}
 html[data-theme=tacet] .t-score-frame {
-  position: absolute; inset: calc(12 * var(--u)) calc(10 * var(--u)); pointer-events: none;
+  position: absolute; inset: calc(11 * var(--u)) calc(10 * var(--u)) calc(11 * var(--u)) calc(15 * var(--u)); pointer-events: none;
   border: 1px solid var(--tc-rule, var(--rule));
 }
-html[data-theme=tacet] .st-spine { font-family: var(--f-text); font-weight: 400; }
+html[data-theme=tacet] .st-book.yours .t-score-frame { left: calc(10 * var(--u)); }
+html[data-theme=tacet] .st-book.face:not(.st-has-pic, .yours, .lib-pocket) { padding-left: calc(28 * var(--u)); }
+html[data-theme=tacet] .st-spine { inset: max(calc(11 * var(--u)), 4.6%) 0; font-family: var(--f-text); font-weight: 400; }
+/* Mounted pale score-paper title plates — only where fitScorePlate verified the plate fits inside the spine and leaves cloth clear */
+html[data-theme=tacet] .st-book.t-plated .st-spine > span {
+  display: inline-block;
+  box-sizing: border-box;
+  padding: calc(2.6 * var(--u)) calc(1.7 * var(--u));
+  background: var(--tc-plate-bg);
+  color: var(--tc-plate-ink);
+  border: 1px solid var(--tc-plate-border);
+  box-shadow: inset 0 0 0 1px var(--tc-plate-bg), inset 0 0 0 1.7px var(--tc-plate-inner), 0 1px 1px rgba(0, 0, 0, .24);
+}
+html[data-theme=tacet] .st-row .st-book.t-plated .st-spine > span {
+  padding: calc(1.6 * var(--u)) calc(1.1 * var(--u));
+  background: #EAE6DC;
+  border-color: rgba(20, 23, 30, .34);
+  box-shadow: none;
+}
+html[data-theme=tacet][data-light=night] .st-row .st-book.t-plated .st-spine > span {
+  background: #D0CCC0;
+  border-color: rgba(18, 21, 28, .44);
+}
+html[data-theme=tacet] .page.library .shelf[data-mode] .st-book.t-plated.lib-label .st-spine {
+  background: transparent;
+  box-shadow: none;
+}
+html[data-theme=tacet] .page.library .shelf[data-mode] .st-book.t-plated.lib-label .st-spine > span {
+  padding: calc(1.5 * var(--u)) calc(1.2 * var(--u));
+}
 html[data-theme=tacet] .st-title {
   font-family: var(--f-display); font-style: italic; font-weight: 500; line-height: 1.1;
   font-variation-settings: "opsz" 13 !important;
@@ -213,6 +259,18 @@ html[data-theme=tacet] .st-title {
 html[data-theme=tacet] .st-author { font-family: var(--f-label); opacity: .88; }
 html[data-theme=tacet] .st-book.yours .st-spine,
 html[data-theme=tacet] .st-book.yours .st-title { font-family: var(--f-you); }
+/* Vermilion linen index tab rising clearly above oxblood manuscript bindings */
+html[data-theme=tacet] .t-ms-tab {
+  position: absolute; top: calc(-9 * var(--u)); left: 50%; transform: translateX(-50%);
+  width: min(56%, calc(17 * var(--u))); height: calc(9.5 * var(--u));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #fff) 0%, var(--accent) 45%, color-mix(in srgb, var(--accent) 78%, #200500) 100%);
+  clip-path: polygon(11% 0, 89% 0, 100% 100%, 0 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 -1.5px 0 rgba(0, 0, 0, .34);
+  pointer-events: none;
+}
+html[data-theme=tacet] .st-row .t-ms-tab {
+  top: calc(-6 * var(--u)); width: min(54%, calc(11 * var(--u))); height: calc(6.5 * var(--u));
+}
 html[data-theme=tacet] .t-far {
   position: absolute; left: 0; bottom: 0; height: calc(3.5 * var(--u)); pointer-events: none;
   background: var(--accent); z-index: 2;
@@ -224,13 +282,28 @@ html[data-theme=tacet] .t-now {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
 }
 html[data-theme=tacet] .st-row .t-now { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
-html[data-theme=tacet] .lib-stack :is(.t-stave-top, .t-stave-bot, .t-now) { display: none; }
-html[data-theme=tacet] .t-shelf-rule {
-  position: absolute; left: 0; right: 0; height: calc(4 * var(--u));
-  border-top: 2px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
-  opacity: .72;
+html[data-theme=tacet] .lib-stack :is(.t-stave-top, .t-stave-bot, .t-now, .t-ms-tab) { display: none; }
+html[data-theme=tacet] .lib-pocket :is(.t-quarter, .t-score-frame) { display: none; }
+/* Five-line musical staff shelf with engraved left brace and measure barlines */
+html[data-theme=tacet] .t-shelf-staff {
+  position: absolute; left: 0; overflow: visible; pointer-events: none;
 }
+html[data-theme=tacet] .t-staff-lines {
+  fill: none; stroke: var(--ground-ink); stroke-width: .9; opacity: .36;
+}
+html[data-theme=tacet] .t-staff-brace {
+  fill: var(--ground-ink); stroke: none; opacity: .68;
+}
+html[data-theme=tacet] .t-staff-bars {
+  fill: none; stroke: var(--ground-ink); stroke-width: 1.05; opacity: .54;
+}
+html[data-theme=tacet] .t-staff-end {
+  stroke: var(--ground-ink); stroke-width: 2.2; opacity: .60;
+}
+html[data-theme=tacet] .t-shelf-staff.is-case .t-staff-lines { stroke-width: .75; opacity: .25; }
+html[data-theme=tacet] .t-shelf-staff.is-case .t-staff-brace { opacity: .48; }
+html[data-theme=tacet] .t-shelf-staff.is-case .t-staff-bars { stroke-width: .85; opacity: .40; }
+html[data-theme=tacet] .t-shelf-staff.is-case .t-staff-end { stroke-width: 1.6; opacity: .46; }
 html[data-theme=tacet] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
 html[data-theme=tacet] .st-book[aria-selected=true] {
   translate: 0 calc(-12 * var(--u)); z-index: 2;
@@ -255,7 +328,8 @@ html[data-theme=tacet] .st-book.unknown {
   box-shadow: none;
 }
 html[data-theme=tacet] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
-html[data-theme=tacet] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-label); }
+html[data-theme=tacet] .st-group { margin-top: calc(11.5 * var(--u)); font-family: var(--f-label); }
+html[data-theme=tacet] .st-row .st-group { margin-top: calc(7.5 * var(--u)); }
 
 /* ---------- Reader & Studio ---------- */
 html[data-theme=tacet] .page.reading {

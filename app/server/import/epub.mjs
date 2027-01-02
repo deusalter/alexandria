@@ -673,10 +673,16 @@ function parseOpfGuide(pkg, opfDir) {
 
 // ---------- Chapter Numbering & Front/Backmatter Classification ----------
 
+const STRICT_ROMAN_RE = /^M*(?:CM|CD|D?C{0,4})(?:XC|XL|L?X{0,4})(?:IX|IV|V?I{0,4})$/;
+
 function romanToInt(roman) {
   if (!roman || typeof roman !== 'string') return null;
-  const s = roman.toUpperCase().trim();
-  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const trimmed = roman.trim();
+  if (!trimmed) return null;
+  // Reject mixed-case English words whose letters happen to be Roman numerals ("Civil", "Mix", "Mild", "Dim").
+  if (trimmed !== trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase()) return null;
+  const s = trimmed.toUpperCase();
+  if (!STRICT_ROMAN_RE.test(s)) return null;
   const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
   let total = 0;
   for (let i = 0; i < s.length; i++) {
@@ -1283,6 +1289,11 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       } else if (splitOnH3 && it.tag === 'h3') {
         shouldSplit = true;
       }
+    } else if (it.kind === 'h' && !it.partHeading && !current.hasContent && current.items.some((x) => x.partHeading)) {
+      const explicitChild = parseExplicitChapterInfo(it.text, true);
+      if (it.chapterHeading || matchedTocFrag || (explicitChild && explicitChild.unit !== 'Part')) {
+        shouldSplit = true;
+      }
     }
 
     if (shouldSplit) {
@@ -1512,7 +1523,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
 
   if (headings.length >= 2) {
     const word = !/^\d|(?:st|nd|rd|th)\.?$/i.test(headings[0]) && wordNumberToInt(headings[0]), bare = word || (/^\d{1,3}$/.test(headings[0]) && Number(headings[0]));   // a number, "7" or "Seven", and the title in the line below
-    const named = /^chapter\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" is no title when one stands below it
+    const named = /^(?:chapter|part)\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" or "PART ONE" is no title when one stands below it
     const firstInfo = bare ? { unit: 'Chapter', number: bare, ...(word && { inWords: true }), label: `Chapter ${word ? headings[0][0].toUpperCase() + headings[0].slice(1).toLowerCase() : bare}`, rest: '' } : named && !named.rest ? named : infoOf(headings[0]);
     if (firstInfo && !firstInfo.rest) {
       explicit = {
@@ -1556,7 +1567,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
       title = explicit.label;
     }
   } else {
-    title = cleanHeadingTitle(headings[0] || cleanToc || '');
+    title = cleanHeadingTitle((sec.heads?.[0]?.partHeading && headings.length >= 2 ? headings.join(' · ') : headings[0]) || cleanToc || '');
     if (!title) {
       // Name short quoted opening sections "Epigraph" instead of "Section 1"
       const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
@@ -2515,7 +2526,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
-      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
+      ...(sec.heads?.[0]?.partHeading && (!chapLabel || /^part\b/i.test(chapLabel)) ? { partHeading: true } : {}),
       ...(tocPath.length ? { tocPath } : {}),
       ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
       ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),

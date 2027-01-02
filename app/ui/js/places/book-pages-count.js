@@ -78,7 +78,29 @@ export function chaptersOf(w) {
 
 // A port is per launch. The startup script supplies the archive's last measured layouts.
 let settings = () => [1280, 800, 1, 20, 1.56, 66], save;
-export function configureCounts(current, persist) { settings = current; save = persist; }
+let metricsOf = () => ({ avgRatio: 0.455, macLights: false, works: null });
+const QUIET_BOOK_SAMPLES = new Map();   // countKey(w) -> { byIdx: Map<number, number>, scale: number }
+const QUIET_SETTING_CAL = new Map();    // settingKey -> { proseScale: number, verseScale: number, proseW: number, verseW: number }
+
+export function configureCounts(current, persist, metrics) {
+  settings = current;
+  save = persist;
+  if (typeof metrics === 'function') metricsOf = metrics;
+}
+
+export function settingKeyOf(w) {
+  return JSON.stringify(settings(w?.id || ''));
+}
+
+function settingTailFromKey(key) {
+  if (typeof key !== 'string') return '';
+  try {
+    const arr = JSON.parse(key);
+    return Array.isArray(arr) && arr.length > 2 ? JSON.stringify(arr.slice(2)) : '';
+  } catch {
+    return '';
+  }
+}
 
 export function countKey(w) {
   let hash = 2166136261;
@@ -89,22 +111,28 @@ export function countKey(w) {
   return JSON.stringify([hash, w.fingerprint, ...settings(w.id)]);
 }
 
-export function charsPerPage(w) {
-  const [width, height, scale, size, leading, chars, , , , ownChars, ownSize] = settings(w.id);
+/** Canonical set-page geometry matching reader/flow.js turnedBox() for the current window, type, and reading face. */
+export function pageBoxOf(w) {
+  const s = settings(w?.id || '');
+  const [width, height, scale, size, leading, chars, edge = 'even', , , ownChars, ownSize] = s;
+  const m = metricsOf(w?.id || '') || {};
+  const avgRatio = Number.isFinite(m.avgRatio) && m.avgRatio > 0.25 && m.avgRatio < 0.85 ? m.avgRatio : 0.455;
+  const close = Number.isFinite(m.close) ? Math.max(-0.06, Math.min(0, m.close)) : 0;
+  const macLights = Boolean(m.macLights);
   const manualSize = Boolean(ownSize) || size !== 20;
   const manualWidth = Boolean(ownChars) || chars !== 66;
   const baseRead = Math.round(size * scale * 2) / 2;
   let read = baseRead;
   let line = Math.round(read * leading);
-  const avgRatio = 0.455;
   let avg = avgRatio * read;
   const bW = width / Math.max(1, height) > 2.2 ? Math.round(height * 2.2) : width;
   const leafW = bW / 2;
   const minInner = Math.round(Math.max(36 * scale, Math.min(72 * scale, leafW * 0.075)));
   const minOuter = Math.round(Math.max(58 * scale, Math.min(130 * scale, leafW * 0.135)));
   const availCol = leafW - minInner - minOuter;
-  let measure;
+  let measure, spread = false, fold;
   if (availCol >= avg * 50) {
+    spread = true;
     if (!manualSize) {
       const targetChars = manualWidth ? Math.max(56, Math.min(72, chars)) : Math.max(60, Math.min(62, chars));
       const grown = Math.max(read, Math.min(Math.round(28 * scale), Math.round(((leafW * 0.64) / (60 * avgRatio)) * 2) / 2));
@@ -117,22 +145,237 @@ export function charsPerPage(w) {
     const cap = width >= 1500 && !manualWidth ? Math.round(leafW * 0.69) : availCol;
     const wantChars = manualWidth ? Math.max(56, Math.min(72, chars)) : Math.max(56, Math.min(60, chars));
     measure = Math.round(Math.min(avg * wantChars, cap, availCol));
+    const slack = Math.max(0, leafW - measure);
+    const inner = Math.round(Math.max(minInner, Math.min(84 * scale, slack * 0.24)));
+    fold = inner * 2;
   } else {
     const minSide = Math.round(Math.max(28 * scale, Math.min(120 * scale, bW * 0.09)));
     measure = Math.max(120, Math.round(Math.min(avg * chars, bW - 2 * minSide)));
+    fold = Math.round(48 * scale);
   }
   const laptop = Math.max(0, Math.min(1, (1040 - height) / 110));
-  const minTop = Math.round((54 - 12 * laptop) * scale);
+  const minTop = Math.max(Math.round((54 - 12 * laptop) * scale), macLights ? 52 : 0);
   const baseTop = Math.round(Math.max(minTop, Math.min(92 * scale, height * (0.082 - 0.033 * laptop))));
   const baseBot = Math.round(Math.max(90 * scale, Math.min(132 * scale, height * (0.118 - 0.029 * laptop))));
   const pageH = Math.max(line * 8, Math.floor((height - baseTop - baseBot) / line) * line);
-  const lines = Math.max(6, Math.floor(pageH / Math.max(1, line)));
-  const perLine = Math.max(20, measure / Math.max(1, avg));
-  return Math.max(200, lines * perLine * .82);
+  const linesPerPage = Math.max(6, Math.floor(pageH / Math.max(1, line)));
+  const cpl = Math.max(20, measure / Math.max(1, avg));
+  return { read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge, settingKey: JSON.stringify(s) };
+}
+
+export function charsPerPage(w) {
+  const box = pageBoxOf(w);
+  return Math.max(200, box.linesPerPage * box.cpl * (box.edge === 'ragged' ? 0.90 : 0.99));
 }
 
 export function estimatePages(chars, i, cpp) {
   return Math.max(1, Math.ceil(Math.max(1, chars) / cpp + (i === 0 ? .55 : .35)));
+}
+
+/** Decompose one chapter's expected visual lines into chapter head, prose, verse, and headings/pictures/breaks/tables. */
+export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
+  const { line, pageH, linesPerPage, cpl, edge, avgRatio = 0.455, close = 0 } = box;
+  const padTop = Math.min(line * 3, pageH * 0.16);
+  const titleLines = titleLen ? Math.max(1, Math.ceil(titleLen / 24)) : 1;
+  const headLines = Math.ceil((padTop + line * (i === 0 ? 7.5 + titleLines : 3.2 + titleLines * 1.25) + line * 2) / Math.max(1, line));
+  if (!Array.isArray(shape)) {
+    const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
+    return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
+  }
+  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0] = shape;
+  const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
+  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.995) * closeFactor);
+  const effChars = bodyChars + Math.max(0, paras - 1) * 3;
+  const proseLines = paras > 0
+    ? Math.max(paras, effChars / proseCpl + paras * 0.58)
+    : (bodyChars > 0 ? bodyChars / proseCpl : 0);
+  let verseLines = 0;
+  if (vLines > 0) {
+    const verseCpl = Math.max(20, cpl * 0.97);
+    let wrap = 0;
+    if (w50 > 0) {
+      const t = (verseCpl - 50) / 14;
+      const r = Math.max(0.08, Math.min(1, w64 / w50));
+      wrap = w50 * Math.pow(r, t);
+    }
+    const rawVerse = vLines + wrap + stanzas;
+    const avgStanza = stanzas > 0 ? rawVerse / stanzas : 0;
+    if (stanzas >= 3 && avgStanza > 1 && avgStanza <= 8 && rawVerse > proseLines) {
+      // Short stanzas collapse their trailing blank line at column breaks, slightly offsetting break-inside push.
+      verseLines = rawVerse * (1 - 0.55 / Math.max(8, linesPerPage));
+    } else {
+      verseLines = rawVerse;
+    }
+  }
+  const picFullLines = picPct > 0
+    ? (picPct / 100) * linesPerPage
+    : pictures * Math.max(4, Math.round(linesPerPage * 0.72));
+  // flow.js pictures() shrinks tall plates up to 45% to tuck under prose on the same page.
+  const picLines = picFullLines - Math.min(proseLines * 0.65, picFullLines * 0.30);
+  const extraLines = headings * 3.1
+    + picLines
+    + breaks * 2
+    + (tableRows ? tableRows * 1.5 + 2 : 0);
+  return { headLines, proseLines, verseLines, extraLines };
+}
+
+function estimateChapterFromParts(parts, linesPerPage, { proseScale = 1, verseScale = 1 } = {}) {
+  const totalLines = parts.headLines + parts.proseLines * proseScale + parts.verseLines * verseScale + parts.extraLines;
+  return Math.max(1, Math.ceil(totalLines / linesPerPage));
+}
+
+function allWorksList() {
+  const m = metricsOf('') || {};
+  if (Array.isArray(m.works)) return m.works;
+  if (typeof m.works === 'function') {
+    const list = m.works();
+    if (Array.isArray(list)) return list;
+  }
+  return Array.isArray(globalThis.ALEXANDRIA?.works) ? globalThis.ALEXANDRIA.works : [];
+}
+
+/** Empirical calibration from other books already counted at the exact same setting, or from quiet background sampling. */
+export function settingCalibration(w, box = pageBoxOf(w)) {
+  const rows = globalThis.ALEXANDRIA_PAGE_COUNTS;
+  const works = allWorksList();
+  let proseNum = 0, proseDen = 0, verseNum = 0, verseDen = 0;
+  if (Array.isArray(rows) && rows.length && works.length) {
+    const workById = new Map(works.map(x => [x.id, x]));
+    const seen = new Set();
+    for (const r of rows) {
+      if (!r || !r.id || r.id === w?.id || seen.has(r.id)) continue;
+      if (!Array.isArray(r.exact) || !r.exact.length || !r.exact.every(n => Number.isInteger(n) && n >= 1)) continue;
+      if (settingTailFromKey(r.key) !== box.settingKey) continue;
+      const peer = workById.get(r.id);
+      if (!peer || peer.scanned && !peer.machineReading) continue;
+      const peerChs = chaptersOf(peer);
+      if (peerChs.length !== r.exact.length) continue;
+      seen.add(r.id);
+      const shapes = Array.isArray(peer.pageShape) && peer.pageShape.length === peerChs.length ? peer.pageShape : null;
+      let sumProse = 0, sumVerse = 0, predPages = 0, measPages = 0;
+      for (let i = 0; i < peerChs.length; i++) {
+        const parts = chapterLineParts(shapes ? shapes[i] : null, peerChs[i].chars, i, box, (peerChs[i].label || '').length);
+        sumProse += parts.proseLines;
+        sumVerse += parts.verseLines;
+        predPages += estimateChapterFromParts(parts, box.linesPerPage);
+        measPages += r.exact[i];
+      }
+      const content = sumProse + sumVerse;
+      if (content <= 0 || predPages < 3) continue;
+      const proseShare = sumProse / content;
+      const deltaLines = (measPages - predPages) * box.linesPerPage;
+      if (proseShare >= 0.7 && sumProse >= box.linesPerPage * 3) {
+        const obsProse = Math.max(0.5 * sumProse, sumProse + deltaLines);
+        proseNum += obsProse;
+        proseDen += sumProse;
+      } else if (proseShare <= 0.3 && sumVerse >= box.linesPerPage * 3) {
+        const obsVerse = Math.max(0.5 * sumVerse, sumVerse + deltaLines);
+        verseNum += obsVerse;
+        verseDen += sumVerse;
+      }
+    }
+  }
+  const quiet = QUIET_SETTING_CAL.get(box.settingKey);
+  const clampScale = v => Math.max(0.75, Math.min(1.30, v));
+  const proseScale = proseDen > 0
+    ? clampScale(proseNum / proseDen)
+    : (quiet?.proseW > 0 ? clampScale(quiet.proseScale) : 1);
+  const verseScale = verseDen > 0
+    ? clampScale(verseNum / verseDen)
+    : (quiet?.verseW > 0 ? clampScale(quiet.verseScale) : 1);
+  return { proseScale, verseScale, fromPeers: proseDen > 0 || verseDen > 0, fromQuiet: Boolean(quiet) };
+}
+
+export function hasSettingCalibration(w) {
+  const box = pageBoxOf(w);
+  const cal = settingCalibration(w, box);
+  return cal.fromPeers || cal.fromQuiet;
+}
+
+export function hasQuietSample(w) {
+  return Boolean(w?.id && QUIET_BOOK_SAMPLES.has(countKey(w)));
+}
+
+/** Record quiet offscreen sample counts for a few chapters of an unopened book without mutating persisted exact caches. */
+export function recordQuietSample(w, measuredByIdx) {
+  if (!w?.id || !measuredByIdx || !measuredByIdx.size) return;
+  const key = countKey(w);
+  const box = pageBoxOf(w);
+  const chs = chaptersOf(w);
+  const shapes = Array.isArray(w.pageShape) && w.pageShape.length === chs.length ? w.pageShape : null;
+  let measSum = 0, predSum = 0, proseLines = 0, verseLines = 0, sampledCount = 0;
+  for (const [i, n] of measuredByIdx) {
+    if (!Number.isInteger(n) || n < 1 || i < 0 || i >= chs.length) continue;
+    const parts = chapterLineParts(shapes ? shapes[i] : null, chs[i].chars, i, box, (chs[i].label || '').length);
+    measSum += n;
+    predSum += estimateChapterFromParts(parts, box.linesPerPage);
+    proseLines += parts.proseLines;
+    verseLines += parts.verseLines;
+    sampledCount++;
+  }
+  if (!sampledCount || predSum <= 0) return;
+  const rawScale = Math.max(0.72, Math.min(1.38, measSum / predSum));
+  const weight = Math.min(1, measSum / 14);
+  QUIET_BOOK_SAMPLES.set(key, { byIdx: new Map(measuredByIdx), scale: 1 * (1 - weight) + rawScale * weight });
+  if (QUIET_BOOK_SAMPLES.size > 64) QUIET_BOOK_SAMPLES.delete(QUIET_BOOK_SAMPLES.keys().next().value);
+
+  const content = proseLines + verseLines;
+  if (content > 0 && measSum >= 4) {
+    const deltaLines = (measSum - predSum) * box.linesPerPage;
+    const prev = QUIET_SETTING_CAL.get(box.settingKey) || { proseScale: 1, verseScale: 1, proseW: 0, verseW: 0 };
+    if (proseLines / content >= 0.7 && proseLines >= box.linesPerPage * 2) {
+      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * proseLines, proseLines + deltaLines) / proseLines));
+      const nextW = prev.proseW + measSum;
+      prev.proseScale = (prev.proseScale * prev.proseW + obs * measSum) / nextW;
+      prev.proseW = nextW;
+    } else if (proseLines / content <= 0.3 && verseLines >= box.linesPerPage * 2) {
+      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * verseLines, verseLines + deltaLines) / verseLines));
+      const nextW = prev.verseW + measSum;
+      prev.verseScale = (prev.verseScale * prev.verseW + obs * measSum) / nextW;
+      prev.verseW = nextW;
+    }
+    QUIET_SETTING_CAL.set(box.settingKey, prev);
+    if (QUIET_SETTING_CAL.size > 24) QUIET_SETTING_CAL.delete(QUIET_SETTING_CAL.keys().next().value);
+  }
+}
+
+/** Per-chapter structural estimate for a work at the current setting, calibrated by counted peer books or quiet samples. */
+export function estimateWorkChapters(w, { exact = null } = {}) {
+  const chs = chaptersOf(w);
+  const box = pageBoxOf(w);
+  const shapes = Array.isArray(w?.pageShape) && w.pageShape.length === chs.length ? w.pageShape : null;
+  const cal = settingCalibration(w, box);
+  const sample = QUIET_BOOK_SAMPLES.get(countKey(w)) || null;
+  const partsList = chs.map((c, i) => chapterLineParts(shapes ? shapes[i] : null, c.chars, i, box, (c.label || '').length));
+
+  // If this book itself already has some measured exact chapters (e.g. while reading in Reader), refine from them.
+  let ownScale = 1;
+  if (Array.isArray(exact) && exact.length === chs.length) {
+    let obsSum = 0, predSum = 0;
+    for (let i = 0; i < chs.length; i++) {
+      const n = exact[i];
+      if (Number.isInteger(n) && n >= 2) {
+        obsSum += n;
+        predSum += estimateChapterFromParts(partsList[i], box.linesPerPage, cal);
+      }
+    }
+    if (obsSum >= 3 && predSum > 0) {
+      const obs = Math.max(0.72, Math.min(1.38, obsSum / predSum));
+      const weight = Math.min(1, obsSum / 14);
+      ownScale = 1 * (1 - weight) + obs * weight;
+    }
+  } else if (sample) {
+    ownScale = sample.scale;
+  }
+
+  return chs.map((_, i) => {
+    if (Array.isArray(exact) && Number.isInteger(exact[i]) && exact[i] >= 1) return exact[i];
+    if (sample?.byIdx.has(i)) return sample.byIdx.get(i);
+    return estimateChapterFromParts(partsList[i], box.linesPerPage, {
+      proseScale: cal.proseScale * ownScale,
+      verseScale: cal.verseScale * ownScale,
+    });
+  });
 }
 
 export function calibratedCpp(chars, exact, baseCpp) {
@@ -246,16 +489,15 @@ export function createBookPageModel(w) {
   if (!hasPages) {
     counts = [];
   } else if (cached) {
-    const baseCpp = charsPerPage(w);
     const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
     const savedPages = Array.isArray(cached.pages) && cached.pages.length === chapters.length ? cached.pages : [];
-    const cal = calibratedCpp(chapters.map(c => c.chars), exact, baseCpp);
-    counts = chapters.map((c, i) => {
+    const est = exact.every(n => Number.isInteger(n) && n >= 1) ? null : estimateWorkChapters(w, { exact });
+    counts = chapters.map((_, i) => {
       const n = exact[i];
       if (Number.isInteger(n) && n >= 1) return n;
       const p = savedPages[i];
       if (Number.isInteger(p) && p >= 1) return p;
-      return estimatePages(c.chars, i, cal);
+      return est ? est[i] : 1;
     });
     complete = exact.length === chapters.length && exact.every(n => Number.isInteger(n) && n >= 1);
   } else if (scanOnly || !chapters.length || !hasChapterChars) {
@@ -269,9 +511,8 @@ export function createBookPageModel(w) {
     }
     complete = scanOnly && hasExplicitPages;
   } else {
-    // Exact same length+heading fallback as reader/book-pages.js
-    const cpp = charsPerPage(w);
-    counts = chapters.map((c, i) => estimatePages(c.chars, i, cpp));
+    // Structural length+verse+heading+picture estimate, calibrated by counted peer books or quiet samples.
+    counts = estimateWorkChapters(w);
   }
 
   let acc = 0;

@@ -5,7 +5,7 @@ import { withArchiveIndex } from '../archive.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { isMidSentenceName, knowsWord, lookup } from './english.mjs';
+import { isMidSentenceName, knowsWord, lookup, warmBook } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -235,10 +235,15 @@ function inLatinClause(plainWord, before, after) {
 }
 
 export async function lookUp(archiveDir, asked) {
-  let language = await passageLanguage(archiveDir, asked);
-  const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
-    ? Number(asked.year)
-    : await bookYear(archiveDir, asked.workId);
+  const [resolvedLang, resolvedYear] = await Promise.all([
+    passageLanguage(archiveDir, asked),
+    asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
+      ? Number(asked.year)
+      : bookYear(archiveDir, asked.workId),
+    warmBook().catch(() => null),
+  ]);
+  let language = resolvedLang;
+  const year = resolvedYear;
   const opts = {
     before: asked.before || '',
     after: asked.after || '',

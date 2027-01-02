@@ -19,12 +19,14 @@ const byteLength = s => (encoder ? encoder.encode(s).length : s.length * 2);
 
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 let forgot = false;
+let forgotHistory = FRESH;
 const timers = Object.create(null);
 let batchTimer = 0, batchDelay = Infinity, batchSince = 0, batchDeadline = Infinity, batchFireAt = Infinity;
 const saidAs = Object.create(null);  // each list or record as it was last set here, in words: changed where it lies, it would seem the same
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
+const lastError = Object.create(null); // last send error per key, cleared on edit or successful send
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
 const deeds = Object.create(null);  // what was put into a list or taken out of it, and the server has not confirmed (laid.js)
@@ -147,6 +149,7 @@ async function sendLot(keys, opts) {
     let reconciled = false;
     const serverState = res?.state && typeof res.state === 'object' ? res.state : null;
     for (const { key, seq } of ready) {
+      if (keySeq[key] === seq) delete lastError[key];
       if (seq) clearPending(key, seq);
       if (!forgot && serverState && !deeds[key]?.length && keySeq[key] === seq && !unsent.has(key)) {
         const hasKey = key in serverState;
@@ -169,6 +172,7 @@ async function sendLot(keys, opts) {
     const refused = Boolean(err) && (err.status === 400 || err.status === 413);
     alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
     for (const { key, seq } of ready) {
+      if (keySeq[key] === seq) lastError[key] = err;
       if (!refused || alone) { if (keySeq[key] === seq) unsent.add(key); } else { delete saidAs[key]; if (seq) clearPending(key, seq); }
     }
     if (!alone) throw err;
@@ -294,6 +298,7 @@ function hold(key, value) {
   if (clean === undefined) delete memory[key];
   else memory[key] = clean;
   keySeq[key] = seq;
+  delete lastError[key];
   savePending(key, clean, seq);
   unsent.add(key);
   clearTimeout(timers[key]);
@@ -308,6 +313,46 @@ export const store = {
   when(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) / 1000 : 0; },
   /** Whether a saved reading place exists for this chapter, or you are at a passage in it that you came for. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
+  /** Whether pre-existing disk reading history is ignored for this session (?fresh or forget()). */
+  ignoresDiskHistory() {
+    return forgotHistory;
+  },
+  /** Whether this archive already has a saved reading place or reading record (ignoring a welcome mark placed before first reading). */
+  hasReadingHistory() {
+    if (!forgotHistory && META.hasReading) return true;
+    const pharosTextIds = new Set();
+    for (const [k, v] of Object.entries(memory)) {
+      if (k.startsWith('place.') && v && typeof v === 'object' && v.fromPharos && typeof v.textId === 'string') {
+        pharosTextIds.add(v.textId);
+      }
+    }
+    for (const [k, v] of Object.entries(memory)) {
+      if (v == null) continue;
+      if (k === 'visiting') return true;
+      if (k === 'last.reader') {
+        if (typeof v === 'string' && pharosTextIds.has(v)) continue;
+        return true;
+      }
+      if (k.startsWith('place.')) {
+        if (v && typeof v === 'object' && typeof v.textId === 'string') {
+          if (v.fromPharos) continue;
+          return true;
+        }
+        continue;
+      }
+      if (k.startsWith('last.') && typeof v === 'string' && (k.startsWith('last.w-') || v.startsWith('t-'))) {
+        if (pharosTextIds.has(v)) continue;
+        return true;
+      }
+      if (k.startsWith('furthest.') || k.startsWith('said.') || k.startsWith('leaf.') || k.startsWith('original.')) {
+        return true;
+      }
+      if (k.startsWith('bookmarks.') && Array.isArray(v) && v.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
     forgot = false;
@@ -339,6 +384,17 @@ export const store = {
     keepDeeds(key);
     return (sending = sending.then(() => tell(key)).catch(() => {}));
   },
+  /** Tells the archive now what is still unsent for `key`, throwing if the archive refuses or fails to keep it. */
+  async flush(key) {
+    if (FORBIDDEN.has(key)) return;
+    if (inFlight.has(key)) await sending;
+    if (unsent.has(key)) {
+      clearTimeout(timers[key]);
+      await send(key, {});
+    } else if (lastError[key]) {
+      throw lastError[key];
+    }
+  },
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
@@ -351,6 +407,7 @@ export const store = {
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     forgot = true;
+    forgotHistory = true;
     memory = {};
     clearBatchTimer();
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
@@ -358,6 +415,7 @@ export const store = {
     for (const k of Object.keys(saidAs)) delete saidAs[k];
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
+    for (const k of Object.keys(lastError)) delete lastError[k];
   },
   /** Pulls newer state written on disk by another computer or window, without clobbering unsent local writes. */
   refresh() {

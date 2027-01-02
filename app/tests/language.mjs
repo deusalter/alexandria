@@ -49,6 +49,7 @@ const ALLOWED = [
   /^\s*if \(anchorText && \(promptNames\.size === 0 && .*\(\?:this\|that\|it\|he\|him\|/, // words a question points at the open paragraph with
   /^\s*mat\.push\(`Paragraph the person is on \("this" \/ /, // the same words, named to the agent
   /^const RECALL_RE = \/\\b\(\?:what did \(\?:we\|you\|i\)/, // questions about an earlier answer, in route-model.mjs
+  /^const PERSON_(?:POSSESSIVE|SUBJECT)_RE = \/\\b\(\?:(?:his\|her\|their|he\|she\|they)\)/, // character-note pronouns in loose-groups.js
 ];
 
 let failed = 0;

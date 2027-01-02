@@ -31,7 +31,7 @@ import { decorate, drew, lightFor, slot, coming as comingSlot, themeOrder, theme
 import { warmTitles } from './search.js';
 import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
-import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
+import { dismissRailPeek, drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
 import { watchVersions } from './versions.js';
 import { drawWays, paintWays, wireWays } from './ways.js';
 
@@ -181,7 +181,10 @@ async function whole(main, ornament, another) {
   const arriving = Promise.resolve(state.place.arriving).catch(() => {}), within = ms => new Promise(r => setTimeout(r, ms));
   if (first) {
     if (state.place.late) return; // drawn again when it is here
-    await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
+    await Promise.race([
+      arriving.then(() => facesHere(600)).then(() => (document.fonts.status === 'loading' ? new Promise(requestAnimationFrame).then(() => facesHere(200)) : null)),
+      within(900),
+    ]);
     if (mine !== seeing || !root.hasAttribute('data-first')) return; // drawn again meanwhile, which sees to it
     fitHead(); delete root.dataset.first;
     startBackground();
@@ -390,7 +393,7 @@ function wireHead() {
   addEverywhere();
   wireWays();
   initRail();
-  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
+  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); dismissRailPeek(); run(name); };
   id('to-settings').onclick = e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace('settings'); };
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
@@ -472,7 +475,9 @@ export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh'), preview = q.has('preview');
   if (fresh) store.forget();
   placesFollow();
-  const first = preview ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  const named = location.hash.length >= 2;
+  const first = (preview || fresh || named) ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  if (named && !fresh && !preview) store.set('opened', dayOf(new Date())); // a start at an address is the first start of the day too: the next one goes where you stopped
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -510,10 +515,10 @@ export async function start() {
   on('archive:named', () => drawHead({ light: true }));
   on('address', () => { drawHead({ light: true }); rememberPlace(); });
   on('nav:changed', fitHead);
-  on('theme', () => {
+  on('theme', (ev) => {
     paintWays(state.theme);
     if (state.route.surface === 'settings' || (state.route.surface === 'pharos' && document.querySelector('.ph-setup'))) { drawOrnament(); fitHead(); }
-    else drawAgain();
+    else if (!ev?.dressed) drawAgain();
   }); // Settings and Make it yours show a theme by wearing it
   startRouter({ fresh, first });
   if (preview) return;

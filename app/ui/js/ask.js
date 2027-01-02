@@ -5,18 +5,21 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ord
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
+import { inlineMarkdownHtml, plainLine } from './plain-markdown.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
+import { keeps } from './mind/keeping.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
 import { go, hrefFor, lastText } from './router.js';
 import { offerSkills } from './project-rules.js';
-import { state } from './state.js';
+import { pendingRename, state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
+import { dismissRailPeek } from './rail.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
@@ -78,6 +81,7 @@ function draftKeyOf(about) {
     if (!target && state.about?.ref) target = state.about.ref;
     return target ? `human-memory:${target}` : '';
   }
+  if (place === 'morning') return '';
   const target = about.ref || about.of?.ref
     || (Array.isArray(about.refs) && about.refs.length ? [...about.refs].sort().join(',') : '')
     || (place && state.route?.surface === place && state.route.arg && A.get(state.route.arg) ? state.route.arg : '');
@@ -126,6 +130,37 @@ function setDraft(slot, words, { immediate = false } = {}) {
   writeDraftMap(map, { immediate });
 }
 const draftFor = about => getDraft(draftSlotOf(about));
+function syncKept(o) {
+  const line = o?.view?.el?.querySelector?.('.dl-line');
+  if (!line) return;
+  if (!o.skipDraft && draftSlotOf(o.about).persist) line.dataset.kept = 'yes';
+  else delete line.dataset.kept;
+}
+keeps(async () => {
+  if (open && !open.skipDraft && draftSlotOf(open.about).persist) {
+    saveBoxDraft(open, open.view.words, open.refusedDraft || '', { immediate: false });
+  }
+  if (quickHeld && quickAbout && draftSlotOf(quickAbout).persist) {
+    const pending = quickHeld.draftToKeep?.();
+    if (pending) {
+      const slot = draftSlotOf(quickAbout);
+      if (pending.editing) {
+        const combined = joinDraft(quickHeld.extra, pending.words);
+        if (combined) setDraft(slot, combined, { immediate: false });
+        else if (pending.clear) setDraft(slot, '', { immediate: false });
+      } else if (pending.words) {
+        const cur = getDraft(slot);
+        setDraft(slot, joinDraft(pending.words, without(cur, pending.words)), { immediate: false });
+      }
+    }
+  }
+  try {
+    await store.flush(DRAFTS_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+});
 function loadDraftInto(o) {
   if (!o || o.skipDraft) return '';
   const d = draftFor(o.about);
@@ -149,8 +184,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
 function keepRefused(o, question) {
   o.refusedDraft = question;
   if (open === o) return saveBoxDraft(o, o.view.words, question);
-  const slot = draftSlotOf(o.about);
-  if (slot.key) setDraft(slot, joinDraft(question, without(getDraft(slot), question)), { immediate: true }); // closed meanwhile: what you had typed stays
+  unsaidFor(o.about, question); // closed meanwhile: what you had typed stays, also if another box is open on this slot
 }
 /** The server has your question now: only that leaves what you have not sent. */
 function dropAsked(o, question) {
@@ -165,6 +199,11 @@ function unsaidFor(about, ...words) {
     open.extra = joinDraft(added, without(open.extra, added));
     open.hadDraft = true;
     setDraft(slot, joinDraft(open.extra, open.view.words), { immediate: true });
+    return;
+  }
+  if (quickHeld && quickAbout && quickHeld.isEditing?.() && sameSlot(draftSlotOf(quickAbout), slot)) {
+    quickHeld.extra = joinDraft(added, without(quickHeld.extra, added));
+    setDraft(slot, joinDraft(quickHeld.extra, quickHeld.draftToKeep?.()?.words || ''), { immediate: true });
     return;
   }
   setDraft(slot, joinDraft(added, without(getDraft(slot), added)), { immediate: true });
@@ -252,15 +291,59 @@ function usualAgent(have) {
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
-const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
+const shownIn = el => (el?._text ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + (el.dataset.shy === 'own' ? node.data.replaceAll('\u00A0', ' ') : written(node.data)), '') : '');
+/** Finds `words` (already without soft hyphens) in `text` (at book offsets, which may hold native `\u00AD`),
+ *  falling back to matching across `.fnref[data-x]` footnote marks in `el` when the quote includes them. */
+function findSpanIn(el, text, words, from = 0) {
+  if (!text || !words) return null;
+  if (!text.includes('\u00AD')) {
+    const start = text.startsWith(words, from) ? from : text.indexOf(words);
+    if (start >= 0) return [start, start + words.length];
+  } else {
+    let clean = '', cleanFrom = 0;
+    const map = [];
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '\u00AD') continue;
+      if (i < from) cleanFrom = map.length + 1;
+      map.push(i);
+      clean += text[i];
+    }
+    const cStart = clean.startsWith(words, cleanFrom) ? cleanFrom : clean.indexOf(words);
+    if (cStart >= 0) return [map[cStart], map[cStart + words.length - 1] + 1];
+  }
+  if (!el?.querySelector?.('.fnref[data-x]')) return null;
+  const bare = words.replace(/[\s\u00AD]+/g, '');
+  if (!bare) return null;
+  let said = '';
+  const map = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode, p = n.parentElement, fn = p?.closest('.fnref[data-x]');
+    if (!fn && p?.closest('[data-x]')) continue;
+    const fnAt = fn ? offsetAt(el, fn, 0) : -1;
+    for (let i = 0; i < n.data.length; i++) {
+      const ch = n.data[i];
+      if (/[\s\u00AD]/.test(ch)) continue;
+      said += ch;
+      map.push(fn ? fnAt : offsetAt(el, n, i));
+    }
+  }
+  let hit = said.indexOf(bare);
+  while (hit >= 0 && from > 0 && map[hit] < from) hit = said.indexOf(bare, hit + 1);
+  if (hit < 0) hit = said.indexOf(bare);
+  if (hit < 0) return null;
+  const start = map[hit], end = map[hit + bare.length - 1] + 1;
+  return end > start ? [start, Math.min(text.length, end)] : null;
+}
 /** What a range holds of a paragraph, a table or a picture's name, as { words, from }: without the numbers and signs beside it. */
 function chosenIn(range, b) {
   const { startContainer: a, startOffset, endContainer: z, endOffset } = range;
   if (b._text && !b.matches('.table')) {
     // Soft hyphens that are the book's own are counted, and left out only in what is said.
-    const own = b.dataset.shy === 'own', all = own ? runs(b).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + node.data, '') : shownIn(b);
+    const all = shownIn(b);
     const at = b.contains(a) ? offsetAt(b, a, startOffset) : 0, words = all.slice(at, b.contains(z) ? offsetAt(b, z, endOffset) : undefined);
-    return { words: written(words).trim(), from: at + words.search(/\S/) };
+    const first = words.search(/[^\s\u00AD]/);
+    return { words: written(words).trim(), from: at + (first < 0 ? 0 : first) };
   }
   const piece = el => {
     const r = document.createRange();
@@ -276,8 +359,8 @@ function chosenIn(range, b) {
 /** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
 function rangeOf(el, words, from = 0) {
   words = written(words || '');
-  const text = words && shownIn(el), start = text && (text.startsWith(words, from) ? from : text.indexOf(words));
-  if (text && start >= 0) return spanOf(el, start, start + words.length);
+  const text = words && shownIn(el), found = text && findSpanIn(el, text, words, from);
+  if (found) return spanOf(el, found[0], found[1]);
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   while (words && walk.nextNode()) {
     const n = walk.currentNode, at = written(n.data).indexOf(words);
@@ -294,7 +377,7 @@ function rangeOver(col, el, words, from = 0) {
   const all = [...col.querySelectorAll('[data-block]')], bare = written(words).replace(/\s/g, ''), letters = [];
   let said = '', first = 0;
   for (let i = all.indexOf(el); i >= 0 && i < all.length && (all[i] === el || said.length < first + bare.length); i++) {
-    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/\S/g)) { said += letter; letters.push([all[i], index]); }
+    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/[^\s\u00AD]/g)) { said += letter; letters.push([all[i], index]); }
     if (all[i] === el) first = said.length;
   }
   // The same words may stand there more than once: first where they go on into the next paragraph at the same word.
@@ -325,9 +408,11 @@ function phraseHere(el, col) {
   }
   if (low === words.length) return null;
   // To the end of the sentence, or twelve words; and some more where the same words stand before them in the paragraph.
-  const from = words[low].index, few = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
-  const more = words.slice(low, low + 30).map(w => text.slice(from, w.index + w[0].length)).find(s => s.length >= few.length && text.indexOf(s) === from);
-  return { quote: more || few, from };
+  const from = words[low].index, cleanAll = written(text), cleanFrom = written(text.slice(0, from)).length;
+  const few = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
+  const cleanFew = written(few);
+  const more = words.slice(low, low + 30).map(w => written(text.slice(from, w.index + w[0].length))).find(s => s.length >= cleanFew.length && cleanAll.indexOf(s) === cleanFrom);
+  return { quote: more || cleanFew, from };
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
@@ -350,8 +435,8 @@ function thing() {
   const typed = box?.matches?.('.db-day textarea') ? box.value.slice(box.selectionStart, box.selectionEnd).trim() : '';
   const row = (typed ? box : at?.nodeType === 1 ? at : at?.parentElement)?.closest('.db-day[data-id]'), words = row ? typed || written(s.toString()).trim() : '';
   const entry = !state.about && words && (row.contains(s.anchorNode) && row.contains(s.focusNode) || typed) && A.get(row.dataset.id) ? { ref: row.dataset.id } : null;
-  const chosen = entry || state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
-  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen, ...(entry && { quote: words }) } : {};
+  const chosen = entry || state.about || state.place?.about?.() || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, places: chosen.places || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen, ...(entry && { quote: words }) } : {};
 }
 
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
@@ -572,6 +657,7 @@ function stand(o) {
       label: 'Ask',
       className: 'dl-leaf',
       agent: o.view.agent || lastOf(o)?.by || null,
+      head: h('span', { class: 'dl-leaf-title' }, 'Ask'),
       body: o.view.el,
       width: 380,
       focus: false,
@@ -581,7 +667,6 @@ function stand(o) {
         if (e.key === 'Escape') {
           if (document.querySelector('.word-leaf:not([hidden])')) return true;
           if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
-          if (o.run) { e.preventDefault(); e.stopPropagation(); stop(o); return true; }
         }
         return false;
       },
@@ -627,9 +712,21 @@ function stand(o) {
       if (!box || !anchorEl?.isConnected) return top;
       const full = anchorEl.getBoundingClientRect();
       if (full.bottom <= box.top || full.top >= box.bottom) return top;
-      const avail = Math.max(160, Math.floor(box.bottom - box.top - 12));
+      let minTop = box.top;
+      const corner = document.getElementById('rail-corner');
+      if (corner && !corner.hidden) {
+        const cs = getComputedStyle(corner);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+          const cr = corner.getBoundingClientRect();
+          const lr = P.left.getBoundingClientRect();
+          if (cr.width > 0 && cr.height > 0 && lr.left < cr.right + 8 && lr.right > cr.left - 8) {
+            minTop = Math.max(minTop, Math.ceil(cr.bottom) + 8);
+          }
+        }
+      }
+      const avail = Math.max(160, Math.floor(box.bottom - minTop - 12));
       const hNow = Math.min(Math.max(o.view.el.getBoundingClientRect().height || 0, 140), avail);
-      return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 8)));
+      return Math.max(minTop, Math.min(top, Math.max(minTop, box.bottom - hNow - 8)));
     } : undefined;
     Object.assign(item, { el: o.view.el, anchor: anchorEl, block: o.about.blockId, agent: o.view.agent, open: true, rise }); // you opened it: it is not folded away when the margin is full
     calm(o.view.el, { from: 'down', pace: 'quick' });
@@ -648,13 +745,13 @@ function stand(o) {
       isOpen: () => open === o && !o.out && Boolean(o.view.el.isConnected),
       onClose({ reason }) {
         if (open === o && !o.out) {
-          if (reason === 'escape' && o.run) { stop(o); return; }
           closeAsk({ soft: true, keepFocus: reason === 'outside-control' });
         }
       },
     });
     o.marginOverlay.open();
   } else {
+    removeComingDock();
     const dock = calm(h('div', { class: 'dl-dock' }, o.view.el), { from: 'down' });
     document.getElementById('main').append(dock);
     document.body.classList.add('asking');
@@ -672,7 +769,6 @@ function stand(o) {
       isOpen: () => open === o && !o.out && Boolean(o.at?.dock?.isConnected),
       onClose({ reason }) {
         if (open === o && !o.out) {
-          if (reason === 'escape' && o.run) { stop(o); return; }
           closeAsk({ soft: true, keepFocus: reason === 'outside-control' });
         }
       },
@@ -747,7 +843,7 @@ function leave(o, { soft = false } = {}) {
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
-  const stays = !!o.id && !o.removed, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  const stays = (!!o.id || !!o.run) && !o.removed, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
   if (signEl) {
     if (o.removed) {
       const idx = P?.items?.left?.indexOf(item) ?? -1;
@@ -771,17 +867,20 @@ function leave(o, { soft = false } = {}) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
-    item.whole = () => wholeGloss(o.id);
+    item.whole = () => (o.id ? wholeGloss(o.id) : undefined);
     item.el?.remove();
     item.anchor = o.mark || o.about.block;
     item.block = o.about.blockId;
     item.start = o.about.from;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
+    item.el = glossOf(
+      { id: o.id, agent: o.view.agent || lastOf(o)?.by, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } },
+      el => (o.id ? openThread({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } }, el) : reopenComing(o)),
+    );
     P.left.append(item.el);
     unfolds(o.at);
   } else if (!o.at.leaf) {
     finishLeaving();
-    if (soft && o.at.dock?.isConnected) {
+    if (soft && o.at.dock?.isConnected && !o.run) {
       const dock = o.at.dock;
       o.at.dock = null;
       o.view.el.removeAttribute('role');
@@ -801,6 +900,7 @@ function leave(o, { soft = false } = {}) {
     }
   }
   settleCard(o.at);
+  syncComingDock();
 }
 
 export const askOpen = () => !!open || !!redrawing || arrangeOpen() || Boolean(quick?.quickAskOpen());
@@ -875,7 +975,7 @@ export function askOnRedraw(stays) {
   if (quickAbout && quickAt !== whereOf(quickAbout)) closeQuickAsk();
   const mine = ++drawing;
   if (left.length) requestAnimationFrame(openLeft);
-  if (!open) return;
+  if (!open) { removeComingDock(); queueMicrotask(syncComingDock); return; }
   if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement), wasOut = Boolean(o.out);
   open = null;
@@ -919,6 +1019,7 @@ on('address', () => {
     if (!open.out && open.leaf && goneFrom(open)) closeAsk({ soft: true });
   }
   if (quickAbout) { quickAt = whereOf(quickAbout); goesOn(); }
+  syncComingDock();
 });
 /** Turning to another spread closes an open Ask leaf whose words are no longer on the open pages;
  *  an answer still streaming keeps going in the background and notifies you when it arrives. */
@@ -938,12 +1039,14 @@ function goesOn(e) {
 on('notes:renamed', ({ by }) => {
   const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
   for (const o of new Set([...coming, ...(open ? [open] : [])])) {
-    const { about } = o, ref = now(about.ref);
+    const { about } = o, ref = now(about.ref), refs = Array.isArray(about.refs) ? about.refs.map(now) : about.refs;
     for (const t of o.turns) if (t.shut) t.shut = now(t.shut);
-    if (ref === about.ref) continue;
-    Object.assign(about, { ref, title: shutName(ref) });
+    const refsChanged = Array.isArray(refs) && refs.some((r, i) => r !== about.refs[i]);
+    if (ref === about.ref && !refsChanged) continue;
+    Object.assign(about, { ...(ref !== about.ref ? { ref, title: shutName(ref) } : {}), ...(refsChanged ? { refs } : {}) });
     if (o === open) draw(o);
   }
+  syncComingDock();
   const map = readDraftMap();
   let moved = false;
   for (const key of Object.keys(map)) {
@@ -1063,6 +1166,7 @@ function show(o) {
   if (o.mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   open = o;
+  syncKept(o);
   stand(o);
   draw(o);
   return o;
@@ -1104,6 +1208,7 @@ function draw(o, notice, shut = null) {
     }
   }
   o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  syncKept(o);
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1366,10 +1471,12 @@ function switchToQuick(o) {
   const extra = o.extra || '';
   const agent = o.view.agent;
   const carried = joinDraft(extra, words);
+  const slot = draftSlotOf(about);
+  // Keep what the person typed until Quick actually sends it or clears it by hand.
+  if (carried) setDraft(slot, carried, { immediate: true });
   o.view.words = '';
   o.extra = '';
   o.hadDraft = false;
-  if (carried) setDraft(draftSlotOf(about), '', { immediate: true });
   closeAsk();
   if (about.P && about.block?.isConnected && about.quote) {
     const r = wordsIn(about.P, about.block, about);
@@ -1382,6 +1489,7 @@ let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what th
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk(opts = {}) {
   const about = opts?.about || passage();
+  if (opts?.unchosen) delete about.chosen;
   const from = opts?.from !== undefined ? opts.from : cameFrom();
   closeAsk();
   // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
@@ -1391,25 +1499,75 @@ export async function openQuickAsk(opts = {}) {
     try { list = await findAgents(); } catch { list = []; }
   }
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaidFor(about, opts.words); toast('That did not open. Try again.'); return; }
+  const renaming = pendingRename(about.refs || about.ref);
+  if (renaming) {
+    await renaming;
+    if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
+    if (about.ref && state.about?.ref && about.ref !== state.about.ref && about.ref.startsWith('note:')) {
+      Object.assign(about, { ref: state.about.ref, title: state.about.title || shutName(state.about.ref) });
+    }
+  }
   if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
-  const slot = draftSlotOf(about);
-  const carried = joinDraft(opts?.words, getDraft(slot));
-  if (carried) setDraft(slot, carried);
-  const have = usableAgents(list);
-  const named = addressee(carried, have);
-  const agent = named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
-  let mark = agent ? markWords(about.range, agent) : null;
-  if (mark) getSelection().removeAllRanges();
-  document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
-  const holder = { about, mark };
-  quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
-  document.addEventListener('scroll', goesOn, { capture: true, passive: true });
   const baseAnchor = anchorOf(about);
   const quickClean = about.quote ? String(about.quote).replace(/\u00ad/g, '') : '';
   const quickAnchor = baseAnchor && about.P && Number.isInteger(about.from) && about.from >= 0
     ? { ...baseAnchor, start: about.from, ...(quickClean && (!about.blockRefs || about.blockRefs.length <= 1) ? { end: about.from + quickClean.length } : {}) }
     : baseAnchor;
-  holder.leaf = quick.startQuickAsk({
+  const bookId = wholeOf(about)?.id;
+  const pending = opts?.resumeSession || quick.peekPendingQuick({ anchorPayload: quickAnchor, place: about.place, book: bookId, chosen: Boolean(about.chosen) });
+  if (pending?.anchorPayload && about.P && about.P.col?.isConnected && !about.chosen) {
+    const pa = pending.anchorPayload;
+    const pBlock = pa.block && blockOf(about.P, pa.block, pa);
+    if (pBlock) {
+      about.block = pBlock;
+      about.blockId = pBlock.dataset.block;
+      if (pa.quote) about.quote = pa.quote;
+      if (Number.isInteger(pa.start)) about.from = pa.start;
+      const pRange = wordsIn(about.P, pBlock, { quote: pa.quote || '', from: pa.start });
+      if (pRange) about.range = pRange;
+    }
+  }
+  const slot = draftSlotOf(about);
+  if (pending && opts?.words) unsaidFor(about, opts.words);
+  const existingDraft = getDraft(slot);
+  const carried = pending
+    ? ''
+    : joinDraft(opts?.words, opts?.words && holds(existingDraft, opts.words) ? without(existingDraft, opts.words) : existingDraft);
+  if (carried) setDraft(slot, carried);
+  const have = usableAgents(list);
+  const named = addressee(carried, have);
+  const agent = pending?.agent || named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
+  let mark = agent ? markWords(about.range, agent) : null;
+  if (mark) getSelection().removeAllRanges();
+  document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
+  const holder = { about, mark, extra: '' };
+  quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
+  document.addEventListener('scroll', goesOn, { capture: true, passive: true });
+  const reopenQuick = async (session) => {
+    const pa = session?.anchorPayload || {};
+    let targetHash = '';
+    if (session?.place === 'reader' && pa.textId) {
+      targetHash = `#reader/${pa.textId}${pa.block ? '?at=' + pa.block : ''}`;
+    } else if (pa.ref && hrefFor(pa.ref)) {
+      targetHash = hrefFor(pa.ref);
+    }
+    const wantSurface = session?.place || state.route.surface;
+    const needNav = Boolean(targetHash && (state.route.surface !== wantSurface || (pa.textId && state.route.arg !== pa.textId)));
+    if (needNav) {
+      go(targetHash);
+      if (state.place?.arriving) {
+        const { route } = state;
+        await state.place.arriving;
+        if (state.route !== route) return;
+      } else {
+        const { route } = state;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (state.route !== route) return;
+      }
+    }
+    openQuickAsk({ resumeSession: session });
+  };
+  const started = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -1417,16 +1575,29 @@ export async function openQuickAsk(opts = {}) {
     preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
     initialWords: carried,
-    onDraftChange(words) {
-      setDraft(slot, words);
+    draftKept: slot.persist,
+    chosen: Boolean(about.chosen),
+    resumeSession: opts?.resumeSession || null,
+    onReopen: reopenQuick,
+    getDraft() {
+      holder.extra = '';
+      return getDraft(slot);
     },
-    onSent() {
-      setDraft(slot, '', { immediate: true });
+    onDraftChange(words, { immediate = false } = {}) {
+      setDraft(slot, joinDraft(holder.extra, words), { immediate });
+    },
+    onSent(sentWords) {
+      if (sentWords) {
+        holder.extra = without(holder.extra, sentWords);
+        dropAsked({ about }, sentWords);
+      } else {
+        setDraft(slot, holder.extra, { immediate: true });
+      }
     },
     onSaveDraft(words) {
-      setDraft(slot, words, { immediate: true });
+      if (String(words || '').trim()) unsaidFor(about, words);
     },
-    book: wholeOf(about)?.id,
+    book: bookId,
     anchorPayload: quickAnchor,
     place: about.place,
     from,
@@ -1481,17 +1652,28 @@ export async function openQuickAsk(opts = {}) {
       if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }
       if (!kept && mark) mark = unmark(mark);
     },
-  }).leaf;
+  });
+  holder.leaf = started.leaf;
+  holder.draftToKeep = started.draftToKeep;
+  holder.isEditing = started.isEditing;
 }
 
 export function openAsk({ direct = false, unchosen = false } = {}) {
+  dismissRailPeek();
   if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   if (unchosen) delete about.chosen;
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
+  if (!open && !chosen && !about.P) {
+    const live = liveDockComing(about);
+    if (live) { reopenComing(live); return; }
+    const otherLive = streamingSummonHere(about);
+    if (otherLive) { openThread(otherLive, null); return; }
+  }
   closeAsk();
+  quick?.closeQuickAsk?.();
   clearGhosts();
   for (const el of document.querySelectorAll('.dlg[data-ov-leaving], .ask-dock[data-ov-leaving]')) el.remove();
   quickTurn++; // a quick question still on its way does not open after this one
@@ -1515,6 +1697,14 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  const renaming = pendingRename(o.about.refs || o.about.ref);
+  if (renaming) {
+    if (!o.waitingRename) {
+      o.waitingRename = true;
+      renaming.finally(() => { o.waitingRename = false; if (open === o && !o.run) o.view.submit(); });
+    }
+    return false;
+  }
   const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
   if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
@@ -1543,6 +1733,8 @@ async function askTwo(o, prompt) {
   o.off = true;
   draw(o, '');
   try {
+    const renaming = pendingRename(o.about.refs || o.about.ref);
+    if (renaming) await renaming;
     const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
     if (open === o) closeSent(o);
     else {
@@ -1618,8 +1810,8 @@ const coming = new Set(); // the dialogues, open or closed, in which an answer o
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(about.blockRefs && { blockRefs: about.blockRefs }) }
-  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
+const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(Number.isInteger(about.from) && about.from >= 0 ? { start: about.from } : {}), ...(about.blockRefs && { blockRefs: about.blockRefs }) }
+  : about.refs ? { refs: about.refs, ...(about.places ? { places: about.places } : {}) } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Last visible block on the currently open Reader page so the server never reads past what is in sight. */
@@ -1675,6 +1867,11 @@ function wordHorizon(about) {
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null, model = undefined, trigger = 'normal' }) {
   const { about } = o;
+  const renaming = pendingRename(about.refs || about.ref);
+  if (renaming) {
+    renaming.finally(() => { if ((open === o || coming.has(o)) && !o.run) ask(o, { agent, prompt, blind, retry, model, trigger }); });
+    return;
+  }
   const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
   if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
   let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
@@ -1713,6 +1910,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
   const run = o.run = { ctrl, turn };
   coming.add(o);
   draw(o);
+  syncComingDock();
   if (open === o && !follows) { o.view.wait(); announce(agentName(agent) + ' is answering.'); }
 
   const inViewport = (el) => {
@@ -1728,6 +1926,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     if (o.run !== run) return;
     o.run = null;
     coming.delete(o);
+    syncComingDock();
     Object.assign(turn, { status, error, text: turn.text || (status === 'done' ? '' : before) }); // as the archive keeps it
     const attended = open === o && o.view.attended;
     const visible = o.out || inViewport(o.leaf ? o.leaf.el : o.view.el);
@@ -1788,7 +1987,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
       for (const t of [question, turn]) if (t) delete t.unsent;
       if (wasUnsent && !o.skipDraft) dropAsked(o, question.text.trim());
       if (wasUnsent || kind === 'delta' || kind === 'done') o.refusedDraft = '';
-      if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; if (data.text) { turn.text = data.text; o.view.more(turn); } return false; }
+      if (kind === 'started' && data) { o.id = data.threadId || o.id; if (o.at?.item && o.id) o.at.item.summons = o.id; turn.id = data.turnId || turn.id; if (data.text) { turn.text = data.text; o.view.more(turn); } return false; }
       if (kind === 'done') {
         const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
         o.id = s.id || o.id;
@@ -1852,38 +2051,110 @@ async function openOut(o, show = true) {
 }
 
 // ---------- in the margin, and back again ----------
-const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const firstWords = (text, n) => lead(plainLine(text, { ellipsis: false }), n).lead;
 /** A conversation as it stands in the margin: the first words of its last answer, and what was asked. */
-export function glossOf(s) {
+export function glossOf(s, onOpen = null) {
   if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
   const by = t ? t.by : s.agent;
-  const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
-  const askedText = String(last.asked?.text || s.prompt || '').replace(/\s+/g, ' ').trim();
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const text = String((t && t.text) || '').trim(), plainText = plainLine(text, { ellipsis: false }), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
+  const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }), foot: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null });
+  const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
     const sel = getSelection();
     if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
     e.stopPropagation();
-    openThread(s, el);
+    openIt();
   });
   el.addEventListener('keydown', (e) => {
     if (e.target !== el || !['Enter', ' '].includes(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
-    openThread(s, el);
+    openIt();
   });
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text, x.status === 'streaming' ? '…' : '']));
   return el;
 }
+
+let comingDock = null;
+function removeComingDock() {
+  if (comingDock) { comingDock.remove(); comingDock = null; }
+}
+function liveDockComing(about) {
+  for (const o of [...coming].reverse()) {
+    if (o === open || o.at?.P || !o.run) continue;
+    if (about?.place && o.about.place !== about.place) continue;
+    const a = anchorOf(o.about);
+    if (about?.ref) {
+      if (o.about.ref === about.ref) return o;
+      continue;
+    }
+    if (isHere({ place: o.about.place, anchor: a })) return o;
+  }
+  return null;
+}
+function streamingSummonHere(about) {
+  const list = Array.isArray(A?.summons) ? A.summons : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i];
+    if (!s || !s.id || s.id === open?.id) continue;
+    if ([...coming].some(o => o.id === s.id)) continue;
+    const a = s.anchor || {};
+    if (!a.ref || a.textId) continue;
+    if (about?.ref ? a.ref !== about.ref : !isHere({ place: state.route.surface, anchor: a })) continue;
+    if (turnsOf(s).some(t => t.status === 'streaming')) return s;
+  }
+  return null;
+}
+function reopenComing(o) {
+  if (!coming.has(o) && !o.run) return null;
+  if (open === o) { o.view.focus(); return o; }
+  closeAsk();
+  removeComingDock();
+  o.hash = whereOf(o.about);
+  o.from = cameFrom();
+  show(o);
+  o.view.focus();
+  return o;
+}
+/** On places without a margin (such as a note), a running question closed with × or Escape stays in sight at the edge until it finishes. */
+function syncComingDock() {
+  const main = document.getElementById('main');
+  if (!main) return;
+  if (open && (!open.at?.P || open.out)) { removeComingDock(); return; }
+  const liveHere = [...coming].filter(o => o !== open && !o.at?.P && o.run && isHere({ place: o.about.place, anchor: anchorOf(o.about) }));
+  const otherHere = [];
+  const list = Array.isArray(A?.summons) ? A.summons : [];
+  for (const s of list) {
+    if (!s || !s.id || s.id === open?.id) continue;
+    if ([...coming].some(o => o.id === s.id)) continue;
+    const a = s.anchor || {};
+    if (!a.ref || a.textId) continue;
+    if (!isHere({ place: state.route.surface, anchor: a })) continue;
+    if (turnsOf(s).some(t => t.status === 'streaming')) otherHere.push(s);
+  }
+  if (!liveHere.length && !otherHere.length) { removeComingDock(); return; }
+  const cards = [
+    ...liveHere.map(o => glossOf({ id: o.id, agent: o.view.agent || lastOf(o)?.by, turns: o.turns, crux: o.crux, anchor: anchorOf(o.about) }, () => reopenComing(o))),
+    ...otherHere.map(s => glossOf(s)),
+  ];
+  if (!comingDock) {
+    comingDock = h('div', { class: 'dl-coming', role: 'region', 'aria-label': 'Answering' });
+  }
+  comingDock.replaceChildren(...cards);
+  if (!comingDock.isConnected) main.append(comingDock);
+}
+on('archive:changed', syncComingDock);
 /** Two answers have a page of their own. Here stands where they disagree first, or only what was asked: never one of them as if it were the answer. */
 function glossOfTwo(s) {
   const at = s.parting;
+  const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : h('div', { class: 'gx' }, h('span', { class: 'mk-asked' }, cleanPrompt)),
+    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {
@@ -1907,7 +2178,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, blockRefs: a.blockRefs || saved.anchor?.blockRefs, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = Number.isInteger(item?.start) ? item.start : Number.isInteger(a.start) ? a.start : Number.isInteger(saved.anchor?.start) ? saved.anchor.start : undefined, about = { P: block ? P : null, block, blockId, blockRefs: a.blockRefs || saved.anchor?.blockRefs, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (block && P?.flow?.reveal) {
@@ -1921,7 +2192,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null, keptNote: saved.keptNote || listed?.keptNote || null });
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
-  // Brought to you while it is being said, it has the keyboard as when you asked, so that Esc stops it, but is never taken from where you write.
+  // Brought to you while it is being said, it has the keyboard as when you asked, but is never taken from where you write.
   const d = loadDraftInto(o);
   if (d) o.view.words = d;
   if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus();
@@ -2091,7 +2362,7 @@ export function latestSavedAnswer() {
           saved: localSaved,
         };
       }
-      return { ...last, answeredAt: localStamp, saved: localSaved };
+      return { ...last, gloss: last.gloss ? plainLine(last.gloss, { maxWords: 28, maxChars: 160 }) : plainLine(localSaved.prompt || '', { maxWords: 28, maxChars: 160 }), answeredAt: localStamp, saved: localSaved };
     }
   }
   if (!best) return null;
@@ -2201,7 +2472,7 @@ function isHere({ place, anchor }) {
   if (surface !== place) return false;
   if (textId) { const P = state.place?.pageOf?.(textId) || marginPage(); return !!(P && blockOf(P, block, anchor)); }
   // Without a margin it belongs to the place; a thing or a note that has the page to itself must be the one it was about.
-  const plain = s => { try { return decodeURIComponent(s); } catch { return s; } }; // the address of a note has its spaces and accents in signs
-  const its = arg?.startsWith('n/') ? 'note:' + plain(arg.slice(2)) : A.get(arg) ? arg : null;
+  const its = arg?.startsWith('n/') ? 'note:' + arg.slice(2).split('/').map(decodePart).join('/') : A.get(arg) ? arg : null;
+  if (ref?.startsWith('note:')) return its === ref;
   return !its || its === ref;
 }

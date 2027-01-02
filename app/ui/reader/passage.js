@@ -71,11 +71,57 @@ export function makePassage(o) {
   }
 
   // One line beside the passage on each page it stands on, from its first line to its last.
-  function draw() {
-    drawn.splice(0).forEach((x) => x.remove()); if (!on) return;
-    const sel = notes().current(); if (!sel) return; const by = new Map(), g = flow().geo;
+  const observed = new Set();
+  let redrawFrame = 0, watchingFonts = false;
+  const scheduleDraw = () => {
+    if (dead || !on || redrawFrame) return;
+    redrawFrame = requestAnimationFrame(() => { redrawFrame = 0; if (!dead && on) draw(); });
+  };
+  const ro = new ResizeObserver(scheduleDraw), mo = new MutationObserver(scheduleDraw);
+  function watch(sel) {
+    const next = new Set();
     for (const part of sel.parts) {
-      const P = pageAt(part.el), c = P.col.getBoundingClientRect(), middle = c.left + g.measure + g.fold / 2, side = (q) => (g.spread && q.left > middle ? 1 : 0), here = (q) => !flow().type.turned || (q.left >= c.left - 9 && q.left < c.right - 1);
+      if (!part.el.isConnected) continue;
+      next.add(part.el);
+      const P = pageAt(part.el);
+      if (!P) continue;
+      next.add(P.col);
+      const head = P.col.querySelector(':scope > .text-head');
+      if (head) next.add(head);
+    }
+    for (const el of observed) if (!next.has(el)) { ro.unobserve(el); observed.delete(el); }
+    for (const el of next) if (!observed.has(el)) { ro.observe(el); observed.add(el); }
+    mo.disconnect();
+    const cols = new Set();
+    for (const part of sel.parts) {
+      const P = part.el.isConnected ? pageAt(part.el) : null;
+      if (P && !cols.has(P.col)) {
+        cols.add(P.col);
+        const head = P.col.querySelector(':scope > .text-head');
+        if (head) mo.observe(head, { attributes: true, attributeFilter: ['style', 'class'] });
+        const drop = P.col.querySelector(':scope > .drop');
+        if (drop) mo.observe(drop, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
+    if (!watchingFonts && document.fonts) {
+      watchingFonts = true;
+      document.fonts.addEventListener('loadingdone', scheduleDraw);
+    }
+  }
+  function unwatch() {
+    if (redrawFrame) { cancelAnimationFrame(redrawFrame); redrawFrame = 0; }
+    ro.disconnect(); observed.clear();
+    mo.disconnect();
+    if (watchingFonts) { watchingFonts = false; document.fonts?.removeEventListener('loadingdone', scheduleDraw); }
+  }
+  function draw() {
+    drawn.splice(0).forEach((x) => x.remove()); if (!on) { unwatch(); return; }
+    const sel = notes().current(); if (!sel) { unwatch(); return; } const by = new Map(), g = flow().geo;
+    watch(sel);
+    for (const part of sel.parts) {
+      if (!part.el.isConnected) continue;
+      const P = pageAt(part.el); if (!P) continue;
+      const c = P.col.getBoundingClientRect(), middle = c.left + g.measure + g.fold / 2, side = (q) => (g.spread && q.left > middle ? 1 : 0), here = (q) => !flow().type.turned || (q.left >= c.left - 9 && q.left < c.right - 1);
       const boxes = [...part.el.getClientRects()].filter(here);
       for (const q of rangeOf(part.el, part.start, part.end)?.getClientRects() || []) {
         if (!q.width || !here(q)) continue; const key = P.id + side(q), x = by.get(key) || { P, top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
@@ -87,7 +133,7 @@ export function makePassage(o) {
       const el = h('i', { class: 'passage-line', 'aria-hidden': 'true', style: `left:${x.toFixed(1)}px;top:${(top - b.top).toFixed(1)}px;height:${(bottom - top).toFixed(1)}px;border-left-width:${(2 * g.scale).toFixed(1)}px` }); P.body.append(el); drawn.push(el);
     }
   }
-  function end() { if (!on) return; on = false; o.root.classList.remove('passage'); draw(); }
+  function end() { unwatch(); if (!on) return; on = false; o.root.classList.remove('passage'); draw(); }
   // Shift with the arrows makes it longer or shorter, also down to nothing on the way to growing the other way; anything
   // else that lets go of the words ends it.
   const changed = () => {

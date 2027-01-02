@@ -142,13 +142,27 @@ export function mountTable(host, route, ctx) {
   const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId, lastChStr] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
   const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+  if (argId && argId === msId && lastId !== msId) {
+    const mObj = (ctx.A.manuscripts || []).find((m) => m.id === msId);
+    if (mObj) {
+      const savedPlace = ctx.store.get('place.' + msId, null);
+      const chs = mObj.chapters || [];
+      const n = savedPlace?.kind === 'chapter' && chs.some((c) => Number(c.n) === Number(savedPlace.n))
+        ? Number(savedPlace.n)
+        : Number(chs[0]?.n || 0);
+      ctx.store.set('last.studio', n ? `${msId}/${nn(n)}` : msId);
+    }
+  }
   const dismissKey = `table.dismissed.${msId}`;
 
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   let askedLoaded = false, sugFull = null;
-  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = rs && 'activePart' in rs ? rs.activePart : UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let pendingScrollTop = typeof rs?.scrollTop === 'number' && rs.scrollTop > 0 ? rs.scrollTop : null;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
   const liveEditors = new Map();
@@ -703,14 +717,19 @@ export function mountTable(host, route, ctx) {
       const status = String(openPlan.status || '').trim();
       if (status && status !== 'empty') planParts.push(h('p', { class: 'tb-card-p tb-card-stage' }, `Stage: ${status}`));
       const summary = String(openPlan.plan || openPlan.summary || '').trim();
-      if (summary) planParts.push(h('p', { class: 'tb-card-p' }, summary));
-      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(s).trim())); }
-      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(t).trim())); }
+      if (summary) {
+        for (const para of summary.split(/\r?\n/)) {
+          const line = para.trim();
+          if (line) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(line, { open: true })));
+        }
+      }
+      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(s).trim(), { open: true }))); }
+      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(t).trim(), { open: true }))); }
       (openPlan.questions || []).forEach((q, qi) => {
         const clean = String(q || '').trim();
         if (!clean) return;
         const lit = litQuestion && litQuestion.n === openN && litQuestion.qIndex === qi;
-        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, clean));
+        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, renderFormattedInline(clean, { open: true })));
       });
     }
     const planCard = showFocalPlan
@@ -1031,8 +1050,8 @@ export function mountTable(host, route, ctx) {
     const { groups, recent } = planningIndex(r.notes || [], bookFolders);
     recentNotes = recent;
     notebook.hidden = !groups.length;
-    notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
-      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+    notebook.replaceChildren(...groups.map(({ path, label, notes }) => h('div', { class: 'tb-folio' },
+      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, label || path.split('/').pop()), h('small', {}, String(notes.length))),
       ...notes.slice(0, 5).map(note => {
         const [title, date] = noteLabel(note.title);
         return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
@@ -1083,6 +1102,11 @@ export function mountTable(host, route, ctx) {
       renderProjectsFooter();
       renderLedger();
       renderManuscript();
+      if (pendingScrollTop != null) {
+        const y = pendingScrollTop;
+        pendingScrollTop = null;
+        requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+      }
 
       // Reconcile fresh server state in the background after any parting save lands.
       freshDraftReady = (async () => {
@@ -1152,6 +1176,11 @@ export function mountTable(host, route, ctx) {
     renderProjectsFooter();
     renderLedger();
     renderManuscript();
+    if (pendingScrollTop != null) {
+      const y = pendingScrollTop;
+      pendingScrollTop = null;
+      requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+    }
     if (!pendingSettled && pendingPromise) {
       pendingPromise.then(() => { if (!dead && !reads.signal.aborted) reloadDraft(); });
     } else if (needFollow) {
@@ -1321,6 +1350,7 @@ export function mountTable(host, route, ctx) {
 
   return {
     table: true, id: msId, ready,
+    snapshot: () => ({ state: { scrollTop: root.scrollTop, activePart: activePart === UNSET ? null : activePart } }),
     snapshotDraft: () => (draft && !draft.provisional ? draft : null),
     snapshotDesk: () => ({ asked: askedLoaded ? askedList : null, suggestions: sugFull }),
     again() { if (draft) { renderManuscript(); renderLedger(); } },

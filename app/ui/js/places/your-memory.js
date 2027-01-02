@@ -17,7 +17,7 @@ import { dec } from '../address.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
-import { column, contents, hasDaybookEntries, isMoving, knownHasNotes, lastOpenedNote, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
+import { clearFind, column, contents, hasDaybookEntries, isMoving, knownHasNotes, lastOpenedNote, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { attachPair } from '../mind/pair.js';
 import { placeName } from '../router.js';
@@ -46,7 +46,8 @@ export function mount(main, r, ctx) {
     return { closeOne: () => moving?.closeOne?.() || false };
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
-  const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
+  const calledName = kind === 'new' ? (r.query.get('name') || '') : '';
+  const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, ...(calledName ? { called: calledName } : {}), stop: [] });
   if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
   const mountDaybook = () => {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
@@ -54,9 +55,11 @@ export function mount(main, r, ctx) {
       entry = !kind || kind === 'daybook' || beside ? null : kind;
     P.days = true;
     page.classList.add('days');
-    if (!beside) {
-      const dayLink = P.col.querySelector('.nc-day[href$="/daybook"]');
-      if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
+    const dayLink = P.col.querySelector('.nc-day[href$="/daybook"]');
+    if (dayLink) {
+      dayLink.classList.toggle('on', !beside);
+      if (!beside) dayLink.setAttribute('aria-current', 'page');
+      else dayLink.removeAttribute('aria-current');
     }
     daybook(P, {
       entry,
@@ -107,12 +110,13 @@ export function mount(main, r, ctx) {
     canWork: () => Boolean(P.work?.hasNovel?.()),
     work: draft => Boolean(P.work?.draft?.(draft)),
     key: e => Boolean(P.key?.(e)),
-    closeOne: () => Boolean(P.closeOne?.() || pair?.closeOne?.()),
+    closeOne: () => Boolean(P.closeOne?.() || pair?.closeOne?.() || P.closeColumnFind?.()),
     destroy() {
       for (const f of P.stop) f();
       page.remove();
       releaseNotesCol(col);
       col.remove();
+      if (state.route?.surface !== 'human-memory') clearFind();
       if (nowOpen() === P) setOpen(null);
     },
   };

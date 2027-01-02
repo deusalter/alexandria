@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, equal, ok, keepsNothing, ensurePages } from './helpers/reader.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const t = await openReader(['w-moby-dick']);
@@ -19,9 +19,8 @@ await check('sideways swipe never goes Back while turning a page, and overscroll
   await p.evaluate(() => AX.go('#library'));
   await p.waitForSelector('.page.library');
   await p.evaluate(() => AX.go('#reader/t-moby-dick-42'));
-  await p.waitForSelector('.read-foot button:text-is("Pages")');
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await p.waitForSelector('.book .blk');
+  await ensurePages(p, true, { spread: true });
 
   const overscroll = await p.evaluate(() => ({
     html: getComputedStyle(document.documentElement).overscrollBehaviorX,
@@ -72,8 +71,7 @@ await check('sideways swipe never goes Back while turning a page, and overscroll
 
 await check('brisk vertical flick and mid-tail repaint stall turn exactly one spread in facing pages', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await ensurePages(p, true, { spread: true });
   const sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet);
   const start = await sheet();
 
@@ -118,8 +116,7 @@ await check('brisk vertical flick and mid-tail repaint stall turn exactly one sp
 
 await check('mouse wheel notches of 100, 80, 125, 133, 67, and 53 each turn 6 pages for 6 notches, and zoom plate.js', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await ensurePages(p, true, { spread: true });
   const sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet);
   const box = await p.locator('.page-run').boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -217,7 +214,7 @@ await check('pinch never zooms the whole window on Reader, Library, or Candles, 
   const desktopMain = fs.readFileSync(path.join(HERE, '../desktop/main.mjs'), 'utf8');
   ok(desktopMain.includes('setVisualZoomLevelLimits(1, 1)'), 'desktop/main.mjs locks Electron visual pinch-zoom limits to (1, 1)');
 
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing, scroll: true });
   for (const [hash, sel] of [
     ['#library', '.page.library'],
     ['#reader/t-moby-dick-42', '.book.scrolled'],

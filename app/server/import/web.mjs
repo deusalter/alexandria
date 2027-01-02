@@ -562,6 +562,11 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
 const STATE_MODIFIER_SUFFIX_RE =
   /[-_](?:enabled|disabled|allowed|disallowed|count|available|ready|supported|present)$/i;
+// Page-state suffixes (e.g. "cookie-banner-visible", "site-header-fixed") often stand on <body> or
+// an outer wrapper around the article; strip bare banners carrying them, but never drop a wrapper
+// that holds the article itself.
+const STATE_WRAPPER_SUFFIX_RE =
+  /[-_](?:visible|fixed|sticky|open|closed|shown|active|pinned|floating|docked)$/i;
 
 const BOILERPLATE_TOKEN_RE =
   /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|sidebar-widget|sidebar-box|aside-widget|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal-notice|legal-footer|copyright|privacy-notice|terms-notice)$/i;
@@ -970,7 +975,7 @@ function isStrictChromeContainer(node) {
   const classTokens = rawClass ? rawClass.split(/\s+/).filter(Boolean) : [];
   if (classTokens.some((tok) => POST_OR_LAYOUT_CLASS_RE.test(tok))) return false;
   const tokens = rawId && t !== 'section' ? [...classTokens, rawId] : classTokens;
-  return tokens.some((tok) => !isModifierToken(tok) && (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)));
+  return tokens.some((tok) => !isModifierToken(tok) && !STATE_WRAPPER_SUFFIX_RE.test(tok) && (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)));
 }
 
 function inspectPageWrapperForm(node) {
@@ -1054,7 +1059,7 @@ function inspectPageWrapperForm(node) {
       const idTok = t !== 'section' ? getAttr(n, 'id').trim() : '';
       const toks = idTok ? [...clsToks, idTok] : clsToks;
       const hasLayout = clsToks.some((tok) => POST_OR_LAYOUT_CLASS_RE.test(tok));
-      if (!hasLayout && !isPositiveContentContainer(n) && toks.some((tok) => !isModifierToken(tok) && (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)))) {
+      if (!hasLayout && !isPositiveContentContainer(n) && toks.some((tok) => !isModifierToken(tok) && !STATE_WRAPPER_SUFFIX_RE.test(tok) && (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)))) {
         return;
       }
     }
@@ -1163,11 +1168,14 @@ function isBoilerplateContainer(node, { insideArticle = false, insideContent = f
   const isPageBuilderWidget = classTokens.some((tok) => PAGE_BUILDER_WIDGET_RE.test(tok));
   let matchedChrome = false;
   let matchedStrictChrome = false;
+  let matchedStateWrapper = false;
   for (const tok of tokensToCheck) {
     if (isModifierToken(tok)) continue;
     if (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
       matchedChrome = true;
-      if (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
+      if (STATE_WRAPPER_SUFFIX_RE.test(tok)) {
+        matchedStateWrapper = true;
+      } else if (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
         matchedStrictChrome = true;
       }
       continue;
@@ -1197,6 +1205,20 @@ function isBoilerplateContainer(node, { insideArticle = false, insideContent = f
   // When the page already has a real <article>, do not let a bare chrome box without a layout class
   // (e.g. <div class="sidebar"><div class="post-content">...</div></div>) be rescued by a class match alone.
   if (containsProtectedArticle(node, { tagsOnly: pageHasMainArticle && !hasPostOrLayoutClass })) return false;
+  if (matchedStateWrapper && !matchedStrictChrome && !pageHasMainArticle) {
+    let totalChars = 0, linkChars = 0, pCount = 0;
+    for (const ch of node.children || []) {
+      if (!isElement(ch)) continue;
+      if (isPrunedNode(ch, { insideArticle }) || isHiddenElement(ch)) continue;
+      const st = computeTextStats(ch, { insideArticle, insideContent, pageHasMainArticle });
+      totalChars += st.totalChars;
+      linkChars += st.linkChars;
+      pCount += st.pCount;
+    }
+    const words = wordCount(collapseProseWhitespace(extractFormAwarePlainText(node)));
+    const linkDensity = totalChars > 0 ? linkChars / totalChars : 1;
+    if (words >= MIN_ARTICLE_WORDS && linkDensity < 0.35 && pCount >= 2) return false;
+  }
   const SIDEBAR_ID_RE = /^(?:sidebar|side-bar|right-sidebar|left-sidebar|widgets?|aside)(?:[-_][\w-]+)?$/i;
   const PURE_LAYOUT_CLASS_RE = /^(?:row|container|container-fluid|wrap|wrapper|layout|grid|page|site|site-content|page-content|main-content|content-wrap|content-wrapper|page-wrap|page-wrapper|layout-wrap|layout-wrapper)$/i;
   const SIDEBAR_LAYOUT_CLASS_RE = /^(?:right-sidebar|left-sidebar|has-sidebar|with-sidebar|two-column|sidebar-right|sidebar-left)$/i;

@@ -3,8 +3,9 @@
 // and monotonically anchored so the page under your eyes never jumps.
 import { rangeOf } from './offsets.js';
 import { hyphenatorHere } from './hyphenate.js';
+import { fitOf } from '../js/script.js';
 
-import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount, lastCount } from '../js/places/book-pages-count.js';
+import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
 const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
@@ -25,7 +26,7 @@ function blockText(b) {
  * Exported separately so unit tests can verify 80-chapter monotonicity, caching,
  * backward borders, and N-of-N last-page invariants directly without a browser.
  */
-export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
+export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
   const C = Math.max(1, chapters.length);
   const chars = chapters.map((c) => Math.max(1, Number(c.chars) || 1));
   const indexOf = new Map(chapters.map((c, i) => [c.id, i]));
@@ -40,13 +41,21 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let backCap = null;
   let heldIdx = -1;
   let heldDirty = false;
+  let workEst = null;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
   }
 
+  function refreshWorkEst() {
+    if (!work) { workEst = null; return; }
+    const est = estimateWorkChapters(work, { exact });
+    workEst = est.length === C ? est : null;
+  }
+
   function estimate(i, cpp = calibratedCpp()) {
     if (hint[i] != null) return hint[i];
+    if (workEst && Number.isInteger(workEst[i]) && workEst[i] >= 1) return workEst[i];
     return estimatePages(chars[i], i, cpp);
   }
 
@@ -120,6 +129,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       }
     }
     const cal = calibratedCpp();
+    refreshWorkEst();
     const useInit = Array.isArray(initialShown) && initialShown.length === C;
     for (let i = 0; i < C; i++) {
       if (exact[i] != null) shown[i] = exact[i];
@@ -139,6 +149,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (isExact) {
       exact[i] = n;
       hint[i] = null;
+      if (work && prevExact !== n && kind !== 'idle' && kind !== 'idle-hold') refreshWorkEst();
     } else if (exact[i] == null) {
       hint[i] = n;
     }
@@ -301,6 +312,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
 
   // Commit refined counts for chapters after currentIdx (e.g. when idle sweep finishes) without moving current page.
   function commitAfter() {
+    if (work) refreshWorkEst();
     const cal = calibratedCpp();
     let changed = false;
     const from = Math.max(0, currentIdx + 1);
@@ -457,7 +469,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   const chapters = book.chapters;
   const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
   let contextKey, lastSaved;
-  const model = createPageModel(chapters);
+  const model = createPageModel(chapters, { work: book.work });
   let dead = false;
   let totalChars = textLength();
   let currentKey = '';
@@ -663,7 +675,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     box.style.height = sp.pageH + 'px';
     col.lang = docLang;
     col.dir = docDir;
-    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;';
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;font-variant-ligatures:common-ligatures;font-variant-numeric:oldstyle-nums proportional-nums;text-rendering:optimizeLegibility;';
     col.style.width = sp.measure + 'px';
     col.style.height = sp.pageH + 'px';
     col.style.columnWidth = sp.measure + 'px';
@@ -690,17 +702,128 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return box;
   }
 
+  function buildMeasurePicture(b, sp) {
+    const picH = Math.max(sp.line * 4, sp.pageH - sp.line * 3);
+    const sized = b.width > 0 && b.height > 0;
+    const isLeafPlate = b.kind === 'pdf-page' && Boolean(b.picture);
+    const el = document.createElement('figure');
+    el.style.cssText = `margin:${sp.line}px 0;padding:0;text-align:center;text-align-last:center;text-indent:0;break-inside:avoid;--pic-h:${picH}px;`;
+    const inner = document.createElement('div');
+    if (sized) {
+      const picW = isLeafPlate ? b.width * 1.4 : b.width;
+      const form = b.width / b.height;
+      el.style.setProperty('--pic-w', picW + 'px');
+      el.style.setProperty('--pic-form', form.toFixed(4));
+      inner.style.cssText = 'display:inline-block;vertical-align:top;max-width:100%;max-height:var(--pic-h);width:min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form)));aspect-ratio:var(--pic-form);';
+      if (!isLeafPlate) el.dataset.sizedPlate = '1';
+    } else {
+      inner.style.cssText = `display:inline-block;vertical-align:top;width:100%;height:${Math.round(picH * 0.72)}px;`;
+    }
+    el.append(inner);
+    if (b.caption) {
+      const cap = document.createElement('figcaption');
+      cap.style.cssText = `font-size:var(--t-2, ${Math.round(sp.read * 0.82)}px);line-height:var(--l-3, 1.35);font-style:italic;margin-top:var(--s-2, 8px);text-align:center;text-align-last:center;`;
+      cap.textContent = String(b.caption);
+      el.append(cap);
+    }
+    return el;
+  }
+
+  function fitMeasurePlates(col, sp) {
+    const all = [...col.querySelectorAll(':scope > [data-sized-plate]')];
+    if (!all.length) return;
+    const L = sp.pageH / sp.line;
+    const rtl = getComputedStyle(col).direction === 'rtl';
+    const even = (h) => { const r = h % sp.line; return r > 0.5 ? sp.line - r : 0; };
+    const picHBase = Math.max(sp.line * 4, sp.pageH - sp.line * 3);
+    for (const el of all) {
+      const img = el.firstElementChild;
+      const high = img.getBoundingClientRect().height;
+      const own = el.getBoundingClientRect().height;
+      el._full = { high, more: own - high, to: null };
+    }
+    const draw = (el) => {
+      const { high, more, to } = el._full;
+      const pad = even((to ?? high) + more);
+      el.style.setProperty('--pic-h', (to ?? picHBase) + 'px');
+      el.style.paddingBlock = pad ? pad / 2 - 0.01 + 'px' : '';
+    };
+    const lines = ({ high, more, to }) => Math.round(((to ?? high) + more + even((to ?? high) + more)) / sp.line);
+    const look = () => {
+      const c = col.getBoundingClientRect();
+      const at = (r, y) => Math.round((rtl ? c.right - r.right : r.left - c.left) / (sp.measure + sp.fold) - 0.2) * L + (y - c.top) / sp.line;
+      return all.map((el) => {
+        const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1);
+        const r = el.getBoundingClientRect();
+        return { above: up ? at(up, up.bottom) : 0, top: at(r, r.top), foot: at(r, r.bottom) };
+      });
+    };
+    const fit = (f, room) => {
+      if (lines({ ...f, to: null }) <= room) return null;
+      const to = Math.floor(room) * sp.line - f.more - 0.5;
+      return to >= f.high * 0.55 && to >= sp.line * 5 ? to : false;
+    };
+    const roomAt = (above) => L - (((above - 0.05) % L + L) % L + 0.05) - 1;
+    all.forEach(draw);
+    for (let round = 0; round < 5; round++) {
+      const now = look();
+      const i = now.findIndex((x, k) => {
+        const f = all[k]._full;
+        const want = fit(f, roomAt(x.above) + 0.1);
+        const over = Math.floor(x.top / L + 0.01) > Math.floor((x.above - 0.05) / L);
+        return want === false ? f.to != null : over || Math.abs((want ?? f.high) - (f.to ?? f.high)) > 1;
+      });
+      if (i < 0) return;
+      let foot = null;
+      for (let n = i; n < all.length; n++) {
+        const f = all[n]._full;
+        const above = foot == null ? now[n].above : foot + now[n].above - now[n - 1].foot;
+        const to = fit(f, roomAt(above) + 0.1);
+        f.to = to || null;
+        foot = (to === false ? Math.ceil((above - 0.05) / L) * L : above + 1) + lines(f);
+        draw(all[n]);
+      }
+    }
+    const now = look();
+    all.forEach((el, k) => {
+      if (el._full.to != null && now[k].top % L < 0.1) { el._full.to = null; draw(el); }
+    });
+  }
+
   function estimateFromBlocks(idx, blocks, sp) {
     const linesPerPage = Math.max(6, Math.floor(sp.pageH / Math.max(1, sp.line)));
-    const cpl = Math.max(20, (Number(sp.shownChars) || (sp.measure / Math.max(1, sp.avg || 10)) || 60) * 0.82);
+    const rawCpl = sp.measure / Math.max(1, sp.avg || 10);
+    const cpl = Math.max(20, (rawCpl || Number(sp.shownChars) || 60) * (flow.type.edge === 'ragged' ? 0.88 : 0.96));
+    const verseCpl = Math.max(20, (rawCpl || 60) - 4);
+    const picH = Math.max(sp.line * 4, sp.pageH - sp.line * 3);
     let totalLines = idx === 0 ? Math.ceil(linesPerPage * 0.55) : Math.ceil(linesPerPage * 0.35);
     for (const b of blocks) {
       if (b.duplicateTitle) continue;
       if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
       if (b.kind === 'h') totalLines += 3;
-      else if (b.kind === 'verse' || Array.isArray(b.lines)) totalLines += Math.max(1, (b.lines?.length || 1) + 1);
-      else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
-      else totalLines += Math.max(1, Math.ceil(blockText(b).length / cpl));
+      else if (b.kind === 'break') totalLines += 2;
+      else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        let vl = 1;
+        for (const l of ls) {
+          const raw = typeof l === 'string' ? l : (l?.text || '');
+          if (!raw.trim()) continue;
+          const len = raw.length;
+          vl += len > verseCpl ? Math.ceil(len / verseCpl) : 1;
+        }
+        totalLines += vl;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const imgH = Math.min(sp.measure, picW, picH * form) / form + (b.caption ? sp.line * 1.2 : 0);
+          totalLines += imgH >= picH * 0.68 ? linesPerPage : Math.max(4, Math.ceil((imgH + sp.line * 2) / sp.line));
+        } else {
+          totalLines += Math.max(4, Math.round(linesPerPage * 0.72));
+        }
+      } else {
+        totalLines += Math.max(1, Math.ceil((blockText(b).length + 3) / cpl));
+      }
     }
     return Math.max(1, Math.ceil(totalLines / linesPerPage));
   }
@@ -721,15 +844,42 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const soften = (s) => (hy ? hy.soften(s) : s);
     const indent = box._indent || '1.35em';
     const frag = document.createDocumentFragment();
-    const head = document.createElement('div');
     const padTop = Math.min(sp.line * 3, sp.pageH * 0.16);
-    const titleLines = ch.title ? Math.max(1, Math.ceil(ch.title.length / 24)) : 1;
-    const rawHead = padTop + sp.line * (idx === 0 ? 7.5 + titleLines : 2.5 + titleLines) + sp.line * 2;
-    const headH = Math.ceil(rawHead / Math.max(1, sp.line)) * sp.line;
-    head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
+    const title = ch.title || ch.label || '';
+    const label = ch.label || '';
+    const sameLbl = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
+    const firstNonHead = blocks.findIndex((b) => !['h', 'image'].includes(b.kind || 'p'));
+    const hasOwnOpeningPic = blocks.slice(0, firstNonHead < 0 ? 1 : firstNonHead).some((b) => b.kind === 'image');
+    let head, snapHead = false;
+    if (idx === 0 && !hasOwnOpeningPic) {
+      head = document.createElement('div');
+      const titleLines = title ? Math.max(1, Math.ceil(title.length / 24)) : 1;
+      const rawHead = padTop + sp.line * (7.5 + titleLines) + sp.line * 2;
+      const headH = Math.ceil(rawHead / Math.max(1, sp.line)) * sp.line;
+      head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
+    } else {
+      head = document.createElement('header');
+      const caps = /\p{Lu}[^\p{L}]*\p{Lu}/u.test(title) && !/[\p{Ll}\p{Lo}]/u.test(title);
+      const fit = fitOf(title);
+      const titleFont = caps
+        ? 'clamp(calc(30 * var(--u, 1px)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46) * .88), min(var(--title-most, calc(132 * var(--u, 1px))) * .7, var(--title-low, 100vh)))'
+        : 'clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh)))';
+      head.style.cssText = `--measure:${sp.measure}px;--page-h:${sp.pageH}px;--line:${sp.line}px;--title-low:${(sp.pageH * 0.19).toFixed(2)}px;--fit:${fit};padding-top:${padTop}px;margin:0 0 ${sp.line * 2}px;text-align:start;text-indent:0;break-inside:avoid;`;
+      if (label && !sameLbl) {
+        const lbl = document.createElement('div');
+        lbl.style.cssText = `font-size:var(--t-3, ${Math.round(sp.read * 0.85)}px);line-height:var(--l-3, 1.35);margin:0 0 var(--s-2, 8px);`;
+        lbl.textContent = label;
+        head.append(lbl);
+      }
+      const h1 = document.createElement('div');
+      h1.style.cssText = `font-family:var(--f-display, var(--f-text, serif));font-weight:var(--title-weight, normal);font-style:var(--title-style, normal);font-size:${titleFont};line-height:${caps ? 1.02 : 1};letter-spacing:${caps ? '0.045em' : '-0.012em'};margin:0;text-wrap:balance;`;
+      h1.textContent = title || ' ';
+      head.append(h1);
+      snapHead = true;
+    }
     frag.append(head);
 
-    let noIndent = true;
+    let noIndent = true, prevWasPara = false;
     const elsByIdx = new Array(blocks.length).fill(null);
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
@@ -740,35 +890,82 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         el = document.createElement('div');
         el.style.cssText = `margin:${Math.round(sp.line * 1.6)}px 0 ${Math.round(sp.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
         el.textContent = blockText(b);
-        noIndent = true;
+        noIndent = true; prevWasPara = false;
       } else if (b.kind === 'break') {
         el = document.createElement('div');
         el.style.cssText = `height:${sp.line * 2}px;`;
-        noIndent = true;
-      } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
+        noIndent = true; prevWasPara = false;
+      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
         el = document.createElement('div');
-        el.style.cssText = `margin:${sp.line}px 0;white-space:pre-wrap;text-align:start;text-indent:0;break-inside:avoid;`;
-        el.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
-        noIndent = false;
-      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+        const keep = ls.length <= 8 ? 'break-inside:avoid-column;' : 'break-inside:auto;';
+        el.style.cssText = `margin:${prevWasPara ? sp.line : 0}px 0 ${sp.line}px;text-align:start;text-indent:0;${keep}`;
+        for (const l of ls) {
+          const lineEl = document.createElement('div');
+          lineEl.style.cssText = 'padding-inline-start:2.4em;text-indent:-2.4em;';
+          lineEl.textContent = typeof l === 'string' ? l : (l.text || '');
+          el.append(lineEl);
+        }
+        noIndent = false; prevWasPara = false;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        el = buildMeasurePicture(b, sp);
+        noIndent = true; prevWasPara = false;
+      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+        el = document.createElement('figure');
+        el.style.cssText = `margin:${sp.line}px 0;text-indent:0;`;
+        const tbl = document.createElement('table');
+        tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.9em;line-height:1.4;';
+        const addRows = (rows, tag) => {
+          for (const r of rows || []) {
+            const tr = document.createElement('tr');
+            for (const c of r || []) {
+              const cell = document.createElement(tag);
+              cell.style.cssText = 'padding:0.25em 0.4em;text-align:start;vertical-align:top;';
+              cell.textContent = String(c ?? '');
+              tr.append(cell);
+            }
+            tbl.append(tr);
+          }
+        };
+        addRows(b.headers, 'th');
+        addRows(b.rows, 'td');
+        el.append(tbl);
+        noIndent = true; prevWasPara = false;
+      } else if (b.kind === 'letter') {
         el = document.createElement('div');
-        el.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
-        noIndent = true;
+        el.style.cssText = `margin:${sp.line}px 1.35em;text-indent:0;`;
+        for (const ln of blockText(b).split('\n')) {
+          const d = document.createElement('div');
+          d.textContent = soften(ln) || '\u00a0';
+          el.append(d);
+        }
+        noIndent = true; prevWasPara = false;
+      } else if (b.kind === 'speech') {
+        el = document.createElement('p');
+        el.style.cssText = `margin:0 0 ${Math.round(sp.line * 0.25)}px;text-indent:-1.35em;padding-inline-start:1.35em;`;
+        el.textContent = soften((b.speaker ? b.speaker + ' ' : '') + blockText(b));
+        noIndent = false; prevWasPara = false;
       } else if (b.kind === 'quote') {
         el = document.createElement('p');
         el.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
         el.textContent = soften(blockText(b));
-        noIndent = false;
+        noIndent = false; prevWasPara = false;
       } else {
         el = document.createElement('p');
         el.style.cssText = noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
-        noIndent = false;
+        noIndent = false; prevWasPara = true;
         el.textContent = soften(blockText(b));
       }
       elsByIdx[i] = el;
       frag.append(el);
     }
     col.replaceChildren(frag);
+    if (snapHead) {
+      const below = sp.line * 2;
+      const r = (head.getBoundingClientRect().height + below) % sp.line;
+      if (r) head.style.marginBottom = below + (r < 1 ? -r : sp.line - r) + 'px';
+    }
+    fitMeasurePlates(col, sp);
     const one = sp.measure + sp.fold;
     const count = Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
     if (count > 1 && !breaks.has(ch.id) && book.marks?.(ch.id, blocks)?.length) {
@@ -945,7 +1142,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function exactPagesOf(P) {
     if (!P) return { count: 1, exact: false };
-    // A chapter actually laid out in turned pages always gives the real count (replaces any earlier quiet offscreen count).
+    // What the Reader has really laid out in turned pages always wins for that chapter and is kept.
     if (flow.type.turned && P.page?.isConnected && (P.wordPages || P.pages)) {
       return { count: Math.max(1, P.wordPages || P.pages || 1), exact: !P._chunked || Boolean(P._chunksComplete) };
     }
@@ -1020,7 +1217,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
+    if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -1082,7 +1279,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   const mapLocal = (local, ownPages, shownPages) => {
-    if (shownPages >= ownPages || ownPages <= 1) return clamp(local, 1, shownPages);
+    if (shownPages === ownPages || ownPages <= 1) return clamp(local, 1, shownPages);
     return clamp(1 + Math.round(((local - 1) / (ownPages - 1)) * (shownPages - 1)), 1, shownPages);
   };
 
@@ -1295,11 +1492,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
-          const ci = clamp(localCol, 0, chPages - 1);
-          return formatPage(chStart + ci);
+          const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+          const mapped = mapLocal(clamp(localCol + 1, 1, ownPages), ownPages, chPages) - 1;
+          return formatPage(chStart + clamp(mapped, 0, chPages - 1));
         }
       } else if (flow.geo) {
-        const targetTop = Math.max(0, el.offsetTop - flow.geo.H * 0.28);
+        const targetTop = Math.max(0, place.was || place.at != null ? el.offsetTop : el.offsetTop - flow.geo.H * 0.28);
         const endH = P.end?.isConnected ? P.end.offsetHeight + flow.geo.line * 3 : 0;
         const far = Math.max(0, P.page.offsetHeight - endH - flow.geo.H);
         const pg = far > 0 ? Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1)) : 0;

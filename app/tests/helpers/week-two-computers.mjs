@@ -15,9 +15,10 @@ import { ensureArchiveLayout } from '../../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../../server/fs-atomic.mjs';
 import { startServer } from '../../server/index.mjs';
 import { createMcpDispatcher } from '../../server/mcp/index.mjs';
-import { exclusionsForAgents } from '../../server/memory/privacy.mjs';
+import { exclusionsForAgents, getExclusions } from '../../server/memory/privacy.mjs';
 import { agentAccess, isNoteAllowedForAgents } from '../../server/notes/privacy.mjs';
 import { closeNoteIndex } from '../../server/notes/index-db.mjs';
+import { retiredLedgerPath, setIdenticalCopyQuietMs } from '../../server/sync/identical-hold.mjs';
 
 const MS_ID = 'ms-salt';
 const WORK_ID = 'w-harbor';
@@ -73,8 +74,9 @@ async function scanSyncedFiles(dir) {
         const nfcRel = rel.normalize('NFC');
         if (!shouldSyncRel(nfcRel)) continue;
         try {
-          const buf = await fs.readFile(path.join(abs, e.name));
-          out.set(nfcRel, { diskRel: rel, buf, hash: sha256(buf) });
+          const full = path.join(abs, e.name);
+          const [buf, st] = await Promise.all([fs.readFile(full), fs.stat(full)]);
+          out.set(nfcRel, { diskRel: rel, buf, hash: sha256(buf), mtimeMs: st.mtimeMs });
         } catch {
           // Transient unlink/rename while server writes: skip this tick.
         }
@@ -85,10 +87,14 @@ async function scanSyncedFiles(dir) {
   return out;
 }
 
-async function writeRelAtomic(rootDir, rel, buf) {
+async function writeRelAtomic(rootDir, rel, buf, mtimeMs = null) {
   const full = path.join(rootDir, ...rel.split('/'));
   await fs.mkdir(path.dirname(full), { recursive: true });
   await atomicWriteFile(full, buf);
+  if (typeof mtimeMs === 'number' && Number.isFinite(mtimeMs) && mtimeMs > 0) {
+    const dt = new Date(mtimeMs);
+    await fs.utimes(full, dt, dt).catch(() => {});
+  }
 }
 
 async function removeRel(rootDir, rel) {
@@ -104,12 +110,12 @@ async function removeRel(rootDir, rel) {
   }
 }
 
-function conflictRelName(rel, hostTag) {
+function conflictRelName(rel, hostTag, seq = 0) {
   const dir = path.posix.dirname(rel);
   const base = path.posix.basename(rel);
   const ext = path.posix.extname(base);
   const stem = ext ? base.slice(0, -ext.length) : base;
-  const name = `${stem}-${hostTag}${ext}`;
+  const name = seq > 0 ? `${stem}-${hostTag}-${seq}${ext}` : `${stem}-${hostTag}${ext}`;
   return dir === '.' ? name : `${dir}/${name}`;
 }
 
@@ -133,6 +139,10 @@ class SyncStandIn {
     this.cloud = new Map();
     this.sideBase = { pc: new Map(), mac: new Map() };
     this.conflictCopiesMade = 0;
+    // Pending second halves of split conflict writes (models copy-first then new-file, and
+    // new-file-first then copy, with 0..90s simulated gap between the two writes).
+    this.pendingWrites = [];
+    this.reservedCopyRels = new Set();
   }
 
   async initFromShared() {
@@ -140,7 +150,7 @@ class SyncStandIn {
     const macFiles = await scanSyncedFiles(this.dirs.mac);
     for (const [rel, info] of pcFiles) {
       if (rel.startsWith('.alexandria/peers/')) continue;
-      this.cloud.set(rel, { buf: info.buf, hash: info.hash });
+      this.cloud.set(rel, { buf: info.buf, hash: info.hash, mtimeMs: info.mtimeMs });
       this.sideBase.pc.set(rel, info.hash);
       if (macFiles.get(rel)?.hash === info.hash) {
         this.sideBase.mac.set(rel, info.hash);
@@ -148,9 +158,91 @@ class SyncStandIn {
     }
   }
 
-  async syncStep({ budget = 4 } = {}) {
-    const touched = { pc: false, mac: false };
+  allocateCopyRel(rel, side, local, base) {
+    let copyRel = conflictRelName(rel, HOST_TAG[side]);
+    let tries = 0;
+    while (
+      this.cloud.has(copyRel) ||
+      local.has(copyRel) ||
+      base.has(copyRel) ||
+      this.reservedCopyRels.has(copyRel)
+    ) {
+      tries += 1;
+      if (tries <= 2) {
+        copyRel = conflictRelName(copyRel, HOST_TAG[side]);
+      } else {
+        copyRel = conflictRelName(rel, HOST_TAG[side], tries);
+      }
+    }
+    return copyRel;
+  }
+
+  hasPendingMainFor(side, rel) {
+    return this.pendingWrites.some((p) => p.kind === 'replace-main' && p.side === side && p.rel === rel);
+  }
+
+  async deliverPendingWrites({ step = 0, flush = false } = {}) {
     let ops = 0;
+    const stillPending = [];
+    for (const item of this.pendingWrites) {
+      if (!flush && (!this.online[item.side] || step < item.deliverAtStep)) {
+        stillPending.push(item);
+        continue;
+      }
+      const base = this.sideBase[item.side];
+      if (item.kind === 'replace-main') {
+        const curAbs = path.join(this.dirs[item.side], ...item.locDiskRel.split('/'));
+        const liveBuf = await fs.readFile(curAbs).catch(() => null);
+        const liveHash = liveBuf ? sha256(liveBuf) : null;
+        if (liveBuf && liveHash !== item.expectedLocHash) {
+          // Local file was edited again during the split-write window: preserve those newer edits too.
+          const localNow = await scanSyncedFiles(this.dirs[item.side]);
+          const extraCopy = this.allocateCopyRel(item.rel, item.side, localNow, base);
+          const extraTarget = item.side === 'mac' && this.rng() < 0.15 ? extraCopy.normalize('NFD') : extraCopy;
+          await writeRelAtomic(this.dirs[item.side], extraTarget, liveBuf);
+          this.cloud.set(extraCopy, { buf: liveBuf, hash: liveHash });
+          base.set(extraCopy, liveHash);
+          this.conflictCopiesMade += 1;
+        }
+        if (item.copyRel) {
+          this.reservedCopyRels.delete(item.copyRel);
+          const copyAbs = path.join(this.dirs[item.side], ...item.copyTarget.split('/'));
+          const [copyLive, copySt] = await Promise.all([
+            fs.readFile(copyAbs).catch(() => null),
+            fs.stat(copyAbs).catch(() => null),
+          ]);
+          if (copyLive) {
+            const copyHash = sha256(copyLive);
+            this.cloud.set(item.copyRel, { buf: copyLive, hash: copyHash, mtimeMs: copySt?.mtimeMs || Date.now() });
+            base.set(item.copyRel, copyHash);
+          }
+        }
+        const latestCld = this.cloud.get(item.rel) || item.cld;
+        if (item.locDiskRel !== item.mainTarget) {
+          await removeRel(this.dirs[item.side], item.locDiskRel);
+        }
+        await writeRelAtomic(this.dirs[item.side], item.mainTarget, latestCld.buf, latestCld.mtimeMs);
+        base.set(item.rel, latestCld.hash);
+        ops += 1;
+      } else if (item.kind === 'write-copy') {
+        this.reservedCopyRels.delete(item.copyRel);
+        await writeRelAtomic(this.dirs[item.side], item.copyTarget, item.buf);
+        if (item.preserveOldMtime) {
+          const oldAt = new Date(Date.now() - 3600_000);
+          await fs.utimes(path.join(this.dirs[item.side], ...item.copyTarget.split('/')), oldAt, oldAt).catch(() => {});
+        }
+        this.cloud.set(item.copyRel, { buf: item.buf, hash: item.hash });
+        base.set(item.copyRel, item.hash);
+        ops += 1;
+      }
+    }
+    this.pendingWrites = stillPending;
+    return ops;
+  }
+
+  async syncStep({ budget = 4, step = 0, flush = false } = {}) {
+    const touched = { pc: false, mac: false };
+    let ops = await this.deliverPendingWrites({ step, flush });
     const sides = this.rng() < 0.5 ? ['pc', 'mac'] : ['mac', 'pc'];
 
     for (const side of sides) {
@@ -165,6 +257,7 @@ class SyncStandIn {
 
       for (const rel of allRels) {
         if (ops >= budget) break;
+        if (this.hasPendingMainFor(side, rel) || this.reservedCopyRels.has(rel)) continue;
         const loc = local.get(rel) || null;
         const cld = this.cloud.get(rel) || null;
         const baseHash = base.get(rel) || null;
@@ -184,7 +277,7 @@ class SyncStandIn {
           if (loc) {
             const upBuf = tagPeerBufForSide(rel, loc.buf, side);
             const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
-            this.cloud.set(rel, { buf: upBuf, hash: upHash });
+            this.cloud.set(rel, { buf: upBuf, hash: upHash, mtimeMs: loc.mtimeMs });
             base.set(rel, loc.hash);
           } else {
             this.cloud.delete(rel);
@@ -205,7 +298,7 @@ class SyncStandIn {
             if (loc && loc.diskRel !== targetRel) {
               await removeRel(this.dirs[side], loc.diskRel);
             }
-            await writeRelAtomic(this.dirs[side], targetRel, cld.buf);
+            await writeRelAtomic(this.dirs[side], targetRel, cld.buf, cld.mtimeMs);
             base.set(rel, cld.hash);
           } else if (loc) {
             await removeRel(this.dirs[side], loc.diskRel);
@@ -218,7 +311,7 @@ class SyncStandIn {
             if (loc) {
               const upBuf = tagPeerBufForSide(rel, loc.buf, side);
               const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
-              this.cloud.set(rel, { buf: upBuf, hash: upHash });
+              this.cloud.set(rel, { buf: upBuf, hash: upHash, mtimeMs: loc.mtimeMs });
               base.set(rel, loc.hash);
             }
             ops += 1;
@@ -231,31 +324,76 @@ class SyncStandIn {
             if (liveHash !== locHash) {
               continue;
             }
-            let copyRel = conflictRelName(rel, HOST_TAG[side]);
-            let guard = 0;
-            while ((this.cloud.has(copyRel) || local.has(copyRel)) && guard < 4) {
-              copyRel = conflictRelName(copyRel, HOST_TAG[side]);
-              guard += 1;
-            }
+            const copyRel = this.allocateCopyRel(rel, side, local, base);
             const copyTarget = side === 'mac' && this.rng() < 0.15 ? copyRel.normalize('NFD') : copyRel;
-            await writeRelAtomic(this.dirs[side], copyTarget, loc.buf);
-            this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash });
-            base.set(copyRel, loc.hash);
-
             const mainTarget = side === 'mac' && this.rng() < 0.15 ? rel.normalize('NFD') : rel;
-            if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
-            await writeRelAtomic(this.dirs[side], mainTarget, cld.buf);
-            base.set(rel, cld.hash);
+            const copyFirst = this.rng() < 0.65;
+            // Model 0..90s between the two writes (0..3 steps during the week; 0 during final flush).
+            const delaySteps = flush ? 0 : Math.floor(this.rng() * 4);
+            const preserveOldMtime = this.rng() < 0.4;
+
+            if (copyFirst) {
+              // Copy written first (while original still holds the same local bytes), then remote replaces original.
+              await writeRelAtomic(this.dirs[side], copyTarget, loc.buf, preserveOldMtime ? Date.now() - 3600_000 : loc.mtimeMs);
+              local.set(copyRel, { diskRel: copyTarget, buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+              if (delaySteps === 0) {
+                this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+                base.set(copyRel, loc.hash);
+                if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
+                await writeRelAtomic(this.dirs[side], mainTarget, cld.buf, cld.mtimeMs);
+                base.set(rel, cld.hash);
+              } else {
+                this.reservedCopyRels.add(copyRel);
+                this.pendingWrites.push({
+                  kind: 'replace-main',
+                  side,
+                  rel,
+                  mainTarget,
+                  copyRel,
+                  copyTarget,
+                  locDiskRel: loc.diskRel,
+                  expectedLocHash: loc.hash,
+                  cld: { buf: cld.buf, hash: cld.hash, mtimeMs: cld.mtimeMs },
+                  deliverAtStep: step + delaySteps,
+                });
+              }
+            } else {
+              // Remote written first, then conflict copy written after.
+              // For settings files, write the copy immediately alongside so local settings are never
+              // absent from disk mid-step; for prose/other files, allow the delayed gap too.
+              const copyDelay = rel.startsWith('privacy/') ? 0 : delaySteps;
+              if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
+              await writeRelAtomic(this.dirs[side], mainTarget, cld.buf, cld.mtimeMs);
+              base.set(rel, cld.hash);
+              if (copyDelay === 0) {
+                await writeRelAtomic(this.dirs[side], copyTarget, loc.buf, loc.mtimeMs);
+                this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+                base.set(copyRel, loc.hash);
+                local.set(copyRel, { diskRel: copyTarget, buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+              } else {
+                this.reservedCopyRels.add(copyRel);
+                this.pendingWrites.push({
+                  kind: 'write-copy',
+                  side,
+                  copyRel,
+                  copyTarget,
+                  buf: loc.buf,
+                  hash: loc.hash,
+                  preserveOldMtime,
+                  deliverAtStep: step + copyDelay,
+                });
+              }
+            }
             this.conflictCopiesMade += 1;
             touched[side] = true;
             ops += 1;
           } else if (loc && !cld) {
-            this.cloud.set(rel, { buf: loc.buf, hash: loc.hash });
+            this.cloud.set(rel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
             base.set(rel, loc.hash);
             ops += 1;
           } else if (!loc && cld) {
             const targetRel = side === 'mac' && this.rng() < 0.15 ? rel.normalize('NFD') : rel;
-            await writeRelAtomic(this.dirs[side], targetRel, cld.buf);
+            await writeRelAtomic(this.dirs[side], targetRel, cld.buf, cld.mtimeMs);
             base.set(rel, cld.hash);
             touched[side] = true;
             ops += 1;
@@ -264,7 +402,7 @@ class SyncStandIn {
       }
     }
 
-    return { delivered: ops, touched };
+    return { delivered: ops, touched, pending: this.pendingWrites.length };
   }
 }
 
@@ -407,7 +545,7 @@ function isInMarkedSet(rel, markedFolders, markedFiles) {
   return false;
 }
 
-export async function runWeekSeed(seed, { steps = 220 } = {}) {
+export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postHoldChecks = false } = {}) {
   const t0 = performance.now();
   const rng = makeRng(seed);
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
@@ -420,9 +558,14 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
   let macSrv = null;
   let pcMcp = null;
   let macMcp = null;
+  let passTimer = null;
 
   const problems = [];
   const ruleFinds = [];
+  const personRemovedRels = new Map();
+  const personRemovedFolders = new Map();
+  const postHoldWatchedCopies = [];
+  let postHoldRetired = 0;
 
   try {
     await seedLibrary(pcDir);
@@ -438,10 +581,10 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
     const sync = new SyncStandIn(dirs, rng);
     await sync.initFromShared();
 
-    for (let i = 0; i < 3; i += 1) {
-      await sync.syncStep({ budget: Infinity });
+    for (let i = 0; i < 4; i += 1) {
       await api.pc('GET', '/api/sync/status');
       await api.mac('GET', '/api/sync/status');
+      await sync.syncStep({ budget: Infinity, flush: true });
     }
     await isNoteAllowedForAgents(pcDir, 'ArchiveBox/Diary.md');
     await isNoteAllowedForAgents(macDir, 'ArchiveBox/Diary.md');
@@ -547,6 +690,18 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
         if (!sync.online[side]) continue;
         await api[side]('GET', '/api/sync/status');
       }
+    }
+
+    let passInFlight = false;
+    if (passIntervalMs > 0) {
+      passTimer = setInterval(() => {
+        if (passInFlight) return;
+        passInFlight = true;
+        Promise.all([
+          api.pc('GET', '/api/sync/status').catch(() => {}),
+          api.mac('GET', '/api/sync/status').catch(() => {}),
+        ]).finally(() => { passInFlight = false; });
+      }, passIntervalMs);
     }
 
     for (let step = 1; step <= steps; step += 1) {
@@ -668,11 +823,15 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
             const mv = await api[side]('POST', '/api/notes/move', { from: targetFolder.path, to: nextName });
             if (mv.ok) {
               markedFolders.add(nextName);
+              personRemovedFolders.set(`memory/notes/${targetFolder.path.normalize('NFC').toLowerCase()}`, Date.now());
             }
           }
         } else if (subRoll < 0.55 && copiedFileCount < 2) {
+          const rulesHere = await getExclusions(dirs[side]);
+          const accessHere = agentAccess(rulesHere);
           const srcCandidates = [];
           for (const mf of markedFolders) {
+            if (accessHere(mf, { isFolder: true }).allowed) continue;
             const dirAbs = path.join(dirs[side], 'memory', 'notes', ...mf.split('/'));
             const entries = await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
             for (const e of entries) {
@@ -699,7 +858,10 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
           if (candidates.length) {
             const chosen = pick(candidates);
             const dest = `Reading/Moved-${seed}-${step}-${side}.md`;
-            await api[side]('POST', '/api/notes/move', { from: chosen.path, to: dest });
+            const mv = await api[side]('POST', '/api/notes/move', { from: chosen.path, to: dest });
+            if (mv.ok) {
+              personRemovedRels.set(`memory/notes/${chosen.path.normalize('NFC').toLowerCase()}`, Date.now());
+            }
           }
         }
       } else if (roll < 0.92) {
@@ -714,6 +876,7 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
           const body = got.data?.note?.content || '';
           const del = await api[side]('POST', '/api/notes/trash', { path: victim.path });
           if (del.ok) {
+            personRemovedRels.set(`memory/notes/${victim.path.normalize('NFC').toLowerCase()}`, Date.now());
             for (const [tok, meta] of sentences) {
               if (meta.kind === 'note' && body.includes(tok)) meta.deleted = true;
             }
@@ -786,7 +949,126 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
 
       if (step % 2 === 0 || rng() < 0.6) {
         const budget = 1 + Math.floor(rng() * 5);
-        await sync.syncStep({ budget });
+        await sync.syncStep({ budget, step });
+      }
+      if (postHoldChecks && (step === 35 || step === 75 || step === 115 || step === 155 || step === 195)) {
+        // Retire a settled identical duplicate on this side, then perform an ordinary edit,
+        // rename, folder move, deletion, or mark update and verify nothing comes back.
+        await sync.deliverPendingWrites({ step, flush: true });
+        const retireCopyNow = async (targetSide, targetRel) => {
+          const pAbs = path.join(dirs[targetSide], ...targetRel.split('/'));
+          const buf = await fs.readFile(pAbs).catch(() => null);
+          if (!buf || !buf.length) return null;
+          const ext = path.posix.extname(targetRel);
+          const stem = ext ? targetRel.slice(0, -ext.length) : targetRel;
+          const copyRel = `${stem}.sync-conflict-20261230-1200${String(step).padStart(2, '0')}-${targetSide === 'pc' ? 'PC01' : 'MAC1'}${ext}`;
+          const copyAbs = path.join(dirs[targetSide], ...copyRel.split('/'));
+          if (await fs.stat(copyAbs).then(() => true, () => false)) return null;
+          const past = new Date(Date.now() - 5000);
+          await atomicWriteFile(copyAbs, buf);
+          await fs.utimes(pAbs, past, past).catch(() => {});
+          await fs.utimes(copyAbs, past, past).catch(() => {});
+          setIdenticalCopyQuietMs(30);
+          try {
+            await api[targetSide]('GET', '/api/sync/status');
+            await new Promise((r) => setTimeout(r, 45));
+            await api[targetSide]('GET', '/api/sync/status');
+          } finally {
+            setIdenticalCopyQuietMs(null);
+          }
+          const gone = !(await fs.stat(copyAbs).then(() => true, () => false));
+          if (!gone) return null;
+          postHoldRetired += 1;
+          return copyRel;
+        };
+
+        if (step === 195) {
+          const corpusRes = await api[side]('GET', '/api/corpus.json');
+          const marks = (corpusRes.data?.annotations || []).filter((a) => a.workId === WORK_ID && !a.deleted);
+          if (marks.length >= 2) {
+            const copyRel = await retireCopyNow(side, `notes/${WORK_ID}.jsonl`);
+            if (copyRel) {
+              const delM = marks[0];
+              const updM = marks[1];
+              const dRes = await api[side]('DELETE', `/api/annotations/${encodeURIComponent(delM.id)}`);
+              if (dRes.ok) {
+                for (const [tok, meta] of sentences) {
+                  if (meta.kind === 'annotation' && meta.target === delM.id) meta.deleted = true;
+                }
+              }
+              await api[side]('PATCH', `/api/annotations/${encodeURIComponent(updM.id)}`, {
+                note: `${updM.note || ''} [revised]`.trim(),
+              });
+              await api[side]('GET', '/api/sync/status');
+              postHoldWatchedCopies.push({ side, copyRel, primaryRel: `notes/${WORK_ID}.jsonl`, act: 'marks' });
+            }
+          }
+        } else {
+          const list = await api[side]('GET', '/api/notes/list?sync=1&limit=200');
+          const openNotes = (list.data?.notes || []).filter(
+            (n) =>
+              n.path &&
+              /^(?:Field|Reading)\//.test(n.path) &&
+              n.path.endsWith('.md') &&
+              !isInMarkedSet(n.path, markedFolders, markedFiles) &&
+              !sync.hasPendingMainFor(side, `memory/notes/${n.path}`)
+          );
+          if (openNotes.length) {
+            const target = pick(openNotes);
+            const primaryRel = `memory/notes/${target.path}`;
+            const copyRel = await retireCopyNow(side, primaryRel);
+            if (copyRel) {
+              if (step === 35) {
+                // Ordinary in-app edit removing old lines
+                const got = await api[side]('GET', '/api/notes/file?path=' + encodeURIComponent(target.path));
+                if (got.ok && got.data?.note) {
+                  const tok = `OPEN-POSTHOLD-${seed}-${step}-${side}`;
+                  const prevBody = got.data.note.content || '';
+                  const put = await api[side]('PUT', '/api/notes/file', {
+                    path: target.path,
+                    content: `# Revised ${step}\n\nRewritten after hold ${tok}.\n`,
+                    expectedRev: got.data.note.rev,
+                  });
+                  if (put.ok) {
+                    for (const [oldTok, meta] of sentences) {
+                      if (meta.kind === 'note' && prevBody.includes(oldTok)) meta.deleted = true;
+                    }
+                    sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
+                  }
+                }
+              } else if (step === 75) {
+                // Ordinary in-app note rename/move
+                const dest = `Reading/PostHold-${seed}-${step}-${side}.md`;
+                const mv = await api[side]('POST', '/api/notes/move', { from: target.path, to: dest });
+                if (mv.ok) personRemovedRels.set(primaryRel.normalize('NFC').toLowerCase(), Date.now());
+              } else if (step === 115) {
+                // Ordinary in-app deletion
+                const got = await api[side]('GET', '/api/notes/file?path=' + encodeURIComponent(target.path));
+                const body = got.data?.note?.content || '';
+                const del = await api[side]('POST', '/api/notes/trash', { path: target.path });
+                if (del.ok) {
+                  personRemovedRels.set(primaryRel.normalize('NFC').toLowerCase(), Date.now());
+                  for (const [oldTok, meta] of sentences) {
+                    if (meta.kind === 'note' && body.includes(oldTok)) meta.deleted = true;
+                  }
+                }
+              } else if (step === 155) {
+                // Ordinary later external edit (fresh mtime after retirement)
+                const pAbs = path.join(dirs[side], ...primaryRel.split('/'));
+                const prevBody = await fs.readFile(pAbs, 'utf8').catch(() => '');
+                const tok = `OPEN-EXTHOLD-${seed}-${step}-${side}`;
+                await new Promise((r) => setTimeout(r, 25));
+                await atomicWriteFile(pAbs, `# External ${step}\n\nEdited on other computer ${tok}.\n`, 'utf8');
+                for (const [oldTok, meta] of sentences) {
+                  if (meta.kind === 'note' && prevBody.includes(oldTok)) meta.deleted = true;
+                }
+                sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
+              }
+              await api[side]('GET', '/api/sync/status');
+              postHoldWatchedCopies.push({ side, copyRel, primaryRel, act: `step-${step}` });
+            }
+          }
+        }
       }
       if (step % 15 === 0) {
         await reconcileOnline();
@@ -794,15 +1076,21 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
       await checkFolderSettings(step, 'step');
     }
 
+    if (passTimer) {
+      clearInterval(passTimer);
+      passTimer = null;
+      while (passInFlight) await new Promise((r) => setTimeout(r, 15));
+    }
+
     // End of week: both computers come back online and sync converges completely
     sync.online.pc = true;
     sync.online.mac = true;
-    for (let round = 0; round < 16; round += 1) {
-      const { delivered } = await sync.syncStep({ budget: Infinity });
+    for (let round = 0; round < 20; round += 1) {
+      const { delivered, pending } = await sync.syncStep({ budget: Infinity, step: steps + 1 + round, flush: true });
       await api.pc('GET', '/api/sync/status');
       await api.mac('GET', '/api/sync/status');
-      const again = await sync.syncStep({ budget: Infinity });
-      if (delivered === 0 && again.delivered === 0) break;
+      const again = await sync.syncStep({ budget: Infinity, step: steps + 1 + round, flush: true });
+      if (delivered === 0 && again.delivered === 0 && pending === 0 && again.pending === 0) break;
     }
 
     await checkFolderSettings(steps + 1, 'final');
@@ -893,6 +1181,39 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
       problems.push(`conflicts differ: PC=${JSON.stringify(confSig(pcView))} vs Mac=${JSON.stringify(confSig(macView))}`);
     }
 
+    let falseRestores = 0;
+    for (const w of postHoldWatchedCopies) {
+      for (const s of ['pc', 'mac']) {
+        const cAbs = path.join(dirs[s], ...w.copyRel.split('/'));
+        if (await fs.stat(cAbs).then(() => true, () => false)) {
+          falseRestores += 1;
+          problems.push(`false restore on ${s}: ${w.copyRel} reappeared after ${w.act} on ${w.primaryRel}`);
+        }
+      }
+    }
+    for (const side of ['pc', 'mac']) {
+      const rawLedger = await fs.readFile(retiredLedgerPath(dirs[side]), 'utf8').catch(() => null);
+      if (!rawLedger) continue;
+      try {
+        const parsed = JSON.parse(rawLedger);
+        for (const link of parsed.restoredLinks || []) {
+          const pLow = String(link.primaryRel || '').normalize('NFC').toLowerCase();
+          const restoredAtMs = Date.parse(link.restoredAt || 0) || 0;
+          const removedAt = personRemovedRels.get(pLow);
+          if (removedAt !== undefined && restoredAtMs >= removedAt) {
+            falseRestores += 1;
+            problems.push(`false restore on ${side}: ${link.restoredRel} for person-removed ${link.primaryRel}`);
+          }
+          for (const [folderLow, fRemovedAt] of personRemovedFolders) {
+            if ((pLow === folderLow || pLow.startsWith(`${folderLow}/`)) && restoredAtMs >= fRemovedAt) {
+              falseRestores += 1;
+              problems.push(`false restore on ${side}: ${link.restoredRel} for renamed folder ${folderLow}`);
+            }
+          }
+        }
+      } catch {}
+    }
+
     const minSentences = Math.max(15, Math.floor(steps * 0.25));
     if (sentences.size < minSentences) {
       problems.push(`too few written sentences: ${sentences.size} < ${minSentences} (refusedWrites=${refusedWrites})`);
@@ -904,17 +1225,20 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     return {
       seed,
-      ok: problems.length === 0 && ruleFinds.length === 0,
+      ok: problems.length === 0 && ruleFinds.length === 0 && falseRestores === 0,
       sec,
       sentences: sentences.size,
       closedSingleNotes,
       refusedWrites,
       conflictsMade: sync.conflictCopiesMade,
       openConflicts: pcView.conflicts.length,
+      postHoldRetired,
+      falseRestores,
       problems,
       ruleFinds,
     };
   } finally {
+    if (passTimer) clearInterval(passTimer);
     pcMcp?.close?.();
     macMcp?.close?.();
     if (pcSrv) await pcSrv.close();
@@ -925,17 +1249,22 @@ export async function runWeekSeed(seed, { steps = 220 } = {}) {
   }
 }
 
-export async function runWeekSeeds(defaultSeeds) {
+export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIntervalMs = 0, postHoldChecks: defaultPostHold = false } = {}) {
   const args = process.argv.slice(2);
   let seeds = null;
   let steps = 220;
+  let passIntervalMs = defaultPassIntervalMs;
+  let postHoldChecks = defaultPostHold;
   let concurrency = Math.min(2, Math.max(1, os.cpus().length));
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--seed') seeds = [Number(args[++i])];
     else if (args[i] === '--seeds') seeds = String(args[++i]).split(',').map(Number).filter(Number.isFinite);
     else if (args[i] === '--steps') steps = Number(args[++i]) || 220;
+    else if (args[i] === '--pass-interval') passIntervalMs = Math.max(0, Number(args[++i]) || 0);
+    else if (args[i] === '--post-hold') postHoldChecks = true;
     else if (args[i] === '--concurrency') concurrency = Math.max(1, Number(args[++i]) || 2);
   }
+  if (postHoldChecks) concurrency = 1;
   if (!seeds || !seeds.length) {
     const envSeeds = process.env.ALEX_WEEK_SEEDS;
     seeds = envSeeds ? envSeeds.split(',').map(Number).filter(Number.isFinite) : defaultSeeds;
@@ -947,10 +1276,10 @@ export async function runWeekSeeds(defaultSeeds) {
     while (nextIdx < seeds.length) {
       const s = seeds[nextIdx++];
       try {
-        const r = await runWeekSeed(s, { steps });
+        const r = await runWeekSeed(s, { steps, passIntervalMs, postHoldChecks });
         results.push(r);
         if (r.ok) {
-          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, ${r.sec}s)`);
+          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps${passIntervalMs ? `, pass=${passIntervalMs}ms` : ''}, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, postHold=${r.postHoldRetired || 0}, falseRestores=${r.falseRestores || 0}, ${r.sec}s)`);
         } else {
           const detail = [
             ...r.problems.slice(0, 4),

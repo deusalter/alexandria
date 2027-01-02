@@ -27,6 +27,7 @@ import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { isWaitingIdenticalCopy } from './sync/identical-hold.mjs';
 import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
@@ -35,7 +36,7 @@ import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
 
-export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
+export const SCHEMA_VERSION = 16; // per-chapter body page-shape stats (prose/verse/headings/pictures without footnotes)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -573,6 +574,48 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
+  {
+    let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      if (b.kind === 'h') {
+        bodyHeadings++;
+      } else if (b.kind === 'break') {
+        bodyBreaks++;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        bodyPictures++;
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const estW = Math.min(600, picW, 740 * form);
+          const estH = estW / form + (b.caption ? 36 : 0);
+          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+        } else {
+          bodyPicPct += 72;
+        }
+      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+        bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
+      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        bodyStanzas++;
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        for (let k = 0; k < ls.length; k++) {
+          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          if (!s.trim()) continue;
+          bodyVerseLines++;
+          if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
+          if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);
+        }
+      } else {
+        bodyParas++;
+        bodyChars += String(b.text || '').length;
+      }
+    }
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
+    while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
+    extraText.ps = ps;
+  }
 
   // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
   const customRefs = [];
@@ -865,11 +908,17 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })))) {
-        continue;
-      }
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (
+        ent.isFile() &&
+        (isSyncTempFile(ent.name) ||
+          detectCloudPlaceholder(ent.name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames })))
+      ) {
+        continue;
+      }
       if (ent.isDirectory()) {
         await walk(abs, rel);
       } else if (ent.isFile()) {
@@ -1313,7 +1362,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '16' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1321,7 +1370,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '16';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1434,7 +1483,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 16 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -1860,15 +1909,33 @@ export class ArchiveIndex extends EventEmitter {
 
   // notes.db holds the folder view and backlinks. It may finish after the
   // archive worker, even when that worker has no more rows to read.
-  startFolderList(sync) {
-    if (!this._largeFolder || this.folderList) return;
+  startFolderList(sync, { signal } = {}) {
+    if (!this._largeFolder || this.folderList || signal?.aborted) return;
     this.setMeta('notes_list_pending', 'folder');
     // Two parsers competing with the first page and the graph cost more than the work
-    // they save. Let the cold archive worker finish before scanning all notes a second time.
-    // Opening Notes or saving still runs at once.
-    const headStart = this.waitForColdIndex();
-    this.folderList = headStart.then(sync).then(() => {
-      if (!this.closed) this.setMeta('notes_list_pending', '');
+    // they save. Let the cold archive worker finish, and the page settle, before scanning
+    // all notes a second time. Opening Notes or saving still runs at once, and closing ends the wait.
+    const headStart = new Promise(resolve => {
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        if (this._cancelFolderList === done) this._cancelFolderList = null;
+        resolve();
+      };
+      this._cancelFolderList = done;
+      signal?.addEventListener('abort', done, { once: true });
+      this.waitForColdIndex().then(() => {
+        if (this.closed || signal?.aborted) return done();
+        timer = setTimeout(done, 400);
+        timer.unref?.();
+      });
+    });
+    this.folderList = headStart.then(() => {
+      if (this.closed || signal?.aborted) return;
+      return sync();
+    }).then(() => {
+      if (!this.closed && !signal?.aborted) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
@@ -2450,7 +2517,7 @@ export class ArchiveIndex extends EventEmitter {
           .finally(() => {
             this._warmReconciling = false;
           });
-      }, 1500);
+      }, 4000);
       if (typeof this._warmBgTimer.unref === 'function') {
         this._warmBgTimer.unref();
       }
@@ -5508,6 +5575,9 @@ export class ArchiveIndex extends EventEmitter {
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
+        if (await isWaitingIdenticalCopy(this.archiveDir, `memory/notes/${c.rel}`, { siblingNames: sibs })) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
+        }
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
@@ -6080,7 +6150,7 @@ export class ArchiveIndex extends EventEmitter {
     const chaptersByDir = new Map();
     if (totalTextCount > 0) {
       const allChapterRows = db
-        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .prepare('SELECT dir_name, id, chars, paragraphs, speeches, stanzas, lines, extra_json FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
         .all();
       for (const r of allChapterRows) {
         let arr = chaptersByDir.get(r.dir_name);
@@ -6113,6 +6183,13 @@ export class ArchiveIndex extends EventEmitter {
           return [t.id, t.chars];
         });
       }
+      w.pageShape = rows.map(t => {
+        const ex = t.extra_json && t.extra_json !== '{}' ? parseCachedJson(t.extra_json) : null;
+        if (Array.isArray(ex?.ps)) return ex.ps;
+        const fb = [Number(t.chars) || 0, (Number(t.paragraphs) || 0) + (Number(t.speeches) || 0), Number(t.stanzas) || 0, Number(t.lines) || 0];
+        while (fb.length > 2 && fb[fb.length - 1] === 0) fb.pop();
+        return fb;
+      });
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
@@ -6666,6 +6743,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._cancelFolderList?.();
     this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {

@@ -267,8 +267,7 @@ export function dialogue(act) {
         renderFoot();
         foot.querySelector('.dl-more')?.focus({ preventScroll: true });
         if (act.grown) act.grown();
-      } else if (running()) act.stop();
-      else { cleanupWordLook(); act.close(); }
+      } else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
@@ -346,7 +345,7 @@ export function dialogue(act) {
     const empty = !line.value.trim();
     const writing = !!now.slip || !empty || !now.turns.length;
     const inLeaf = Boolean(el.closest('.at-leaf'));
-    who.hidden = running() || who.childElementCount < 2 || !writing;
+    who.hidden = running() || !who.childElementCount || !writing;
     if (inLeaf) {
       if (writing !== lastWriting || (!now.turns.length && empty !== lastEmpty)) renderFoot();
       send.hidden = !!now.slip;
@@ -514,6 +513,7 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
+        if (choice.length === 1) return chosenModelLabel(id, m, agentList);
         return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {

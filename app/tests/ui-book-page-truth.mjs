@@ -148,7 +148,7 @@ try {
 
   await runner.check('notes written on individual facing pages (pp. 3, 4, 5, 6) show the exact Reader page on the book page before and after restart', async () => {
     const { ctx, page } = await openInZone('America/Los_Angeles', `#reader/${ch1Id}`, '.book .blk');
-    await page.click('.read-foot button:text-is("Pages")');
+    if (!(await page.locator('.book.turned.spread').count())) await page.click('.read-foot button:text-is("Pages")');
     await page.waitForSelector('.book.turned.spread');
     await page.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 20000 });
 

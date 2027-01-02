@@ -75,6 +75,16 @@ async function readParsed(root, month) {
   return parsed;
 }
 
+export async function hasReadingHistory(root) {
+  for (const month of await months(root)) {
+    try {
+      const parsed = await readParsed(root, month);
+      if (parsed.length > 0) return true;
+    } catch {}
+  }
+  return false;
+}
+
 export async function sessions(root, { forPace = false } = {}) {
   const rows = new Map();
   for (const month of await months(root)) {

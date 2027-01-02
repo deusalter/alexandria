@@ -3,6 +3,7 @@ import { dec, enc } from '../js/address.js';
 import { altKey } from '../js/commands.js';
 import { h, shape } from '../js/dom.js';
 import { folderTier, isOldPaper } from './living.js';
+import { classifyLooseNote, LOOSE_GROUP_LABELS } from './loose-groups.js';
 import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
@@ -226,11 +227,33 @@ export function mountFolderHome(host, route, ctx) {
         : h('p', { class: 'sh-notes-none' }, 'Nothing matches.');
     } else {
       const groups = new Map(), oldNotes = [];
+      const subNames = new Set();
+      for (const note of pool) {
+        if (isOldPaper(note.path, [folder])) continue;
+        const relSub = String(note.folder || '').slice(folder.length + 1);
+        if (relSub) subNames.add(relSub.toLowerCase());
+      }
       for (const note of pool) {
         if (isOldPaper(note.path, [folder])) { oldNotes.push(note); continue; }
-        const rel = String(note.folder || '').slice(folder.length + 1) || folder.split('/').pop();
-        if (!groups.has(rel)) groups.set(rel, { key: rel, label: rel, tier: folderTier(note.folder, [folder]), notes: [] });
-        groups.get(rel).notes.push(note);
+        const relSub = String(note.folder || '').slice(folder.length + 1);
+        let key, label, tier;
+        if (relSub) {
+          key = relSub; label = relSub; tier = folderTier(note.folder, [folder]);
+        } else {
+          const kind = classifyLooseNote(note);
+          if (kind) {
+            const lbl = LOOSE_GROUP_LABELS[kind];
+            key = subNames.has(lbl.toLowerCase()) ? lbl : `__loose__:${kind}`;
+            label = lbl;
+            tier = 0;
+          } else {
+            key = folder.split('/').pop();
+            label = key;
+            tier = 1;
+          }
+        }
+        if (!groups.has(key)) groups.set(key, { key, label, tier, notes: [] });
+        groups.get(key).notes.push(note);
       }
       const list = [...groups.values()].sort((a, b) => a.tier - b.tier || b.notes.length - a.notes.length || a.label.localeCompare(b.label));
       if (oldNotes.length) list.push({ key: '__old_paper__', label: 'Old paper', tier: 2, oldPaper: true, notes: oldNotes });

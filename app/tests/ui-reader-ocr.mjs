@@ -93,8 +93,14 @@ let srv = null, browser = null;
 
 try {
   srv = await startRealServer();
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'type', value: { turned: false } }),
+  });
   const scanImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Harbor Ledger Scan', author: 'Clara Vale' }), 'harbor-scan.pdf');
   const frImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(2, { title: 'Cahier de Port', author: 'Henri Morel' }), 'cahier-fr.pdf');
+  const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(24, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
   const textImp = await importPdfBuffer(srv.archiveDir, buildTextPdf(), 'printed-tides.pdf');
 
   // Mark French language on the French scan's meta.json
@@ -360,6 +366,471 @@ try {
     await page.locator('.page-run').focus().catch(() => {}); await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2 && AX.state.page.flow.active.col.scrollLeft < -100, null, { timeout: patient(5000) });
     await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
+  });
+
+  await runner.check('Read the text stays on your page across clicks, wheel nudges, wrap, and reopen (scrolled and facing pages)', async () => {
+    const wid = midImp.work.id;
+    const tid = midImp.work.textIds[0];
+    const longPara = 'Steady winter swells rolled across the outer breakwater while the harbour keeper recorded every lantern bearing along the granite jetty. '.repeat(4).trim();
+
+    const makeOcrHarness = () => {
+      let phase = 'idle';
+      let postedBody = null;
+      const completedFor = () => {
+        if (phase === 'idle' || phase === 'running-0') return [];
+        if (phase === 'p12') return [12];
+        if (phase === 'p12-24') return [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+        if (phase === 'wrap-p1') return [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+        if (phase === 'wrap-p2') return [1, 2, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+        if (phase === 'wrap-p5' || phase === 'paused') return [1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+        return Array.from({ length: 24 }, (_, i) => i + 1);
+      };
+      const statusFor = () => {
+        const completed = completedFor();
+        if (phase === 'idle') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: null, active: false };
+        if (phase === 'paused') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'paused', engine: 'windows-ocr', language: 'en-US', done: completed.length, total: 24, completedPages: completed }, active: false };
+        if (phase === 'done') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'done', engine: 'windows-ocr', language: 'en-US', done: 24, total: 24, completedPages: completed }, active: false };
+        return { workId: wid, scanned: true, hasTextLayer: false, machineReading: completed.length > 0, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: completed.length, total: 24, completedPages: completed }, active: true };
+      };
+      const chapterFor = () => {
+        const completed = new Set(completedFor());
+        const blocks = [];
+        let n = 1;
+        for (let p = 1; p <= 24; p++) {
+          if (completed.has(p)) {
+            for (let k = 1; k <= 3; k++) {
+              blocks.push({ id: `${tid}:p${p}-b${k}`, type: 'para', kind: 'p', n: n++, page: p, pageLabel: String(p), text: `Page ${p} entry ${k}. ${longPara}`, machineReading: true });
+            }
+          } else {
+            blocks.push({ id: `${tid}:p${p}`, type: 'pdf-page', kind: 'pdf-page', n: n++, page: p, pageLabel: String(p), text: '' });
+          }
+        }
+        return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: completed.size > 0, blocks, footnotes: [], words: 2400, chars: 14000 };
+      };
+      return {
+        get phase() { return phase; },
+        set phase(v) { phase = v; },
+        get postedBody() { return postedBody; },
+        async install(p) {
+          await p.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: statusFor() }));
+          await p.route(`**/api/works/${wid}/ocr/start`, async (r) => {
+            postedBody = r.request().postDataJSON();
+            phase = phase === 'paused' ? 'done' : 'running-0';
+            await r.fulfill({ status: 202, json: { workId: wid, ...statusFor().ocr } });
+          });
+          await p.route(`**/api/works/${wid}/ocr/stop`, async (r) => {
+            phase = 'paused';
+            await r.fulfill({ status: 200, json: { workId: wid, ...statusFor().ocr } });
+          });
+          await p.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapterFor() }));
+        },
+        async remove(p) {
+          await p.unroute(`**/api/works/${wid}/ocr`);
+          await p.unroute(`**/api/works/${wid}/ocr/start`);
+          await p.unroute(`**/api/works/${wid}/ocr/stop`);
+          await p.unroute(`**/api/texts/${tid}`);
+        },
+      };
+    };
+
+    const inspectPage = (p, pageNum) => p.evaluate(async ([id, w, pg]) => {
+      const { store } = await import('/ui/js/store.js');
+      const flow = window.AX.state.page.flow;
+      const turned = Boolean(flow.type.turned);
+      const box = turned ? flow.active.col.getBoundingClientRect() : flow.scroller.getBoundingClientRect();
+      const blocks = [...document.querySelectorAll(`.book .blk[data-block^="${id}:p${pg}-b"]`)];
+      const inView = blocks.some((el) => {
+        const er = el.getBoundingClientRect();
+        return turned
+          ? (er.right > box.left + 2 && er.left < box.right - 2 && er.bottom > box.top && er.top < box.bottom)
+          : (er.bottom > box.top + 4 && er.top < box.bottom - 4);
+      });
+      return {
+        turned,
+        scrollTop: Math.round(flow.scroller.scrollTop),
+        sheet: flow.sheetIndex,
+        inView,
+        orig: document.querySelector('.orig-n')?.textContent?.trim() || '',
+        savedBlock: store.get('place.' + w, null)?.block || '',
+      };
+    }, [tid, wid, pageNum]);
+
+    // ---- Part 1: Scrolled mode — click & wheel before and after wrap, then move to page 14, pause/resume, reopen ----
+    const h1 = makeOcrHarness();
+    await h1.install(page);
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await page.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
+      await page.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
+      for (let i = 0; i < 11; i++) await page.locator('.orig-on').click();
+      await page.waitForFunction(() => /12 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+
+      await page.locator('.ocr-foot .ocr-start').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
+      equal(h1.postedBody?.page, 12, `Expected Read the text to start on page 12, got ${JSON.stringify(h1.postedBody)}`);
+      ok(await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-stop')), 'Focus must move to Stop after pressing Read the text by keyboard');
+
+      // Page 12 arrives first
+      h1.phase = 'p12';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s1 = await inspectPage(page, 12);
+      ok(s1.inView && /12 of 24/.test(s1.orig) && s1.savedBlock.startsWith(`${tid}:p12-`), `Scrolled p12 arrival: ${JSON.stringify(s1)}`);
+
+      // Touch BEFORE wrap: click in text and nudge wheel slightly; pages 13..24 arrive
+      await page.locator(`.book .blk[data-block="${tid}:p12-b2"]`).click();
+      await page.locator(`.book .blk[data-block="${tid}:p12-b2"]`).hover();
+      await page.mouse.wheel(0, 30);
+      await page.waitForTimeout(150);
+      h1.phase = 'p12-24';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p24-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s2 = await inspectPage(page, 12);
+      ok(s2.inView && /12 of 24/.test(s2.orig) && s2.savedBlock.startsWith(`${tid}:p12-`), `Scrolled touch before wrap: ${JSON.stringify(s2)}`);
+
+      // Wrap arrives: page 1 expands above page 12
+      h1.phase = 'wrap-p1';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p1-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s3 = await inspectPage(page, 12);
+      ok(s3.inView && /12 of 24/.test(s3.orig) && s3.savedBlock.startsWith(`${tid}:p12-`), `Scrolled after wrap page 1: ${JSON.stringify(s3)}`);
+
+      // Touch AFTER wrap (the exact repro): click once in text & nudge wheel, then pages 2..5 arrive above
+      await page.locator(`.book .blk[data-block="${tid}:p12-b1"]`).click();
+      await page.mouse.wheel(0, -40);
+      await page.waitForTimeout(150);
+      h1.phase = 'wrap-p2';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p2-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      h1.phase = 'wrap-p5';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p5-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s4 = await inspectPage(page, 12);
+      ok(s4.inView && s4.scrollTop > 400 && /12 of 24/.test(s4.orig) && s4.savedBlock.startsWith(`${tid}:p12-`), `Scrolled touch after wrap jumped away from page 12: ${JSON.stringify(s4)}`);
+
+      // Stopping by keyboard returns focus to Read the text; then move deliberately to page 14 and resume to completion
+      await page.locator('.ocr-foot .ocr-stop').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ocr-foot .ocr-start', { timeout: patient(5000) });
+      ok(await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-start')), 'Focus must return to Read the text after pressing Stop by keyboard');
+
+      await page.evaluate((id) => {
+        const scroller = window.AX.state.page.flow.scroller;
+        const p14 = document.querySelector(`.book .blk[data-block="${id}:p14-b1"]`);
+        scroller.scrollTop = scroller.scrollTop + p14.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+      }, tid);
+      await page.locator(`.book .blk[data-block="${tid}:p14-b1"]`).click();
+      await page.waitForTimeout(150);
+
+      await page.locator('.ocr-foot .ocr-start').click();
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p11-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s5 = await inspectPage(page, 14);
+      ok(s5.inView && /14 of 24/.test(s5.orig) && s5.savedBlock.startsWith(`${tid}:p14-`), `Scrolled deliberate move to page 14 lost after completion: ${JSON.stringify(s5)}`);
+
+      // Reopen the book: must return to page 14 (the place the user moved to)
+      await page.evaluate(() => window.AX.go('#library'));
+      await page.waitForSelector('.page.library', { timeout: patient(5000) });
+      await page.waitForTimeout(450);
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p14-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const s6 = await inspectPage(page, 14);
+      ok(s6.inView && s6.scrollTop > 400 && s6.savedBlock.startsWith(`${tid}:p14-`), `Scrolled reopen did not return to page 14: ${JSON.stringify(s6)}`);
+    } finally {
+      await h1.remove(page);
+    }
+
+    // ---- Part 2: Facing pages (turned: true) — touch before & after wrap, pages arriving above must not throw reader off ----
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx2, srv);
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => errors.push('facing-ocr: ' + String(e)));
+    const h2 = makeOcrHarness();
+    await h2.install(p2);
+    try {
+      // Enable facing pages (turned: true) and reset reading place before opening the scan
+      await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+      await p2.waitForSelector('.page.library');
+      await p2.evaluate(async (w) => {
+        const { store } = await import('/ui/js/store.js');
+        store.set('type', { ...store.get('type', {}), turned: true });
+        store.set('place.' + w, null);
+        store.set('leaf.' + w, 1);
+      }, wid);
+      await p2.waitForTimeout(300);
+
+      await p2.goto('about:blank');
+      await p2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await p2.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
+      await p2.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
+      for (let i = 0; i < 11; i++) await p2.locator('.orig-on').click();
+      await p2.waitForFunction(() => /12 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+
+      await p2.locator('.ocr-foot .ocr-start').click();
+      await p2.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
+
+      // Page 12 arrives: Reader enters facing pages on page 12
+      h2.phase = 'p12';
+      await p2.waitForSelector(`.book.turned .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      const f1 = await inspectPage(p2, 12);
+      ok(f1.turned && f1.inView && /12 of 24/.test(f1.orig) && f1.savedBlock.startsWith(`${tid}:p12-`), `Facing pages p12 arrival: ${JSON.stringify(f1)}`);
+
+      // Touch BEFORE wrap: click in page 12 text, then pages 13..24 arrive
+      await p2.locator(`.book .blk[data-block="${tid}:p12-b1"]`).click();
+      h2.phase = 'p12-24';
+      await p2.waitForSelector(`.book .blk[data-block="${tid}:p24-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      const f2 = await inspectPage(p2, 12);
+      ok(f2.turned && f2.inView && /12 of 24/.test(f2.orig) && f2.savedBlock.startsWith(`${tid}:p12-`), `Facing pages touch before wrap: ${JSON.stringify(f2)}`);
+
+      // Wrap page 1 arrives, then touch AFTER wrap (click in page 12 text) and pages 2..5 + 6..11 arrive above
+      h2.phase = 'wrap-p1';
+      await p2.waitForSelector(`.book .blk[data-block="${tid}:p1-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      await p2.locator(`.book .blk[data-block="${tid}:p12-b1"]`).click();
+      await p2.waitForTimeout(100);
+      h2.phase = 'wrap-p5';
+      await p2.waitForSelector(`.book .blk[data-block="${tid}:p5-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      const f3 = await inspectPage(p2, 12);
+      ok(f3.turned && f3.inView && f3.sheet > 0 && /12 of 24/.test(f3.orig) && f3.savedBlock.startsWith(`${tid}:p12-`), `Facing pages touch after wrap jumped away from page 12: ${JSON.stringify(f3)}`);
+
+      h2.phase = 'done';
+      await p2.waitForSelector(`.book .blk[data-block="${tid}:p11-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      const f4 = await inspectPage(p2, 12);
+      ok(f4.turned && f4.inView && f4.sheet > 1 && /12 of 24/.test(f4.orig) && f4.savedBlock.startsWith(`${tid}:p12-`), `Facing pages lost page 12 on completion: ${JSON.stringify(f4)}`);
+
+      // Reopen in facing pages: stays on page 12
+      await p2.evaluate(() => window.AX.go('#library'));
+      await p2.waitForSelector('.page.library', { timeout: patient(5000) });
+      await p2.waitForTimeout(450);
+      await p2.goto('about:blank');
+      await p2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await p2.waitForSelector(`.book.turned .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
+      await p2.waitForTimeout(150);
+      const f5 = await inspectPage(p2, 12);
+      ok(f5.turned && f5.inView && f5.savedBlock.startsWith(`${tid}:p12-`), `Facing pages reopen lost page 12: ${JSON.stringify(f5)}`);
+    } finally {
+      await h2.remove(p2);
+      await ctx2.close();
+    }
+  });
+
+  await runner.check('Facing pages entered mid-run (original closed or open) stays on your opening while earlier pages arrive, and turning original before text arrives keeps the new page', async () => {
+    const wid = midImp.work.id;
+    const tid = midImp.work.textIds[0];
+    const order = [...Array.from({ length: 13 }, (_, i) => 12 + i), ...Array.from({ length: 11 }, (_, i) => 1 + i)];
+    const paraText = 'Steady winter swells rolled across the outer breakwater while the harbour keeper recorded every lantern bearing along the granite jetty. '.repeat(3).trim();
+
+    const runMidFacing = async (label, viewport, closeOriginal) => {
+      const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`${label}: ${e}`));
+      let doneCount = 0;
+      let running = false;
+      const statusFor = () => {
+        const completed = order.slice(0, doneCount);
+        if (!running && doneCount === 0) return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: null, active: false };
+        const isDone = doneCount >= 24;
+        return { workId: wid, scanned: true, hasTextLayer: false, machineReading: doneCount > 0, ocr: { status: isDone ? 'done' : 'running', engine: 'windows-ocr', language: 'en-US', done: doneCount, total: 24, completedPages: completed }, active: !isDone };
+      };
+      const chapterFor = () => {
+        const completed = new Set(order.slice(0, doneCount));
+        const blocks = [];
+        let n = 1;
+        for (let pg = 1; pg <= 24; pg++) {
+          if (completed.has(pg)) {
+            for (let k = 1; k <= 3; k++) {
+              blocks.push({ id: `${tid}:p${pg}-b${k}`, type: 'para', kind: 'p', n: n++, page: pg, pageLabel: String(pg), text: `Page ${pg} entry ${k}. ${paraText}`, machineReading: true });
+            }
+          } else {
+            blocks.push({ id: `${tid}:p${pg}`, type: 'pdf-page', kind: 'pdf-page', n: n++, page: pg, pageLabel: String(pg), text: '' });
+          }
+        }
+        return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: completed.size > 0, blocks, footnotes: [], words: 2400, chars: 14000 };
+      };
+      await p.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: statusFor() }));
+      await p.route(`**/api/works/${wid}/ocr/start`, async (r) => {
+        running = true;
+        await r.fulfill({ status: 202, json: { workId: wid, ...statusFor().ocr } });
+      });
+      await p.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapterFor() }));
+      try {
+        // Reset reader type to scrolling and clear saved place/leaf before opening the scan
+        await fetch(`${srv.baseUrl}/api/state`, {
+          method: 'PUT',
+          headers: { ...srv.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entries: [{ key: 'type', value: { turned: false } }, { key: `place.${wid}`, value: null }, { key: `leaf.${wid}`, value: 1 }] }),
+        });
+
+        await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+        await p.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
+        await p.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
+        for (let i = 0; i < 11; i++) await p.locator('.orig-on').click();
+        await p.waitForFunction(() => /12 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+
+        await p.locator('.ocr-foot .ocr-start').click();
+        await p.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
+
+        // First two pages (12 and 13) arrive while still in scrolled mode
+        doneCount = 2;
+        await p.waitForSelector(`.book .blk[data-block="${tid}:p13-b1"]`, { timeout: patient(8000) });
+        await p.waitForTimeout(200);
+
+        if (closeOriginal) {
+          await p.locator('.orig-close').click();
+          await p.waitForTimeout(150);
+        }
+        const pagesBtn = p.locator('.read-foot .foot-pages').first();
+        if (await pagesBtn.isVisible()) {
+          await pagesBtn.click();
+        } else {
+          await p.locator('.read-foot button', { hasText: 'Type' }).click();
+          await p.locator('.type-line button', { hasText: /^Pages$/ }).click();
+          await p.keyboard.press('Escape');
+        }
+        await p.waitForSelector('.book.turned', { timeout: patient(5000) });
+
+        const checkOpening = async (step) => p.evaluate(async ([w, id, st]) => {
+          const { store } = await import('/ui/js/store.js');
+          const { rangeOf, headOf } = await import('/ui/reader/offsets.js');
+          const f = window.AX.state.page.flow;
+          const P = f.active;
+          const cr = P.col.getBoundingClientRect();
+          const el = P.blocks.get(`${id}:p12-b1`)?.el || null;
+          const elRects = el ? [...el.getClientRects()].map((r) => ({ l: Math.round(r.left - cr.left), r: Math.round(r.right - cr.left), t: Math.round(r.top - cr.top), b: Math.round(r.bottom - cr.top), w: Math.round(r.width), h: Math.round(r.height) })) : [];
+          const rg = el?._text ? rangeOf(el, 0, 1) : null;
+          const ch0 = rg ? headOf(rg) : null;
+          const ch0Rel = ch0 ? { l: Math.round(ch0.left - cr.left), r: Math.round(ch0.right - cr.left), t: Math.round(ch0.top - cr.top), b: Math.round(ch0.bottom - cr.top) } : null;
+          const p12 = el?.getClientRects?.()[0] || null;
+          const inView = Boolean(p12 && p12.width > 0 && p12.right > cr.left + 1 && p12.left < cr.right - 1 && p12.bottom > cr.top + 1 && p12.top < cr.bottom - 1);
+          const vis = [];
+          for (const x of P.blocks.values()) {
+            const rects = [...x.el.getClientRects()];
+            if (rects.some((r) => r.width > 0 && r.height > 0 && r.right > cr.left + 1 && r.left < cr.right - 1 && r.bottom > cr.top + 1 && r.top < cr.bottom - 1)) {
+              vis.push(`${x.b.kind === 'pdf-page' ? 'c' : 'p'}${x.b.page}`);
+            }
+          }
+          const pl = f.place();
+          const saved = store.get('place.' + w, null);
+          return {
+            step: st,
+            sheet: f.sheetIndex,
+            sheets: P.sheets,
+            scrollLeft: Math.round(P.col.scrollLeft),
+            colW: Math.round(cr.width),
+            colH: Math.round(cr.height),
+            inView,
+            elRects,
+            ch0Rel,
+            vis: [...new Set(vis)],
+            placeBlock: pl?.block || '',
+            savedBlock: saved?.block || '',
+          };
+        }, [wid, tid, step]);
+
+        const initSnap = await checkOpening('after-Pages');
+        ok(initSnap.inView && initSnap.placeBlock.startsWith(`${tid}:p12-`), `${label} after-Pages lost page 12: ${JSON.stringify(initSnap)}`);
+
+        // Touch nothing while pages 14..24 and wrapped pages 1..11 arrive before page 12,
+        // including after settleAway (bar hide), live follow(), and a viewport resize.
+        for (const nextDone of [13, 14, 15, 16, 18, 20, 22, 24]) {
+          doneCount = nextDone;
+          const lastPg = order[nextDone - 1];
+          await p.waitForSelector(`.book .blk[data-block="${tid}:p${lastPg}-b1"]`, { timeout: patient(8000) });
+          await p.evaluate(() => window.AX.state.place?.follow?.());
+          if (nextDone === 14) {
+            await p.setViewportSize({ width: viewport.width - 8, height: viewport.height });
+            await p.waitForTimeout(150);
+          }
+          await p.waitForTimeout(120);
+          const snap = await checkOpening(`done=${nextDone}(p${lastPg})`);
+          ok(snap.inView && snap.savedBlock.startsWith(`${tid}:p12-`), `${label} jumped off page 12 at ${snap.step}: ${JSON.stringify(snap)}`);
+          ok(!snap.placeBlock || snap.placeBlock.startsWith(`${tid}:p12-`), `${label} held stale block at ${snap.step}: ${JSON.stringify(snap)}`);
+        }
+
+        // Only the user's own turn moves off page 12
+        const beforeTurn = await checkOpening('before-turn');
+        await p.locator('.page-run').focus().catch(() => {});
+        await p.keyboard.press('ArrowRight');
+        await p.waitForFunction((prev) => window.AX.state.page.flow.sheetIndex === prev + 1, beforeTurn.sheet, { timeout: patient(5000) });
+      } finally {
+        await p.unroute(`**/api/works/${wid}/ocr`).catch(() => {});
+        await p.unroute(`**/api/works/${wid}/ocr/start`).catch(() => {});
+        await p.unroute(`**/api/texts/${tid}`).catch(() => {});
+        await ctx.close();
+      }
+    };
+
+    await runMidFacing('1920x1080-closed-orig', { width: 1920, height: 1080 }, true);
+    await runMidFacing('1280x800-open-orig', { width: 1280, height: 800 }, false);
+
+    // Turning the original view BEFORE the first page's text arrives keeps the new page (not the page Start was pressed on)
+    const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx3, srv);
+    const p3 = await ctx3.newPage();
+    p3.on('pageerror', (e) => errors.push('turn-before-first: ' + String(e)));
+    let phase3 = 'idle';
+    const status3 = () => {
+      if (phase3 === 'idle') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: null, active: false };
+      if (phase3 === 'running-0') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 0, total: 24, completedPages: [] }, active: true };
+      return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 1, total: 24, completedPages: [12] }, active: true };
+    };
+    const chapter3 = () => {
+      const blocks = [];
+      let n = 1;
+      for (let pg = 1; pg <= 24; pg++) {
+        if (phase3 === 'p12' && pg === 12) {
+          blocks.push({ id: `${tid}:p12-b1`, type: 'para', kind: 'p', n: n++, page: 12, pageLabel: '12', text: `Page 12 entry 1. ${paraText}`, machineReading: true });
+        } else {
+          blocks.push({ id: `${tid}:p${pg}`, type: 'pdf-page', kind: 'pdf-page', n: n++, page: pg, pageLabel: String(pg), text: '' });
+        }
+      }
+      return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: phase3 === 'p12', blocks, footnotes: [], words: 400, chars: 2400 };
+    };
+    await p3.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: status3() }));
+    await p3.route(`**/api/works/${wid}/ocr/start`, async (r) => {
+      phase3 = 'running-0';
+      await r.fulfill({ status: 202, json: { workId: wid, ...status3().ocr } });
+    });
+    await p3.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapter3() }));
+    try {
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: [{ key: 'type', value: { turned: false } }, { key: `place.${wid}`, value: null }, { key: `leaf.${wid}`, value: 1 }] }),
+      });
+      await p3.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
+      await p3.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
+      await p3.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
+      for (let i = 0; i < 11; i++) await p3.locator('.orig-on').click();
+      await p3.waitForFunction(() => /12 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+
+      await p3.locator('.ocr-foot .ocr-start').click();
+      await p3.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
+
+      // Turn original from page 12 to page 15 BEFORE page 12's text arrives
+      for (let i = 0; i < 3; i++) await p3.locator('.orig-on').click();
+      await p3.waitForFunction(() => /15 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+
+      phase3 = 'p12';
+      await p3.waitForSelector(`.book .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
+      await p3.waitForTimeout(200);
+      const origNow = await p3.locator('.orig-n').textContent();
+      ok(/15 of 24/.test(origNow || ''), `Original jumped back from page 15 when page 12 text arrived: ${JSON.stringify(origNow)}`);
+    } finally {
+      await p3.unroute(`**/api/works/${wid}/ocr`).catch(() => {});
+      await p3.unroute(`**/api/works/${wid}/ocr/start`).catch(() => {});
+      await p3.unroute(`**/api/texts/${tid}`).catch(() => {});
+      await ctx3.close();
+    }
   });
 
   await runner.check('No page or console errors', async () => {

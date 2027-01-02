@@ -3,7 +3,7 @@
 // with Elsewhere in the same leaf.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { openReader, equal, ok, select, ensurePages } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -104,8 +104,7 @@ try {
 
   await check('in facing pages it opens on the word’s own page, under or above it, never over it, and can be dragged', async () => {
     const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, reduced: false });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await ensurePages(p, true, { spread: true });
     await lookUp(p, 't-moby-dick-1:2', 'insular');
 
     const geom = await p.evaluate(async () => {

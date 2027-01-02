@@ -19,6 +19,19 @@ function makeRunner() {
 // In the page itself: what it sends as it closes goes past the routes of a whole browser.
 export const keepsNothing = () => { const real = window.fetch; window.fetch = (u, o) => String(u?.url ?? u).includes('/api/state') && (o?.method ?? u?.method) === 'PUT' ? Promise.resolve(Response.json({ ok: true })) : real.call(window, u, o); };
 
+/** Ensures a Reader page is in Pages (turned) or Scroll mode without toggling off what is already set. */
+export async function ensurePages(p, want = true, { spread = false } = {}) {
+  const cur = await p.evaluate(() => Boolean(document.querySelector('.book.turned')));
+  if (cur !== want) {
+    if (await p.evaluate(() => document.body.classList.contains('book-away'))) {
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.body.classList.contains('book-away')).catch(() => {});
+    }
+    await p.click('.read-foot button:text-is("Pages")');
+  }
+  await p.waitForSelector(want ? (spread ? '.book.turned.spread' : '.book.turned') : '.book.scrolled');
+}
+
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
 export async function openReader(books = ['w-moby-dick'], beside = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
@@ -31,9 +44,18 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
-    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
+    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null, scroll = false, asNew = false } = {}) {
       const c = await browser.newContext({ timezoneId: t.timezoneId, viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv, { asNew }); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      if (scroll) {
+        await p.route('**/api/start.js*', async (route) => {
+          const res = await route.fetch({ headers: { ...route.request().headers(), ...srv.headers } });
+          const body = (await res.text()) + '\nwindow.ALEXANDRIA_STATE.type = { ...(window.ALEXANDRIA_STATE.type || {}), turned: false };\n';
+          const headers = { ...res.headers() };
+          delete headers['content-length'];
+          await route.fulfill({ status: res.status(), headers, body });
+        });
+      }
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },

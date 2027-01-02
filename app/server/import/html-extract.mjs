@@ -1006,7 +1006,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
             }
             if (!suppressSoftHyphenSpace && !suppressAfterDropcap && !suppressEastWrap) {
-              if (pendingLineBreak && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
+              if ((pendingLineBreak || pendingFromBr) && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
                 lineHyphenAt.push(out.length - 1);
               }
               pushChar(' ', {
@@ -3000,6 +3000,14 @@ export function extractHtmlDocument(html, {
     }
     return false;
   }
+  function chapterHeading(node) {
+    for (let el = node; isElement(el); el = el.parent) {
+      const types = getEpubType(el);
+      if (types.includes('chapter') || getAttr(el, 'role') === 'doc-chapter') return true;
+      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') break;
+    }
+    return false;
+  }
 
   function emitHeading(node, curDir, curLang) {
     const tag = tagName(node);
@@ -3043,6 +3051,7 @@ export function extractHtmlDocument(html, {
       pushTextItem({
         kind: 'h',
         ...(partHeading(node) && { partHeading: true }),
+        ...(chapterHeading(node) && { chapterHeading: true }),
         tag,
         level,
         text: rich.text,
@@ -3274,6 +3283,8 @@ export function extractHtmlDocument(html, {
           sc: rich.sc,
           ...decorated(rich),
           ruby: rich.ruby,
+          ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+          ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
           ids,
           fnHrefs,
         };
@@ -3327,6 +3338,8 @@ export function extractHtmlDocument(html, {
       sc: rich.sc,
       ...decorated(rich),
       ruby: rich.ruby,
+      ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+      ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
       ...(attribution ? { attribution } : {}),
       ids,
       fnHrefs,
@@ -3509,6 +3522,8 @@ export function extractHtmlDocument(html, {
         ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
         ids: flushPendingIds(chunkIds),
         fnHrefs,
       }, parentNode, curDir, curLang);

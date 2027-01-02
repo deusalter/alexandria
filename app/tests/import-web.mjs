@@ -1350,9 +1350,27 @@ async function main() {
           ['BUILDER_BODY_KEEP'],
           [],
         ],
+        [
+          'cookie-banner-visible-wrapper-around-article',
+          `<div class="cookie-banner-visible"><article><h1>Harbour Chronicle</h1>${repeatP(10)}<p>BUILDER_BODY_KEEP</p></article></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'site-header-fixed-wrapper-around-main',
+          `<div class="site-header-fixed"><main><h1>Coastal Ledger</h1>${repeatP(10)}<p>BUILDER_BODY_KEEP</p></main></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'cookie-banner-visible-wrapper-around-plain-prose',
+          `<div class="cookie-banner-visible"><h1>Plain Prose Story</h1>${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
       ];
       for (const [slug, bodyHtml, mustKeep, mustNotOnly] of builderCases) {
-        const html = `<!doctype html><html><head><title>Builder ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const html = `<!doctype html><html><head><title>Builder ${slug}</title></head><body class="cookie-banner-visible site-header-fixed">${bodyHtml}</body></html>`;
         const r = await importWebPage(dir, `https://example.org/builder-${slug}`, {
           _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
           _prefetchedFinalUrl: `https://example.org/builder-${slug}`,

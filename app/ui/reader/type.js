@@ -13,6 +13,31 @@ export function fit(t) {
   return out;
 }
 
+/** Whether an archive with no saved Read choice opens books in Pages (new library) or Scroll (already used). */
+export function defaultTurned(store, A = globalThis.ALEXANDRIA) {
+  const saved = store?.get?.('type', null);
+  if (saved && typeof saved.turned === 'boolean') return saved.turned;
+  if (store?.hasReadingHistory?.()) return false;
+  if (!store?.ignoresDiskHistory?.()) {
+    const works = A && Array.isArray(A.works) ? A.works : [];
+    for (const w of works) {
+      if (!w || w.guide || String(w.id || '').startsWith('ms-')) continue;
+      if ((Number(w.progress) || 0) > 0 || (Number(w.timesRead) || 0) > 0 || w.lastOpened || /^read$/i.test(String(w.status || '').trim())) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Reading type for this archive: honours any saved choice, defaults new libraries to Pages and used ones to Scroll. */
+export function readingType(store, A = globalThis.ALEXANDRIA) {
+  const saved = store?.get?.('type', null);
+  const raw = saved && typeof saved === 'object' ? saved : {};
+  const turned = typeof raw.turned === 'boolean' ? raw.turned : defaultTurned(store, A);
+  return fit({ ...raw, turned });
+}
+
 export function makeDial({ name, key, show = String, get, change, labeled = true }) {
   const [lo, hi, by] = STEP[key], v = get()[key];
   const to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });

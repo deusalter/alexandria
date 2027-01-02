@@ -439,6 +439,60 @@ await check('Look lectern fills with real paragraphs, shows chapter opening, rea
   equal(fidelity.poem.marks, [], 'poem without user annotation has no invented mark');
   ok(fidelity.scan.footBook === 'The Divine Comedy' && !fidelity.scan.spans.join(' ').includes('scanned pages'), `picture-only PDF must fall back to Divine Comedy, never app notice: ${JSON.stringify(fidelity.scan)}`);
   ok(fidelity.readingIn.footBook === 'The Divine Comedy', `book still being read in must fall back to Divine Comedy: ${JSON.stringify(fidelity.readingIn)}`);
+
+  // 4. Low/narrow laptop viewport (1024x677): sample line in Look preview stands whole (never clipped vertically) and On your page clears the title.
+  const lowPage = await t.page(book, { w: 1024, h: 677, ready: '.book .blk', query: '?theme=proof&light=night&nohint' });
+  await go(lowPage, '#settings/look');
+  await lowPage.waitForSelector('.look-lectern .look-words > span');
+  for (const theme of ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration']) {
+    const light = theme === 'proof' || theme === 'lucubration' ? 'night' : 'day';
+    await lowPage.evaluate(([th, lt]) => {
+      window.AX.userSetTheme(th, { quiet: true });
+      window.AX.setLight(lt, { transient: true });
+    }, [theme, light]);
+    await lowPage.waitForFunction((th) => document.documentElement.dataset.theme === th, theme, { timeout: 8000 });
+    await lowPage.waitForTimeout(140);
+    const low = await lowPage.evaluate(() => {
+      const lec = document.querySelector('.look-lectern');
+      const body = lec.querySelector('.look-body');
+      const words = lec.querySelector('.look-words');
+      const title = lec.querySelector('.look-head b');
+      const tryBtn = lec.querySelector('.look-try');
+      const foot = lec.querySelector('.look-foot');
+      const br = body.getBoundingClientRect();
+      const wr = words.getBoundingClientRect();
+      const tr = title.getBoundingClientRect();
+      const brTry = tryBtn.getBoundingClientRect();
+      const fr = foot.getBoundingClientRect();
+      const lr = lec.getBoundingClientRect();
+      const visBottom = Math.min(br.bottom, wr.bottom);
+      let clipped = false;
+      const seenTops = [];
+      const rg = document.createRange();
+      const tw = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) {
+        if (!n.nodeValue.trim()) continue;
+        rg.selectNodeContents(n);
+        for (const r of rg.getClientRects()) {
+          if (r.width < 1 || r.height < 1) continue;
+          if (r.top < visBottom - 1 && r.bottom > visBottom + 1.5) clipped = true;
+          if (r.bottom <= visBottom + 1.5 && !seenTops.some((y) => Math.abs(y - r.top) < 8)) seenTops.push(r.top);
+        }
+      }
+      const tryOverlapsTitle = brTry.right > tr.left + 1 && brTry.left < tr.right - 1 && brTry.bottom > tr.top + 1 && brTry.top < tr.bottom - 1;
+      return {
+        lines: seenTops.length,
+        clipped,
+        tryOverlapsTitle,
+        footFits: fr.bottom <= lr.bottom + 1,
+        bodyH: Math.round(br.height),
+      };
+    });
+    ok(low.lines >= 1, `${theme} 1024x677: at least one whole sample line stands visible (${JSON.stringify(low)})`);
+    ok(!low.clipped, `${theme} 1024x677: sample line is whole, not clipped (${JSON.stringify(low)})`);
+    ok(!low.tryOverlapsTitle, `${theme} 1024x677: On your page clears theme title (${JSON.stringify(low)})`);
+    ok(low.footFits, `${theme} 1024x677: foot fits inside lectern (${JSON.stringify(low)})`);
+  }
 });
 
 await t.finish();

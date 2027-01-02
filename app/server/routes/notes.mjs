@@ -71,6 +71,7 @@ import {
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
+import { resolveBookLink } from '../notes/book-links.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -569,8 +570,13 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
-      const chapter = result.resolvedPath ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
-      sendJson(res, 200, chapter ? { ...result, chapter } : result);
+      const chapter = result.resolvedPath || result.status === 'ambiguous' ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
+      if (chapter) return sendJson(res, 200, { ...result, chapter });
+      if (!result.resolvedPath && result.status !== 'ambiguous') {
+        const bookHit = await resolveBookLink(archiveDir, target).catch(() => null);
+        if (bookHit) return sendJson(res, 200, { ...result, ...bookHit });
+      }
+      sendJson(res, 200, result);
     },
   },
   {

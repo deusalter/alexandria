@@ -48,8 +48,15 @@ import { drawButtons, edgeOptions, OWN_EDGE, TOP_EDGE_CSS } from './top-edge.mjs
 import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
+import {
+  isDirEmptyOrMissing,
+  listBackups,
+  restoreArchiveBackup,
+  suggestFreeRestoreDir,
+  updateBackupSettings,
+} from '../server/export/backup.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, restoreBoundsAfterFullScreen, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -997,6 +1004,43 @@ function syncThemeToChrome({ light, ground } = {}) {
   }
 }
 
+function cancelPreFullScreenBoundsTimer(st) {
+  if (st && st.preFsTimer) {
+    clearTimeout(st.preFsTimer);
+    st.preFsTimer = null;
+  }
+}
+
+function rememberPreFullScreenBounds(win, st) {
+  cancelPreFullScreenBoundsTimer(st);
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+    return;
+  }
+  const b = win.getBounds();
+  if (!b || !Number.isFinite(b.width) || b.width < 320 || !Number.isFinite(b.height) || b.height < 240) return;
+  if (process.platform === 'darwin') {
+    const disp = screen.getDisplayMatching(b) || screen.getPrimaryDisplay();
+    const db = disp && disp.bounds;
+    const wa = disp && disp.workArea;
+    if (db && wa && wa.height < db.height && b.y <= db.y && b.width >= db.width && b.height >= db.height) {
+      return;
+    }
+  }
+  st.preFullScreenBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+}
+
+function scheduleRememberPreFullScreenBounds(win, st) {
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+    cancelPreFullScreenBoundsTimer(st);
+    return;
+  }
+  cancelPreFullScreenBoundsTimer(st);
+  st.preFsTimer = setTimeout(() => {
+    st.preFsTimer = null;
+    rememberPreFullScreenBounds(win, st);
+  }, 250);
+}
+
 function setFocusMode(next, targetWin = null) {
   const active = Boolean(next);
   focusMode = active;
@@ -1005,6 +1049,7 @@ function setFocusMode(next, targetWin = null) {
     const st = getWinState(win);
     st.desiredFullScreen = null;
     if (active && !win.isFullScreen()) {
+      rememberPreFullScreenBounds(win, st);
       st.fullScreenTransition = true;
       win.setFullScreen(true);
     } else if (!active && win.isFullScreen()) {
@@ -1578,6 +1623,7 @@ function registerIpcHandlers() {
     const st = getWinState(win);
     const want = Boolean(active);
     if (win.isFullScreen() !== want) {
+      if (want) rememberPreFullScreenBounds(win, st);
       st.desiredFullScreen = want;
       st.fullScreenTransition = true;
       win.setFullScreen(want);
@@ -1761,6 +1807,70 @@ function registerIpcHandlers() {
     return res.filePaths[0];
   });
 
+  ipcMain.handle('setup:browse-backup-folder', async (event) => {
+    if (!isSetupSender(event) || !setupWindow || setupWindow.isDestroyed()) return null;
+    const res = await dialog.showOpenDialog(setupWindow, {
+      title: 'Choose Backup Folder',
+      defaultPath: getDefaultDocumentsArchive(),
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('setup:list-backups', async (event, folderPath) => {
+    if (!isSetupSender(event)) return { error: 'Unauthorized.' };
+    if (typeof folderPath !== 'string' || !folderPath.trim()) {
+      return { error: 'Choose a backup folder.' };
+    }
+    try {
+      const backups = await listBackups(folderPath.trim(), { includeOthers: true });
+      return { backups };
+    } catch (err) {
+      return { error: (err && err.message) || 'Could not read that folder.' };
+    }
+  });
+
+  ipcMain.handle('setup:restore-backup', async (event, options) => {
+    if (!isSetupSender(event)) return { error: 'Unauthorized.' };
+    if (!options || typeof options.archivePath !== 'string' || typeof options.backupPath !== 'string') {
+      return { error: 'Choose an archive folder and a backup.' };
+    }
+    const inspection = await inspectArchiveFolder(options.archivePath);
+    if (!inspection.valid) {
+      return { error: inspection.error || 'Choose a valid folder.' };
+    }
+    const preferredName = typeof options.backupLibrary === 'string' ? options.backupLibrary.trim() : '';
+    const emptyState = await isDirEmptyOrMissing(inspection.path).catch(() => ({ empty: false, exists: true }));
+    if (!emptyState.empty) {
+      const suggestedPath = await suggestFreeRestoreDir(inspection.path, preferredName);
+      return {
+        error: 'This folder already has files. Choose an empty or new folder.',
+        code: 'RESTORE_TARGET_NOT_EMPTY',
+        suggestedPath,
+      };
+    }
+    try {
+      await restoreArchiveBackup(inspection.path, options.backupPath, {
+        requireEmpty: true,
+        preferredName,
+      });
+      if (typeof options.backupFolder === 'string' && options.backupFolder.trim()) {
+        await updateBackupSettings(inspection.path, { folder: options.backupFolder.trim(), enabled: true }).catch(() => {});
+      }
+      return switchToArchive(inspection.path, {
+        includeStarterBooks: false,
+        persistChoice: true,
+      });
+    } catch (err) {
+      return {
+        error: (err && err.message) || 'Could not restore that backup.',
+        ...(err && err.code ? { code: err.code } : {}),
+        ...(err && err.suggestedPath ? { suggestedPath: err.suggestedPath } : {}),
+      };
+    }
+  });
+
   ipcMain.handle('setup:open-archive', async (event, options) => {
     if (!isSetupSender(event)) return { error: 'Unauthorized.' };
     if (!options || typeof options.path !== 'string') {
@@ -1908,7 +2018,7 @@ function registerIpcHandlers() {
   });
 }
 
-async function createMainWindow(serverInfo, { preloadedBounds = undefined, offsetFrom = undefined } = {}) {
+async function createMainWindow(serverInfo, { preloadedBounds = undefined, preloadedLook = undefined, offsetFrom = undefined } = {}) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
   const startUrl = serverInfo.token
@@ -1946,7 +2056,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
   }
 
   const appIcon = resolveAppIconPath({ appDir: APP_DIR });
-  const look = await loadLook(getUserDataDir());
+  const look = preloadedLook !== undefined ? preloadedLook : await loadLook(getUserDataDir());
   const win = new BrowserWindow({
     x: winX,
     y: winY,
@@ -1962,27 +2072,39 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
   });
   const st = getWinState(win);
+  st.preFullScreenBounds = { x: winX, y: winY, width: winW, height: winH };
   mainWindows.add(win);
   mainWindow = win;
+
+  win.on('move', () => { scheduleRememberPreFullScreenBounds(win, st); });
+  win.on('resize', () => { scheduleRememberPreFullScreenBounds(win, st); });
+  win.once('show', () => { rememberPreFullScreenBounds(win, st); });
+  win.on('closed', () => { cancelPreFullScreenBoundsTimer(st); });
 
   win.on('focus', () => {
     if (!win.isDestroyed()) mainWindow = win;
   });
 
   // Never allow trackpad pinch to visually magnify the Electron window (graphs, plates and canvases zoom themselves).
+  // Inject focus-mode and platform chrome CSS on dom-ready so they apply before first paint without a late style recalc.
   const lockVisualZoom = () => { void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); };
-  win.webContents.on('dom-ready', lockVisualZoom);
-
-  // Inject focus-mode and macOS traffic-light bar CSS cleanly without modifying app/ui/ files.
-  win.webContents.on('did-finish-load', () => {
+  win.webContents.on('dom-ready', () => {
     lockVisualZoom();
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
-      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
     if (OWN_EDGE) {
       void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
+    }
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    lockVisualZoom();
+    if (process.platform === 'darwin') {
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
+    }
+    if (OWN_EDGE) {
       sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
     if (focusMode && win === activeMainWindow()) {
@@ -2099,6 +2221,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
   win.on('enter-full-screen', () => {
+    cancelPreFullScreenBoundsTimer(st);
     if (st.desiredFullScreen === false) {
       st.fullScreenTransition = true;
       win.setFullScreen(false);
@@ -2117,6 +2240,18 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
     }
     st.desiredFullScreen = null;
     st.fullScreenTransition = false;
+    if (!win.isDestroyed() && !win.isMaximized() && !win.isFullScreen() && !win.isMinimized()) {
+      const target = restoreBoundsAfterFullScreen(
+        st.preFullScreenBounds,
+        win.getBounds(),
+        screen.getAllDisplays(),
+        screen.getPrimaryDisplay()
+      );
+      if (target) {
+        win.setBounds(target, false);
+      }
+      rememberPreFullScreenBounds(win, st);
+    }
     sendMenuAction({ action: 'fullscreen-changed', active: false }, win);
     if (focusMode && win === activeMainWindow()) {
       focusMode = false;
@@ -2601,9 +2736,10 @@ if (!gotSingleInstanceLock) {
   const earlyUserDataDir = getUserDataDir();
   recoveryStore = new RecoveryStore(earlyUserDataDir);
   const earlyBootPromise = (async () => {
-    const [loadedConfig, savedBounds, portableAccess] = await Promise.all([
+    const [loadedConfig, savedBounds, savedLook, portableAccess] = await Promise.all([
       loadDesktopConfig(earlyUserDataDir),
       smokeTest ? Promise.resolve(null) : loadWindowState(earlyUserDataDir),
+      loadLook(earlyUserDataDir),
       checkPortableFolderAccess(process.env),
       recoveryStore.init(),
     ]);
@@ -2612,7 +2748,7 @@ if (!gotSingleInstanceLock) {
       config: loadedConfig,
     });
     if (needsFirstRun) {
-      return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: true, readOnlyArchive: null, serverInfo: null };
+      return { ok: true, loadedConfig, savedBounds, savedLook, portableAccess, needsFirstRun: true, readOnlyArchive: null, serverInfo: null };
     }
     const targetArchive = archiveDir || (smokeTest ? undefined : loadedConfig.activeArchive);
     if (!smokeTest && targetArchive && !(await isPathWritable(targetArchive))) {
@@ -2620,6 +2756,7 @@ if (!gotSingleInstanceLock) {
         ok: true,
         loadedConfig,
         savedBounds,
+        savedLook,
         portableAccess,
         needsFirstRun: true,
         readOnlyArchive: path.resolve(targetArchive),
@@ -2630,7 +2767,7 @@ if (!gotSingleInstanceLock) {
     const serverInfo = await startArchiveServer({ archiveDir: targetArchive, port: 0 });
     attachServerWriteObserver(serverInfo);
     await recoveryStore.markSessionStart(serverInfo.archiveDir).catch(() => {});
-    return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: false, readOnlyArchive: null, serverInfo };
+    return { ok: true, loadedConfig, savedBounds, savedLook, portableAccess, needsFirstRun: false, readOnlyArchive: null, serverInfo };
   })().catch((error) => ({ ok: false, error }));
 
 let pdfExportSession = null;
@@ -2772,7 +2909,7 @@ function registerInProcessPdfPrinter() {
         await openSetupWindow({ canCancel: false });
       } else {
         started = boot.serverInfo;
-        await createMainWindow(started, { preloadedBounds: boot.savedBounds });
+        await createMainWindow(started, { preloadedBounds: boot.savedBounds, preloadedLook: boot.savedLook });
         applyAndRefreshSpellcheck();
         rebuildMenu();
       }

@@ -535,7 +535,7 @@ export async function getTemplate(archiveDir, id) {
   return rec;
 }
 
-function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
+export function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
   const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
   const text = content.slice(bom.length);
   const eol = eolOf(text);

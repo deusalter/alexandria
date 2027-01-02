@@ -12,7 +12,7 @@ import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
-import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
+import { against, changeIn, cutBy, find, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
 import { sentenceOf } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
@@ -425,6 +425,105 @@ await check('history keeps page reference when quoted plan exceeds budget and ha
   const { prompt } = seen[0];
   ok(prompt.includes('page [note:The Salt Assize/People/Long Plan.md]'), 'page ref kept even when full quote does not fit budget');
   ok(!prompt.includes('undefined'), 'lost edit without before/after never writes undefined');
+});
+
+await check('words are found and edited across omitted italics, NFD accents, and ellipses without losing untouched marks', () => {
+  const draft = 'He *never* came back from the cafe\u0301... She _always_ knew.';
+  const f1 = find(draft, 'He never came back from the caf\u00e9\u2026');
+  ok(f1 && f1.words === 'He *never* came back from the cafe\u0301...', 'find matches omitted italics, NFD accent, and ellipsis');
+  const f2 = find(draft, 'She always knew.');
+  ok(f2 && f2.words === 'She _always_ knew.', 'find matches omitted underscore italics');
+
+  // Untouched italics, NFD accents, and three dots stay verbatim when another word changes.
+  const c1 = changeIn(draft, {
+    words: 'He never came back from the caf\u00e9\u2026',
+    instead: 'He never returned from the caf\u00e9\u2026',
+  });
+  ok(!c1.problem, 'loose changeIn succeeds: ' + JSON.stringify(c1));
+  equal(c1.words, 'came back', 'narrowed to changed words only');
+  equal(c1.instead, 'returned', 'untouched italics, NFD accent, and ... preserved');
+
+  // Replacing an italicized word preserves its emphasis; deleting an italicized word leaves no dangling asterisk.
+  const c2 = changeIn('He *never* slept.', { words: 'He never slept.', instead: 'He rarely slept.' });
+  ok(!c2.problem && c2.words === 'never' && c2.instead === 'rarely', 'replaces inside emphasis: ' + JSON.stringify(c2));
+  const c3 = changeIn('He *never* slept.', { words: 'He never slept.', instead: 'He slept.' });
+  ok(!c3.problem && c3.words === '*never* ' && c3.instead === '', 'deletes whole emphasis cleanly: ' + JSON.stringify(c3));
+
+  // Unmatched arithmetic stars and underscore identifiers are not stripped.
+  equal(find('Compute 2 * 3 * 4 now.', 'Compute 2 3 4 now.'), null, 'arithmetic stars stay literal');
+  equal(find('Call foo_bar_baz today.', 'Call foobarbaz today.'), null, 'identifier underscores stay literal');
+
+  // An edit that starts or ends inside an italic or bold run never leaves a stray delimiter or drops
+  // emphasis outside the changed words; when it cannot be applied cleanly it answers lost.
+  const door = 'I saw the *old* man by the door. He did not move.';
+  for (const [label, src, words, instead] of [
+    ['straddle closing * replacement', door, 'old man', 'woman'],
+    ['straddle opening * replacement', door, 'I saw the old', 'Then came'],
+    ['straddle closing * deletion', door, 'old man by the door', ''],
+    ['straddle opening * deletion keeping rest', 'He saw *the old* man there.', 'He saw the', ''],
+    ['straddle closing * deletion multi-word', 'She was *very tired* that night.', 'very tired that night', ''],
+    ['straddle opening ** deletion', 'I saw the **old** man.', 'the old', ''],
+    ['straddle closing * deletion partial span', 'A *long, cold* winter came.', 'cold winter', ''],
+    ['inner partial deletion straddling closing *', 'He saw *the old* man.', 'He saw the old man.', 'He saw the man.'],
+  ]) {
+    equal(changeIn(src, { words, instead }).problem, 'lost', label);
+  }
+
+  // Replacing inside an existing italic run with italicized words keeps italic rather than turning bold.
+  const nested = changeIn(door, { words: 'the old man', instead: 'the *very old* man' });
+  ok(!nested.problem, 'nested italic change succeeds: ' + JSON.stringify(nested));
+  equal(layIn(door, [nested]).text, 'I saw the *very old* man by the door. He did not move.', 'stays italic, not bold');
+
+  const nestedDirect = changeIn(door, { words: 'old', instead: '*very old*' });
+  ok(!nestedDirect.problem, 'direct nested italic change succeeds: ' + JSON.stringify(nestedDirect));
+  equal(layIn(door, [nestedDirect]).text, 'I saw the *very old* man by the door. He did not move.', 'direct replacement stays italic');
+
+  const nestedBold = changeIn('I saw the **old** man.', { words: 'the old man', instead: 'the **very old** man' });
+  ok(!nestedBold.problem, 'nested bold change succeeds: ' + JSON.stringify(nestedBold));
+  equal(layIn('I saw the **old** man.', [nestedBold]).text, 'I saw the **very old** man.', 'stays bold, not triple');
+});
+
+await check('through the server, an agent edit straddling italics is recorded as lost and leaves the chapter untouched', async () => {
+  const chapter = 'I saw the *old* man by the door. He did not move.\n';
+  const a = await open({ texts: [ONE, chapter, THREE] });
+  says(
+    { ref: `${MS}/02`, words: 'old man', instead: 'woman' },
+    { ref: `${MS}/02`, words: 'I saw the old', instead: 'Then came' },
+    { ref: `${MS}/02`, words: 'old man by the door', instead: '' },
+  );
+  const r = await a.ask({ about: { n: 2 } });
+  equal(r.changes.map((c) => c.state), ['lost', 'lost', 'lost'], 'all three straddling edits are lost');
+  equal(a.chapter(2), chapter, 'chapter text stays completely untouched');
+});
+
+await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it empty when putting the work in', async () => {
+  const twoParas = 'Para one.\n\nPara two.\n';
+  const a = await open({ texts: [ONE, twoParas, THREE] });
+  await a.call('PUT', '/belongs', { showFirst: true });
+  says(
+    { ref: `${MS}/02`, words: 'Para one.', instead: '' },
+    { ref: `${MS}/02`, words: 'Para two.', instead: '' },
+  );
+  const { id } = await a.ask({ about: { n: 2 } });
+  await a.save(2, '\n');
+  const taken = (await a.call('POST', `/asked/${id}/take`, { only: ['c1', 'c2'] })).asked;
+  equal(a.chapter(2), '\n', 'chapter stays empty');
+  equal(taken.stayed, ['c1', 'c2'], 'both waiting deletions report stayed instead of made');
+  equal(taken.changes.map((c) => c.state), ['waiting', 'waiting'], 'neither deletion falsely marked made');
+
+  // Guarded quote insertion paired with deletions must not insert text into an emptied chapter either.
+  const guardedTwo = 'Para one.\n\n“Quoted words” [@src] end.\n';
+  const b = await open({ texts: [ONE, guardedTwo, THREE] });
+  await b.call('PUT', '/belongs', { showFirst: true });
+  says(
+    { ref: `${MS}/02`, words: 'Para one.', instead: '' },
+    { ref: `${MS}/02`, words: '“Quoted words” [@src] end.', instead: 'Before it, “Quoted words” [@src] end.' },
+  );
+  const r2 = await b.ask({ about: { n: 2 } });
+  await b.save(2, '\n');
+  const t2 = (await b.call('POST', `/asked/${r2.id}/take`, { only: ['c1', 'c2'] })).asked;
+  equal(b.chapter(2), '\n', 'emptied chapter is never restored or written into');
+  equal(t2.stayed, ['c1', 'c2'], 'changes stay unapplied');
 });
 
 await end();

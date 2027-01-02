@@ -1,5 +1,5 @@
 // Shared helpers for ui-reader-bar-first-press.mjs and ui-reader-bar-first-press-b.mjs.
-import { equal, ok, keepsNothing } from './reader.mjs';
+import { equal, ok, keepsNothing, ensurePages } from './reader.mjs';
 import { within } from '../ui-harness.mjs';
 
 export const CONTROLS = [
@@ -175,8 +175,7 @@ export async function runThemeFirstPressChecks(t, cfg) {
 
   await check(`${cfg.label}: one press on a faded foot wakes only; second press acts`, async () => {
     const p = await t.page('#reader/t-moby-dick-42', { w: cfg.w, h: cfg.h, query: cfg.query, reduced: false, init: keepsNothing });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await ensurePages(p, true, { spread: true });
     await p.mouse.move(Math.round(cfg.w * 0.5), Math.round(cfg.h * 0.5));
     await p.keyboard.press('ArrowRight');
     await p.waitForFunction(() => !document.querySelector('.leaf-stage.active') && document.body.classList.contains('book-away') && parseFloat(getComputedStyle(document.querySelector('.read-foot')).opacity) <= 0.01, null, { timeout: 6000 });

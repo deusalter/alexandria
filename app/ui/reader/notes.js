@@ -468,6 +468,7 @@ export function makeNotes(o) {
     handleFocus: false,
     isOpen: () => !bar.hidden,
     onClose: ({ reason }) => {
+      placeBar = null;
       bar.onkeydown = null;
       held = null;
       shownKey = null;
@@ -481,7 +482,9 @@ export function makeNotes(o) {
   const explainBtn = (sel) => (!ctx.quote && o.explain ? [word('Explain', 'E', () => explain(sel?.()))] : []);
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
-  function show(rect, words, others, page) {
+  let placeBar = null;
+  function show(rect, words, others, page, anchor = null) {
+    let curRect = rect;
     bar.onkeydown = null;
     bar.replaceChildren(...words);
     bar.hidden = false;
@@ -492,19 +495,25 @@ export function makeNotes(o) {
       const top = Math.max(r.top, hs.top);
       const minLeft = Math.max(8, hs.left ? hs.left - r.left + 8 : 8);
       const floor = o.scroller.getBoundingClientRect().bottom - tall - 6;
-      const c = page.col.getBoundingClientRect(), below = rect.bottom + 8, above = rect.top - tall - flow().geo.line - 8;
-      let x = Math.max(w / 2 + minLeft, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left)), y = below;
+      const c = page.col.getBoundingClientRect(), below = curRect.bottom + 8, above = curRect.top - tall - flow().geo.line - 8;
+      let x = Math.max(w / 2 + minLeft, Math.min(r.width - w / 2 - 8, curRect.left + curRect.width / 2 - r.left)), y = below;
       if (below > floor) {
         // A long passage can fill the page. Prefer its outer margin, then leave a line clear above.
         const right = c.right + 12 + w <= r.right - 8, left = c.left - 12 - w >= r.left + minLeft;
         if (right || left) {
-          x = (left && (!right || rect.left + rect.width / 2 < c.left + c.width / 2) ? c.left - 12 - w / 2 : c.right + 12 + w / 2) - r.left;
-          y = rect.top;
+          x = (left && (!right || curRect.left + curRect.width / 2 < c.left + c.width / 2) ? c.left - 12 - w / 2 : c.right + 12 + w / 2) - r.left;
+          y = curRect.top;
         } else if (above >= top + 4) y = above;
       }
       bar.style.left = x + 'px';
       bar.style.top = Math.max(top + 4, Math.min(floor, y)) - r.top + 'px';
     }
+    placeBar = () => {
+      if (dead || bar.hidden || !page?.col?.isConnected) return;
+      const next = anchor?.();
+      if (next) curRect = next;
+      place();
+    };
     if (others.length) {
       const more = word('', null, () => reveal(more.getAttribute('aria-expanded') !== 'true'));
       more.className = 'sel-more';
@@ -561,7 +570,7 @@ export function makeNotes(o) {
     initial = el;
     initial?.classList.add('chosen-initial');
   }
-  function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (getSelection()?.isCollapsed) light(null); } }
+  function hide() { placeBar = null; if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
     const page = P();
@@ -624,7 +633,7 @@ export function makeNotes(o) {
       show(aside.rect, [
         word('Look up', 'W', () => { hide(); o.lookUp(aside); }),
         word('Copy', null, async () => { await navigator.clipboard.writeText(aside.quote); hide(); o.say('Copied.'); }),
-      ], [], aside.page);
+      ], [], aside.page, () => asideSelection()?.rect || null);
       return;
     }
     if (n?.closest(EDIT)) { light(null); if (!held && !bar.hidden) hide(); return; }
@@ -635,13 +644,14 @@ export function makeNotes(o) {
     held = null; shownKey = key;
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
+    const selAnchor = () => { const cur = current(); return cur ? (boundsOf(cur.parts) || cur.range.getBoundingClientRect()) : null; };
     const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', () => mark());
     const noteBtn = word('Note', 'N', (e) => note(undefined, { byKey: e?.detail === 0 }));
     const copyBtn = word('Copy', null, () => copy());
     if (oneWord(sel)) {
-      show(rect, [...look(sel, current), ...explainBtn(), markBtn, noteBtn, third()], [copyBtn, ...extra(current, page, rect)], page);
+      show(rect, [...look(sel, current), ...explainBtn(), markBtn, noteBtn, third()], [copyBtn, ...extra(current, page, rect)], page, selAnchor);
     } else {
-      show(rect, [markBtn, noteBtn, ...explainBtn(), third(), copyBtn], [...extra(current, page, rect), ...look(sel, current)], page);
+      show(rect, [markBtn, noteBtn, ...explainBtn(), third(), copyBtn], [...extra(current, page, rect), ...look(sel, current)], page, selAnchor);
     }
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
@@ -731,13 +741,14 @@ export function makeNotes(o) {
     };
     const picked = sel();
     const rect = boundsOf(picked.parts) || el.getClientRects()[0];
+    const markAnchor = () => { const cur = sel(); return boundsOf(cur.parts) || page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`)?.getClientRects()[0] || null; };
     const noteBtn = word('Note', 'N', (ev) => { hide(); begin(page, m, { byKey: ev?.detail === 0 }); });
     const copyBtn = word('Copy', null, () => copy(sel()));
     const removeBtn = word('Remove', null, (ev) => { hide(); remove(page, m, { quiet: ev?.detail !== 0 }); });
     if (oneWord(picked)) {
-      show(rect, [cameFrom(m) || '', ...look(picked, sel), ...explainBtn(sel), noteBtn, third(sel), removeBtn], [copyBtn, ...extra(sel, page, rect)], page);
+      show(rect, [cameFrom(m) || '', ...look(picked, sel), ...explainBtn(sel), noteBtn, third(sel), removeBtn], [copyBtn, ...extra(sel, page, rect)], page, markAnchor);
     } else {
-      show(rect, [cameFrom(m) || '', noteBtn, ...explainBtn(sel), third(sel), copyBtn, removeBtn], [...extra(sel, page, rect), ...look(picked, sel)], page);
+      show(rect, [cameFrom(m) || '', noteBtn, ...explainBtn(sel), third(sel), copyBtn, removeBtn], [...extra(sel, page, rect), ...look(picked, sel)], page, markAnchor);
     }
   });
 
@@ -797,7 +808,7 @@ export function makeNotes(o) {
     recover();
   }
 
-  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, flush, suspend, resume, current, aside: asideSelection, undo, open: (page, id, opts) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m, opts); },
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, reposition: () => placeBar?.(), flush, suspend, resume, current, aside: asideSelection, undo, open: (page, id, opts) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m, opts); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
     destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 

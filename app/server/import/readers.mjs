@@ -169,7 +169,9 @@ export function parseCalibreHighlights(doc, filename = '') {
   return (one ? doc.highlights : doc.annotations).filter(isRecord).map((a) => {
     const h = isRecord(a.annotation) ? a.annotation : a;
     if (h.removed || (h.type && h.type !== 'highlight')) return null;
-    return entry('calibre', { title: a.title || (one ? stem(filename) : ''), author: [a.authors].flat().filter((x) => typeof x === 'string').join(' & '), quote: h.highlighted_text, note: h.notes, date: dayOf(h.timestamp) });
+    const item = entry('calibre', { title: a.title || (one ? stem(filename) : ''), author: [a.authors].flat().filter((x) => typeof x === 'string').join(' & '), quote: h.highlighted_text, note: h.notes, date: dayOf(h.timestamp) });
+    const calibreKey = typeof a.calibreKey === 'string' && a.calibreKey.trim() ? a.calibreKey.trim() : '';
+    return item && calibreKey ? { ...item, calibreKey } : item;
   }).filter(Boolean);
 }
 

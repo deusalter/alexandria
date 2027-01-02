@@ -1,6 +1,7 @@
 // Pure helpers for the Studio Dashboard: excerpting, inline prose rendering, caret offset tracking,
 // first-letter typing handoff, plan text formatting, and safe chapter-order payloads.
 import { h } from '../js/dom.js';
+import { plainLine } from '../js/plain-markdown.js';
 import { pieces } from './inline.js';
 
 const SCENE_BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
@@ -119,7 +120,7 @@ export function renderFormattedInline(text, { maxChars = Infinity, open = true }
     if (avail > 0) {
       const cut = core.slice(0, avail);
       const sp = cut.lastIndexOf(' ');
-      const head = (sp > Math.floor(avail * 0.45) ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '') || cut;
+      const head = (sp > 0 ? cut.slice(0, sp) : (state.started ? '' : cut)).replace(/[.,;:!?—–-]+$/, '');
       if (head) {
         parent.append(document.createTextNode((needSpace ? ' ' : '') + head + '…'));
         state.started = true;
@@ -188,7 +189,7 @@ export function truncateOnWordBoundary(s, maxChars) {
   if (!clean || clean.length <= maxChars) return clean;
   const cut = clean.slice(0, maxChars);
   const sp = cut.lastIndexOf(' ');
-  const head = (sp > Math.floor(maxChars * 0.45) ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '');
+  const head = (sp > 0 ? cut.slice(0, sp) : cut).replace(/[.,;:!?—–-]+$/, '');
   return head ? `${head}…` : `${cut}…`;
 }
 
@@ -197,10 +198,8 @@ export function cleanExcerpt(text, maxChars = 160) {
     .replace(/^---[\s\S]*?---\s*/, '')
     .split(/\r?\n/)
     .filter((l) => !FOOTNOTE_DEF.test(l) && !SCENE_BREAK.test(l))
-    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, '').trim())
-    .filter(Boolean)
-    .join(' ');
-  return truncateOnWordBoundary(stripMarkdownInline(flat), maxChars);
+    .join('\n');
+  return plainLine(stripMarkdownInline(flat), { maxChars });
 }
 
 export function openingProseRaw(text, { maxParas = 2 } = {}) {

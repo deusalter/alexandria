@@ -486,8 +486,8 @@ function findOpenUnsavedComposers() {
       }
       continue;
     }
-    // What stands in the line of a question was never sent, also when it was there as the line opened again.
-    const base = el.matches('.dl-line') ? '' : composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
+    // What stands in the line of an unkept question was never sent, also when it was there as the line opened again.
+    const base = el.matches('.dl-line, .qk-line') ? '' : composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
     // Ignore empty fields AND untouched pre-filled edit fields (e.g. opening an existing note without editing it).
     if (val.trim().length > 0 && val !== base) {
       fields.push(el);
@@ -584,8 +584,8 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   await notes;
   await copyUnsaved('last');
   if (studio) {
-    // The manuscript is kept, here if not in the archive. What is half typed beside it is not: you are asked, as you are everywhere else.
-    const asking = findOpenUnsavedComposers().filter((el) => saved || el.matches('.dl-line'));
+    // The manuscript is kept, here if not in the archive. Only an unkept composer beside it would be lost on close.
+    const asking = findOpenUnsavedComposers().filter((el) => saved || el.matches('.dl-line, .qk-line'));
     if (freeze) for (const field of asking) field.readOnly = true;
     ready(asking.length ? { saved: false, dirty: true, reason: 'open-composer', unsaved: !saved } : { saved, dirty: !saved });
     return;

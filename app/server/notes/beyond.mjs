@@ -9,10 +9,12 @@ import { keepWhatGoes } from '../written-over.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 
 const at = (archiveDir, rel) => safeResolve(archiveDir, ...rel.split('/'));
-const read = (file) => {
-  const buf = bytesNow(file), text = buf && buf.toString('utf8');
-  return buf && Buffer.from(text, 'utf8').equals(buf) ? text : null;   // what is not plain UTF-8 is left as it is
+const decodeUtf8 = (buf) => {
+  if (!buf) return null;
+  const text = buf.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(buf) ? text : null;   // what is not plain UTF-8 is left as it is
 };
+const read = (file) => decodeUtf8(bytesNow(file));
 const named = (dir) => fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 // What a chapter shows out of its own folder, such as pictures/lamp.png, is no link to a note.
@@ -29,11 +31,19 @@ export async function pagesBeyond(archiveDir, rewrite) {
     if (meta) for (const c of await chapterFilesOf(archiveDir, d.name, meta).catch(() => [])) if (c.file) files.push(`manuscripts/${d.name}/${c.file}`);
   }
   for (const d of await named(at(archiveDir, 'memory/yours'))) if (d.isFile() && /\.md$/i.test(d.name)) files.push(`memory/yours/${d.name}`);
-  for (const file of files) {
-    const text = await fsp.readFile(at(archiveDir, file)).then((buf) => (buf.includes('[') ? read(at(archiveDir, file)) : null), () => null);
-    const page = text && rewrite(text, isOwn(archiveDir, file));
-    if (page?.changes) out.push({ path: file, was: contentRevision(text), before: text, text: page.content });
-  }
+  let next = 0;
+  const results = new Array(files.length);
+  const worker = async () => {
+    while (next < files.length) {
+      const i = next++;
+      const file = files[i];
+      const text = await fsp.readFile(at(archiveDir, file)).then((buf) => (buf.includes('[') ? decodeUtf8(buf) : null), () => null);
+      const page = text && rewrite(text, isOwn(archiveDir, file));
+      if (page?.changes) results[i] = { path: file, was: contentRevision(text), before: text, text: page.content };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(16, files.length) }, worker));
+  for (const r of results) if (r) out.push(r);
   return out;
 }
 

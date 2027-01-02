@@ -230,16 +230,17 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const current = onWay, { file, into } = current, before = stops;
+    const current = onWay, { file, into, rel } = current, before = stops;
     await stopped;
     if (current !== onWay) return;
     current.upload = crypto.randomUUID();
     try {
-      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
+      const relParam = rel ? '&rel=' + encodeURIComponent(rel) : '';
+      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}${relParam}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
       if (item) sent(item, before);
     } catch (e) {
       const permanent = e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422;
-      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into });
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into, ...(rel ? { rel } : {}) });
     }
     if (current !== onWay) return;
     tell();
@@ -315,7 +316,7 @@ function fromPicked(files) {
   for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0 && f.name.endsWith('.json')) vaults.add(path(f).slice(0, at).join('/') + '/'); }
   if ([...vaults].some(v => v.split('/').length === 2)) return moveVault();
   const mine = files.filter(f => !path(f).slice(1).some(hidden) && ![...vaults].some(v => f.webkitRelativePath.startsWith(v)));
-  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0] })), vaults.size > 0);
+  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0], ...(file.webkitRelativePath && file.webkitRelativePath.includes('/') ? { rel: file.webkitRelativePath } : {}) })), vaults.size > 0);
 }
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
@@ -453,7 +454,8 @@ async function dropped(items) {
   const walk = async (entry, into, insideSavedAssets = false) => {
     if (entry.isFile) {
       if (insideSavedAssets && isHtmlName(entry.name)) return;
-      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
+      const rel = String(entry.fullPath || '').replace(/^\/+/, '');
+      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into, ...(rel.includes('/') ? { rel } : {}) });
       return;
     }
     const kids = await inside(entry), settings = kids.find(x => x.isDirectory && x.name === '.obsidian');

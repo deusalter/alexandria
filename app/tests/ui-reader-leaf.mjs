@@ -4,7 +4,7 @@
 // marks on the turning leaf, reduced motion instant change, and 60 fps / long-task budget in a 20,000-word chapter.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, equal, ok, keepsNothing, ensurePages } from './helpers/reader.mjs';
 import { measureMachinePace } from './helpers/machine-pace.mjs';
 import { solveFold, LEAF_TIMING } from '../ui/reader/leaf.js';
 import { makePageWheel } from '../ui/js/wheel.js';
@@ -32,8 +32,7 @@ await check('solveFold keeps spine constraint, under-crease overlap, crease endp
 await check('turning leaf shows reverse page on unified ground, anti-aliased crease, SVG shadow, and screen-reader isolation', async () => {
   for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night']]) {
     const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: `?theme=${theme}&light=${light}`, reduced: false, init: keepsNothing });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await ensurePages(p, true, { spread: true });
     await p.evaluate(() => document.fonts.ready);
     await p.waitForFunction(() => AX.state.page.sheets >= 2);
     // Inspect the synchronous pose before a font or resize event can land it.
@@ -79,8 +78,7 @@ await check('arrow key turns within half a second, rapid presses land exact coun
   const attempts = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await ensurePages(p, true, { spread: true });
     await p.evaluate(() => document.fonts.ready);
     await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
     sheets = await p.evaluate(() => AX.state.page.sheets);
@@ -129,8 +127,7 @@ await check('arrow key turns within half a second, rapid presses land exact coun
 
   // Reduced motion switches immediately with no active turning stage.
   const r = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: true, init: keepsNothing });
-  await r.click('.read-foot button:text-is("Pages")');
-  await r.waitForSelector('.book.turned.spread');
+  await ensurePages(r, true, { spread: true });
   const sawStage = await r.evaluate(async () => {
     let seen = false;
     const obs = new MutationObserver(() => { if (document.querySelector('.leaf-stage.active')) seen = true; });
@@ -144,8 +141,7 @@ await check('arrow key turns within half a second, rapid presses land exact coun
 
 await check('outer-margin drag turns over past middle, falls back before middle, mirrors backwards, and never blocks text selection', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await ensurePages(p, true, { spread: true });
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
@@ -266,8 +262,7 @@ await check('outer-margin drag turns over past middle, falls back before middle,
 
 await check('every discrete mouse-wheel notch counts (2 notches = 2 pages, 3 = 3), while trackpad inertia drift still turns one', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await ensurePages(p, true, { spread: true });
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
   const sheetOf = () => p.evaluate(() => AX.state.page.flow.place().sheet);
   const settled = () => p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
@@ -445,7 +440,7 @@ await check('wheel table: mouse notches (1/3/10 lines, non-50/60, Shift, free-sp
 await check('narrow single-page turns forward and backward, and marks appear on the turning leaf', async () => {
   // Narrow single-page window (760x800).
   const n = await t.page('#reader/t-moby-dick-42', { w: 760, h: 800, reduced: false, init: keepsNothing });
-  await n.click('.read-foot button:text-is("Pages")');
+  await ensurePages(n, true);
   await n.waitForSelector('.book.turned:not(.spread)');
   await n.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
   await n.keyboard.press('ArrowRight');
@@ -457,8 +452,7 @@ await check('narrow single-page turns forward and backward, and marks appear on 
 
   // Marks on the words appear on the turning leaf too.
   const m = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
-  await m.click('.read-foot button:text-is("Pages")');
-  await m.waitForSelector('.book.turned.spread');
+  await ensurePages(m, true, { spread: true });
   const markOnLeaf = await m.evaluate(async () => {
     const P = AX.state.page.flow.active;
     const blk = [...P.blocks.values()].find((x) => x.el._text?.length > 40);
@@ -526,8 +520,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   const firstAttempts = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     p = await t.page('#reader/t-long-1', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await ensurePages(p, true, { spread: true });
     await p.evaluate(() => document.fonts.ready);
     await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
     cdp = await p.context().newCDPSession(p);
@@ -605,7 +598,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
 
 await check('laptop facing pages reclaim vertical room while keeping folios clear and 1080p unchanged', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
+  await ensurePages(p, true, { spread: true });
   await p.waitForSelector('.book.turned.spread .blk');
   const measure = async (w, h) => {
     await p.setViewportSize({ width: w, height: h });
