@@ -21,18 +21,29 @@ import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
+const rulerOffCache = new Map();
+if (typeof document !== 'undefined' && document.fonts) {
+  document.fonts.addEventListener('loadingdone', () => rulerOffCache.clear());
+}
 /** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
     where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
-  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut); let off = null;
+  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut);
+  const offKey = font + '|' + (caps ? 1 : 0);
+  let off = null;
   const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
   return (text, px) => {
     if (!off) {
-      const say = 'The Anatomy of Melancholy, and other handsome books', at = size => {
-        const line = h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say);
-        el.append(line); const ratio = line.getBoundingClientRect().width / size / wide(say) * 1.02 || 1; line.remove(); return ratio;
-      };
-      off = [at(12) * 1.01, at(17), at(57)];
+      off = rulerOffCache.get(offKey) || null;
+      if (!off) {
+        const say = 'The Anatomy of Melancholy, and other handsome books', base = wide(say), sizes = [12, 17, 57];
+        const spans = sizes.map(size => h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say));
+        el.append(...spans);
+        const ratios = spans.map((line, i) => line.getBoundingClientRect().width / sizes[i] / base * 1.02 || 1);
+        for (const line of spans) line.remove();
+        off = [ratios[0] * 1.01, ratios[1], ratios[2]];
+        rulerOffCache.set(offKey, off);
+      }
     }
     let w = known.get(text);
     if (w == null) known.set(text, w = wide(text));
@@ -138,11 +149,21 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     el.classList.toggle('lib-paired', !!p.paired);
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
   }
-  const workOf = id => now.all.find(w => w.id === id);
+  let workList = null, workById = new Map();
+  const workOf = id => {
+    if (workList !== now.all) {
+      workList = now.all;
+      workById = new Map(workList.map(w => [w.id, w]));
+    }
+    return workById.get(id);
+  };
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
-      style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
+      style: { width: b.w + 'px', height: b.h + 'px' },
+      onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
+      ondblclick: () => { if (!now.press) now.open(w.id); },
+      oncontextmenu: e => now.menu?.(w.id, e) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));

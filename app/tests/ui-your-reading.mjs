@@ -4,17 +4,18 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+t.timezoneId = 'UTC';
 
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
-  await p.click('.lib-lead a[href="#your-reading"]');
+  await p.locator('#rail-here a[href="#your-reading"], .lib-lead a[href="#your-reading"]').first().click();
   await p.waitForSelector('.cd-page .nothing');
   equal(await p.locator('.cd-hit').count(), 0, 'no candles');
 });
 
 readings(t.dir, 1);
 await check('a first sitting shows one lit candle, aligns with the top bar, and omits empty months', async () => {
-  const p = await t.page('#reader/t-moby-dick-42');
+  const p = await t.page('#reader/t-moby-dick-42', { query: '?nav=top' });
   await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
   await p.click('.read-year');
   await p.waitForSelector('.cd-hit');
@@ -24,13 +25,106 @@ await check('a first sitting shows one lit candle, aligns with the top bar, and 
   equal(await p.locator('.cd-flame').count(), 1, 'today flame');
   const text = await p.innerText('.cd-callouts');
   ok(text.includes('42\u00a0min today'), 'today duration');
-  ok(!/pages\s+1\s+to/i.test(text), 'no chapter-local page count');
   const headEdge = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#head')).paddingLeft));
   const titleLeft = await p.locator('.cd-head h1').boundingBox();
   ok(Math.abs(headEdge - titleLeft.x) <= 2, 'shares one left edge with top bar');
 });
 
+await check('whole-book pages show cleanly, omit page-range chapter titles, and clear a tall neighbour candle', async () => {
+  const folder = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(folder, { recursive: true });
+  const two = [
+    { id: 'tall-1', book: 'w-moby-dick', chapter: 't-moby-dick-41', start: '2026-12-25T19:00:00Z', end: '2026-12-25T20:30:00Z', kind: 'read', from: 0, to: 18000, seconds: 5400, words: 18000, paceWords: 18000, paceSeconds: 5400, pages: 72, printed: false },
+    { id: 'short-2', book: 'w-moby-dick', chapter: 't-moby-dick-42', start: '2026-12-26T21:00:00Z', end: '2026-12-26T21:14:00Z', kind: 'read', from: 0, to: 3000, seconds: 840, words: 3000, paceWords: 3000, paceSeconds: 840, pages: 12, printed: false },
+  ];
+  fs.writeFileSync(path.join(folder, '2026-12.jsonl'), two.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  await p.waitForFunction(() => /p\.\s*\d+\s+to\s+\d+/i.test(document.querySelector('.cd-note-today')?.innerText || ''));
+  const note = await p.innerText('.cd-note-today');
+  const m = /p\.\s*([\d,]+)\s+to\s+([\d,]+)/i.exec(note);
+  ok(m && Number(m[1].replace(/,/g, '')) > 100, 'whole-book start page > 100: ' + note);
+  const readerStart = await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    return createBookPageModel(A.get('w-moby-dick')).chapterStart('t-moby-dick-42');
+  });
+  equal(Number(m[1].replace(/,/g, '')), readerStart, 'evening begins on the same page as the Reader');
+  ok(note.includes('The Whiteness of the Whale'), 'real chapter name kept: ' + note);
+  await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    A.get('w-moby-dick').short = 'The Very Long Voyage of the Pequod Across the Pacific Ocean and Beyond';
+    window.dispatchEvent(new Event('resize'));
+  });
+  await p.setViewportSize({ width: 1919, height: 1080 });
+  await p.waitForFunction(() => document.querySelector('.cd-note-today')?.innerText.includes('Pequod'));
+  // Today's callout must never touch the tall candle beside it on the left
+  const gap = await p.evaluate(() => {
+    const tall = document.querySelectorAll('.cd-hit')[0].getBoundingClientRect();
+    const call = document.querySelector('.cd-note-today').getBoundingClientRect();
+    return { horiz: call.left - tall.right, above: tall.top - call.bottom };
+  });
+  ok(gap.horiz >= 24 || gap.above >= 24, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
+  ok((await p.innerText('.cd-wax-left')).includes('left'), 'time left stands over the unlit candle');
+  ok(/\d+\s+pages?\s+left/i.test(await p.innerText('.cd-book-pages')), 'pages under the book always say "pages left" even when time stands over the wax');
+  const paceTxt = await p.innerText('.cd-book-pace');
+  ok(!/\b0\s+(pages|words)\b/i.test(paceTxt), 'no zero speed shown under the book: ' + paceTxt);
+  const chCheck = await p.evaluate(async () => {
+    const { realChapterName } = await import('/ui/reading/candles-data.js');
+    return [
+      realChapterName('Pages 1–40', 'As I Lay Dying'),
+      realChapterName('Pages 41-80', 'As I Lay Dying'),
+      realChapterName('As I Lay Dying', 'As I Lay Dying'),
+      realChapterName('The Whiteness of the Whale', 'Moby-Dick'),
+    ];
+  });
+  equal(chCheck, ['', '', '', 'The Whiteness of the Whale'], 'synthetic page-range chapter names omitted');
+
+  // Two days after the last evening (Monday 28 Dec): no candle burns and the callout says "Saturday", never "today"
+  const p2 = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p2.clock.setFixedTime(new Date('2026-12-28T21:00:00Z'));
+  await p2.evaluate(() => { location.hash = '#your-reading'; });
+  await p2.waitForSelector('.cd-hit');
+  equal(await p2.locator('.cd-flame').count(), 0, 'no candle burns two days after the last evening');
+  const later = await p2.innerText('.cd-note-today');
+  ok(!/\btoday\b/i.test(later), 'earlier evening is never called today: ' + later);
+  ok(/Saturday,\s*14\s+min/i.test(later), 'earlier evening names its day ("Saturday, 14 min"): ' + later);
+});
+
 readings(t.dir, 7, 120);
+await check('the longest days in a row never stand on the words of the last evening', async () => {
+  const file = path.join(t.dir, 'reading', 'sessions', '2026-12.jsonl'), before = fs.readFileSync(file), rows = [];
+  const evening = (day, seconds) => rows.push({ id: 'run-' + day, book: 'w-moby-dick', chapter: 't-moby-dick-42', start: `2026-12-${day}T20:00:00Z`, end: `2026-12-${day}T21:00:00Z`, kind: 'read', from: 0, to: 4000, seconds, words: 4000, paceWords: 4000, paceSeconds: seconds, pages: 14, print: null });
+  for (const day of ['19', '20', '21', '22']) evening(day, 1500);
+  evening('24', 1500);
+  fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const wrong = [];
+  let seen = 0;
+  for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-24T22:00:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-note-today');
+    for (const [w, h] of [[1024, 768], [1280, 800], [1920, 1080], [2560, 1440]]) for (const size of ['', '150%']) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate((size) => { document.documentElement.style.fontSize = size; dispatchEvent(new Event('resize')); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }, size);
+      const found = await p.evaluate(() => {
+        const notes = [...document.querySelectorAll('.cd-callouts > .cd-note')].map(el => ({ text: el.innerText, r: el.getBoundingClientRect() }));
+        const over = notes.flatMap((a, i) => notes.slice(i + 1).filter(b => a.r.left < b.r.right && a.r.right > b.r.left && a.r.top < b.r.bottom && a.r.bottom > b.r.top).map(b => a.text + ' / ' + b.text));
+        return { over, streak: notes.some(n => n.text.startsWith('Longest')) };
+      });
+      if (found.streak) seen++;
+      wrong.push(...found.over.map(x => `${theme} ${w}×${h} ${size}: ${x}`));
+    }
+    await p.context().close();
+  }
+  fs.writeFileSync(file, before);
+  equal(wrong, []);
+  ok(seen > 0, 'where there is room, the longest days in a row are still named');
+});
+
 await check('the first week shows hours on long evenings and respects reduced motion', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=mordant' });
   await p.emulateMedia({ reducedMotion: 'reduce' });
@@ -152,8 +246,8 @@ await check('resting book thickness scales with real book length and reads strip
       id, chapter: ch, from, to, kind: 'read',
       start: `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`,
     });
-    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin' });
-    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick' });
+    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin', pages: 48 });
+    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick', pages: 960 });
     return {
       thinH: restingBookHeight(thin.pages, 1),
       thickH: restingBookHeight(thick.pages, 1),
@@ -166,6 +260,211 @@ await check('resting book thickness scales with real book length and reads strip
   equal(res.bands, 2, 'two read stripes');
   equal(res.rereads, 1, 'reread overlap detected');
   ok(res.highest > 0.3 && res.highest < 0.45, 'highest read fraction honest');
+});
+
+await check('three sittings span the gap even when the last returns to an earlier page', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const span = await p.evaluate(async () => {
+    const { eveningSpan } = await import('/ui/js/places/your-reading.js');
+    return eveningSpan([{ p0: 4, p1: 5 }, { p0: 11, p1: 12 }, { p0: 4, p1: 5 }]);
+  });
+  equal(span, 'p.\u00a04 to 12', 'the middle sitting extends the range');
+});
+
+await check('the saved place moves pages, time and ribbon both forward and back', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const result = await p.evaluate(async () => {
+    const { bookRemaining } = await import('/ui/reading/candles-data.js');
+    const { buildBookForeEdge } = await import('/ui/reading/flat-book.js');
+    const chapters = [{ id: 'c', words: 25600 }];
+    const model = { total: 256, byId: new Map([['c', { f0: 0, f1: 1 }]]),
+      pageForFraction: f => 1 + Math.floor(f * 255.9999) };
+    const rows = [[300, 500], [1000, 1200], [300, 500]].map(([from, to], i) => ({
+      id: String(i), book: 'invented', chapter: 'c', from, to, start: new Date(i * 3600000).toISOString(),
+    }));
+    return [0.14, 0.01, 0, undefined].map(placeFrac => {
+      const left = bookRemaining(chapters, { rows, lastRow: rows.at(-1), pace: { wpm: 200 }, placeFrac }, model);
+      const edge = buildBookForeEdge(chapters, rows, [], { pages: model.total, placeFrac });
+      return [left.remainingPages, left.remainingSeconds, edge.highestFrac];
+    });
+  });
+  equal(result, [[220, 6605, 0.14], [253, 7603, 0.01], [255, 7680, 0], [251, 7530, 500 / 25600]], 'saved place wins, even at the beginning');
+});
+
+await check('today and pointed candle leaves never cross a flame, header, or (without soft ground) any candle across all 11 themes and sizes', async () => {
+  const folder = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(folder, { recursive: true });
+  const mk = (id, day, mins, ch = 't-moby-dick-42') => {
+    const start = `2026-12-${String(day).padStart(2, '0')}T20:00:00Z`;
+    const seconds = mins * 60;
+    const words = Math.max(40, Math.round(mins * 235));
+    return {
+      id, book: 'w-moby-dick', chapter: ch, start,
+      end: new Date(Date.parse(start) + seconds * 1000).toISOString(),
+      kind: 'read', from: 0, to: words, seconds, words,
+      paceWords: words, paceSeconds: seconds, pages: Math.max(1, Math.round(words / 250)), printed: false,
+    };
+  };
+  // Covers: first day of month (1-minute sitting beside tall neighbours), three days beside each other (14,15,16),
+  // a 2-hour day (15), and last day of month (31, 2-hour burning today with streak!).
+  const monthRows = [
+    mk('c-01', 1, 1, 't-moby-dick-41'),
+    mk('c-03', 3, 95, 't-moby-dick-41'),
+    mk('c-04', 4, 110, 't-moby-dick-41'),
+    mk('c-14', 14, 18, 't-moby-dick-42'),
+    mk('c-15', 15, 120, 't-moby-dick-42'),
+    mk('c-16', 16, 45, 't-moby-dick-42'),
+    mk('c-29', 29, 40, 't-moby-dick-42'),
+    mk('c-30', 30, 55, 't-moby-dick-42'),
+    mk('c-31', 31, 120, 't-moby-dick-42'),
+  ];
+  fs.writeFileSync(path.join(folder, '2026-12.jsonl'), monthRows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+  const checkGeometry = async (p, label) => {
+    const bad = await p.evaluate(() => {
+      const problems = [];
+      const head = document.querySelector('.cd-head')?.getBoundingClientRect();
+      const stage = document.querySelector('.cd-stage')?.getBoundingClientRect();
+      const flames = [...document.querySelectorAll('.cd-flame')].map(el => el.getBoundingClientRect());
+      const hits = [...document.querySelectorAll('.cd-hit')].map(el => ({
+        date: el.dataset.date,
+        rect: el.getBoundingClientRect(),
+      }));
+      const overlaps = (a, b, tol = 2) =>
+        a.left < b.right - tol && a.right > b.left + tol && a.top < b.bottom - tol && a.bottom > b.top + tol;
+
+      const checkBox = (name, el, { allowGround = true, ownDate = null } = {}) => {
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return;
+        const grounded = el.classList.contains('has-ground');
+        if (head && r.top < head.bottom - 1) problems.push(`${name} crosses header (top=${Math.round(r.top)} < head.bottom=${Math.round(head.bottom)})`);
+        if (stage && (r.left < stage.left - 2 || r.right > stage.right + 2)) {
+          problems.push(`${name} clips stage horizontally (${Math.round(r.left)}..${Math.round(r.right)} vs ${Math.round(stage.left)}..${Math.round(stage.right)})`);
+        }
+        for (const f of flames) {
+          if (overlaps(r, f, 0)) problems.push(`${name} crosses flame (${JSON.stringify({ r: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], f: [Math.round(f.left), Math.round(f.top), Math.round(f.right), Math.round(f.bottom)] })})`);
+        }
+        for (const h of hits) {
+          // Candle shaft sits inside the hit box (hit box is 10px wider and starts above wick)
+          const shaft = { left: h.rect.left + 5, right: h.rect.right - 5, top: h.rect.top + 12, bottom: h.rect.bottom - 14 };
+          if (ownDate && h.date === ownDate && overlaps(r, shaft, 1)) {
+            problems.push(`${name} covers its own candle ${ownDate}`);
+          } else if ((!allowGround || !grounded) && overlaps(r, shaft, 1)) {
+            problems.push(`${name} crosses candle ${h.date} without ground`);
+          }
+        }
+      };
+
+      const todayEl = document.querySelector('.cd-note-today');
+      if (todayEl) checkBox('today', todayEl, { allowGround: true, ownDate: '2026-12-31' });
+      const followEl = document.querySelector('.cd-follow');
+      if (followEl) {
+        const own = document.querySelector('.cd-tick.is-on') ? null : null;
+        const wordsEl = followEl.querySelector('.cd-words');
+        if (wordsEl) {
+          const wr = wordsEl.getBoundingClientRect(), fr = followEl.getBoundingClientRect();
+          if (wr.top < fr.top - 1 || wr.bottom > fr.bottom + 1) problems.push('cd-words outside cd-follow leaf');
+        }
+        checkBox('follow', followEl, { allowGround: true });
+      }
+      return problems;
+    });
+    equal(bad, [], `${label}: ${bad.join('; ')}`);
+  };
+
+  // Primary themes at all three viewports (1100x700, 1920x1080, 2560x1440) + all key candles
+  const primary = [
+    ['proof', 'night'],
+    ['mordant', 'day'],
+    ['legenda', 'night'],
+  ];
+  for (const [theme, light] of primary) {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-note-today');
+    for (const [w, h] of [[1100, 700], [1920, 1080], [2560, 1440]]) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await checkGeometry(p, `${theme}-${light} ${w}x${h} today`);
+      // Hover first day (1-min), 2-hour mid day (15), and last day (31)
+      for (const date of ['2026-12-01', '2026-12-15', '2026-12-31']) {
+        await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerenter');
+        await p.waitForSelector('.cd-follow');
+        await checkGeometry(p, `${theme}-${light} ${w}x${h} hover ${date}`);
+        await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerleave');
+      }
+    }
+    await p.context().close();
+  }
+
+  // Remaining 8 themes at 1920x1080
+  const others = [
+    ['lucubration', 'night'], ['zwischenraum', 'night'], ['engine', 'day'],
+    ['fairsheet', 'day'], ['glossa', 'day'], ['habitus', 'day'],
+    ['selvedge', 'day'], ['tacet', 'day'],
+  ];
+  const pOther = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=lucubration&light=night' });
+  await pOther.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+  await pOther.evaluate(() => { location.hash = '#your-reading'; });
+  await pOther.waitForSelector('.cd-note-today');
+  for (const [theme, light] of others) {
+    await pOther.evaluate(([th, lt]) => {
+      document.documentElement.dataset.theme = th;
+      document.documentElement.dataset.light = lt;
+      window.dispatchEvent(new Event('resize'));
+      return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, [theme, light]);
+    await checkGeometry(pOther, `${theme}-${light} 1920x1080 today`);
+    await pOther.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerenter');
+    await pOther.waitForSelector('.cd-follow');
+    await checkGeometry(pOther, `${theme}-${light} 1920x1080 hover 2026-12-01`);
+    await pOther.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerleave');
+  }
+  await pOther.context().close();
+
+  // Unknown page pace (e.g. while index is rebuilding so chapter words are missing) must never show "0 pages an hour".
+  const pZero = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await pZero.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+  await pZero.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    for (const id of ['t-moby-dick-41', 't-moby-dick-42']) {
+      const ch = A.get(id);
+      if (ch) ch.words = 0;
+    }
+    location.hash = '#your-reading';
+  });
+  await pZero.waitForSelector('.cd-book-pace');
+  const zeroPace = await pZero.innerText('.cd-book-pace');
+  ok(!/\b0\s+pages\s+an\s+hour\b/i.test(zeroPace), 'zero pages an hour omitted while index has no chapter words: ' + zeroPace);
+  ok(/words\s+a\s+minute/i.test(zeroPace), 'known words a minute still shown: ' + zeroPace);
+  await pZero.context().close();
+});
+
+await check('Proof candle canvas reuses buffers cleanly across resize with zero stale pixels', async () => {
+  const p = await t.page('#your-reading', { ready: '.cd-hit', w: 1280, h: 800, query: '?theme=proof&light=night' });
+  await p.waitForSelector('.cd-book-left, .cd-book-pages', { timeout: 5000 }).catch(() => {});
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const copyHash = () => p.evaluate(() => {
+    const c = document.querySelector('.cd-stage canvas');
+    const tmp = document.createElement('canvas');
+    tmp.width = c.width; tmp.height = c.height;
+    tmp.getContext('2d').drawImage(c, 0, 0);
+    const d = tmp.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tmp.width, tmp.height).data;
+    let h = 2166136261, nz = 0;
+    for (let i = 0; i < d.length; i++) { if (d[i]) nz++; h = Math.imul(h ^ d[i], 16777619) >>> 0; }
+    return { w: c.width, h: c.height, nz, hash: h };
+  });
+  const first = await copyHash();
+  ok(first.nz > 5000, 'Proof stage drew visible halftone candles');
+  await p.setViewportSize({ width: 1024, height: 700 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width !== w, first.w);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width === w, first.w);
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const again = await copyHash();
+  equal(again, first, 'restored viewport matches initial Proof canvas pixel for pixel');
 });
 
 // Clean up any leftover month files created by readings(70)

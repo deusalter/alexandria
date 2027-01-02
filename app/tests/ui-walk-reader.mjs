@@ -12,6 +12,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -77,8 +78,8 @@ try {
   // 1. Open from Library
   await runner.check('Reader: open book from Library', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.lib-go .primary', { timeout: 6000 });
-    await page.locator('.lib-go .primary').click();
+    await page.waitForSelector('.shelf [role=option][aria-selected=true]', { timeout: 6000 });
+    await page.locator('.shelf [role=option][aria-selected=true]').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     const colText = (await page.locator('.page.reader .column').first().innerText()).replaceAll('\u00ad', '');
     if (!colText.includes('mark cut into stone')) throw new Error('Chapter 1 text missing in Reader');
@@ -222,9 +223,9 @@ try {
 
   // 7. Scroll position remembered when coming back
   await runner.check('Reader: scroll position is remembered when coming back', async () => {
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library', { timeout: 6000 });
-    await page.locator('#places a[href="#reader"]').click();
+    await nav.place(page, '#reader');
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
     // Scroll with real mouse wheel over the reading column
@@ -253,10 +254,10 @@ try {
       return head === await seen() && kept?.textId === ch1Id && kept.block === head;
     }, `Server /api/state did not save place.${workId}`, 8000);
 
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
-    await page.locator('#places a[href="#reader"]').click();
+    await nav.place(page, '#reader');
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForFunction(
       (id) => {

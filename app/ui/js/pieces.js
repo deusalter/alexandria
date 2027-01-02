@@ -4,11 +4,11 @@ import { A, provLabel } from './archive.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
 import { calm } from './overlay.js';
-import { PLACES, hrefFor } from './router.js';
+import { PLACES, hrefFor, parse } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null, breath = null;
+let toastTimer = null, toastSurface = null, toastKey = null, sayTimer = null, breath = null;
 /** Speaks once, politely, to screen readers through the always-mounted status region. */
 export function announce(msg) {
   const el = document.getElementById('say'), text = String(msg || '').replace(/\s+/g, ' ').trim();
@@ -46,10 +46,33 @@ function snug(t) {
   const wide = words.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight) + 1;
   if (wide < t.clientWidth - 2) t.style.width = Math.ceil(wide + t.offsetWidth - t.clientWidth) + 'px';
 }
+/** Hides the message at the foot of the window (optionally only when it matches key). */
+export function clearToast(key = null) {
+  if (key && toastKey !== key) return;
+  clearTimeout(toastTimer);
+  toastTimer = 0;
+  toastSurface = null;
+  toastKey = null;
+  const t = document.getElementById('toast');
+  if (t) t.hidden = true;
+}
+
+/** Updates the key on the currently visible foot message when its server id arrives later. */
+export function rekeyToast(fromKey, toKey) {
+  if (fromKey && toastKey === fromKey) toastKey = toKey || null;
+}
+
+/** Clears a foot message once you leave the place it spoke of. */
+export function clearToastOnSurface(nextSurface) {
+  if (toastSurface && nextSurface && toastSurface !== nextSurface) clearToast();
+}
+
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
-export function toast(msg, ms = 2600, action = null) {
-  const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
+export function toast(msg, ms = 2600, action = null, opts = null) {
+  const t = document.getElementById('toast'), hide = () => clearToast();
   calm(t, { from: 'foot', pace: 'quick' });
+  toastSurface = opts?.keepAcrossPlaces ? null : (parse(location.hash).surface || document.documentElement.dataset.surface || null);
+  toastKey = opts?.key || null;
   const acts = [].concat(action || []);
   t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false; snug(t);
   announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);
@@ -189,3 +212,28 @@ export const whyNow = (error, at) => {
   const then = new Date(at || Date.now()), today = then.toDateString() === new Date().toDateString();
   return today ? error : error.replace(/ It is back ([^.]*)\./, (all, when) => (NAMED.test(when) && Date.now() - then < 6 * 864e5 ? all : '')).replace(/^((?:(?!It is back).)*) Try again then\b/, '$1 Try again').replace(/ has reached /, ' had reached ');
 };
+
+/* A shelf for somebody who does not see it: one list, one Tab stop, and the book in hand is the one that is said.
+   A theme draws the books, each with role=option and the id book-<id>, and may draw a row only when it comes near. */
+
+/** now(): { id, ids, more } the book in hand, all of them in order, and what else to say of it. Returns { point(), told(title, by), stop() }. */
+export function shelfSaid(shelf, name, now) {
+  Object.assign(shelf, { tabIndex: 0, role: 'listbox', ariaLabel: name });
+  const point = () => {
+    shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { el.tabIndex = -1; });
+    shelf.querySelectorAll('canvas:not([aria-hidden])').forEach(el => el.setAttribute('aria-hidden', 'true'));
+    const { id, ids, more } = now(), book = document.getElementById('book-' + id);
+    if (!book || !shelf.contains(book)) return;
+    for (const [key, value] of [['aria-posinset', ids.indexOf(id) + 1], ['aria-setsize', ids.length], ['aria-description', more || '']]) if (book.getAttribute(key) !== String(value)) book.setAttribute(key, value);
+    if (shelf.getAttribute('aria-activedescendant') !== book.id) shelf.setAttribute('aria-activedescendant', book.id);
+  };
+  const watch = new MutationObserver(point);
+  watch.observe(shelf, { childList: true, subtree: true });
+  point();
+  return {
+    point,
+    /** Another book was chosen from somewhere that does not say so by itself, such as the bar. The way in to a book has its title in its name. */
+    told: (title, by) => { const at = document.activeElement; if (!shelf.contains(at) && !at?.ariaLabel?.endsWith(title)) announce([title, by].filter(Boolean).join(', ')); },
+    stop: () => watch.disconnect(),
+  };
+}

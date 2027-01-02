@@ -1,8 +1,13 @@
 /* Settings: the parts at the left as a page of contents, one of them open. */
-.set-look .looks[hidden] { display: none; }
+.set-look .looks[hidden], .set-look .set-graph-block[hidden] { display: none; }
 .set-look .set-face { max-width: 100%; margin-inline: 0; padding-inline: 0; height: auto; min-height: var(--control-h); white-space: normal; overflow-wrap: anywhere; font-family: var(--cut); font-size: var(--t-4); }
 .set-look .set-line:has(.set-face) { min-height: calc(46 * var(--u)); }
 .set-look .set-what { min-width: 0; }
+.set-look .set-size { display: inline-flex; align-items: center; }
+.set-look .dial { font-size: var(--t-4); margin-left: calc(-1 * var(--s-2)); }
+.set-look .dial button { min-height: var(--control-h); min-width: calc(34 * var(--u)); padding: 0 var(--s-2); font: inherit; color: inherit; transition: background-color var(--m-1); }
+.set-look .dial button:hover:not(:disabled) { background: var(--wash-1); }
+.set-look .dial button:disabled { color: var(--ground-soft); opacity: .5; cursor: default; }
 .set-together { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: clamp(var(--s-4), 4vw, var(--s-6)); }
 .set-together .set-line { display: flex; gap: var(--s-3); align-items: baseline; min-width: 0; max-width: 100%; }
 .set-together .set-name { padding: 0; font-size: var(--t-4); }
@@ -21,7 +26,7 @@
   .set-together .choice [aria-checked=true]::after { inset-inline: var(--s-2); }
 }
 @media (max-width: 68.6875em) {
-  .set-together .set-name, .set-look .set-face { font-size: var(--t-3); }
+  .set-together .set-name, .set-look .set-face, .set-look .dial { font-size: var(--t-3); }
   .set-together .set-line { flex-wrap: wrap; row-gap: 0; min-height: var(--control-h); }
   .set-together .choice { flex-wrap: wrap; }
 }
@@ -39,10 +44,10 @@
 .set-agent .voice[data-agent=codex] { color: var(--v-codex, var(--p-codex)); font-family: var(--f-codex); }
 .set-agent .voice[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); font-family: var(--f-antigravity); }
 .set-about { container-type: inline-size; } .set-title { margin: 0; font: var(--title-style) var(--title-weight) min(calc(156 * var(--u)), 17cqi)/1.12 var(--f-display); letter-spacing: -.02em; }
-.set-title + .set-lines, .looks + .set-lines { margin-top: var(--s-4); }
+.set-title + .set-lines, .looks + .set-lines, .set-graph-block + .set-lines { margin-top: var(--s-4); }
 
 /* The themes stand side by side like books; the one that is on is open. */
-.looks { --ring: var(--focus, var(--accent)); display: flex; gap: calc(3 * var(--u)); height: clamp(calc(245 * var(--u)), min(66vh, 100vh - 310 * var(--u)), calc(690 * var(--u))); align-items: flex-end; padding-top: var(--s-2); border-bottom: calc(1.5 * var(--u)) solid color-mix(in srgb, var(--ground-ink) 70%, transparent); }
+.looks { --ring: var(--focus, var(--accent)); display: flex; gap: calc(3 * var(--u)); height: clamp(calc(220 * var(--u)), min(44vh, 100vh - 440 * var(--u)), calc(460 * var(--u))); align-items: flex-end; padding-top: var(--s-2); border-bottom: calc(1.5 * var(--u)) solid color-mix(in srgb, var(--ground-ink) 70%, transparent); }
 .look { flex: 1 1 0; min-width: 0; height: 94%; position: relative; overflow: hidden; text-align: left; background: var(--ground); color: var(--ground-ink); border-bottom: calc(5 * var(--u)) solid var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 45%, transparent); transition: flex-grow var(--m-3) cubic-bezier(.3, .7, .2, 1), height var(--m-2); }
 .look:hover { height: 97%; } .look:focus-visible { outline-color: var(--ring) !important; } /* the page’s own, not the pictured theme’s */ .look[aria-checked=true] { flex-grow: 9.6; height: 100%; background-color: var(--leaf); color: var(--ink); }
 .look-name { position: absolute; top: var(--s-4); left: 0; right: 0; margin: auto; writing-mode: vertical-rl; display: flex; align-items: center; font: var(--title-style, normal) var(--title-weight, 400) var(--t-4)/1 var(--f-display); white-space: nowrap; }
@@ -52,6 +57,29 @@
 .look-words { display: block; font: 400 calc(var(--sample-size) * var(--u))/var(--sample-leading) var(--sample-face,) var(--f-text); } .look-words > span { display: block; text-align: start; text-wrap: pretty; } .look-words > span:empty { height: .5lh; } /* between two stanzas */
 .look-words.verse > span { padding-inline-start: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
 .look[aria-checked=true] .look-name { display: none; } .look[aria-checked=true] .look-in { display: block; }
+
+/* The five graph styles stand in a quiet row below the themes, drawn in the theme and light you have. */
+.set-graph-block { margin-top: var(--s-4); display: grid; gap: var(--s-2); }
+.set-graph-block > .set-name { padding: 0; font-size: var(--t-4); }
+.set-graphs { --ring: var(--focus, var(--accent)); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: calc(8 * var(--u)); }
+.set-graph { display: flex; flex-direction: column; align-items: stretch; padding: 0; margin: 0; min-width: 0; text-align: left; background: var(--ground); color: var(--ground-soft); border: 0; border-bottom: calc(5 * var(--u)) solid transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 32%, transparent); transition: color var(--m-1), background-color var(--m-1), border-color var(--m-1), box-shadow var(--m-1); }
+.set-graph:hover { color: var(--ground-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 62%, transparent); }
+.set-graph:focus-visible { outline-color: var(--ring) !important; }
+.set-graph[aria-checked=true] { background: var(--leaf); color: var(--ink); border-bottom-color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); }
+.sg-pic { display: block; width: 100%; aspect-ratio: 200 / 124; overflow: hidden; border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent); }
+.sg-pic svg { display: block; width: 100%; height: 100%; }
+.sg-foot { display: block; padding: var(--s-2) var(--s-2) var(--s-2); }
+.sg-name { display: block; font: var(--title-style, normal) var(--title-weight, 400) var(--t-3)/1.15 var(--f-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-foot i { display: block; color: var(--accent-ink, var(--accent)); margin-top: calc(3 * var(--u)); width: calc(52 * var(--u)); max-width: 70%; height: calc(10 * var(--u)); opacity: 0; }
+.set-graph[aria-checked=true] .sg-foot i { opacity: 1; }
+.sg-foot i svg { width: 100%; height: 100%; overflow: visible; }
+@media (max-width: 56.1875em) {
+  .set-graphs { grid-template-columns: repeat(auto-fit, minmax(calc(132 * var(--u)), 1fr)); }
+}
+@media (forced-colors: active) {
+  .set-graph[aria-checked=true] { outline: 2px solid Highlight; border-bottom-color: Highlight; forced-color-adjust: none; }
+  .sg-foot i { display: none; }
+}
 
 /* Only the keys of one place, or a page of matches from all of them. */
 .set-sheet { display: grid; grid-template-columns: minmax(0, 1fr) 24%; column-gap: var(--s-5); align-items: start; }
@@ -107,7 +135,7 @@
 .set-wrong a.set-name { margin: 0; padding: 0; justify-self: start; height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; }
 .set-wrong .set-what { justify-content: space-between; min-width: 0; } .set-wrong-said { display: flex; flex-direction: column; min-width: 0; } .set-wrong .set-what > .word { flex: none; }
 .set-wrong .set-line > .set-name { margin-right: var(--s-2); } .set-two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.set-wrong h2 { margin: 0; padding: var(--s-2) 0 var(--s-1); font: inherit; font-size: var(--t-2); color: var(--ground-soft); } .set-line + h2 { padding-top: var(--s-4); border-top: 1px solid var(--rule); }
+.set-wrong h2 { margin: 0; padding: var(--s-2) 0 var(--s-1); font: inherit; font-size: var(--t-2); color: var(--ground-soft); } .set-wrong .set-line + h2 { padding-top: var(--s-5); border-top: 1px solid var(--rule); }
 .set-wrong-acts { display: flex; flex: none; gap: var(--s-4); margin-right: calc(var(--s-2) * -1); } .set-wrong-acts > .word { margin-right: 0; }
 /* What the app is built with, run in like the last page of a book, every typeface in itself. It opens in place; the page scrolls, never the notice. */
 /* The column starts a little left of its words, so that a focus frame at its edge is drawn whole. */

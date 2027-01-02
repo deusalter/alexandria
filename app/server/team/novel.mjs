@@ -8,7 +8,7 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
-import { listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
+import { assertNoSymlinkEscape, listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
@@ -40,7 +40,15 @@ export async function sayNovel(archiveDir, id, body) {
   const was = await novelOf(archiveDir, id), folders = body?.folders === undefined ? was.folders : body.folders, showFirst = body?.showFirst === undefined ? was.showFirst : body.showFirst;
   if (!Array.isArray(folders) || folders.length > 40 || typeof showFirst !== 'boolean') throw httpError(400, 'Say folders (a list) and showFirst (true or false).');
   const clean = [...new Set(folders.map((f) => validateRelPath(f)))], there = new Set(foldersOf(await everyNote(archiveDir)).map((f) => f.toLowerCase()));
-  const none = clean.find((f) => !there.has(f.toLowerCase())); if (none) throw httpError(404, `There is no folder "${none}" with notes in it.`);
+  const missing = clean.filter((f) => !there.has(f.toLowerCase()));
+  if (missing.length) {
+    const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
+    for (const f of missing) {
+      let okDir = false;
+      try { okDir = (await fs.lstat(await assertNoSymlinkEscape(notesRoot, f))).isDirectory(); } catch { okDir = false; }
+      if (!okDir) throw httpError(404, `There is no folder "${f}" with notes in it.`);
+    }
+  }
   await withManuscriptLock(archiveDir, id, async () => {
     const file = filePath(archiveDir, id); let prior; try { prior = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e instanceof SyntaxError) await moveToTrash(archiveDir, file); else if (e.code !== 'ENOENT') throw e; }   // somebody's hand was in it
     await atomicWriteJson(file, { ...prior, folders: clean, showFirst });
@@ -103,7 +111,7 @@ export async function reachOf(archiveDir, novel, about) {
   const own = page || (called && (ranked.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || ranked.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, texts, thread, folders: novel.folders || [], much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, folders: novel.folders || [], allFolders: foldersOf(notes), much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
 /** The notes that name them, living folders before old paper and the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */

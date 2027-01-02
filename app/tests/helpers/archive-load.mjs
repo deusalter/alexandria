@@ -135,7 +135,7 @@ export async function load(dir, counts, measure, vault, browser) {
     };
     const open = async () => {
       await page.goto(base + '/?token=' + token + '&theme=mordant&fresh=1', { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.page.library .lib-go .primary');
+      await page.waitForSelector('.page.library .shelf [role=option][aria-selected=true]');
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       measure('cold Library', performance.now() - start);
     };

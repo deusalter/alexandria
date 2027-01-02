@@ -2,6 +2,7 @@
    Its look is in css/pieces.css. */
 import { emit, on } from './bus.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 import { calm, leaveAndRemove, registerOverlay, setOrigin } from './overlay.js';
 
 let open = null; // { el, button, reg }
@@ -31,7 +32,7 @@ export function closeMenu(focus = true, { immediate = false } = {}) {
 }
 
 // A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
-document.addEventListener('keydown', e => {
+if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
   const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
   if (!button) return;
   e.preventDefault(); e.stopPropagation();
@@ -93,12 +94,24 @@ export function openMenu(button, items, { within = document.body, label = button
   reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
-  // the margin of the page would be crossed; always whole inside the window.
+  // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
+  const head = document.getElementById('head');
+  const inHead = Boolean(head && head.contains(button));
+  const hs = inHead ? { top: 0, left: 0 } : headSpace();
+  const minLeft = hs.left ? Math.max(gap, hs.left + gap) : gap;
+  if (hs.left) el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
   const down = el.offsetHeight <= below || below >= above;
   el.dataset.ovFrom = down ? 'down' : 'up';
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
-  const from = b.left + el.offsetWidth <= innerWidth - 32 ? b.left : b.right - el.offsetWidth;
-  el.style.left = Math.max(gap, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
+  // Let the first letters of the menu begin directly under the first letters of its button.
+  const alignText = button.tagName === 'BUTTON' && b.width > 0 && rows[0];
+  const shift = alignText
+    ? Math.max(0, (parseFloat(getComputedStyle(rows[0]).paddingLeft) || 0) + (parseFloat(getComputedStyle(el).borderLeftWidth) || 0)
+      - (parseFloat(getComputedStyle(button).paddingLeft) || 0) - (parseFloat(getComputedStyle(button).borderLeftWidth) || 0))
+    : 0;
+  const aligned = b.left - shift;
+  const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
+  el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   setOrigin(el, b, { edge: down ? 'down' : 'up' });
   (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
@@ -106,7 +119,9 @@ export function openMenu(button, items, { within = document.body, label = button
 }
 
 // A press inside a graph's frame is not seen from here, but the window loses the focus to it.
-addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
-addEventListener('resize', () => closeMenu(true, { immediate: true }));
-addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+if (typeof addEventListener === 'function') {
+  addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
+  addEventListener('resize', () => closeMenu(true, { immediate: true }));
+  addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+}
 for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false, { immediate: true }));

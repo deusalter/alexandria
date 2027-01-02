@@ -115,13 +115,20 @@ async function main() {
       assert.ok(!args('--dangerous').includes('--model'));
     });
 
-    await check('only where an answer is wanted quickly is Antigravity told to think less, and nothing else changes', () => {
+    await check('quick answers request low effort, and nothing else changes', () => {
       const bin = { executable: 'fake', prefixArgs: [] };
       const args = (agent, more) => buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [], ...more }).args;
       const quick = args('antigravity', { quick: true }), at = quick.indexOf('--effort');
       assert.equal(quick[at + 1], 'low');
       assert.deepEqual(quick.toSpliced(at, 2), args('antigravity'));
-      for (const agent of ['claude', 'codex']) assert.deepEqual(args(agent, { quick: true }), args(agent));
+      for (const agent of ['claude', 'codex']) {
+        const fast = args(agent, { quick: true });
+        const flag = agent === 'claude' ? 'low' : 'model_reasoning_effort="low"';
+        const index = fast.indexOf(flag);
+        assert.ok(index > 0);
+        assert.equal(fast[index - 1], agent === 'claude' ? '--effort' : '-c');
+        assert.deepEqual(fast.toSpliced(index - 1, 2), args(agent));
+      }
     });
 
     await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer/pictures, web search, user config, and subagents (while keeping MCP working)', () => {
@@ -176,7 +183,7 @@ async function main() {
         assert.deepEqual(none, ['approval_policy="never"'], 'without settings Codex chooses');
         const mine = 'approval_policy = "on-request"\r\nmodel = "gpt-of-mine" # the good one\r\nmodel_reasoning_effort = \'high\'\r\nnotify = ["x"]\r\n\r\n[profiles.other]\r\nmodel = "not-this"\r\n';
         assert.deepEqual(await asked(mine), [...none, 'model="gpt-of-mine"', 'model_reasoning_effort="high"']);
-        assert.deepEqual(await asked(mine, { quick: true }), none, 'an answer that is wanted at once does not wait for long thinking');
+        assert.deepEqual(await asked(mine, { quick: true }), [...none, 'model_reasoning_effort="low"'], 'an answer that is wanted at once does not wait for long thinking');
         assert.deepEqual(await asked('[profiles.other]\nmodel = "not-this"\n'), none, 'only what counts for every question');
         assert.deepEqual(await asked('model = "a\\" b"\nmodel_reasoning_effort = 3\n'), none, 'only plain names');
         assert.deepEqual(await asked('model = "llama"\nmodel_provider = "at-home"\n'), none, 'a model from elsewhere needs more than its name');
@@ -253,7 +260,7 @@ if (agent === 'claude') {
             bin: { executable: process.execPath, prefixArgs: [fakeScript] },
           });
           const info = JSON.parse(out);
-          assert.equal(info.argv.includes('--effort'), agent === 'antigravity', `${agent}, asked for a quick answer`);
+          assert.equal(info.argv.includes('--effort'), agent !== 'codex', `${agent}, asked for a quick answer`);
 
           // 1. cwd must be a fresh temp directory outside archiveDir (empty for claude/codex;
           // only temporary .agents/ guard+plugin for antigravity).

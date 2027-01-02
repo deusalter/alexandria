@@ -3,10 +3,14 @@
    one accessible close button, and GPU-only (transform + opacity) motion driven by theme tokens. */
 import { h } from './dom.js';
 
-export const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]';
+export const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, :not(html)[data-nav]';
 export const CONTROL = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"]';
 
-export const isRealControl = (target) => Boolean(target?.nodeType === 1 && target.closest?.(`${CHROME}, ${CONTROL}`));
+export const isRealControl = (target) => {
+  if (target?.nodeType !== 1) return false;
+  if (target.closest?.('.turner')) return false;
+  return Boolean(target.closest?.(`${CHROME}, ${CONTROL}`));
+};
 export const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const parseMs = (raw) => {
@@ -88,6 +92,7 @@ export function leaveAndRemove(el, onDone) {
   el.removeAttribute('role');
   el.setAttribute('aria-hidden', 'true');
   el.inert = true;
+  if (el.contains(document.activeElement)) document.activeElement.blur();
   el.dataset.ovLeaving = '';
   const dur = prefersReducedMotion() ? 0 : parseMs(getComputedStyle(el).transitionDuration);
   if (dur <= 0) {
@@ -97,6 +102,88 @@ export function leaveAndRemove(el, onDone) {
   el.addEventListener('transitionend', onEnd);
   timer = setTimeout(finish, Math.ceil(dur) + 50);
   return { finish };
+}
+
+const LEAVE_TRANSFORM = {
+  down: 'translate3d(0, -3px, 0) scale(.985)',
+  up: 'translate3d(0, 3px, 0) scale(.985)',
+  foot: 'translate3d(0, 6px, 0)',
+  left: 'translate3d(-14px, 0, 0)',
+  right: 'translate3d(14px, 0, 0)',
+  bottom: 'translate3d(0, 12px, 0)',
+  top: 'translate3d(0, -10px, 0)',
+  word: 'scale(.985)',
+  fade: 'none',
+};
+
+const activeGhosts = new Set();
+function clearGhosts() {
+  for (const finish of [...activeGhosts]) finish();
+}
+
+/** Animates a visual-only, non-interactive clone out when an overlay must flip to display:none or detach immediately.
+    Zero duration and no DOM work under reduced motion. */
+export function leaveGhost(el) {
+  if (!el || !el.isConnected || el.hidden || prefersReducedMotion()) return;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return;
+  const rootCs = getComputedStyle(document.documentElement);
+  const m1 = parseMs(rootCs.getPropertyValue('--m-1')) || 120;
+  const outMs = el.dataset.ovPace === 'quick' ? Math.round(m1 * 0.65) : m1;
+  if (outMs <= 0) return;
+  const cs = getComputedStyle(el);
+  const ease = cs.getPropertyValue('--ease').trim() || rootCs.getPropertyValue('--ease').trim() || 'cubic-bezier(.2, .7, .2, 1)';
+  const ghost = document.createElement('div');
+  ghost.className = 'ov-ghost even';
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.inert = true;
+  const isPop = el.hasAttribute('popover') && el.matches?.(':popover-open');
+  if (isPop) ghost.setAttribute('popover', 'manual');
+  ghost.style.cssText = [
+    'position:fixed',
+    `left:${r.left}px`,
+    `top:${r.top}px`,
+    `width:${r.width}px`,
+    `height:${r.height}px`,
+    'margin:0',
+    'box-sizing:border-box',
+    'pointer-events:none',
+    `z-index:${cs.zIndex === 'auto' ? 60 : cs.zIndex}`,
+    `background:${cs.background}`,
+    `color:${cs.color}`,
+    `border:${cs.border}`,
+    `padding:${cs.padding}`,
+    `font:${cs.font}`,
+    `display:${cs.display === 'none' ? 'block' : cs.display}`,
+    `flex-direction:${cs.flexDirection}`,
+    `align-items:${cs.alignItems}`,
+    `gap:${cs.gap}`,
+    'overflow:hidden',
+    `transform-origin:${cs.transformOrigin}`,
+  ].join(';');
+  ghost.innerHTML = el.innerHTML;
+  for (const node of ghost.querySelectorAll('[id], [role], [aria-live], [tabindex]')) {
+    node.removeAttribute('id');
+    node.removeAttribute('role');
+    node.removeAttribute('aria-live');
+    node.removeAttribute('tabindex');
+  }
+  document.body.append(ghost);
+  if (isPop) { try { ghost.showPopover(); } catch {} }
+  const endTx = el.dataset.ovFade === 'true' ? 'none' : (LEAVE_TRANSFORM[el.dataset.ovFrom] || 'none');
+  const anim = ghost.animate?.(
+    [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: endTx }],
+    { duration: outMs, easing: ease, fill: 'forwards' },
+  );
+  let timer = 0;
+  const done = () => {
+    clearTimeout(timer);
+    activeGhosts.delete(done);
+    ghost.remove();
+  };
+  activeGhosts.add(done);
+  if (anim) anim.onfinish = anim.oncancel = done;
+  timer = setTimeout(done, outMs + 60);
 }
 
 const isPageHost = (el) => !el || el === document.body || el === document.documentElement || el.id === 'main' || el.classList?.contains('page-run');
@@ -144,7 +231,7 @@ function canCoexist(a, b) {
 // prevents page turns, margin notes and caret moves without ever affecting the next press.
 let swallowTimer = 0;
 let swallowing = false;
-const SWALLOW_EVENTS = ['mousedown', 'pointerup', 'click'];
+const SWALLOW_EVENTS = ['mousedown', 'pointerup', 'pointercancel', 'click'];
 
 function disarmSwallow() {
   if (!swallowing) return;
@@ -152,23 +239,30 @@ function disarmSwallow() {
   clearTimeout(swallowTimer);
   swallowTimer = 0;
   for (const type of SWALLOW_EVENTS) removeEventListener(type, swallowHandler, true);
+  removeEventListener('blur', disarmSwallow);
 }
 
 function swallowHandler(e) {
+  if (isRealControl(e.target)) { disarmSwallow(); return; }
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
-  if (e.type === 'click') disarmSwallow();
+  if (e.type === 'click' || e.type === 'pointercancel') {
+    disarmSwallow();
+  } else if (e.type === 'pointerup') {
+    clearTimeout(swallowTimer);
+    swallowTimer = setTimeout(disarmSwallow, 150);
+  }
 }
 
 function armSwallow() {
   disarmSwallow();
   swallowing = true;
   for (const type of SWALLOW_EVENTS) addEventListener(type, swallowHandler, true);
-  swallowTimer = setTimeout(disarmSwallow, 400);
+  addEventListener('blur', disarmSwallow);
 }
 
-addEventListener('pointerdown', (e) => {
+if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) => {
   disarmSwallow();
   prune();
   if (!stack.length) return;
@@ -243,6 +337,7 @@ export function registerOverlay({
 
   const api = {
     open({ from = null, trigger: nextTrigger, pageFocus: nextPageFocus } = {}) {
+      clearGhosts();
       prune();
       if (nextTrigger !== undefined) entry.trigger = nextTrigger;
       if (nextPageFocus !== undefined) entry.pageFocus = nextPageFocus;
