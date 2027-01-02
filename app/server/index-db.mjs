@@ -38,7 +38,7 @@ import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
 
-export const SCHEMA_VERSION = 16; // per-chapter body page-shape stats (prose/verse/headings/pictures without footnotes)
+export const SCHEMA_VERSION = 17; // per-chapter body page-shape stats incl. letters, quotes, speeches, tables, and picture margins
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -577,8 +577,35 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
   {
+    // Match reader/set.js cutVerse() so long wrapped verse lines (e.g. Leaves of Grass) are joined before counting.
+    const CV_FULL = 60, CV_SMALL = /^\s*[^\p{L}]?\p{Ll}/u;
+    const cvText = (l) => (typeof l === 'string' ? l : (l?.text || ''));
+    const cvIn = (l) => (typeof l === 'object' && l?.indent) || 0;
+    const cvOver = (ls) => {
+      const out = [];
+      for (let i = 1; i < ls.length; i++) {
+        const is = cvIn(ls[i]), was = cvIn(ls[i - 1]);
+        if (is > was || (is && is === was && out.includes(i - 1))) {
+          const nextW = /^\S*/.exec(cvText(ls[i]).trim())[0].length;
+          if (cvText(ls[i - 1]).length + 1 + nextW > CV_FULL) out.push(i);
+        }
+      }
+      return out;
+    };
+    let cvSet = 0, cvOverN = 0, cvLow = 0;
+    for (const b of blocks) {
+      if (Array.isArray(b?.lines)) {
+        const cut = cvOver(b.lines);
+        cvOverN += cut.length;
+        cvLow += cut.filter((idx) => CV_SMALL.test(cvText(b.lines[idx]))).length;
+        cvSet += b.lines.filter((l, idx) => idx && cvIn(l) > cvIn(b.lines[idx - 1])).length;
+      }
+    }
+    const isCutVerse = cvLow > 0 && cvOverN >= cvSet * 0.8;
+    const cvGoesOver = (ls) => new Set(cvOver(ls).filter((idx) => CV_SMALL.test(cvText(ls[idx])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(cvText(ls[idx - 1]))));
+
     let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
-    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0, extraFixedLines = 0;
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (!b || b.duplicateTitle) continue;
@@ -592,29 +619,82 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
           const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
           const form = b.width / b.height;
           const estW = Math.min(600, picW, 740 * form);
-          const estH = estW / form + (b.caption ? 36 : 0);
-          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+          const estH = estW / form + (b.caption ? 38 : 0) + 64;
+          bodyPicPct += estH >= 640 ? 100 : Math.max(24, Math.round((estH / 800) * 100));
         } else {
-          bodyPicPct += 72;
+          bodyPicPct += 76;
         }
       } else if (b.kind === 'table' || Array.isArray(b.rows)) {
-        bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
+        const hdrs = Array.isArray(b.headers) ? b.headers : [];
+        const rows = Array.isArray(b.rows) ? b.rows : [];
+        const allRows = [...hdrs, ...rows];
+        if (!allRows.length) {
+          bodyTableRows += 2;
+        } else {
+          for (const r of allRows) {
+            bodyTableRows += 1;
+            const cells = Array.isArray(r) ? r : [r];
+            const rowChars = cells.reduce((s, c) => s + String(c ?? '').length + 2, 0);
+            if (rowChars > 68) bodyTableRows += Math.ceil(rowChars / 68) - 1;
+          }
+        }
+        extraFixedLines += 2 + (b.caption ? 1 : 0);
       } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
         bodyStanzas++;
         const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        const joined = [];
+        const over = isCutVerse && Array.isArray(b.lines) ? cvGoesOver(b.lines) : null;
         for (let k = 0; k < ls.length; k++) {
-          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          const s = cvText(ls[k]);
+          if (over?.has(k) && joined.length) {
+            joined[joined.length - 1] += ' ' + s.trim();
+          } else {
+            joined.push(s);
+          }
+        }
+        for (let k = 0; k < joined.length; k++) {
+          const s = joined[k];
           if (!s.trim()) continue;
           bodyVerseLines++;
           if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
           if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);
         }
+      } else if (b.kind === 'letter') {
+        const rawLines = String(b.text || '').split('\n');
+        const trimmedSet = new Set(rawLines.map((l) => l.trim()).filter(Boolean));
+        const pushLetterLine = (t) => {
+          if (t.length <= 40) {
+            extraFixedLines += 1;
+          } else {
+            bodyParas++;
+            bodyChars += Math.round(t.length * 1.06);
+          }
+        };
+        for (const l of rawLines) {
+          const t = l.trim();
+          if (!t) { extraFixedLines += 1; continue; }
+          pushLetterLine(t);
+        }
+        for (const key of ['dateline', 'salutation', 'signature']) {
+          for (const v of String(b[key] || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+            if (!trimmedSet.has(v)) pushLetterLine(v);
+          }
+        }
+        extraFixedLines += 1.5;
+      } else if (b.kind === 'quote' || b.type === 'blockquote') {
+        bodyParas++;
+        bodyChars += Math.round(String(b.text || '').length * 1.05);
+        extraFixedLines += 1 + (b.attribution ? 1 : 0);
+      } else if (b.kind === 'speech') {
+        const sp = (b.speaker ? String(b.speaker) + ' ' : '') + String(b.text || '');
+        bodyParas++;
+        bodyChars += Math.round(sp.length * 1.04);
       } else {
         bodyParas++;
         bodyChars += String(b.text || '').length;
       }
     }
-    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct, Math.round(extraFixedLines)];
     while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
     extraText.ps = ps;
   }

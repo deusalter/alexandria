@@ -14,8 +14,8 @@ import {
 } from './places/book-pages-count.js';
 import { registerBookPageModel } from './found-headings.js';
 import { hand } from './hand.js';
-import { chosenFace, family } from './typefaces.js';
-import { scale, textZoom } from './scale.js';
+import { chosenFace, easier, family } from './typefaces.js';
+import { fitScale, scale, textZoom } from './scale.js';
 import { state } from './state.js';
 
 const POS_CACHE = new Map();
@@ -309,9 +309,26 @@ registerBookPageModel(createBookPageModel, {
 
 const SAMPLE_TEXT = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const FONT_METRICS_CACHE = new Map();
+if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => { FONT_METRICS_CACHE.clear(); });
+}
 
 function readerWidth() {
+  if (typeof document === 'undefined') return innerWidth;
+  const html = document.documentElement;
+  if (html.dataset.nav === 'left' && Boolean(store.get('nav.keep.reader', false)) && innerWidth >= 900 * textZoom()) {
+    const head = document.getElementById('head');
+    const rw = head ? Math.round(head.getBoundingClientRect().width) : 0;
+    if (rw >= 180 && rw < innerWidth - 300) return innerWidth - rw;
+  }
   return innerWidth;
+}
+
+function readingEdge(workId) {
+  const t = store.get('type', {});
+  const face = chosenFace(store, 'reading', workId);
+  if (easier(face)) return store.get('face.alignment.' + face, 'ragged');
+  return t.edge || 'even';
 }
 
 function readingFontFamily(workId) {
@@ -325,6 +342,7 @@ function readingFontFamily(workId) {
 /** Measure average char width ratio and justified word-spacing adjustment matching reader/flow.js geometry(). */
 function measureFontMetrics(workId) {
   if (typeof document === 'undefined' || !document.body) return { avgRatio: 0.455, close: 0 };
+  fitScale();
   const t = store.get('type', {}), tune = hand.layout.tune || {};
   const size = tune.size ?? t.size ?? 20;
   const read = Math.round(size * scale * textZoom() * 2) / 2;
@@ -372,9 +390,10 @@ function isMacLights() {
 
 configureCounts(
   id => {
+    fitScale();
     const t = store.get('type', {}), tune = hand.layout.tune || {};
     return [readerWidth(), innerHeight, scale * textZoom(), tune.size ?? t.size ?? 20,
-      tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, t.edge || 'even',
+      tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, readingEdge(id),
       chosenFace(store, 'reading', id), document.documentElement.dataset.theme, !!t.ownChars, !!t.ownSize];
   },
   row => api('PUT', '/api/book-pages', row, { keepalive: true }),
@@ -510,6 +529,8 @@ export function scheduleQuietSample(w) {
       quietRunning = true;
       QUIET_INFLIGHT.add(key);
       try {
+        if (document.fonts?.ready) await document.fonts.ready;
+        if (state.route?.surface === 'reader' || countKey(w) !== key) return;
         const box = pageBoxOf(w);
         const fontFamily = readingFontFamily(w.id);
         const indices = pickSampleIndices(chapters);
