@@ -384,4 +384,65 @@ await check('existing draft chapters offer Plan with a roomy non-overlapping edi
   await p.close();
 });
 
+await check('dashboard: status without Step back omits "null", Enter on a part tab keeps focus, double-pressing + New chapter adds one, and typing a letter goes on in the chapter', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Part I · Ebb' }, { n: 2, title: 'Part II · Flood' }],
+    chapters: [
+      { n: 1, part: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, part: 2, title: 'The Salt Tally', text: 'Hale lifted the third sluice before noon.' },
+    ],
+  });
+  const p = await openTable(a);
+
+  // 1. Enter on a part tab switches parts AND keeps keyboard focus on that tab
+  const part1Tab = p.locator('.tb-part-tab', { hasText: 'Part I · Ebb' });
+  await part1Tab.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.tb-sheet[data-n="1"]');
+  const focusedTab = await p.evaluate(() => ({
+    isTab: document.activeElement?.classList.contains('tb-part-tab'),
+    selected: document.activeElement?.getAttribute('aria-selected'),
+    text: document.activeElement?.textContent || '',
+  }));
+  equal(focusedTab.isTab, true, 'Enter on a part tab keeps focus on the part tab');
+  equal(focusedTab.selected, 'true', 'Focused part tab is selected');
+  ok(focusedTab.text.includes('Part I · Ebb'), 'Focus stayed on Part I tab');
+
+  // 2. Double-pressing + New chapter adds only ONE chapter, even when the PUT is delayed
+  let putCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+    if (route.request().method() === 'PUT') {
+      putCount++;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await route.continue();
+  });
+  const addBtn = p.locator('.tb-add-chapter');
+  await addBtn.dblclick();
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 2);
+  await p.waitForTimeout(300);
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT');
+  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter');
+
+  // 3. Status message without Step back never appends the literal word "null"
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full.' }) }) : route.continue()));
+  await p.click('.tb-add-chapter');
+  await p.waitForSelector('.tb-status:not([hidden])');
+  const statusText = await p.locator('.tb-status').textContent();
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  ok(!statusText.includes('null'), `status without Step back must not contain "null" (got "${statusText}")`);
+
+  // 4. Typing a letter on the dashboard goes on in the open chapter (including fast follow-up letters like "t")
+  await p.locator('.tb-title-text').click();
+  await p.keyboard.press('S');
+  await p.keyboard.press('t');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForFunction(() => (window.AX?.state?.page?.view?.state?.doc?.toString() || '').includes('noon.St'));
+  const doc = await p.evaluate(() => window.AX.state.page.view.state.doc.toString());
+  ok(doc.includes('before noon.St'), 'typing letters on the dashboard opens the chapter and appends them');
+  await p.close();
+});
+
 await t.finish();
