@@ -422,7 +422,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -441,7 +442,6 @@ function agents(host) {
           'data-agent': id,
           'aria-pressed': String(onNow),
           onclick: () => {
-            if (!onNow && !usable.length) showAll = true;
             touched.add(id);
             setAgentTaken(id, !onNow, found);
             drawRows();
@@ -497,16 +497,6 @@ function agents(host) {
     }
   }
 
-  away = comingBack(async () => {
-    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
-    try {
-      const now = await fetchAgents({ force: true });
-      if (!list.isConnected) return;
-      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
-      const next = now.filter(x => x.installed).map(x => x.id).join();
-      if (prev !== next) redraw();
-    } catch {}
-  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;

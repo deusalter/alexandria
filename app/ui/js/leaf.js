@@ -568,8 +568,12 @@ export function openLeaf(o = {}) {
       if (isSpread) {
         const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
         const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
-        const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
-        const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
+        const edgeLeft = leftRects.length
+          ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left))
+          : (rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left);
+        const edgeRight = rightRects.length
+          ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right))
+          : (rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right);
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
         if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
@@ -598,9 +602,9 @@ export function openLeaf(o = {}) {
         el.style.width = mw + 'px';
         const pinTop = Math.max(box.top, anc.top);
         const belowPin = box.bottom - pinTop;
-        const marginCap = belowPin >= Math.round(COMFORT_H * sc)
+        const marginCap = !o.fullHeight && belowPin >= Math.round(COMFORT_H * sc)
           ? Math.min(boxH, Math.floor(belowPin))
-          : boxH;
+          : fullCap;
         const snapped = applyMaxHeight(marginCap, sc);
         const actualH = Math.min(el.offsetHeight || naturalH, snapped);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
@@ -616,30 +620,6 @@ export function openLeaf(o = {}) {
         syncScrollFade();
         syncMarginAside();
         return;
-      }
-      if (o.preferFacing && isSpread) {
-        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
-        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
-        if (fRight - fLeft >= MIN_W) {
-          el.classList.remove('is-narrow');
-          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
-          el.style.width = fw + 'px';
-          const snapped = applyMaxHeight(fullCap, sc);
-          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-          const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
-          const x = Math.round(ancOnLeft ? fLeft + inset : fRight - fw - inset);
-          const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-          el.style.left = x + 'px';
-          el.style.top = y + 'px';
-          el.dataset.side = 'facing';
-          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
-          el.style.setProperty('--lf-oy', '0%');
-          el.style.setProperty('--lf-from-y', '-6px');
-          chosenSide = 'facing';
-          if (populated) sideLocked = true;
-          syncScrollFade();
-          return;
-        }
       }
     }
 
@@ -969,12 +949,36 @@ export function openLeaf(o = {}) {
       if (cur) syncMarginAside();
     });
   };
-  const onDocFocusOut = () => {
+  let pointerInLeaf = false;
+  let releaseTimer = 0;
+  const onLeafPointerDown = () => {
+    pointerInLeaf = true;
+    clearTimeout(releaseTimer);
+    const done = () => {
+      window.removeEventListener('pointerup', done, true);
+      window.removeEventListener('pointercancel', done, true);
+      clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        pointerInLeaf = false;
+        if (!isOpen || !el.isConnected || !dodgedForFocus) return;
+        if (focusedMarginItem() || el.contains(document.activeElement)) return;
+        dodgedForFocus = false;
+        place({ refit: true });
+      }, 0);
+    };
+    window.addEventListener('pointerup', done, true);
+    window.addEventListener('pointercancel', done, true);
+  };
+  el.addEventListener('pointerdown', onLeafPointerDown, true);
+
+  const onDocFocusOut = (e) => {
     if (!isOpen || !el.isConnected) return;
+    // Do not move a dodged leaf back while the pointer is pressing a control inside it or focus moves into it.
+    if (pointerInLeaf || el.contains(e?.relatedTarget) || el.contains(document.activeElement)) return;
     cancelAnimationFrame(focusRaf);
     focusRaf = requestAnimationFrame(() => {
       focusRaf = 0;
-      if (!isOpen || !el.isConnected) return;
+      if (!isOpen || !el.isConnected || pointerInLeaf || el.contains(document.activeElement)) return;
       const cur = focusedMarginItem();
       watchFocus(cur);
       if (!cur && dodgedForFocus) {
@@ -1005,6 +1009,8 @@ export function openLeaf(o = {}) {
     focusRO?.disconnect();
     cancelAnimationFrame(focusRaf);
     cancelAnimationFrame(railRaf);
+    clearTimeout(releaseTimer);
+    el.removeEventListener('pointerdown', onLeafPointerDown, true);
     document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();
     headElRef?.removeEventListener('transitionend', onHeadTransition);

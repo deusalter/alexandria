@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
 import { solveFold, LEAF_TIMING } from '../ui/reader/leaf.js';
+import { makePageWheel } from '../ui/js/wheel.js';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -316,6 +317,115 @@ await check('every discrete mouse-wheel notch counts (2 notches = 2 pages, 3 = 3
   });
   await settled();
   equal(await sheetOf(), 6, 'fast decaying trackpad flick turns only one page');
+
+  // Return to sheet 1 so the remaining live checks stay inside chapter 42 on every font.
+  await p.evaluate(async () => {
+    while (AX.state.page.flow.place().sheet > 1) await AX.state.page.flow.turn(-1);
+  });
+  await settled();
+  equal(await sheetOf(), 1, 'returned to sheet 1');
+
+  // Six notches in a second (150 ms apart) advance six sheets.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    for (let i = 0; i < 6; i++) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, wheelDeltaY: -120, deltaMode: 0, bubbles: true, cancelable: true }));
+      if (i < 5) await new Promise((r) => setTimeout(r, 150));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 7, 'six wheel notches in a second turn six pages');
+
+  // A notch arriving while the 350 ms leaf animation is mid-turn is never lost.
+  // Wait past leaf.js's 420 ms rapid-burst cooldown so the first notch runs a full animated turn.
+  await p.waitForTimeout(460);
+  const sawActive = await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, wheelDeltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const midActive = Boolean(document.querySelector('.leaf-stage.active'));
+    run.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, wheelDeltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+    return midActive;
+  });
+  await settled();
+  ok(sawActive, 'first notch is still mid-turn when the second arrives');
+  equal(await sheetOf(), 5, 'notch mid-turn turns two pages total');
+
+  // Shift + Windows mouse wheel (horizontal deltaX with wheelDeltaX = +-120) turns one page per notch.
+  await p.waitForTimeout(260);
+  await p.evaluate(async () => {
+    const run = document.querySelector('.page-run');
+    for (const dx of [100, 100]) {
+      run.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, wheelDeltaX: -120, wheelDeltaY: 0, shiftKey: true, deltaMode: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  });
+  await settled();
+  equal(await sheetOf(), 7, 'Shift + two mouse-wheel notches turn two pages');
+});
+
+await check('wheel table: mouse notches (1/3/10 lines, non-50/60, Shift, free-spinning) vs trackpad inertia', () => {
+  const runTable = (events) => {
+    const pw = makePageWheel({ threshold: 50, cooldown: 180 });
+    let turns = 0;
+    for (const ev of events) {
+      const e = {
+        deltaX: ev.dx || 0,
+        deltaY: ev.dy || 0,
+        deltaMode: ev.mode || 0,
+        wheelDeltaX: ev.wdx ?? (ev.dx || 0),
+        wheelDeltaY: ev.wdy ?? (ev.dy || 0),
+        ctrlKey: Boolean(ev.ctrl),
+        shiftKey: Boolean(ev.shift),
+      };
+      const unit = pw.unit(e, 32, 600);
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      const raw = Math.abs(dx) > Math.abs(dy) ? e.deltaX : e.deltaY;
+      const d = pw.step(e, raw * unit, ev.t);
+      if (d) turns += d;
+    }
+    return turns;
+  };
+  const mk = (count, gapMs, opts) => Array.from({ length: count }, (_, i) => ({ t: 1000 + i * gapMs, ...opts }));
+  const table = [
+    ['one notch (Win 3-line)', mk(1, 0, { dy: 100, wdy: -120 }), 1],
+    ['two quick notches 40ms (synthetic dy=120)', mk(2, 40, { dy: 120 }), 2],
+    ['two quick notches 40ms (Win 3-line)', mk(2, 40, { dy: 100, wdy: -120 }), 2],
+    ['two quick notches 40ms (overlap dy=40, wdy=-120)', mk(2, 40, { dy: 40, wdy: -120 }), 2],
+    ['two quick notches 40ms (overlap dy=120, wdy=-360)', mk(2, 40, { dy: 120, wdy: -360 }), 2],
+    ['six notches in 1s (160ms apart)', mk(6, 160, { dy: 100, wdy: -120 }), 6],
+    ['six rapid notches (60ms apart, synthetic dy=120)', mk(6, 60, { dy: 120 }), 6],
+    ['non-50/60 notches (100,80,125,133,67,53 w/ wdy=-120)', [100, 80, 125, 133, 67, 53].map((dy, i) => ({ t: 1000 + i * 80, dy, wdy: -120 })), 6],
+    ['Windows 1 line/notch (pixel 33.33, wdy=-120)', mk(3, 80, { dy: 100 / 3, wdy: -120 }), 3],
+    ['Windows 1 line/notch @ 120% zoom (dy=40, wdy=-120)', mk(3, 80, { dy: 40, wdy: -120 }), 3],
+    ['Windows 1 line/notch (DOM_DELTA_LINE)', mk(3, 80, { dy: 1, mode: 1 }), 3],
+    ['Windows 3 lines/notch (pixel 100, wdy=-120)', mk(3, 80, { dy: 100, wdy: -120 }), 3],
+    ['Windows 3 lines/notch (DOM_DELTA_LINE)', mk(3, 80, { dy: 3, mode: 1 }), 3],
+    ['Windows 10 lines/notch (pixel 333.33, wdy=-120)', mk(3, 80, { dy: 1000 / 3, wdy: -120 }), 3],
+    ['Windows 10 lines/notch (DOM_DELTA_LINE)', mk(3, 80, { dy: 10, mode: 1 }), 3],
+    ['free-spinning discrete wheel (8 notches @ 25ms)', mk(8, 25, { dy: 100, wdy: -120 }), 8],
+    ['free-spinning overlap wheel (8 notches @ 25ms, dy=40/80)', [1, 1, 2, 1, 1, 2, 1, 1].map((m, i) => ({ t: 1000 + i * 25, dy: 40 * m, wdy: -120 * m })), 8],
+    ['free-spinning Hi-Res wheel (12x wdy=-30, dy=25 = 3 notches)', mk(12, 25, { dy: 25, wdy: -30 }), 3],
+    ['free-spinning Hi-Res coalesced (-120,-150,-180,-120 @ 25ms)', [120, 150, 180, 120].map((w, i) => ({ t: 1000 + i * 25, dy: (w * 100) / 120, wdy: -w })), 4],
+    ['free-spinning Hi-Res small flick (-60,-45,-30,-15 = -150)', [60, 45, 30, 15].map((w, i) => ({ t: 1000 + i * 25, dy: (w * 100) / 120, wdy: -w })), 1],
+    ['Shift + Win 1-line wheel (dx=33.33, wdx=-120)', mk(3, 80, { dx: 100 / 3, wdx: -120, shift: true }), 3],
+    ['Shift + Win 1-line @ 120% (dx=40, wdx=-120)', mk(3, 80, { dx: 40, wdx: -120, shift: true }), 3],
+    ['Shift + Win 3-line wheel (dx=100, wdx=-120)', mk(3, 80, { dx: 100, wdx: -120, shift: true }), 3],
+    ['Shift + Win 10-line wheel (dx=333.33, wdx=-120)', mk(3, 80, { dx: 1000 / 3, wdx: -120, shift: true }), 3],
+    ['Shift + synthetic wheel (2x @ 40ms, dx=100)', mk(2, 40, { dx: 100, shift: true }), 2],
+    ['Shift + vertical wheel (2x @ 40ms, dy=100, wdy=-120)', mk(2, 40, { dy: 100, wdy: -120, shift: true }), 2],
+    ['trackpad ramp + inertia tail (wdy=-3*dy)', [10, 24, 40, 50, 44, 38, 32, 27, 22, 18, 15, 12, 10, 8, 6, 4, 3, 2, 1].map((dy, i) => ({ t: 1000 + i * 16, dy, wdy: -3 * dy })), 1],
+    ['trackpad brisk flick + tail (wdy=-3*dy)', [92, 84, 70, 52, 36, 22, 12, 6, 2].map((dy, i) => ({ t: 1000 + i * 16, dy, wdy: -3 * dy })), 1],
+    ['trackpad brisk flick + tail (synthetic)', [92, 84, 70, 52, 36, 22, 12, 6, 2].map((dy, i) => ({ t: 1000 + i * 16, dy })), 1],
+    ['trackpad flick starting at 120 (wdy=-360) then decaying', [120, 96, 72, 48, 30, 16, 8, 3].map((dy, i) => ({ t: 1000 + i * 16, dy, wdy: -3 * dy })), 1],
+    ['trackpad flat-peak flick [40,40,36,24,12,4] @ 16ms', [40, 40, 36, 24, 12, 4].map((dy, i) => ({ t: 1000 + i * 16, dy, wdy: -3 * dy })), 1],
+    ['trackpad horizontal swipe + inertia', [18, 34, 48, 32, 18, 8, 3].map((dx, i) => ({ t: 1000 + i * 16, dx, wdx: -3 * dx })), 1],
+    ['Shift + trackpad horizontal swipe + inertia', [10, 24, 40, 32, 18, 8].map((dx, i) => ({ t: 1000 + i * 16, dx, wdx: -3 * dx, shift: true })), 1],
+  ];
+  for (const [label, events, want] of table) {
+    equal(runTable(events), want, label);
+  }
 });
 
 await check('narrow single-page turns forward and backward, and marks appear on the turning leaf', async () => {
@@ -369,7 +479,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
-  await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
+  await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
   const cdp = await p.context().newCDPSession(p);
   await cdp.send('Performance.enable');

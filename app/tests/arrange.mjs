@@ -6,7 +6,7 @@ import { startServer } from '../server/index.mjs';
 import { GRAPH_IDS, loadAllVocabs, validateDirectives } from '../server/vocab/validate.mjs';
 import { setAgentRunner, resetAgentRunner, buildArrangePrompt } from '../server/arrange.mjs';
 
-const EXPECTED_VOCABS = ['shell', 'celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
+const EXPECTED_VOCABS = ['shell', 'atlas', 'celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 
 let failed = 0;
 
@@ -87,7 +87,7 @@ async function listArrangementFiles(archiveDir) {
 
 async function main() {
   // 1. Vocab loading & worked examples
-  await check('Vocab loading: all 6 vocabs load with non-empty verbs and >= 2 examples', () => {
+  await check('Vocab loading: all 7 vocabs load with non-empty verbs and >= 2 examples', () => {
     const vocabs = loadAllVocabs();
     assert.deepEqual(Object.keys(vocabs).sort(), [...EXPECTED_VOCABS].sort());
     for (const id of EXPECTED_VOCABS) {
@@ -105,7 +105,7 @@ async function main() {
     }
   });
 
-  await check('Vocab worked examples: every example across all 6 vocabs validates cleanly', () => {
+  await check('Vocab worked examples: every example across all 7 vocabs validates cleanly', () => {
     const vocabs = loadAllVocabs();
     for (const id of EXPECTED_VOCABS) {
       const vocab = vocabs[id];
