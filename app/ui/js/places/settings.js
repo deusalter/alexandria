@@ -392,7 +392,7 @@ function look(host) {
         if (!text) continue;
         const useMark = !marked && data.mark && text.includes(data.mark);
         if (useMark) marked = true;
-        children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(text, data.mark) : [text])));
+        children.push(h('span', { class: 'look-p', dir: 'auto' }, ...(useMark ? renderWithMark(text, data.mark) : [text])));
       }
     }
     lecternBody.replaceChildren(h('span', { class: 'look-words' + (data.verse ? ' verse' : '') }, children));

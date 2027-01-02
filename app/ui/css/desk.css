@@ -426,8 +426,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .writing-page .cm-content .ed-part + .ch-plan-slot { padding-top: calc(var(--line) * .5); }
 .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); }
 .desk-host.only .ch-plan-slot:not(.is-open) { visibility: hidden; pointer-events: none; }
-.desk-host.away .ch-plan-slot:not(.is-open) { pointer-events: none; }
-.desk-host.away .ch-plan-slot:not(.is-open) > * { opacity: 0; }
+.desk-host.away .ch-plan-slot:not(.is-open) { opacity: 0; pointer-events: none; }
 .writing-page .ch-tail { display: flex; justify-content: flex-end; padding: calc(var(--line) * 1.1) 6px 0; text-indent: 0; }
 .writing-page .ch-tail-next { display: inline-flex; align-items: baseline; gap: .35em; max-width: 100%; padding: calc(3 * var(--u, 1px)) calc(6 * var(--u, 1px)); margin-inline-end: calc(-6 * var(--u, 1px)); border: 0; background: none; color: var(--ink-soft); font-family: var(--f-display); font-style: italic; font-size: var(--t-3); line-height: 1.4; text-align: end; cursor: pointer; opacity: .78; transition: color var(--m-1, 140ms) var(--ease, ease), opacity var(--m-1, 140ms) var(--ease, ease); }
 .writing-page .ch-tail-next:hover, .writing-page .ch-tail-next:focus-visible { color: var(--ink); opacity: 1; }
