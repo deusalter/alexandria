@@ -383,9 +383,9 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       await p.keyboard.press('Escape');
       await still(p);
     }
-    await selectIn(p, spread ? 'left' : 'any');
+    await selectIn(p, spread ? 'right' : 'any');
     await p.click('.selbar button:text-is("Mark")');
-    await p.waitForSelector('mark.hl');
+    await p.waitForSelector('mark.hl:not(.noted)');
     await p.evaluate(() => getSelection().removeAllRanges());
     await still(p);
     const sheet = await sheetOf(p);

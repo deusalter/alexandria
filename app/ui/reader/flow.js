@@ -2711,16 +2711,19 @@ export function makeFlow(scroller, o) {
   const near = (id, d) => order[order.indexOf(id) + d];
 
   // Scrolled: the chapter before and after stand ready, and the page under the reading line is the active one.
-  let retry = 0, besideFor = null, besideUrgent = false;
+  let retry = 0, besideFor = null, urgentPrev = false, urgentNext = false;
   const surround = (urgent = false) => {
-    if (urgent) besideUrgent = true;
+    if (urgent === 'prev') urgentPrev = true;
+    else if (urgent === 'next') urgentNext = true;
+    else if (urgent) { urgentPrev = true; urgentNext = true; }
     if (!active || type.turned || besideFor === active.id) return;
     const id = active.id;
     besideFor = id;
-    beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); }).finally(() => { if (besideFor === id) { besideFor = null; besideUrgent = false; } });
+    beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); }).finally(() => { if (besideFor === id) { besideFor = null; urgentPrev = false; urgentNext = false; } });
   };   // a neighbour that cannot be brought is tried again
-  async function waitIdleForBeside(id) {
-    while (!dead && !suspended && !type.turned && active?.id === id && !besideUrgent && userBusy()) {
+  async function waitIdleForBeside(id, dir = null) {
+    const isUrgent = () => (dir === 'prev' ? urgentPrev : dir === 'next' ? urgentNext : (urgentPrev || urgentNext));
+    while (!dead && !suspended && !type.turned && active?.id === id && !isUrgent() && userBusy()) {
       await new Promise((r) => setTimeout(r, 120));
     }
   }
@@ -2731,11 +2734,12 @@ export function makeFlow(scroller, o) {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     pruneFar(id);
-    if (next) {
-      await waitIdleForBeside(id);
+    const mountNext = async () => {
+      if (!next) return;
+      await waitIdleForBeside(id, 'next');
       if (dead || suspended || type.turned || active?.id !== id) return;
       const P = await open(next); if (dead || suspended || type.turned || active?.id !== id) return;
-      await waitIdleForBeside(id);
+      await waitIdleForBeside(id, 'next');
       if (dead || suspended || type.turned || active?.id !== id) return;
       if (!P.page.isConnected) {
         dress(P, { deferCompose: true });
@@ -2747,14 +2751,15 @@ export function makeFlow(scroller, o) {
         if (held && short > 1) shift(short); short = 0;
         if (deferred) { await yieldSlice(); await composeBeside(P, id, false); }
       }
-    }
-    if (prev) {
+    };
+    const mountPrev = async () => {
+      if (!prev) return;
       if (dead || suspended || type.turned || active?.id !== id) return;
       await yieldSlice();
-      await waitIdleForBeside(id);
+      await waitIdleForBeside(id, 'prev');
       if (dead || suspended || type.turned || active?.id !== id) return;
       const P = await open(prev); if (dead || suspended || type.turned || active?.id !== id) return;
-      await waitIdleForBeside(id);
+      await waitIdleForBeside(id, 'prev');
       if (dead || suspended || type.turned || active?.id !== id) return;
       if (!P.page.isConnected) {
         dress(P, { deferCompose: true });
@@ -2765,7 +2770,9 @@ export function makeFlow(scroller, o) {
         stay(() => settle(active));
         if (deferred) { await yieldSlice(); await composeBeside(P, id, true); }
       }
-    }
+    };
+    if (urgentPrev && !urgentNext) { await mountPrev(); await mountNext(); }
+    else { await mountNext(); await mountPrev(); }
     if (dead || suspended || type.turned || active?.id !== id) return;
     lastBesideAt = performance.now();
     pruneFar(id);
@@ -3592,9 +3599,11 @@ export function makeFlow(scroller, o) {
       // If the reader scrolls close to either chapter edge before idle surround() ran, bring the neighbour immediately so there is no gap.
       const topGap = scroller.scrollTop - active.page.offsetTop;
       const botGap = active.page.offsetTop + active.page.offsetHeight - (scroller.scrollTop + geo.H);
-      const needPrev = topGap < geo.H * 1.5 && near(active.id, -1) && !pages.get(near(active.id, -1))?.page?.isConnected;
-      const needNext = botGap < geo.H * 1.5 && near(active.id, 1) && !pages.get(near(active.id, 1))?.page?.isConnected;
-      if (needPrev || needNext) surround(true);
+      const needPrev = topGap < geo.H * 0.75 && near(active.id, -1) && !pages.get(near(active.id, -1))?.page?.isConnected;
+      const needNext = botGap < geo.H * 0.75 && near(active.id, 1) && !pages.get(near(active.id, 1))?.page?.isConnected;
+      if (needPrev && needNext) surround(true);
+      else if (needPrev) surround('prev');
+      else if (needNext) surround('next');
     }
     if (moved && active?._scrollLazy) {
       ensureViewportBandsLive(active);

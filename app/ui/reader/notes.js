@@ -154,8 +154,16 @@ export function makeNotes(o) {
           if (m.note || isEmptied(page, m)) { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev }, ka)); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
+        const hadNote = Boolean(m.note);
         if (m.draft) await create(page, m, text, ka); else { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev }, ka)); if (other()) return; m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
-        m.note = text; m.baseRev = null; m._words?.removeAttribute('data-unsaved'); clearConflict(m); kept(page, m, was, text);
+        m.note = text; m.baseRev = null; m._words?.removeAttribute('data-unsaved'); clearConflict(m);
+        if (!hadNote && text.trim()) {
+          for (const x of page.col?.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`) || []) {
+            x.classList.add('noted', 'k-note');
+            x.classList.remove('k-mark');
+          }
+        }
+        kept(page, m, was, text);
       } catch (e) {
         if (other()) return;
         const cur = e.status === 409 && e.data?.annotation;
