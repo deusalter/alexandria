@@ -16,25 +16,201 @@ const hash = s => {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0);
 };
-// Admiralty chart binding cloths: distinct hydrographic tones with >= 6:1 ink contrast day & night
+// Admiralty chart binding cloths: matte oiled-canvas & hydrographic buckram (>= 6.5:1 ink contrast day & night)
 const BIND_DAY = [
-  { bg: '#1B3A4B', ink: '#F3F1E2', trim: '#A9D5E2' }, // deep sounding navy
-  { bg: '#255A6B', ink: '#F3F1E2', trim: '#EDCF86' }, // Admiralty teal
-  { bg: '#D9CFAF', ink: '#17212B', trim: '#256278' }, // chart vellum
-  { bg: '#C9D9DC', ink: '#17212B', trim: '#256278' }, // shoal linen
-  { bg: '#374854', ink: '#F3F1E2', trim: '#D8A21E' }, // harbour slate
-  { bg: '#4E5B48', ink: '#F3F1E2', trim: '#EDCF86' }, // drying-bank olive
+  { bg: '#1B3A4B', ink: '#F3F1E2', trim: '#C6D4C2', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#2B4252' }, // deep sounding navy
+  { bg: '#21505E', ink: '#F3F1E2', trim: '#DEC88E', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#255362' }, // Admiralty teal
+  { bg: '#454842', ink: '#F4F1E4', trim: '#D6C9A5', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#3C423B' }, // chart stone slate
+  { bg: '#2E404E', ink: '#F3F1E2', trim: '#B8CED8', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#2B3E4C' }, // harbour slate
+  { bg: '#434C3B', ink: '#F3F1E2', trim: '#DEC88E', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#3B4434' }, // drying-bank olive
+  { bg: '#21334E', ink: '#F3F1E2', trim: '#B9CBE0', lbl: '#F2EBD5', lblInk: '#16202A', lblRule: '#21334E' }, // oceanic indigo
 ];
 const BIND_NIGHT = [
-  { bg: '#183444', ink: '#E6E1CF', trim: '#7CC0D6' },
-  { bg: '#1F4B5A', ink: '#E8E4D3', trim: '#D8B970' },
-  { bg: '#3A3A32', ink: '#EAE5D4', trim: '#7CC0D6' },
-  { bg: '#233A42', ink: '#E6E2D2', trim: '#7CC0D6' },
-  { bg: '#2B3A45', ink: '#E6E2D2', trim: '#D8B970' },
-  { bg: '#2E3D31', ink: '#E6E2D2', trim: '#D8B970' },
+  { bg: '#1A3446', ink: '#EBE6D4', trim: '#92B8C6', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#284354' },
+  { bg: '#1E4652', ink: '#ECE8D7', trim: '#CBB884', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#1E4652' },
+  { bg: '#3B3D39', ink: '#ECE7D6', trim: '#B5AE96', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#363A35' },
+  { bg: '#243544', ink: '#EAE5D4', trim: '#90B4C4', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#243544' },
+  { bg: '#353C31', ink: '#EAE5D4', trim: '#C4B382', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#353C31' },
+  { bg: '#1D2C44', ink: '#EAE6D7', trim: '#94AEC8', lbl: '#DDD5BD', lblInk: '#151E27', lblRule: '#1D2C44' },
 ];
-const BIND_MS = { day: { bg: '#6F244D', ink: '#F8F2F5', trim: '#EDCF86' }, night: { bg: '#5B1E3F', ink: '#F5EAF0', trim: '#E580B8' } };
+// Captain's logbook manuscripts: deep Admiralty crimson-magenta buckram with brass eyelet & ruled log lines
+const BIND_MS = {
+  day:   { bg: '#7A2049', ink: '#FAF2F6', trim: '#E5C687' },
+  night: { bg: '#6C1C41', ink: '#F6EBF1', trim: '#DFBA78' },
+};
 const bindOf = (w, night) => (String(w.id || '').startsWith('ms-') ? BIND_MS[night ? 'night' : 'day'] : (night ? BIND_NIGHT : BIND_DAY)[hash(w.kind || w.id) % BIND_DAY.length]);
+
+/** Resolve the single volume being read now from the same source as the left bar's Reader entry. */
+function activeReadingId(all, target = kit.readerTarget(null, { openedOnly: true })) {
+  const list = (all && all.length ? all : kit.A.works) || [];
+  const eligible = w => w && !w.offered && !kit.unknown(w) && !String(w.id || '').startsWith('ms-');
+  if (target?.work?.id) {
+    const hit = list.find(w => w.id === target.work.id && eligible(w));
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+/** Balanced 2-line split: shortest achievable longest line for a title split across 2 lines. */
+function twoLineMax(words, px, measure) {
+  let best = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const m = Math.max(measure(words.slice(0, k).join(' '), px), measure(words.slice(k).join(' '), px));
+    if (m < best) best = m;
+  }
+  return best;
+}
+
+/** Fit a bounded nautical chart cartouche strictly inside the spine and clearly shorter than it.
+ *  Alternates warm chart-vellum cartouches with dark engraved hairline cartouches; if a long
+ *  title cannot leave oiled buckram visible around the plate, sets it directly on the cloth. */
+function fitCartouche(book, w, b, { u, small, measure }) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim();
+  if (!spine || !span || !text) return;
+  const padY = (small ? 1.6 : 2.8) * u;
+  const padX = (small ? 1.1 : 1.8) * u;
+  const bdr = 2;
+  const sideCloth = (small ? 2.0 : 2.8) * u;
+  const maxW = b.w - 2 * sideCloth;
+  const maxH = b.label ? b.h * 0.44 : b.h * 0.62;
+  if (maxW < 10 * u || maxH < 24 * u) return;
+  const minPx = (small ? 9.5 : 10.5) * u;
+  const words = text.split(/\s+/).filter(Boolean);
+  const scales = [1, 0.93];
+  const styleClass = hash('fs-style:' + w.id) % 3 === 0 ? 'fs-engraved' : 'fs-vellum';
+
+  for (const sc of scales) {
+    const px = b.px * sc;
+    if (px < minPx) break;
+    const len = measure(text, px);
+    const plateH = Math.ceil(len * 1.04 + 2 * padY + bdr + 2);
+    const plateW = px * 1.18 + 2 * padX + bdr;
+    if (plateH <= maxH && plateW <= maxW) {
+      book.classList.add('fs-plated', styleClass);
+      if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+      spine.style.whiteSpace = 'nowrap';
+      span.style.height = '';
+      return;
+    }
+  }
+
+  if (words.length >= 2) {
+    for (const sc of scales) {
+      const px = b.px * sc;
+      if (px < minPx) break;
+      const lineLen = twoLineMax(words, px, measure);
+      const innerH = Math.ceil(lineLen * 1.10 + 3);
+      const plateH = innerH + Math.ceil(2 * padY + bdr);
+      const plateW = px * 1.18 * 2 + 2 * padX + bdr;
+      if (plateH <= maxH && plateW <= maxW) {
+        book.classList.add('fs-plated', styleClass);
+        if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+        spine.style.whiteSpace = '';
+        span.style.height = plateH + 'px';
+        return;
+      }
+    }
+  }
+}
+
+/** Paints fine horizontal ruled hydrographic log lines strictly inside the free space below a manuscript's title. */
+function makeLogLines(ys, night) {
+  const col = night ? 'rgba(229,198,135,.34)' : 'rgba(246,232,196,.42)';
+  const stops = ['transparent 0'];
+  for (const y of ys) {
+    stops.push(`transparent ${y - 0.6}px`, `${col} ${y}px`, `${col} ${y + 0.9}px`, `transparent ${y + 1.5}px`);
+  }
+  stops.push('transparent 100%');
+  return kit.h('i', {
+    class: 'fs-log-lines',
+    'data-bands': ys.join(','),
+    'aria-hidden': 'true',
+    style: { backgroundImage: `linear-gradient(180deg, ${stops.join(', ')})` },
+  });
+}
+
+/** Paints a quiet engraved nautical compass diamond strictly in the free cloth below a volume's title. */
+function makeCompassMark(w, b, free, u) {
+  const sz = Math.min(b.w - 8 * u, free.freeH * 0.48, 22 * u);
+  if (sz < 10 * u) return null;
+  const top = Math.round(free.freeTop + (free.freeH - sz) * 0.46);
+  const cx = Math.round(b.w / 2);
+  const r = sz / 2;
+  const svg = svgEl('svg', {
+    class: 'fs-compass',
+    width: Math.round(b.w),
+    height: Math.ceil(sz + 6),
+    viewBox: `0 0 ${Math.round(b.w)} ${Math.ceil(sz + 6)}`,
+    'data-bands': String(Math.round(top + r + 3)),
+    'aria-hidden': 'true',
+    style: `top:${top}px`,
+  });
+  const cy = r + 3;
+  const rw = Math.min(r * 0.88, b.w * 0.34);
+  const rh = r * 0.72;
+  const d = `M${cx} ${(cy - rh).toFixed(1)} L${(cx + rw).toFixed(1)} ${cy.toFixed(1)} L${cx} ${(cy + rh).toFixed(1)} L${(cx - rw).toFixed(1)} ${cy.toFixed(1)} Z`
+    + ` M${(cx - rw * 1.15).toFixed(1)} ${cy.toFixed(1)} H${(cx + rw * 1.15).toFixed(1)}`
+    + ` M${cx} ${(cy - rh * 1.25).toFixed(1)} V${(cy + rh * 1.25).toFixed(1)}`;
+  svg.append(svgEl('path', { d }));
+  return svg;
+}
+
+/** Engraved Admiralty chart degree scale bar along the shelf floor: alternating dark/cream-brass
+ *  degree segments, vertical sounding ticks, and magenta diamond station marks between groups. */
+function drawChartBar(at, { u, floor, width, runs, small }) {
+  const W = Math.max(1, Math.round(width));
+  const barH = (small ? 4.4 : 6.0) * u;
+  const padT = Math.ceil(2.5 * u);
+  const H = Math.ceil(barH + padT * 2);
+  const f = n => +n.toFixed(2);
+  const y0 = f(padT), y1 = f(padT + barH), ym = f(padT + barH / 2);
+  const svg = svgEl('svg', {
+    class: 'fs-scale-bar' + (small ? ' is-case' : ''),
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    style: `top:${(floor - padT).toFixed(1)}px`,
+    'aria-hidden': 'true',
+  });
+  // Outer double neatline tracks
+  svg.append(svgEl('rect', { class: 'fs-sb-bg', x: 0.5, y: y0, width: Math.max(1, W - 1), height: f(barH) }));
+  // Alternating filled degree bars (every ~28u in row mode, ~36u in case mode)
+  const segW = Math.max(14, Math.round((small ? 34 : 26) * u));
+  const count = Math.ceil(W / segW);
+  let fillD = '', tickD = '';
+  const innerY = f(y0 + barH * 0.28), innerH = f(barH * 0.44);
+  for (let i = 0; i < count; i++) {
+    const x0 = i * segW;
+    const w = Math.min(segW, W - x0);
+    if (i > 0) tickD += `M${f(x0)} ${y0}V${y1}`;
+    if (i % 2 === 0 && w > 2) {
+      fillD += `M${f(x0 + 0.5)} ${innerY}h${f(Math.max(1, w - 1))}v${innerH}h${f(-Math.max(1, w - 1))}Z`;
+    } else if (!small && w >= 12) {
+      const mid = x0 + w / 2;
+      tickD += `M${f(mid)} ${f(y0 + barH * 0.25)}V${f(y1 - barH * 0.25)}`;
+    }
+  }
+  if (fillD) svg.append(svgEl('path', { class: 'fs-sb-seg', d: fillD }));
+  if (tickD) svg.append(svgEl('path', { class: 'fs-sb-ticks', d: tickD }));
+  svg.append(svgEl('line', { class: 'fs-sb-rule', x1: 0, y1: y0, x2: W, y2: y0 }));
+  svg.append(svgEl('line', { class: 'fs-sb-rule', x1: 0, y1: y1, x2: W, y2: y1 }));
+
+  // Admiralty magenta diamond station marks at the start of each group (when multiple groups stand on the shelf)
+  if ((runs || []).length > 1) {
+    const dr = (small ? 3.0 : 4.0) * u;
+    for (let i = 1; i < runs.length; i++) {
+      const sx = Math.max(dr + 1, Math.min(W - dr - 1, runs[i].x));
+      svg.append(svgEl('path', {
+        class: 'fs-sb-station',
+        d: `M${f(sx)} ${f(ym - dr)}L${f(sx + dr)} ${ym}L${f(sx)} ${f(ym + dr)}L${f(sx - dr)} ${ym}Z`,
+      }));
+      svg.append(svgEl('circle', { class: 'fs-sb-station-dot', cx: f(sx), cy: ym, r: f(dr * 0.28) }));
+    }
+  }
+  at.append(svg);
+}
 // Procedural outer-flank coastal wash SVG (uses CSS vars so day/night switch cleanly)
 function coastSvg(side) {
   if (side === 'left') {
@@ -101,27 +277,87 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // ── Library: Admiralty chart-bound volumes standing on a graduated shelf line.
+    // ── Library: Admiralty oiled-buckram volumes with nautical chart cartouches, captain's logbook
+    // manuscripts, and an engraved Admiralty degree scale bar with magenta station diamonds.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      let cacheKey = '', cachedNowId = null;
+      const nowId = () => {
+        const works = kit.A.works || ctx.all || [];
+        const target = kit.readerTarget(null, { openedOnly: true });
+        const key = `${works.length}|${works[0]?.id || ''}|${target?.work?.id || ''}`;
+        if (key !== cacheKey) { cacheKey = key; cachedNowId = activeReadingId(works, target); }
+        return cachedNowId;
+      };
       kit.stand(el, ctx, {
         spine: { font: '500 "STIX Two Text"' }, cover: { font: 'italic 400 "STIX Two Text"' }, air: 60,
-        dress(book, w, b, { night }) {
+        dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = bindOf(w, night);
+          const pal = bindOf(w, look.night);
+          const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--fs-bg', pal.bg);
           book.style.setProperty('--fs-ink', pal.ink);
           book.style.setProperty('--fs-trim', pal.trim);
+          if (pal.lbl) {
+            book.style.setProperty('--fs-lbl-bg', pal.lbl);
+            book.style.setProperty('--fs-lbl-ink', pal.lblInk);
+            book.style.setProperty('--fs-lbl-rule', pal.lblRule);
+          }
           if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
           const own = b.face && kit.hasPicture(w);
           if (!own) {
-            book.prepend(h('i', { class: 'fs-band-top', 'aria-hidden': 'true' }), h('i', { class: 'fs-band-bot', 'aria-hidden': 'true' }));
-            if (b.face) book.prepend(h('i', { class: 'fs-neat-cover', 'aria-hidden': 'true' }));
+            if (!mine) {
+              book.prepend(h('i', { class: 'fs-band-top', 'aria-hidden': 'true' }), h('i', { class: 'fs-band-bot', 'aria-hidden': 'true' }));
+              if (b.face) {
+                book.prepend(h('i', { class: 'fs-neat-cover', 'aria-hidden': 'true' }));
+              } else if (!b.flat && !w.offered) {
+                fitCartouche(book, w, b, look);
+                if (!b.label) {
+                  const plated = book.classList.contains('fs-plated');
+                  const free = kit.spineFreeBand(book, b, look, {
+                    padY: plated ? (look.small ? 3 : 5) * look.u : 0,
+                    gap: (look.small ? 8 : 12) * look.u,
+                    bottomReserve: (look.small ? 11 : 16) * look.u,
+                  });
+                  if (free.freeH >= (look.small ? 26 : 36) * look.u && b.w >= (look.small ? 20 : 24) * look.u && hash('fs-cmp:' + w.id) % 2 === 0) {
+                    const mark = makeCompassMark(w, b, free, look.u);
+                    if (mark) book.prepend(mark);
+                  }
+                }
+              }
+            } else if (!b.face && !b.flat && !w.offered) {
+              // Captain's logbook manuscript: brass eyelet near head (when room allows) & ruled log lines strictly below lettering
+              const baseFree = kit.spineFreeBand(book, b, look, {
+                gap: (look.small ? 8 : 11) * look.u,
+                bottomReserve: (look.small ? 10 : 14) * look.u,
+              });
+              let extraTop = 0;
+              const eyeletClear = Math.round(22 * look.u);
+              if (!look.small && b.h >= 120 * look.u && b.w >= 17 * look.u && baseFree.freeH >= 32 * look.u) {
+                const sp = book.querySelector('.st-spine');
+                if (sp) {
+                  extraTop = Math.max(0, eyeletClear - baseFree.textTop);
+                  sp.style.paddingInlineStart = eyeletClear + 'px';
+                  book.prepend(h('i', { class: 'fs-eyelet', 'aria-hidden': 'true' }));
+                }
+              }
+              const freeTop = baseFree.freeTop + extraTop;
+              const freeH = Math.max(0, baseFree.freeBot - freeTop);
+              const minStep = (look.small ? 10 : 13) * look.u;
+              if (freeH >= minStep * 1.4) {
+                const count = Math.min(look.small ? 3 : 5, Math.max(2, Math.floor(freeH / minStep)));
+                const step = freeH / (count + 1);
+                const ys = Array.from({ length: count }, (_, i) => Math.round(freeTop + step * (i + 1)));
+                book.prepend(makeLogLines(ys, look.night));
+              }
+            } else if (b.face) {
+              book.prepend(h('i', { class: 'fs-neat-cover', 'aria-hidden': 'true' }));
+            }
           }
-          if (far(w) > 0) book.append(h('i', { class: 'fs-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
-          if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'fs-now', 'aria-hidden': 'true' }));
+          if (far(w) > 0 && !mine) book.append(h('i', { class: 'fs-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          if (!mine && w.id === nowId()) book.append(h('i', { class: 'fs-now', 'aria-hidden': 'true' }));
         },
-        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'fs-shelf-rule', style: { top: floor + 'px' } })); },
+        row: (at, look) => { if (!ctx.plate && !ctx.alone) drawChartBar(at, look); },
       });
     },
 

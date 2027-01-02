@@ -265,15 +265,39 @@ try {
     const touchedCam = await f.evaluate(() => ({ ...window.graph.atlas.cam }));
 
     releaseFresh();
-    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 20000 });
+    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving, null, { timeout: 20000 });
     await page.waitForTimeout(250);
-    const afterCam = await f.evaluate(() => ({ ...window.graph.atlas.cam }));
+    const after = await f.evaluate(() => ({ cam: { ...window.graph.atlas.cam }, tidied: window.graph.atlas.tidied }));
 
-    assert.ok(Math.abs(afterCam.k - touchedCam.k) < 0.001, `camera zoom moved after user touched it (${touchedCam.k} -> ${afterCam.k})`);
-    assert.ok(Math.hypot(afterCam.x - touchedCam.x, afterCam.y - touchedCam.y) < 1, `camera position moved after user touched it`);
+    assert.ok(Math.abs(after.cam.k - touchedCam.k) < 0.001, `camera zoom moved after user touched it (${touchedCam.k} -> ${after.cam.k})`);
+    assert.ok(Math.hypot(after.cam.x - touchedCam.x, after.cam.y - touchedCam.y) < 1, `camera position moved after user touched it`);
+    assert.equal(after.tidied, false, 'tidy pass must defer to the next opening when the person touched the view during loading');
     const placesPath = path.join(dir, '.alexandria', 'graph', 'atlas-places.json');
-    await waitFor(() => fs.existsSync(placesPath), 6000);
+    const deferredPlaces = await waitFor(() => {
+      if (!fs.existsSync(placesPath)) return null;
+      try { return JSON.parse(fs.readFileSync(placesPath, 'utf8')); } catch { return null; }
+    }, 6000);
+    assert.ok(deferredPlaces && deferredPlaces.tidied !== true, 'deferred tidy must not be recorded as tidied: true');
     await ctx.close();
+
+    // Next untouched opening completes the deferred tidy pass and persists tidied: true.
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx2, srv);
+    const page2 = await ctx2.newPage();
+    await page2.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await page2.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const f2 = await (await page2.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await f2.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 20000 });
+    const tidiedPlaces = await waitFor(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(placesPath, 'utf8'));
+        return j && j.tidied === true ? j : null;
+      } catch {
+        return null;
+      }
+    }, 6000);
+    assert.ok(tidiedPlaces?.tidied === true, 'next untouched opening must finish deferred tidy and save tidied: true');
+    await ctx2.close();
   });
 
   await runner.check('with folders folded and kept tidied places, view does not step out when full graph arrives', async () => {

@@ -77,9 +77,14 @@ export function makeDrawerNotes(o) {
       total = Number(res.total || 0);
       loaded = true;
       o.onCount?.(total);
-      if (total > 0 && openFolders.size === 0 && folders.length > 0 && folders.length <= 4) {
-        const firstLiving = sortedFolders().find((f) => f.tier < 2);
-        if (firstLiving && firstLiving.count <= 40) { openFolders.add(firstLiving.key); loadFolder(firstLiving.key); }
+      if (total > 0 && openFolders.size === 0 && folders.length > 0) {
+        const living = sortedFolders().filter((f) => f.tier < 2);
+        if (total <= 20 && living.length <= 5 && living.some((f) => parseLooseKey(f.key))) {
+          for (const f of living) { openFolders.add(f.key); loadFolder(f.key); }
+        } else if (folders.length <= 4) {
+          const firstLiving = living[0];
+          if (firstLiving && firstLiving.count <= 40) { openFolders.add(firstLiving.key); loadFolder(firstLiving.key); }
+        }
       } else {
         for (const k of [...openFolders]) if (!folderNotes.has(k)) loadFolder(k);
       }

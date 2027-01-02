@@ -167,6 +167,8 @@ html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas {
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
 .page.library > .shelf.m-shelf, .page.library .lib-shelf-pane > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
 .shelf.m-shelf[data-mode=row], .shelf.m-shelf[data-mode=faces] { overflow: hidden; }
+.page.library .lib-shelf-pane > .shelf.m-shelf[data-pan=true] { overflow-x: auto; overflow-y: hidden; }
+.page.library .lib-shelf-pane > .shelf.m-shelf[data-pan=true][data-scrolls=true] { overflow-y: auto; }
 .m-shelf { padding: 0 var(--edge); } .m-stage, .m-row { position: relative; }
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
 .m-book { position: absolute; left: 0; top: 0; color: #F6F0E2; cursor: pointer; }
@@ -192,6 +194,7 @@ html[data-theme=mordant][data-light=night] .st-bound { --bk-edge: #7d7360; --bk-
 .m-book.flat[aria-selected=true] { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent), inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
+.m-shelf .shelf-pin-name { font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
 
 /* People: the lines are the vines here */
 html[data-theme=mordant] .writing-page.names .m-vine { display: none; }

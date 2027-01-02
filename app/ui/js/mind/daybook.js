@@ -535,7 +535,7 @@ async function follow(target, triggerEl = null) {
       act: () => go(b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId)),
     }));
     if (triggerEl?.isConnected) openMenu(triggerEl, items, { label: 'Choose a book' });
-    else items[0].act();
+    else if (location.hash.startsWith('#human-memory')) openMenu(null, items, { label: 'Choose a book' });
   }
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);

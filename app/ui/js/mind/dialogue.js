@@ -51,6 +51,7 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     modelSlot = h('div', { class: 'dl-model-slot', hidden: true }),
+    failedRow = h('div', { class: 'dl-failed-draft', role: 'status', hidden: true }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
     way = h('div', { hidden: true }),
@@ -76,6 +77,7 @@ export function dialogue(act) {
     title,
     said,
     form,
+    failedRow,
     who,
     modelSlot,
     beside,
@@ -111,7 +113,7 @@ export function dialogue(act) {
   const submit = e => {
     if (e) e.preventDefault();
     const words = line.value.trim();
-    if (!words) line.focus();
+    if (!words) line.focus({ preventScroll: true });
     else if (now.slip) now.slip.off();
     else if (!running() && act.send(words)) {
       moreOpen = false;
@@ -429,6 +431,7 @@ export function dialogue(act) {
     const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    if (t.status === 'stopped') body.append(h('p', { class: 'dl-stopped label' }, 'Stopped.'));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
     const otherButtons = !t.shut && !t.leftOut && retryOthers.length
@@ -468,14 +471,14 @@ export function dialogue(act) {
   }
   function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
-    if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
+    if (!now.out && i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
         h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
           unfolded.add(key);
           draw();
         },
-        { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
+        { class: 'dl-fold mk-you', 'aria-expanded': 'false', title: 'Show earlier answer' },
       );
     const isLast = i === all.length - 1;
     const crux = isLast && x.answers.length > 1 && now.crux;
@@ -525,7 +528,7 @@ export function dialogue(act) {
           place,
           agentList,
           inlineHost: inLeaf ? modelSlot : null,
-          onPick: () => { draw({}); line.focus(); },
+          onPick: () => { draw({}); line.focus({ preventScroll: true }); },
           onClose: () => { modelSlot.hidden = true; act.grown?.(); },
         });
         act.grown?.();
@@ -535,12 +538,12 @@ export function dialogue(act) {
         draw(pick(id));
         act.chosen?.();
         now.slip?.look();
-        line.focus();
+        line.focus({ preventScroll: true });
       },
       together: several && (() => {
         closeModelPicker(false);
         draw({ two: now.two ? null : choice });
-        line.focus();
+        line.focus({ preventScroll: true });
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
@@ -570,6 +573,24 @@ export function dialogue(act) {
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
+    const fd = !now.turns.length && !now.slip && !busy ? now.failedDraft : null;
+    failedRow.hidden = !fd;
+    if (fd) {
+      const detail = fd.shut
+        ? act.named(fd.shut) + ' is private.'
+        : fd.leftOut
+          ? `${fd.leftOut.label || 'This'} is left out for this book.`
+          : fd.error
+            ? whyNow(fd.error, fd.at)
+            : '';
+      const msg = detail && /\bfail/i.test(detail) ? detail : detail ? `Last answer failed — ${detail}` : 'Last answer failed.';
+      failedRow.replaceChildren(
+        h('span', { class: 'dl-failed-draft-msg' }, msg),
+        act.retryFailed ? button('Retry', () => act.retryFailed(), { class: 'mbt dl-retry-draft' }) : null,
+      );
+    } else {
+      failedRow.replaceChildren();
+    }
     way.hidden = !now.shut || !now.notice;
     way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();
