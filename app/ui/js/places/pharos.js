@@ -8,7 +8,9 @@ import { mountPharosSetup } from '../pharos/setup.js';
 import { createPharosStations } from '../pharos/stations.js';
 import { createPharosSunrise } from '../pharos/sunrise.js';
 import { behind, leftOff } from '../router.js';
+import { state } from '../state.js';
 import { store } from '../store.js';
+import { lightFor, wear } from '../themes.js';
 
 const STILL_TIMES = [0.9, 4.2, 9.5]; // 0: dark + spark, 1: fire + light on sea, 2: light + Alexandria
 
@@ -19,8 +21,11 @@ export function mount(main, route, ctx) {
 
   const canvas = h('canvas', { class: 'ph-canvas', 'aria-hidden': 'true' });
   const title = h('h1', { class: 'ph-title', style: { opacity: '0' } }, 'Alexandria');
-  const skip = h('button', { type: 'button', class: 'ph-skip', onclick: () => leave({ skipped: true }) }, 'Skip');
-  const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos' }, canvas, title, skip);
+  const backBtn = h('button', { type: 'button', class: 'ph-back', 'aria-label': 'Back', hidden: true, onclick: () => stepBack() }, '←');
+  const skip = h('button', { type: 'button', class: 'ph-skip', title: 'Skip this step', onclick: () => skipStation() }, 'Next');
+  const leaveBtn = h('button', { type: 'button', class: 'ph-leave', title: 'Enter Alexandria now (reopen Welcome anytime in Settings)', onclick: () => leave({ skipped: true }) }, 'Skip welcome');
+  const nav = h('div', { class: 'ph-nav' }, skip, leaveBtn);
+  const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos' }, canvas, title, backBtn, nav);
   main.append(root);
 
   const noteProgress = (step) => {
@@ -32,12 +37,23 @@ export function mount(main, route, ctx) {
     if (!fromSettings) { store.set('pharos.done', true); store.set('pharos.at', null); }
   };
 
+  let arrivalTimer = 0;
+  const softArrival = () => {
+    if (reduced) return;
+    clearTimeout(arrivalTimer);
+    document.body.classList.remove('pharos-arriving');
+    void document.body.offsetWidth;
+    document.body.classList.add('pharos-arriving');
+    arrivalTimer = setTimeout(() => { document.body.classList.remove('pharos-arriving'); }, 520);
+  };
+
   const leave = ({ skipped = false, toLibrary = false } = {}) => {
     if (stations?.saving) return;
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
     }
+    softArrival();
     if (toLibrary) { ctx.go('#library', { replace: true }); return; }
     if (behind()) ctx.back();
     else ctx.go(leftOff() || '#library', { replace: true });
@@ -71,12 +87,61 @@ export function mount(main, route, ctx) {
       const inArrival = phase === 'night' && stations.active === 0;
       title.style.opacity = inArrival ? String(info.nameAlpha.toFixed(3)) : '0';
       title.toggleAttribute('aria-hidden', !inArrival || info.nameAlpha < 0.05);
-      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 10.6) {
+      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 11.4) {
         autoEntered = true;
         stations.enter(1);
       }
     },
   });
+
+  const syncChrome = () => {
+    const inSetup = phase === 'setup';
+    const inSunrise = phase === 'sunrise';
+    backBtn.hidden = inSetup || (phase === 'night' && stations.active < 2);
+    nav.hidden = inSetup;
+    skip.hidden = inSetup || inSunrise;
+    leaveBtn.hidden = inSetup;
+  };
+
+  const skipStation = () => {
+    if (stations?.saving) return;
+    if (phase === 'sunrise') { enterSetup(); return; }
+    if (phase !== 'night') return;
+    autoEntered = true;
+    if (stations.active === 0) stations.enter(1);
+    else if (stations.active === 1) stations.enter(2);
+    else if (stations.active === 2) stations.enter(3);
+    else if (stations.active === 3) enterSunrise();
+  };
+
+  const stepBack = () => {
+    if (stations?.saving) return;
+    if (phase === 'setup') {
+      setup?.destroy(); setup = null;
+      document.body.classList.remove('in-pharos-setup');
+      document.body.classList.add('in-pharos');
+      root.classList.remove('is-setup');
+      canvas.hidden = false;
+      title.hidden = false;
+      window.dispatchEvent(new Event('resize'));
+      enterSunrise();
+      return;
+    }
+    if (phase === 'sunrise') {
+      sunrise?.destroy(); sunrise = null;
+      sunriseWrap?.remove(); sunriseWrap = null;
+      phase = 'night';
+      canvas.hidden = false;
+      title.hidden = false;
+      if (reduced) scene.renderAt(9.5);
+      else scene.start(9.5);
+      stations.enter(3);
+      syncChrome();
+      return;
+    }
+    if (phase === 'night' && stations.active === 3) stations.enter(2);
+    else if (phase === 'night' && stations.active === 2) stations.enter(1);
+  };
 
   const enterSetup = () => {
     phase = 'setup';
@@ -87,17 +152,28 @@ export function mount(main, route, ctx) {
     stations.enter(0);
     canvas.hidden = true;
     title.hidden = true;
-    skip.hidden = true;
+    syncChrome();
+    // On a fresh first run with no chosen light, open Setup in the light of the computer without remounting Pharos.
+    const urlHasLight = new URLSearchParams(location.search).has('light');
+    if (!fromSettings && !urlHasLight && store.get('light', null) === null && store.get('light.computer', null) === null) {
+      if (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
+        store.set('light.computer', true);
+        wear(state.theme, lightFor(state.theme));
+      }
+    }
+    const wasNight = document.body.classList.contains('in-pharos');
     document.body.classList.remove('in-pharos');
     document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
-    // Top bar was hidden while in-pharos, so re-measure it now that it is visible again.
+    if (wasNight && pinnedStation !== 5) softArrival();
+    // Top bar or left bar was hidden while in-pharos, so re-measure it now that it is visible again.
     window.dispatchEvent(new Event('resize'));
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
     noteProgress(5);
     if (pinnedStation !== 5) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
     setup = mountPharosSetup(root, {
+      onBack: () => stepBack(),
       onBringIn: () => markDone(),
       onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
     });
@@ -113,6 +189,7 @@ export function mount(main, route, ctx) {
     title.setAttribute('aria-hidden', 'true');
     root.dataset.station = '4';
     noteProgress(4);
+    syncChrome();
 
     const sCanvas = h('canvas', { class: 'ph-sunrise-canvas', 'aria-hidden': 'true' });
     const goSetup = h('button', { type: 'button', class: 'ph-sunrise-next', onclick: () => enterSetup() }, 'Continue');
@@ -132,6 +209,7 @@ export function mount(main, route, ctx) {
     onStation(idx) {
       root.dataset.station = String(idx);
       scene.setStation(idx);
+      syncChrome();
       if (idx > 0) {
         clearTimeout(stepTimer);
         title.style.opacity = '0';
@@ -142,6 +220,7 @@ export function mount(main, route, ctx) {
     onDone() { enterSunrise(); },
   });
   stations.preload();
+  syncChrome();
 
   const showStill = (idx) => {
     stepIdx = Math.max(0, Math.min(STILL_TIMES.length - 1, idx));
@@ -184,7 +263,7 @@ export function mount(main, route, ctx) {
   };
 
   root.addEventListener('click', (e) => {
-    if (phase !== 'night' || e.target === skip || skip.contains(e.target) || stations.active > 0) return;
+    if (phase !== 'night' || e.target.closest('.ph-nav, .ph-back') || stations.active > 0) return;
     if (pinnedTime == null) advance();
   });
 
@@ -197,10 +276,11 @@ export function mount(main, route, ctx) {
     if (phase === 'sunrise') {
       if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button')) return false;
       if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { enterSetup(); return true; }
+      if (e.key === 'ArrowLeft') { stepBack(); return true; }
       return false;
     }
     if (stations.active > 0) return stations.handleKey(e);
-    if ((e.key === 'Enter' || e.key === ' ') && (e.target === skip || skip.contains(e.target))) return false;
+    if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('.ph-nav, .ph-back')) return false;
     if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { advance(); return true; }
     if (e.key === 'ArrowLeft' && reduced && pinnedTime == null && stepIdx > 0) {
       showStill(stepIdx - 1);

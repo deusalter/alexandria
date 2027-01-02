@@ -3,7 +3,7 @@
 // other, a long folder of notes you come back to, and a keyboard that stays where it was.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
 let srv = await startRealServer();
@@ -50,7 +50,7 @@ try {
   });
 
   await runner.check('A choice made is not gone back to', async () => {
-    const { page, close } = await open('#library', '.lib-lead .menu-word button'); const order = page.locator('.menu-word button', { hasText: 'Order' }); await order.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /Order/.test(document.activeElement.textContent)); await page.waitForTimeout(300);
+    const { page, close } = await open('#library', '.lib-lead'); await nav.hide(page); await page.waitForSelector('.lib-lead .menu-word button'); const order = page.locator('.menu-word button', { hasText: 'Order' }); await order.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /Order/.test(document.activeElement.textContent)); await page.waitForTimeout(300);
     await page.evaluate(() => { document.activeElement.blur(); window.AX.render(); }); await page.waitForTimeout(200); ok(!(await page.evaluate(() => document.activeElement.matches('.menu-word button'))), 'taken back to Order'); await close();
   });
 

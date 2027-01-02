@@ -271,10 +271,10 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     // Jumping to chapter 2 from the embedded drawer pushes Back/Forward history back to the exact line
     await p.locator('#ext-left-col .pp-row.chapter', { hasText: 'Harbour' }).click();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
-    await p.click('#back');
+    await p.goBack();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/01`, t.MS);
     equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), ch1Head, 'Back returns to exact line left in embedded drawer');
-    await p.click('#forward');
+    await p.goForward();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
 
     // Tabs and Notes work inside the embedded container
@@ -294,6 +294,54 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
       return { back: !!el && !el.classList.contains('embedded') && el.hidden, embedded: AX.state.page.drawer.embedded };
     });
     equal(restored, { back: true, embedded: false }, 'placeIn(null) restores overlay drawer');
+    await p.close();
+  }),
+
+  () => check('Contents drawer closes with × and a press beside it, keeps focus and edits, and hides × when embedded', async () => {
+    const a = await t.archive({
+      title: 'The Salt Road',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Harbour', text: 'First words on the quay.\n\nSecond line in the fog.' },
+        { n: 2, title: 'Toll', text: 'Another chapter.' },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await put(p, 'Second line');
+    const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
+
+    // Opening from foot button -> × closes it and restores focus to Contents button
+    await p.click('.desk-host > .read-foot button:text-is("Contents")');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    const closeBtn = p.locator('.desk-panel[aria-label="Contents"] .ov-close');
+    ok(await closeBtn.isVisible(), 'close button × is visible in overlay Contents');
+    await closeBtn.click();
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
+    equal(await p.evaluate(() => document.activeElement?.textContent?.trim()), 'Contents', '× restores focus to the Contents trigger');
+
+    // Opening via Alt+C -> press beside it on the manuscript closes it without moving the caret and returns focus to the editor
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    const box = await p.locator('.writing-page').boundingBox();
+    await p.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.45);
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
+    equal(await p.evaluate(() => ({
+      caret: AX.state.page.view.state.selection.main.head,
+      focused: !!document.activeElement?.closest('.cm-content'),
+    })), { caret: caretBefore, focused: true }, 'press beside closes Contents without moving caret and restores editor focus');
+
+    // When embedded, × is hidden and pressing beside does not close Contents
+    await p.evaluate(() => {
+      const col = document.createElement('div');
+      col.id = 'ext-left-close';
+      col.style.cssText = 'position:fixed;left:0;top:56px;width:280px;height:600px;z-index:20;background:var(--ground);';
+      document.body.append(col);
+      AX.state.page.drawer.placeIn(col);
+    });
+    ok(await p.locator('#ext-left-close .pp-toc.embedded .ov-close').isHidden(), '× is hidden when Contents is embedded');
+    await p.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.45);
+    ok(await p.locator('#ext-left-close .pp-toc.embedded').isVisible(), 'pressing beside keeps embedded Contents open');
     await p.close();
   }),
 ]);

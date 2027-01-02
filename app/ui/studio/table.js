@@ -126,6 +126,14 @@ function clickedOffsetInProse(e, proseEl, rawProse) {
   return Math.min(rawTo, rawFrom + clamped);
 }
 
+const tableCache = new Map();
+function keepTableCache(msId, patch) {
+  const next = { ...(tableCache.get(msId) || {}), ...patch };
+  tableCache.delete(msId);
+  tableCache.set(msId, next);
+  if (tableCache.size > 4) tableCache.delete(tableCache.keys().next().value);
+}
+
 export function mountTable(host, route, ctx) {
   const arg = String(route.arg || '');
   const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
@@ -151,7 +159,7 @@ export function mountTable(host, route, ctx) {
   const reads = new AbortController();
   const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
   const postRead = (url, body) => ctx.api('POST', url, body, { signal: reads.signal });
-  const sendPlan = (id, n, payload) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload);
+  const sendPlan = (id, n, payload, opts) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload, opts);
   const knownProjects = () => projectsList.length ? projectsList : (ctx.A.manuscripts || []).map((m) => ({
     id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`, title: m.title || UNTITLED, folder: null,
     works: [{ id: m.id, title: m.title || UNTITLED }], leadWork: { id: m.id, stoppedN: 1 },
@@ -252,6 +260,8 @@ export function mountTable(host, route, ctx) {
 
   async function saveOrderNow(nextOrder, prevOrder, label, focusN = null) {
     if (dead || !draft) return;
+    if (draft.provisional) await freshDraftReady;
+    if (dead || !draft) return;
     const base = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, { base, orderRev: draft.orderRev, order: nextOrder, texts: {} });
@@ -259,6 +269,8 @@ export function mountTable(host, route, ctx) {
       draft.orderRev = res.orderRev;
       for (const [k, rev] of Object.entries(res.revs || {})) { if (draft.texts[k]) draft.texts[k].rev = rev; }
       ctx.kept?.(draft.manuscript);
+      ctx.onDraftMutated?.(msId);
+      keepTableCache(msId, { draft });
       if (prevOrder) {
         const myEpoch = orderEpoch;
         pushUndo({
@@ -321,6 +333,8 @@ export function mountTable(host, route, ctx) {
   function addNewChapter() {
     return inOrder(async () => {
       if (dead || !draft) return;
+      if (draft.provisional) await freshDraftReady;
+      if (dead || !draft) return;
       const chs = chapters(), wasEmpty = !chs.length;
       const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
       const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
@@ -344,6 +358,8 @@ export function mountTable(host, route, ctx) {
         if (wasEmpty) stoppedN = newN;
         planKeeper.adoptServer(msId, newN, null);
         ctx.kept?.(draft.manuscript);
+        ctx.onDraftMutated?.(msId);
+        keepTableCache(msId, { draft });
         renderHeader();
         renderManuscript();
         manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open, .tb-open-sheet[data-n="${newN}"] .tb-open-hit`)?.focus({ preventScroll: true });
@@ -476,6 +492,12 @@ export function mountTable(host, route, ctx) {
     let entry = liveEditors.get(numN);
     if (entry) {
       entry.onDone = onDone;
+      if (!planKeeper.isDirty(msId, numN) && document.activeElement !== entry.ta) {
+        const freshText = planToCardText(planNow(numN));
+        entry.ta.value = freshText;
+        entry.initial = freshText;
+        entry.dirty = false;
+      }
       entry.setConflict(conflict);
       if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (entry.ta.isConnected) entry.ta.focus({ preventScroll: true }); }); }
       return entry.wrap;
@@ -484,7 +506,7 @@ export function mountTable(host, route, ctx) {
     const curPlan = planNow(numN);
     const initial = planToCardText(curPlan);
     const conflictHost = h('div', { class: 'tb-plan-conflict-host', hidden: true });
-    entry = { dirty: false, onDone, wrap: null, ta: null, setConflict: null };
+    entry = { dirty: false, initial, onDone, wrap: null, ta: null, setConflict: null };
 
     const ta = h('textarea', {
       class: 'tb-slip-editor',
@@ -492,7 +514,7 @@ export function mountTable(host, route, ctx) {
       placeholder: 'Write what happens in this chapter…',
       'aria-label': 'Chapter plan',
       oninput: () => {
-        if (!entry.dirty && ta.value === initial) return;
+        if (!entry.dirty && ta.value === entry.initial) return;
         entry.dirty = true;
         planKeeper.edit(msId, numN, (cur) => cardTextToPlanPatch(cur, ta.value), sendPlan);
       },
@@ -527,7 +549,9 @@ export function mountTable(host, route, ctx) {
             class: 'tb-conflict-btn',
             onclick: () => {
               const adopted = planKeeper.useOther(msId, numN);
-              ta.value = planToCardText(adopted || planNow(numN));
+              const nextText = planToCardText(adopted || planNow(numN));
+              ta.value = nextText;
+              entry.initial = nextText;
               entry.dirty = false;
             },
           }, 'Use theirs')
@@ -863,24 +887,32 @@ export function mountTable(host, route, ctx) {
     }
   }
 
+  function applyNotesResult(r) {
+    if (!r) return;
+    bookFolders = r.belongs?.folders || [];
+    const { groups, recent } = planningIndex(r.notes || [], bookFolders);
+    recentNotes = recent;
+    notebook.hidden = !groups.length;
+    notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
+      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+      ...notes.slice(0, 4).map(note => {
+        const [title, date] = noteLabel(note.title);
+        return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
+      })
+    )));
+    if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
+  }
+
   function refreshNotes() {
     return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true, dashboard: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
-      bookFolders = r.belongs?.folders || [];
-      const { groups, recent } = planningIndex(r.notes || [], bookFolders);
-      recentNotes = recent;
-      notebook.hidden = !groups.length;
-      notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
-        h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
-        ...notes.slice(0, 4).map(note => {
-          const [title, date] = noteLabel(note.title);
-          return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
-        })
-      )));
-      if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
+      keepTableCache(msId, { notesRes: r });
+      applyNotesResult(r);
       if (draft) { renderHeader(); renderLedger(); fitNotes(); }
     });
   }
+
+  let freshDraftReady = Promise.resolve();
 
   async function loadAll() {
     let pendingSettled = true;
@@ -892,11 +924,69 @@ export function mountTable(host, route, ctx) {
     }
     if (dead || reads.signal.aborted) return;
     const encId = encodeURIComponent(msId);
-    // Load fast small JSONs together so first paint has final column geometry (zero layout jump when 1,000 notes arrive).
+    const cached = tableCache.get(msId) || null;
+    const warmDraft = ctx.initialDraft || cached?.draft || null;
+
+    if (warmDraft?.manuscript) {
+      projectsFooter.before(notebook);
+      draft = warmDraft;
+      if (cached?.daysData) daysData = cached.daysData;
+      if (cached?.askedList) askedList = cached.askedList;
+      if (cached?.suggestionsList) suggestionsList = cached.suggestionsList;
+      if (cached?.projectsList) { projectsList = cached.projectsList; switcher.syncProjects(); }
+      if (cached?.notesRes) applyNotesResult(cached.notesRes);
+      stoppedN = resolveStoppedChapter();
+      plansByN = new Map();
+      for (const ch of chapters()) {
+        const n = Number(ch.n);
+        plansByN.set(n, planKeeper.planOf(msId, n, null));
+      }
+      renderHeader();
+      renderProjectsFooter();
+      renderLedger();
+      renderManuscript();
+
+      // Reconcile fresh server state in the background after any parting save lands.
+      freshDraftReady = (async () => {
+        await ctx.pending?.();
+        if (dead || reads.signal.aborted) return;
+        const notesReady = refreshNotes();
+        const projectsReady = read('/api/studio/projects').catch(() => null).then((r) => {
+          if (dead || !r) return;
+          projectsList = r.projects || [];
+          keepTableCache(msId, { projectsList });
+          switcher.syncProjects();
+          if (draft) { renderProjectsFooter(); fitNotes(); }
+        });
+        const [draftRes, plansRes, daysRes, askedRes, sugRes] = await Promise.all([
+          read(`/api/manuscripts/${encId}/draft`).catch(() => null),
+          read(`/api/manuscripts/${encId}/plans`).catch(() => null),
+          read(`/api/manuscripts/${encId}/days`).catch(() => null),
+          read(`/api/manuscripts/${encId}/asked`).catch(() => null),
+          read(`/api/manuscripts/${encId}/suggestions`).catch(() => null),
+        ]);
+        if (dead || reads.signal.aborted) return;
+        if (draftRes) { draft = draftRes; keepTableCache(msId, { draft: draftRes }); }
+        if (daysRes) { daysData = daysRes; keepTableCache(msId, { daysData: daysRes }); }
+        if (askedRes) { askedList = askedRes.asked || []; keepTableCache(msId, { askedList }); }
+        if (sugRes) { suggestionsList = sugRes.suggestions || []; keepTableCache(msId, { suggestionsList }); }
+        if (plansRes) applyPlansRead(plansRes);
+        if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
+        renderHeader();
+        renderProjectsFooter();
+        renderLedger();
+        if (!document.activeElement?.classList?.contains?.('tb-slip-editor')) renderManuscript();
+        await Promise.allSettled([notesReady, projectsReady]);
+      })();
+      return;
+    }
+
+    // Cold open (no known draft yet): load fast small JSONs together so first paint has final column geometry.
     const notesReady = refreshNotes();
     const projectsReady = read('/api/studio/projects').catch(() => null).then(r => {
       if (dead || !r) return;
       projectsList = r.projects || [];
+      keepTableCache(msId, { projectsList });
       switcher.syncProjects();
       if (draft) { renderProjectsFooter(); fitNotes(); }
     });
@@ -907,7 +997,7 @@ export function mountTable(host, route, ctx) {
       read(`/api/manuscripts/${encId}/asked`).catch(() => null),
       read(`/api/manuscripts/${encId}/suggestions`).catch(() => null),
       // A stalled index must not hold the manuscript hostage.
-      Promise.race([Promise.all([notesReady, projectsReady]), new Promise(resolve => setTimeout(resolve, 650))]),
+      Promise.race([Promise.all([notesReady, projectsReady]), new Promise(resolve => setTimeout(resolve, 120))]),
     ]);
     if (dead || reads.signal.aborted) return;
     projectsFooter.before(notebook);
@@ -915,6 +1005,7 @@ export function mountTable(host, route, ctx) {
     daysData = daysRes;
     askedList = askedRes?.asked || [];
     suggestionsList = sugRes?.suggestions || [];
+    keepTableCache(msId, { draft: draftRes, daysData: daysRes, askedList, suggestionsList });
     stoppedN = resolveStoppedChapter();
     applyPlansRead(plansRes);
     renderHeader();
@@ -1039,6 +1130,7 @@ export function mountTable(host, route, ctx) {
 
   return {
     table: true, id: msId, ready,
+    snapshotDraft: () => (draft && !draft.provisional ? draft : null),
     again() { if (draft) { renderManuscript(); renderLedger(); } },
     follow() {
       if (dead || reads.signal.aborted) return;

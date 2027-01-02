@@ -15,6 +15,7 @@ try {
   const open = async (width, height, at) => {
     const page = await (await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage(); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body }));
+    await page.route('**/api/import/found*', (r) => r.fulfill({ json: { obsidian: [] } }));
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#${at}`); return page;
   };
 

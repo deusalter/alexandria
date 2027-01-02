@@ -71,7 +71,7 @@ await t.together(mine([
       ok(cur > prev && cur <= first + chPages - 1 && tot >= cur, `page advances monotonically: ${prev} -> ${cur} of ${tot}`);
       prev = cur;
     }
-    await p.keyboard.press('End'); await rest();
+    await p.keyboard.press('End'); await p.waitForFunction((end) => +document.querySelector('.read-place .read-n').textContent.replace(/[,~]/g, '').split(' of ')[0] === end, first + chPages - 1, { timeout: 5000 }).catch(() => {}); await rest();   // a busy computer takes a moment before it goes there
     const [endPage, endTot] = await foot();
     equal(endPage, first + chPages - 1, 'at the end of chapter'); ok(endTot >= endPage, 'total >= end page');
     await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
@@ -104,7 +104,7 @@ await t.together(mine([
     const p = await t.page(M + '42'), where = () => p.evaluate(() => { const s = document.querySelector('.page-run'), P = AX.state.page; return [P.id, Math.round(P.page.getBoundingClientRect().top - s.getBoundingClientRect().top)]; }); await p.waitForSelector('.book[data-text="t-moby-dick-41"] .blk'); await settle(p);
     const above = async (px) => { await p.evaluate((px) => { document.querySelector('.book[data-text="t-moby-dick-41"]').style.paddingBottom = px + 'px'; document.querySelector('.page-run').dispatchEvent(new Event('scroll')); }, px); await settle(p); };   // the browser may tell of an earlier scroll just then
     equal(await where(), ['t-moby-dick-42', 0], 'as it opens'); await above(500); equal(await where(), ['t-moby-dick-42', 0], 'taller'); await above(0); equal(await where(), ['t-moby-dick-42', 0], 'lower');
-    await p.mouse.move(600, 400); await p.mouse.wheel(0, 900); await settle(p); const was = await where(); ok(was[1] < -300, 'scrolled'); await above(500); equal(await where(), was, 'in the middle of the chapter');
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 900); await p.waitForFunction(() => AX.state.page.page.getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top < -300, null, { timeout: 5000 }).catch(() => {}); await settle(p); const was = await where(); ok(was[1] < -300, 'scrolled'); await above(500); equal(await where(), was, 'in the middle of the chapter');
   }),
   () => check('in Lucubration chapters that follow each other lie on one leaf', async () => {
     const p = await t.page(M + '41'); await p.waitForSelector('.book[data-text="t-moby-dick-42"] .blk'); await p.evaluate(() => AX.userSetTheme('lucubration')); await p.waitForFunction(() => document.querySelectorAll('.luc-well').length > 1); await settle(p);
@@ -427,7 +427,7 @@ await t.together(mine([
     const p = await t.page(M + '42'); await press(p, 'c'); await p.keyboard.type('byn'); await settle(p); equal([await p.inputValue('.pp-find'), await p.isHidden('.type-line'), await p.isHidden('.ribbon')], ['byn', true, true], 'typing'); await press(p, 'Escape'); ok(await p.isHidden('.page-panel'), 'closed'); ok(await p.evaluate(() => document.activeElement.classList.contains('column') || document.activeElement.closest('.reading-host')), 'focus stays in the page');
   }),
   () => check('copying gives the words of the book, whole', async () => {
-    const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
+    const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, process.platform === 'darwin' ? 'Meta+c' : 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
   () => check('the sign of Legenda stands beside the number of a chapter, and a chapter with only a name has none', async () => {
     for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {

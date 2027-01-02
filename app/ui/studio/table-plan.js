@@ -372,6 +372,8 @@ export function clearTableTyping() {
   pendingTyping = null;
 }
 
+export const hasTableTyping = () => Boolean(pendingTyping);
+
 export function consumeTableTyping(view, msId, currentN) {
   if (!pendingTyping || !view) return false;
   if (pendingTyping.msId !== msId || (currentN != null && Number(currentN) !== pendingTyping.n)) {

@@ -36,16 +36,35 @@ const tile = (k, draw) => {
   } catch { return null; }
 };
 
+const MAX_SKINS = 64;
+const SKIN_EVICT_MS = 60_000;
 const here = new Map();
+let evictTimer = 0;
+
+kit.onRoute(r => {
+  clearTimeout(evictTimer);
+  evictTimer = 0;
+  if (r?.surface && r.surface !== 'library' && here.size) {
+    evictTimer = setTimeout(() => { evictTimer = 0; here.clear(); }, SKIN_EVICT_MS);
+  }
+});
+
 export function skin(kind, colours, night, give) {
   const u = kit.scale, k = Math.max(1, Math.min(2, devicePixelRatio || 1)) * u, key = [kind, night, k].join();
-  if (!here.has(key)) {
-    const css = getComputedStyle(document.documentElement), ink = (name) => css.getPropertyValue(name).trim(), r = dice(kind.charCodeAt(0) * 97 + kind.length), line = ink(kind === 'ms' ? '--p-you' : '--ink-soft'), wax = colours.map(ink);
-    const pen = tile(k, (g) => { g.strokeStyle = line; SKINS[kind]((pts, wide) => { g.lineWidth = wide * (.8 + .4 * r()); g.globalAlpha = .5 + .35 * r(); round(g, pts); }, r); });
-    // Pencil: strokes that all lean one way and leave the paper showing; a second colour goes over the first.
-    const pencil = tile(k, (g) => wax.forEach((colour, over) => { g.strokeStyle = colour; for (let i = 0, n = over ? 60 : 210; i < n; i++) { const x = r() * W, y = r() * H, long = 9 + r() * 13, lean = (over ? -.5 : -.92) + (r() - .5) * .12; g.globalAlpha = .28 + .5 * r(); g.lineWidth = .8 + r() * 1.1; round(g, [[x, y], [x + Math.cos(lean) * long, y + Math.sin(lean) * long]]); } }));
-    if (!pen || !pencil) return; // leave this pair uncached for the next shelf to retry
-    here.set(key, { pen, pencil });
+  if (here.has(key)) {
+    const hit = here.get(key);
+    here.delete(key);
+    here.set(key, hit);
+    give(hit);
+    return;
   }
-  give(here.get(key));
+  const css = getComputedStyle(document.documentElement), ink = (name) => css.getPropertyValue(name).trim(), r = dice(kind.charCodeAt(0) * 97 + kind.length), line = ink(kind === 'ms' ? '--p-you' : '--ink-soft'), wax = colours.map(ink);
+  const pen = tile(k, (g) => { g.strokeStyle = line; SKINS[kind]((pts, wide) => { g.lineWidth = wide * (.8 + .4 * r()); g.globalAlpha = .5 + .35 * r(); round(g, pts); }, r); });
+  // Pencil: strokes that all lean one way and leave the paper showing; a second colour goes over the first.
+  const pencil = tile(k, (g) => wax.forEach((colour, over) => { g.strokeStyle = colour; for (let i = 0, n = over ? 60 : 210; i < n; i++) { const x = r() * W, y = r() * H, long = 9 + r() * 13, lean = (over ? -.5 : -.92) + (r() - .5) * .12; g.globalAlpha = .28 + .5 * r(); g.lineWidth = .8 + r() * 1.1; round(g, [[x, y], [x + Math.cos(lean) * long, y + Math.sin(lean) * long]]); } }));
+  if (!pen || !pencil) return; // leave this pair uncached for the next shelf to retry
+  const pair = { pen, pencil };
+  here.set(key, pair);
+  while (here.size > MAX_SKINS) here.delete(here.keys().next().value);
+  give(pair);
 }

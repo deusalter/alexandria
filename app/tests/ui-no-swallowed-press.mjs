@@ -44,7 +44,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
 
   await runner.check('Studio: first press on the bar, the foot, and the way back works while hidden and while waking', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#studio/${MS}/01`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nav=top&fresh&nohint&theme=proof&light=night#studio/${MS}/01`, { waitUntil: 'load' });
     await page.waitForSelector('.writing-page .cm-content');
     await page.waitForFunction(() => Boolean(AX.state.page?.view));
 
@@ -87,7 +87,7 @@ try {
   });
 
   await runner.check('Reader: invisible bars in Pages never catch blind clicks; waking bars, keys/focus, and faded Scrolled foot answer on the first press', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nav=top&nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page?.flow?.place(), `t-${WALDEN}-2`);
 
     // Scrolled mode: when the foot fades during reading (.away, still visible), first press on Contents, .way-back, and bar works immediately.

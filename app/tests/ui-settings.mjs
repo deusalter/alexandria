@@ -28,9 +28,22 @@ await check('Look names the actual faces and the open page follows the Reader', 
   const sample = p.locator('.look[aria-checked=true] .look-words');
   ok(await sample.evaluate(x => getComputedStyle(x).fontFamily.includes('Literata')), 'the new reading face');
   await p.click('.choice [data-id=turn]');
+  const dial = p.locator('.set-look .dial[data-k=size]');
+  equal(await dial.getAttribute('aria-valuenow'), '20', 'default type size');
+  await dial.locator('button', { hasText: '+' }).click();
+  await dial.focus();
+  await p.keyboard.press('ArrowUp');
+  equal(await dial.getAttribute('aria-valuenow'), '22', 'type size raised via button and arrow key');
+  equal(await p.locator('.looks').evaluate(el => el.style.getPropertyValue('--sample-size')), '22', 'open specimen reflects the new type size');
   await go(p, book); await p.waitForSelector('.book .blk');
   ok(await p.evaluate(() => AX.state.page.flow.type.turned), 'Reader opens in pages');
+  equal(await p.evaluate(() => AX.state.page.flow.type.size), 22, 'Reader opens at the chosen type size');
+  await p.click('.read-foot button:text-is("Type")');
+  await p.waitForSelector('.type-sheet:not([hidden]) .dial[data-k=size]');
+  equal(await p.locator('.type-sheet .dial[data-k=size]').getAttribute('aria-valuenow'), '22', 'Reader Type shows the same size');
+  await p.locator('.type-sheet .dial[data-k=size] button', { hasText: '−' }).click();
   await go(p, '#settings'); await p.waitForSelector('.choice [data-id=turn][aria-checked=true]');
+  equal(await p.locator('.set-look .dial[data-k=size]').getAttribute('aria-valuenow'), '21', 'Settings reflects size changed in Reader');
   await p.focus('.choice [data-id=turn]'); await p.keyboard.press('ArrowRight');
   await go(p, book); await p.waitForSelector('.book .blk');
   ok(!await p.evaluate(() => AX.state.page.flow.type.turned), 'Reader scrolls again');
@@ -104,6 +117,24 @@ await check('Archive Holds counts both days and notes in folders together', asyn
   });
   const health = await p.evaluate(() => fetch('/api/health', { headers: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') } }).then(r => r.json()));
   equal([health.counts.memory, health.counts.notes], [1, 3], 'health counts days and folder notes separately');
+});
+
+await check('cached textZoom tracks root font-size changes immediately and Look draws all eleven skins and active line', async () => {
+  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] i svg', query: '?theme=proof&light=night&nohint' });
+  const got = await p.evaluate(async () => {
+    const { textZoom } = await import('/ui/js/scale.js');
+    const z1 = textZoom();
+    document.documentElement.style.fontSize = '200%';
+    const z2 = textZoom();
+    document.documentElement.style.fontSize = '';
+    const z3 = textZoom();
+    const cards = [...document.querySelectorAll('.looks .look')];
+    const grounds = cards.filter(c => c.style.getPropertyValue('--ground').trim()).length;
+    const hasLine = Boolean(document.querySelector('.looks .look[aria-checked=true] i svg'));
+    return { z1, z2, z3, count: cards.length, grounds, hasLine };
+  });
+  equal([got.z1, got.z2, got.z3], [1, 2, 1], 'textZoom tracks inline font-size synchronously');
+  equal([got.count, got.grounds, got.hasLine], [11, 11, true], 'all 11 theme cards skinned and active line drawn');
 });
 
 await t.finish();
