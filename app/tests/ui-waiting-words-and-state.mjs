@@ -870,6 +870,22 @@ try {
       await p.keyboard.press('Escape');
       await p.waitForSelector('.dlg', { state: 'detached' });
 
+      // Pressing the Work button explicitly on a question with signed-out @claude, then "Ask anyway",
+      // must go on with Work to Claude (one Work call, no Answer).
+      studioCalls.length = 0;
+      calls = [];
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await p.waitForSelector('.thr-asking .thr-go:not(.thr-answer):not([hidden])');
+      await p.locator('.thr-asking .thr-ask').fill('@claude what does this opening mean?');
+      await p.locator('.thr-asking .thr-go:not(.thr-answer)').click();
+      await p.waitForSelector('.thr-asking .thr-notice .dl-ask-anyway');
+      await p.locator('.thr-asking .thr-notice .dl-ask-anyway').click();
+      await waitForCondition(() => studioCalls.length === 1, 'Explicit Work button + Ask anyway did not send Work to Claude');
+      assert.equal(studioCalls[0].agent, 'claude', 'Explicit Work button + Ask anyway must route to Claude');
+      assert.equal(studioCalls[0].ask, 'what does this opening mean?', 'Explicit Work button + Ask anyway must strip @claude');
+      assert.equal(calls.length, 0, 'Explicit Work button + Ask anyway must send Work, not Answer');
+
       // 5. Notes: expired cache -> holds @claude, keeps words.
       calls = [];
       await p.goto('about:blank');

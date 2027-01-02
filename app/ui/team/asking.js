@@ -53,7 +53,7 @@ export function makeAsking(o) {
   const check = h('button', { type: 'button', class: 'thr-check-notes', hidden: true, onclick: () => send(true) }, 'Check this chapter against my notes');
   const showCheck = () => { check.hidden = !!(line.value.trim() || !agents?.length || team || o.after || !o.about.n || mends || !plan?.notes.some(n => n.open)); };
   // Keep the controls in place when the plan comes back, including keyboard focus.
-  let saving, choice, savedShowFirst = null, source = o.draft?.source;
+  let saving, choice, savedShowFirst = null, source = o.draft?.source, askMode = null;
   actions();
   const mode = h('div', { class: 'thr-mode', role: 'radiogroup', 'aria-label': 'Changes to this project', hidden: true },
     ['Change it', 'Show me first'].map((label, i) => h('button', {
@@ -107,6 +107,7 @@ export function makeAsking(o) {
   const askAnywayInDraft = (id, then = null) => {
     allowOnce = id;
     signedOutAgent = null;
+    askMode = null;
     say('');
     if (then) {
       if (!dead) then(id);
@@ -220,7 +221,7 @@ export function makeAsking(o) {
       const addr = addressedAgent(line.value, listNow || []);
       if (addr.signedOut && addr.agent !== allowOnce) {
         signedOutAgent = addr.agent;
-        say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => submit()) }));
+        say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => (askMode || submit)()) }));
       } else if (addr.unresolved) {
         signedOutAgent = null;
         say(unresolvedHandleNotice(addr));
@@ -266,6 +267,7 @@ export function makeAsking(o) {
     actions();
   }
   line.addEventListener('input', () => {
+    askMode = null;
     if (source && !line.value.trim()) source = null;
     actions(); showCheck(); grow();
     const listNow = agentListNow();
@@ -298,6 +300,7 @@ export function makeAsking(o) {
     const addr = addressedAgent(line.value, list);
     if (addr.signedOut && addr.agent !== allow) {
       signedOutAgent = addr.agent;
+      askMode = () => reply();
       say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => reply()) }));
       return;
     }
@@ -329,6 +332,7 @@ export function makeAsking(o) {
     const preAddr = !checkNotes ? addressedAgent(line.value, preList) : { agent: null, signedOut: false, unresolved: false, text: '' };
     if (preAddr.signedOut && preAddr.agent !== allowOnce) {
       signedOutAgent = preAddr.agent;
+      askMode = () => send(checkNotes);
       say(signedOutNotice(preAddr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
       return;
     }
@@ -360,6 +364,7 @@ export function makeAsking(o) {
     const addr = !checkNotes ? addressedAgent(line.value, list) : { agent: null, signedOut: false, unresolved: false, text: '' };
     if (addr.signedOut && addr.agent !== allow) {
       signedOutAgent = addr.agent;
+      askMode = () => send(checkNotes);
       say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
       return;
     }
