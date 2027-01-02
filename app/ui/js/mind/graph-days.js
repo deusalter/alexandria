@@ -116,7 +116,8 @@ export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
       end = k + 1,
       long = quick || calm.matches ? 0 : Math.min(1.5, 0.4 + 0.06 * Math.abs(end - begin));
     let t = 0;
-    if (came.get(chosen()) > k) drop(); // it has not come by then
+    const dayOf = came.get(chosen());
+    if (dayOf === null || dayOf > k) drop(); // it has not come by then
     name(k);
     names(k);
     replace(`${DAYS}?d=${days[k].day}`); // so that a reload, and Back, find this day
@@ -148,7 +149,8 @@ export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
     playing = true;
     button.textContent = 'Stop';
     if (at >= days.length) at = 0;
-    if (came.get(chosen()) >= at) drop();
+    const dayOf = came.get(chosen());
+    if (dayOf === null || dayOf >= at) drop();
     named = -1;
     strip.beneath(null);
     name(Math.max(0, Math.ceil(at) - 1));
@@ -186,12 +188,13 @@ export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
     const g = await api('GET', timelineOf());
     if (gone) return;
     const place = new Map(g.timeline.days.map((day, k) => [day, k]));
-    const k = x => place.get(x.day) ?? -1; // without a day: there from the start
-    given = { days: place.size, nodes: g.nodes.map(n => [n.id, k(n)]), edges: g.edges.map(k) };
+    const kNode = x => (x.day ? place.get(x.day) ?? -1 : x.type === 'note' ? null : -1); // notes without a known day do not stand from the start
+    const kEdge = x => place.get(x.day) ?? -1;
+    given = { days: place.size, nodes: g.nodes.map(n => [n.id, kNode(n)]), edges: g.edges.map(kEdge) };
     came = new Map(given.nodes);
-    let there = g.timeline.unknownNodes;
+    let there = g.nodes.filter(n => !n.day && n.type !== 'note').length;
     days = g.timeline.days.map(day => ({ day, nodes: [] }));
-    for (const n of g.nodes) if (n.day) days[k(n)].nodes.push(n);
+    for (const n of g.nodes) if (n.day) days[kNode(n)].nodes.push(n);
     for (const d of days) d.words = there += d.nodes.length;
     shown = -1;
     strip?.destroy();
@@ -236,7 +239,7 @@ export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
     play: () => (playing ? stop() : play()),
     now: () => ({ at, playing }),
     /** Something was chosen in the drawing. What came later than the day that is shown is shown on its own. */
-    chose: id => shown >= 0 && came.get(id) > shown && stand(came.get(id)),
+    chose: id => { const d = came.get(id); return shown >= 0 && typeof d === 'number' && d > shown && stand(d); },
     /** An arrow, Page Up or Down, Home or End: along the days. */
     step(key) {
       const list = side.querySelector('.eg-list');

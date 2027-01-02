@@ -240,6 +240,220 @@ try {
     await srv.close();
     srv = null;
     closeNoteIndex(peerDir);
+
+    // 3. Unambiguous copy-first arrival: a conflict copy with a standard Windows maker name
+    // arrives and gets indexed before its original arrives moments later -> once the original
+    // arrives, it leaves the note list and is offered as a conflict copy.
+    const copyFirstDir = path.join(root, 'copy-first');
+    await ensureArchiveLayout(copyFirstDir);
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Reading', 'Harbor-DESKTOP-9K2AB1C.md'),
+      '# Harbor\n\nLine one at the pier.\nLine two in the fog.\nLine three by the bell.\nPC copy edit.\n',
+      'utf8'
+    );
+    srv = await startServer({ archiveDir: copyFirstDir, port: 0 });
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path), ['Reading/Harbor-DESKTOP-9K2AB1C.md']);
+    // Now the original arrives from sync
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Reading', 'Harbor.md'),
+      '# Harbor\n\nLine one at the pier.\nLine two in the fog.\nLine three by the bell.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path), ['Reading/Harbor.md']);
+    const cfRec = await reconcileSyncArchive(copyFirstDir, { autoMerge: true, cleanCache: false, force: true });
+    assert.deepEqual(
+      cfRec.conflicts.map((c) => c.otherRelPath),
+      ['memory/notes/Reading/Harbor-DESKTOP-9K2AB1C.md']
+    );
+
+    // 4. Own note named with a suffix ("Plan-Anna.md") already indexed before "Plan.md" arrives
+    // later (Anna is not a known computer and texts differ) stays a note of its own in the list.
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Plan-Anna.md'),
+      '# Plan with Anna\n\nBook the ferry tickets for Tuesday morning.\nBring warm coats.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path).sort(), ['Plan-Anna.md', 'Reading/Harbor.md']);
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Plan.md'),
+      '# Autumn Plan\n\nFinish revising the third chapter before November.\nCall the binder.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path).sort(), ['Plan-Anna.md', 'Plan.md', 'Reading/Harbor.md']);
+    const annaRec = await reconcileSyncArchive(copyFirstDir, { autoMerge: true, cleanCache: false, force: true });
+    assert.ok(
+      !annaRec.conflicts.some((c) => c.otherRelPath === 'memory/notes/Plan-Anna.md'),
+      'Plan-Anna.md must stay a note of its own when Plan.md arrives later'
+    );
+    await srv.close();
+    srv = null;
+    closeNoteIndex(copyFirstDir);
+  });
+
+  await check('a note already in the list before its partner arrives is never a copy; a copy arriving after or together is', async () => {
+    const bodyBase = '# Setup\n\nInstall the local archive folder.\nCheck fonts and themes.\nVerify keyboard shortcuts.\nKeep backups current.\n';
+    const bodyExtra = `${bodyBase}Extra line added on one side.\n`;
+
+    // Order A: Setup-iMac.md and Setup-MacBook.md are ALREADY in the list BEFORE Setup.md arrives.
+    // Neither identical nor partly shared text may remove or trash the already-listed note.
+    for (const [tag, partnerText] of [['identical', bodyBase], ['partly-shared', bodyExtra]]) {
+      const dir = path.join(root, `listed-first-${tag}`);
+      await ensureArchiveLayout(dir);
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup-iMac.md'), bodyBase, 'utf8');
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup-MacBook.md'), bodyBase, 'utf8');
+      srv = await startServer({ archiveDir: dir, port: 0 });
+      let listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.deepEqual(
+        (await listRes.json()).notes.map((n) => n.path).sort(),
+        ['Setup-MacBook.md', 'Setup-iMac.md'],
+        `Order A (${tag}): both listed initially`
+      );
+
+      // Now Setup.md arrives from outside (same or partly shared text).
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup.md'), partnerText, 'utf8');
+      setIdenticalCopyQuietMs(25);
+      try {
+        const rec1 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.deepEqual(rec1.conflicts, [], `Order A (${tag}): zero conflicts on pass 1`);
+        await new Promise((r) => setTimeout(r, 40));
+        const rec2 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.deepEqual(rec2.conflicts, [], `Order A (${tag}): zero conflicts on pass 2`);
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+
+      // All three files stay on disk and stay in the note list.
+      for (const name of ['Setup.md', 'Setup-iMac.md', 'Setup-MacBook.md']) {
+        assert.equal(
+          await fs.stat(path.join(dir, 'memory', 'notes', name)).then(() => true, () => false),
+          true,
+          `Order A (${tag}): ${name} must remain on disk`
+        );
+      }
+      listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.deepEqual(
+        (await listRes.json()).notes.map((n) => n.path).sort(),
+        ['Setup-MacBook.md', 'Setup-iMac.md', 'Setup.md'],
+        `Order A (${tag}): all three notes stay in list`
+      );
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dir);
+    }
+
+    // Order B: Setup.md is ALREADY in the list BEFORE Setup-iMac.md arrives from outside.
+    // Identical -> hidden and retired to .trash/ after quiet hold; partly shared -> conflict copy, leaves list.
+    for (const [tag, copyText] of [['identical', bodyBase], ['partly-shared', bodyExtra]]) {
+      const dir = path.join(root, `partner-first-${tag}`);
+      await ensureArchiveLayout(dir);
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup.md'), bodyBase, 'utf8');
+      srv = await startServer({ archiveDir: dir, port: 0 });
+      let listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.deepEqual((await listRes.json()).notes.map((n) => n.path), ['Setup.md']);
+
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup-iMac.md'), copyText, 'utf8');
+      listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.deepEqual(
+        (await listRes.json()).notes.map((n) => n.path),
+        ['Setup.md'],
+        `Order B (${tag}): newly arrived Setup-iMac.md leaves list`
+      );
+
+      setIdenticalCopyQuietMs(25);
+      try {
+        const rec1 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        if (tag === 'identical') {
+          assert.deepEqual(rec1.conflicts, [], 'Order B (identical): hidden from conflicts');
+          assert.equal(
+            await fs.stat(path.join(dir, 'memory', 'notes', 'Setup-iMac.md')).then(() => true, () => false),
+            true,
+            'Order B (identical): waits during quiet hold'
+          );
+          await new Promise((r) => setTimeout(r, 40));
+          await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(
+            await fs.stat(path.join(dir, 'memory', 'notes', 'Setup-iMac.md')).then(() => true, () => false),
+            false,
+            'Order B (identical): retired to .trash after quiet hold'
+          );
+        } else {
+          assert.deepEqual(
+            rec1.conflicts.map((c) => c.otherRelPath),
+            ['memory/notes/Setup-iMac.md'],
+            'Order B (partly-shared): offered as conflict copy'
+          );
+        }
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dir);
+    }
+
+    // Order C: Both Setup.md and Setup-iMac.md arrive together in the same arrival (neither listed yet).
+    for (const [tag, copyText] of [['identical', bodyBase], ['partly-shared', bodyExtra]]) {
+      const dir = path.join(root, `same-arrival-${tag}`);
+      await ensureArchiveLayout(dir);
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup.md'), bodyBase, 'utf8');
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Setup-iMac.md'), copyText, 'utf8');
+
+      srv = await startServer({ archiveDir: dir, port: 0 });
+      const listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.deepEqual(
+        (await listRes.json()).notes.map((n) => n.path),
+        ['Setup.md'],
+        `Order C (${tag}): naming rule classifies Setup-iMac.md as copy when both arrive together`
+      );
+
+      setIdenticalCopyQuietMs(25);
+      try {
+        const rec1 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        if (tag === 'identical') {
+          assert.deepEqual(rec1.conflicts, [], 'Order C (identical): hidden from conflicts');
+          await new Promise((r) => setTimeout(r, 40));
+          await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(
+            await fs.stat(path.join(dir, 'memory', 'notes', 'Setup-iMac.md')).then(() => true, () => false),
+            false,
+            'Order C (identical): retired after quiet hold'
+          );
+        } else {
+          assert.deepEqual(
+            rec1.conflicts.map((c) => c.otherRelPath),
+            ['memory/notes/Setup-iMac.md'],
+            'Order C (partly-shared): offered as conflict copy'
+          );
+        }
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dir);
+    }
   });
 
   await check('manuscript chapters keep custom-ending files unless peer is known, and never hide listed chapters', async () => {

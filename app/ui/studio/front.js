@@ -1,0 +1,1264 @@
+// Studio's new front page (#studio, #studio/<id>/home, #studio/<id>/table):
+//   1. Head: book title with quiet switcher (▾) and one Write button.
+//   2. Top stage: your real sheet where you stopped + newest letter at the right
+//      (or an open book of two facing pages when no letter stands yet; one empty sheet with caret if no words yet).
+//   3. Bottom strip: the whole book drawn from its own sentences on a single canvas,
+//      interactive by pointer and keyboard with a quiet reserved sentence-preview line beneath.
+import { altKey } from '../js/commands.js';
+import { h } from '../js/dom.js';
+import { sentences } from '../desk/sentences.js';
+import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
+import { buildSourceIndex } from './cite-plain.js';
+import { gaitOf, sentencePreviewAt } from './gait.js';
+import { placeIn } from './laid.js';
+import { makeStudioSwitcher } from './switcher.js';
+import { renderFormattedInline } from './table-plan.js';
+
+const LETTER_MODULE = './letter-card.js';
+const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+const SCENE_BREAK_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
+const FOOTNOTE_DEF_RE = /^\[\^[^\]\s]+\]:/;
+
+const frontCache = new Map();
+function keepFrontCache(msId, patch) {
+  const next = { ...(frontCache.get(msId) || {}), ...patch };
+  frontCache.delete(msId);
+  frontCache.set(msId, next);
+  if (frontCache.size > 4) frontCache.delete(frontCache.keys().next().value);
+}
+
+function cleanBlockRaw(block) {
+  return String(block || '')
+    .split(/\r?\n/)
+    .filter((l) => !FOOTNOTE_DEF_RE.test(l) && !SCENE_BREAK_RE.test(l))
+    .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, ''))
+    .join('\n')
+    .trim();
+}
+
+/** Extract all prose paragraphs of a chapter with exact raw character offsets in `\n`-normalized text. */
+function proseBlocksOf(rawText) {
+  const raw = String(rawText || '').replace(/\r\n?/g, '\n');
+  const fm = FRONTMATTER_RE.exec(raw);
+  const start = fm ? fm[0].length : 0;
+  const blocks = [];
+  const re = /[^\n]+(?:\n(?!\s*\n)[^\n]+)*/g;
+  re.lastIndex = start;
+  let m;
+  while ((m = re.exec(raw))) {
+    const cleaned = cleanBlockRaw(m[0]);
+    if (!cleaned) continue;
+    blocks.push({ raw: cleaned, rawFrom: m.index, rawTo: m.index + m[0].length });
+  }
+  return { raw, blocks };
+}
+
+/** Convert stored `place.<msId>` into a raw body offset inside chapter `ch`, or null if not saved for `ch`. */
+function caretOffsetInChapter(ch, prose, store, msId) {
+  const kept = store?.get?.('place.' + msId, null);
+  if (!kept || (kept.kind && kept.kind !== 'chapter') || Number(kept.n) !== Number(ch?.n)) return null;
+  const headLen = markOf('chapter', ch.n).length + String(ch.title || '').length + 1;
+  const off = Number(kept.at) - headLen;
+  if (!Number.isFinite(off)) return null;
+  return Math.max(0, Math.min(prose.length, Math.round(off)));
+}
+
+/** Render a paragraph with an inline caret inserted at `caretInBlock` (relative to `blk.rawFrom`). */
+function renderParagraphWithCaret(blk, caretInBlock, sources) {
+  const raw = blk.raw;
+  if (caretInBlock == null) return h('p', { class: 'sf-p', 'data-block-from': String(blk.rawFrom), 'data-raw-from': String(blk.rawFrom), 'data-raw-to': String(blk.rawTo) }, renderFormattedInline(raw, { open: true, sources }));
+  const cut = Math.max(0, Math.min(raw.length, caretInBlock));
+  const before = raw.slice(0, cut);
+  const after = raw.slice(cut);
+  const p = h('p', { class: 'sf-p has-caret', 'data-block-from': String(blk.rawFrom), 'data-raw-from': String(blk.rawFrom), 'data-raw-to': String(blk.rawTo) });
+  if (before) p.append(renderFormattedInline(before, { open: true, sources }));
+  p.append(h('span', { class: 'sf-caret', 'aria-hidden': 'true' }));
+  if (after) p.append(renderFormattedInline(after, { open: false, sources }));
+  return p;
+}
+
+/**
+ * Trim paragraphs from the TOP of `proseEl` until `targetEl` (or the bottom of `proseEl`) fits
+ * inside `proseEl.clientHeight`. Prefers whole paragraphs, then whole sentences via `sentences()`,
+ * falling back to word-boundary cut with a leading `… ` only when a single sentence exceeds the sheet.
+ * Returns the raw start offset of the first surviving visible character (for seamless facing-page split).
+ */
+function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null } = {}) {
+  if (!proseEl || proseEl.clientHeight <= 0) return Number(proseEl?.firstElementChild?.dataset?.rawFrom || 0);
+
+  const overflows = () => {
+    if (targetEl && targetEl.isConnected) {
+      const br = proseEl.getBoundingClientRect();
+      const tr = targetEl.getBoundingClientRect();
+      return tr.bottom > br.bottom + 1;
+    }
+    return proseEl.scrollHeight > proseEl.clientHeight + 1;
+  };
+
+  if (!overflows()) return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+  if (onDropHeader) {
+    onDropHeader();
+    if (!overflows()) return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+  }
+
+  let safety = 0;
+  while (proseEl.children.length > 0 && overflows() && ++safety < 64) {
+    // Drop whole leading paragraphs that don't contain the target while still overflowing.
+    while (proseEl.children.length > 1 && overflows()) {
+      const first = proseEl.firstElementChild;
+      if (targetEl && first.contains(targetEl)) break;
+      const second = first.nextElementSibling;
+      const removedH = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+      if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4 || (targetEl && targetEl.getBoundingClientRect().bottom - removedH > proseEl.getBoundingClientRect().bottom + 2)) {
+        first.remove();
+      } else {
+        break;
+      }
+    }
+    if (!overflows()) break;
+
+    const first = proseEl.firstElementChild;
+    if (!first) break;
+    first.querySelector('.sf-ellipsis')?.remove();
+
+    const nodes = [];
+    const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
+    let totalLen = 0;
+    for (let n; (n = walker.nextNode()); ) {
+      if (n.parentElement?.closest?.('.sf-caret, .sf-ellipsis')) continue;
+      if (targetEl && first.contains(targetEl) && (n.compareDocumentPosition(targetEl) & Node.DOCUMENT_POSITION_PRECEDING)) {
+        // Never trim past the caret itself.
+        break;
+      }
+      if (n.nodeValue) {
+        nodes.push({ node: n, orig: n.nodeValue, start: totalLen, end: totalLen + n.nodeValue.length });
+        totalLen += n.nodeValue.length;
+      }
+    }
+    if (!nodes.length) {
+      if (proseEl.children.length > 1 && (!targetEl || !first.contains(targetEl))) { first.remove(); continue; }
+      break;
+    }
+
+    const flat = nodes.map((x) => x.orig).join('');
+    const sentStarts = [];
+    let ni = 0;
+    for (const [from, to] of sentences(flat)) {
+      let pos = from;
+      while (pos < to && /\s/.test(flat[pos])) pos++;
+      if (pos >= to) continue;
+      while (ni < nodes.length - 1 && pos >= nodes[ni].end) ni++;
+      if (pos >= nodes[ni].start && pos < nodes[ni].end) {
+        sentStarts.push({ ni, off: pos - nodes[ni].start, charPos: pos });
+      }
+    }
+
+    const applyAt = (st) => {
+      for (let j = 0; j < nodes.length; j++) {
+        nodes[j].node.nodeValue = j < st.ni ? '' : j === st.ni ? nodes[j].orig.slice(st.off) : nodes[j].orig;
+      }
+    };
+    const pruneEmpty = () => {
+      for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
+        if (!el.textContent && !el.querySelector('.sf-caret')) el.remove();
+      }
+    };
+
+    let best = -1;
+    if (sentStarts.length > 1) {
+      let lo = 1, hi = sentStarts.length - 1;
+      first.classList.add('is-mid-para');
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        applyAt(sentStarts[mid]);
+        if (!overflows()) { best = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+    }
+
+    if (best >= 0) {
+      applyAt(sentStarts[best]);
+      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + sentStarts[best].charPos);
+      pruneEmpty();
+      break;
+    }
+
+    if (proseEl.children.length > 1 && (!targetEl || !first.contains(targetEl))) {
+      first.remove();
+      continue;
+    }
+
+    // Single overflowing sentence or unpunctuated verse: cut at a word boundary with leading "… ".
+    for (const item of nodes) item.node.nodeValue = item.orig;
+    const wordStarts = [];
+    for (let k = 0; k < nodes.length; k++) {
+      const s = nodes[k].orig;
+      for (let i = 0; i < s.length; i++) {
+        const prev = i > 0 ? s[i - 1] : (k > 0 ? nodes[k - 1].orig.at(-1) : ' ');
+        if (/\s/.test(prev) && !/\s/.test(s[i])) wordStarts.push({ ni: k, off: i, charPos: nodes[k].start + i });
+      }
+    }
+    if (wordStarts.length > 1) {
+      const ell = h('span', { class: 'sf-ellipsis', 'aria-hidden': 'true' }, '… ');
+      first.prepend(ell);
+      first.classList.add('is-mid-para');
+      let lo = 1, hi = wordStarts.length - 1, wBest = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        applyAt(wordStarts[mid]);
+        if (!overflows()) { wBest = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+      if (wBest < 0) wBest = wordStarts.length - 1;
+      applyAt(wordStarts[wBest]);
+      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + wordStarts[wBest].charPos);
+      pruneEmpty();
+      break;
+    }
+
+    first.classList.remove('is-mid-para');
+    break;
+  }
+
+  return Number(proseEl.firstElementChild?.dataset?.rawFrom || 0);
+}
+
+/** Map a pointer click inside `.sf-prose` to the exact UTF-16 offset in that chapter's raw text. */
+function clickedOffsetInSheet(e, proseEl, rawProse, fallbackOffset) {
+  if (!proseEl || !rawProse) return fallbackOffset;
+  let node = null, offset = 0;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(e.clientX, e.clientY);
+    if (pos) { node = pos.offsetNode; offset = pos.offset; }
+  } else if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+    if (r) { node = r.startContainer; offset = r.startOffset; }
+  }
+  const p = node && (node.nodeType === 1 ? node : node.parentElement)?.closest?.('.sf-p');
+  if (!p || !proseEl.contains(p)) return fallbackOffset;
+  const blockFrom = Math.max(0, Number(p.dataset.blockFrom || p.dataset.rawFrom || 0));
+  const rawFrom = Math.max(0, Number(p.dataset.rawFrom || 0));
+  const rawTo = Math.min(rawProse.length, Number(p.dataset.rawTo || rawProse.length));
+  if (node.nodeType !== 3) return rawFrom;
+  const text = node.nodeValue || '', clamped = Math.max(0, Math.min(text.length, offset));
+  const winStart = Math.max(0, clamped - 14), winEnd = Math.min(text.length, clamped + 14);
+  const needle = text.slice(winStart, winEnd).trim();
+  if (needle) {
+    const idx = rawProse.slice(blockFrom, rawTo).indexOf(needle);
+    if (idx >= 0) {
+      const innerIdx = text.slice(winStart, winEnd).indexOf(needle);
+      return Math.min(rawTo, blockFrom + idx + Math.max(0, clamped - (winStart + innerIdx)));
+    }
+  }
+  return Math.min(rawTo, rawFrom + clamped);
+}
+
+/** Resolve a CSS custom property or colour string on an element. */
+function resolveColor(css, raw) {
+  if (!raw) return css.getPropertyValue('--accent').trim() || '#8C9AFF';
+  const m = /^var\((--[^,)]+)(?:,\s*([^)]+))?\)$/.exec(String(raw).trim());
+  if (!m) return raw;
+  return css.getPropertyValue(m[1]).trim() || (m[2] ? m[2].trim() : '') || css.getPropertyValue('--accent').trim();
+}
+
+/** Wrap a chapter title into at most 2 lines that fit `maxW` on canvas 2D context, never splitting a word. */
+function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
+  const words = String(title || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || maxW <= 8) return [];
+  const lines = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!lines.length) {
+      lines.push(w);
+      continue;
+    }
+    const cand = `${lines.at(-1)} ${w}`;
+    if (ctx2d.measureText(cand).width <= maxW) {
+      lines[lines.length - 1] = cand;
+    } else if (lines.length < maxLines) {
+      lines.push(w);
+    } else {
+      // More words remain beyond maxLines: ellipsize cleanly at a word boundary when possible.
+      let cur = lines.at(-1);
+      while (cur && ctx2d.measureText(cur + '…').width > maxW) {
+        const sp = cur.lastIndexOf(' ');
+        if (sp > 0) cur = cur.slice(0, sp);
+        else break;
+      }
+      if (cur && ctx2d.measureText(cur + '…').width <= maxW) {
+        lines[lines.length - 1] = `${cur}…`;
+      }
+      break;
+    }
+  }
+  return lines.filter(Boolean);
+}
+
+/**
+ * Mount the Studio's new front page.
+ * Exports the same contract as mountTable (`table: true, front: true`) so places/studio.js
+ * continues warming/unparking CodeMirror, handling `elsewhere` events, and redrawing on theme switch.
+ */
+export function mountFront(host, route, ctx) {
+  const arg = String(route.arg || '');
+  const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
+  const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId] = lastRaw.split('/');
+  const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
+  const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+
+  let dead = false;
+  let draft = null;
+  let gaitData = null; // Map<chapterN, [[at, words], ...]>
+  let projectsList = [];
+  let sourceIndex = null, sourcesLoaded = false, sourcesLoading = false;
+  let stoppedN = 1;
+  let marks = []; // [{ n, at, colour }] — empty for now, ready for letter/remarks integration
+  let letterHandle = null;
+  let letterChecked = false;
+  let reloadEpoch = 0;
+  let needFollow = false;
+
+  // Interactive gait state
+  let layoutBoxes = []; // per-chapter geometry for hit-testing & keyboard navigation
+  let hoverHit = null; // { chIdx, sentIdx } | null
+  let focusChIdx = -1;
+  let focusSentIdx = -1;
+
+  const reads = new AbortController();
+  const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
+
+  const knownProjects = () => (projectsList.length
+    ? projectsList
+    : (ctx.A.manuscripts || []).map((m) => ({
+        id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`, title: m.title || UNTITLED, folder: null,
+        works: [{ id: m.id, title: m.title || UNTITLED }], leadWork: { id: m.id, stoppedN: 1 },
+      })));
+
+  const chapters = () => draft?.manuscript?.chapters || [];
+  const chapterByN = (n) => chapters().find((c) => Number(c.n) === Number(n)) || null;
+  const isEssay = () => /^(essays?|paper)$/i.test(String(draft?.manuscript?.kind || ''));
+  const proseOf = (n) => String(draft?.texts?.[nn(n)]?.text || '').replace(/\r\n?/g, '\n');
+  const chapterTitleOf = (ch, idx) => (ch?.title?.trim() || (isEssay() ? `Section ${idx + 1}` : `Chapter ${idx + 1}`));
+
+  const root = h('div', { class: 'page studio studio-front even', tabindex: '-1', 'data-ms': msId });
+  const headEl = h('header', { class: 'sf-head' });
+  const stageEl = h('section', { class: 'sf-stage', 'aria-label': 'Where you stopped' });
+  const letterEl = h('aside', { class: 'sf-letter', hidden: true, 'aria-label': 'Newest letter' });
+  const gaitSection = h('section', { class: 'sf-gait-wrap', 'aria-label': 'Chapters' });
+  const gaitCanvas = h('canvas', { class: 'sf-gait-canvas', 'aria-hidden': 'true' });
+  const gaitA11y = h('div', { class: 'sr-only sf-gait-options' });
+  const gaitStage = h('div', {
+    class: 'sf-gait-stage',
+    role: 'listbox',
+    tabindex: '0',
+    'aria-label': 'Chapters',
+  }, gaitCanvas, gaitA11y);
+  const gaitEcho = h('div', { class: 'sf-gait-echo', 'aria-live': 'polite' });
+  gaitSection.append(gaitStage, gaitEcho);
+
+  const switcher = makeStudioSwitcher({
+    api: ctx.api,
+    msId,
+    getProjects: knownProjects,
+    surface: 'home',
+    onGo: (href) => ctx.go(href),
+    onStatus: (msg) => ctx.announce?.(msg),
+  });
+
+  root.append(headEl, switcher.thoughtHost, stageEl, gaitSection);
+  host.append(root);
+
+  function resolveStoppedChapter() {
+    const chs = chapters();
+    if (!chs.length) return 1;
+    const qCh = Number(route.query?.get?.('ch'));
+    if (qCh && chs.some((c) => Number(c.n) === qCh)) return qCh;
+    const ch = stoppedChapterOf({ id: msId, chapters: chs }, ctx.store, { proseOf });
+    return Number((ch || chs[0]).n);
+  }
+
+  function openChapterAt(n, rawOffset = null, suffix = '') {
+    const ch = chapterByN(n);
+    if (ch && rawOffset != null) ctx.store.set('place.' + msId, placeIn(ch, rawOffset));
+    ctx.store.set('last.studio', `${msId}/${nn(n)}`);
+    ctx.go(`#studio/${msId}/${nn(n)}${suffix}`);
+  }
+
+  function openStoppedForWriting() {
+    const chs = chapters();
+    if (!chs.length) { ctx.go(`#studio/${msId}`); return; }
+    const ch = chapterByN(stoppedN) || chs[0];
+    const prose = proseOf(ch.n);
+    const saved = caretOffsetInChapter(ch, prose, ctx.store, msId);
+    openChapterAt(ch.n, saved != null ? saved : prose.length);
+  }
+
+  function renderHead() {
+    if (!draft?.manuscript) return;
+    const title = draft.manuscript.title || UNTITLED;
+    const switchBtn = h('button', {
+      type: 'button',
+      class: 'sf-switch',
+      'aria-label': 'Switch project',
+      'aria-haspopup': 'menu',
+      'aria-expanded': String(!switcher.menuEl.hidden),
+      onclick: (e) => {
+        e.stopPropagation();
+        if (switcher.menuEl.hidden) switcher.openSwitcher({ focusFirst: false });
+        else switcher.closeSwitcher();
+        switchBtn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+      },
+    },
+      (() => {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', '9');
+        svg.setAttribute('height', '6');
+        svg.setAttribute('viewBox', '0 0 9 6');
+        svg.setAttribute('aria-hidden', 'true');
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', 'M1 1.1L4.5 5L8 1.1Z');
+        p.setAttribute('fill', 'currentColor');
+        svg.append(p);
+        return svg;
+      })()
+    );
+
+    const titleWrap = h('div', { class: 'sf-title-wrap tb-switcher-wrap' },
+      h('h1', { class: 'sf-title' }, title),
+      switchBtn,
+      switcher.menuEl
+    );
+
+    const writeBtn = h('button', {
+      type: 'button',
+      class: 'sf-write',
+      onclick: () => openStoppedForWriting(),
+    }, 'Write');
+
+    headEl.replaceChildren(titleWrap, writeBtn);
+  }
+
+  function buildPageEl({ ch, chIdx, rawText, blocks, caretOff, showHeading, roleClass, label }) {
+    const headingEl = showHeading
+      ? h('div', { class: 'sf-sheet-head' },
+          h('div', { class: 'sf-ch-no' }, String(chIdx + 1)),
+          h('h2', { class: 'sf-ch-title' }, chapterTitleOf(ch, chIdx)))
+      : null;
+
+    const proseEl = h('div', { class: 'sf-prose' });
+    let caretParaIdx = -1;
+    if (caretOff != null && blocks.length) {
+      caretParaIdx = blocks.findIndex((b) => caretOff >= b.rawFrom && caretOff <= b.rawTo);
+      if (caretParaIdx < 0) {
+        caretParaIdx = blocks.findLastIndex((b) => b.rawFrom <= caretOff);
+        if (caretParaIdx < 0) caretParaIdx = 0;
+      }
+    }
+
+    blocks.forEach((blk, idx) => {
+      let cOff = null;
+      if (idx === caretParaIdx && caretOff != null) {
+        cOff = Math.max(0, Math.min(blk.raw.length, caretOff - blk.rawFrom));
+      }
+      proseEl.append(renderParagraphWithCaret(blk, cOff, sourceIndex));
+    });
+
+    const pageEl = h('div', {
+      class: `sf-sheet ${roleClass}`.trim(),
+      role: 'button',
+      tabindex: '0',
+      'aria-label': label,
+      onclick: (e) => {
+        const fallback = caretOff != null ? caretOff : rawText.length;
+        const off = e.detail > 0 ? clickedOffsetInSheet(e, proseEl, rawText, fallback) : fallback;
+        openChapterAt(ch.n, off);
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openChapterAt(ch.n, caretOff != null ? caretOff : rawText.length);
+        }
+      },
+    }, headingEl, proseEl);
+
+    return { pageEl, headingEl, proseEl };
+  }
+
+  function renderStage() {
+    if (!draft?.manuscript) return;
+    const chs = chapters();
+    const anyWords = chs.some((c) => proseOf(c.n).trim().length > 0);
+    const hasLetter = Boolean(letterHandle?.has);
+
+    stageEl.classList.toggle('has-letter', hasLetter);
+    stageEl.classList.toggle('is-spread', !hasLetter && anyWords);
+    stageEl.classList.toggle('is-empty', !anyWords);
+    letterEl.hidden = !hasLetter;
+
+    // Empty manuscript (no chapters yet or no words yet): one calm empty sheet with the caret ready.
+    if (!anyWords) {
+      const ch = chs[0] || null;
+      const emptySheet = h('div', {
+        class: 'sf-sheet is-empty',
+        role: 'button',
+        tabindex: '0',
+        'aria-label': 'Begin writing',
+        onclick: () => openStoppedForWriting(),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openStoppedForWriting(); } },
+      },
+        ch && ch.title?.trim()
+          ? h('div', { class: 'sf-sheet-head' }, h('div', { class: 'sf-ch-no' }, '1'), h('h2', { class: 'sf-ch-title' }, ch.title.trim()))
+          : null,
+        h('div', { class: 'sf-prose is-blank' }, h('p', { class: 'sf-p has-caret' }, h('span', { class: 'sf-caret', 'aria-hidden': 'true' })))
+      );
+      stageEl.replaceChildren(emptySheet, ...(hasLetter ? [letterEl] : []));
+      return;
+    }
+
+    const openCh = chapterByN(stoppedN) || chs[0];
+    const openIdx = chs.findIndex((c) => Number(c.n) === Number(openCh.n));
+    const openRaw = proseOf(openCh.n);
+    const { raw, blocks } = proseBlocksOf(openRaw);
+    const savedOff = caretOffsetInChapter(openCh, raw, ctx.store, msId);
+    const caretOff = savedOff != null ? savedOff : raw.length;
+
+    if (hasLetter) {
+      const sheet = buildPageEl({
+        ch: openCh,
+        chIdx: openIdx,
+        rawText: raw,
+        blocks,
+        caretOff,
+        showHeading: true,
+        roleClass: 'sf-sheet-solo',
+        label: `Write in ${chapterTitleOf(openCh, openIdx)}`,
+      });
+      stageEl.replaceChildren(sheet.pageEl, letterEl);
+      fitProseToBottom(sheet.proseEl, { targetEl: sheet.proseEl.querySelector('.sf-caret') });
+      return;
+    }
+
+    // No letter yet: open book of two facing pages (page before on the left, page where you stopped on the right).
+    const right = buildPageEl({
+      ch: openCh,
+      chIdx: openIdx,
+      rawText: raw,
+      blocks,
+      caretOff,
+      showHeading: true,
+      roleClass: 'sf-page sf-page-now',
+      label: `Write in ${chapterTitleOf(openCh, openIdx)}`,
+    });
+
+    const leftPlaceholder = h('div', { class: 'sf-sheet sf-page sf-page-prev' });
+    const spreadEl = h('div', { class: 'sf-spread' }, leftPlaceholder, right.pageEl);
+    stageEl.replaceChildren(spreadEl);
+
+    const firstBlockFrom = blocks[0]?.rawFrom ?? 0;
+    const caretEl = right.proseEl.querySelector('.sf-caret');
+    const rightStartOff = fitProseToBottom(right.proseEl, {
+      targetEl: caretEl,
+      onDropHeader: () => {
+        if (right.headingEl && right.headingEl.isConnected) right.headingEl.hidden = true;
+      },
+    });
+
+    // Determine what belongs on the facing left page:
+    // 1. Earlier prose of the same chapter before `rightStartOff`, OR
+    // 2. Closing page of the previous drafted chapter, OR
+    // 3. Quiet half-title verso facing a short Chapter 1.
+    const earlierRaw = rightStartOff > firstBlockFrom ? raw.slice(0, rightStartOff).trimEnd() : '';
+    const earlier = earlierRaw ? proseBlocksOf(earlierRaw) : null;
+
+    if (earlier && earlier.blocks.length) {
+      // Chapter opened on the left page and flows across the gutter onto the right page.
+      if (right.headingEl) right.headingEl.remove();
+      // Re-fit right page now that it has its full height without the chapter header.
+      const rightStart2 = fitProseToBottom(right.proseEl, { targetEl: caretEl });
+      const leftBlocks = proseBlocksOf(raw.slice(0, Math.max(rightStart2, rightStartOff)).trimEnd()).blocks;
+      const left = buildPageEl({
+        ch: openCh,
+        chIdx: openIdx,
+        rawText: raw,
+        blocks: leftBlocks,
+        caretOff: null,
+        showHeading: true,
+        roleClass: 'sf-page sf-page-prev',
+        label: `Earlier in ${chapterTitleOf(openCh, openIdx)}`,
+      });
+      leftPlaceholder.replaceWith(left.pageEl);
+      let leftDroppedHeading = false;
+      fitProseToBottom(left.proseEl, {
+        onDropHeader: () => {
+          if (left.headingEl && left.headingEl.isConnected) {
+            left.headingEl.hidden = true;
+            leftDroppedHeading = true;
+          }
+        },
+      });
+      if (leftDroppedHeading) {
+        left.pageEl.prepend(
+          h('div', { class: 'sf-running', 'aria-hidden': 'true' },
+            h('span', { class: 'sf-running-no' }, String(openIdx + 1)),
+            h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
+        );
+        fitProseToBottom(left.proseEl);
+      }
+      return;
+    }
+
+    // Whole stopped chapter starts on the right page -> ensure heading is visible on the right.
+    if (right.headingEl) right.headingEl.hidden = false;
+    fitProseToBottom(right.proseEl, { targetEl: caretEl });
+
+    let prevCh = null, prevIdx = -1;
+    for (let i = openIdx - 1; i >= 0; i--) {
+      if (proseOf(chs[i].n).trim()) { prevCh = chs[i]; prevIdx = i; break; }
+    }
+
+    if (prevCh) {
+      const prevRaw = proseOf(prevCh.n);
+      const prevParsed = proseBlocksOf(prevRaw);
+      const left = buildPageEl({
+        ch: prevCh,
+        chIdx: prevIdx,
+        rawText: prevParsed.raw,
+        blocks: prevParsed.blocks,
+        caretOff: null,
+        showHeading: true,
+        roleClass: 'sf-page sf-page-prev',
+        label: `Open ${chapterTitleOf(prevCh, prevIdx)}`,
+      });
+      leftPlaceholder.replaceWith(left.pageEl);
+      fitProseToBottom(left.proseEl, {
+        onDropHeader: () => {
+          if (left.headingEl && left.headingEl.isConnected) left.headingEl.hidden = true;
+        },
+      });
+    } else {
+      // Short opening chapter with no earlier chapter: calm half-title verso facing Chapter 1.
+      leftPlaceholder.classList.add('is-verso');
+      leftPlaceholder.replaceChildren(
+        h('div', { class: 'sf-verso-mark', 'aria-hidden': 'true' }, draft.manuscript.title || UNTITLED)
+      );
+    }
+  }
+
+  // ---- Bottom Gait Strip (single canvas, pointer + keyboard) ----
+
+  function sentencesForChapter(ch) {
+    const n = Number(ch.n);
+    if (gaitData?.has(n)) return gaitData.get(n);
+    const computed = gaitOf(proseOf(n)).map(({ at, words }) => [at, words]);
+    if (!gaitData) gaitData = new Map();
+    gaitData.set(n, computed);
+    return computed;
+  }
+
+  function syncA11yOptions() {
+    const chs = chapters();
+    gaitStage.setAttribute('aria-label', `Chapters of ${draft?.manuscript?.title || UNTITLED}`);
+    gaitA11y.replaceChildren(...chs.map((ch, idx) => {
+      const sents = sentencesForChapter(ch);
+      const name = chapterTitleOf(ch, idx);
+      const countText = sents.length === 0 ? 'planned' : sents.length === 1 ? '1 sentence' : `${sents.length} sentences`;
+      const isHere = Number(ch.n) === Number(stoppedN);
+      return h('div', {
+        role: 'option',
+        id: `sf-ch-${ch.n}`,
+        'aria-selected': String(focusChIdx === idx || (focusChIdx < 0 && isHere)),
+        'aria-label': `Chapter ${idx + 1}, ${name}, ${countText}`,
+      });
+    }));
+    const activeIdx = focusChIdx >= 0 ? focusChIdx : chs.findIndex((c) => Number(c.n) === Number(stoppedN));
+    if (activeIdx >= 0 && chs[activeIdx]) {
+      gaitStage.setAttribute('aria-activedescendant', `sf-ch-${chs[activeIdx].n}`);
+    }
+  }
+
+  function updateEcho(hit) {
+    if (!hit || hit.chIdx < 0) {
+      gaitEcho.textContent = '';
+      return;
+    }
+    const chs = chapters();
+    const ch = chs[hit.chIdx];
+    if (!ch) { gaitEcho.textContent = ''; return; }
+    const sents = sentencesForChapter(ch);
+    const box = layoutBoxes[hit.chIdx];
+    const dense = Boolean(box?.dense);
+    const name = ch.title?.trim() || chapterTitleOf(ch, hit.chIdx);
+    const prefix = dense ? `${hit.chIdx + 1} · ${name}` : '';
+
+    if (!sents.length) {
+      gaitEcho.textContent = prefix ? `${prefix} — Plan` : `${hit.chIdx + 1} · ${name} — Plan`;
+      return;
+    }
+    const sIdx = Math.max(0, Math.min(sents.length - 1, hit.sentIdx >= 0 ? hit.sentIdx : 0));
+    const at = sents[sIdx][0];
+    const preview = sentencePreviewAt(proseOf(ch.n), at, dense ? 88 : 118, sourceIndex);
+    gaitEcho.textContent = prefix && preview ? `${prefix} — ${preview}` : (preview || prefix || name);
+  }
+
+  function drawGait() {
+    if (dead || !draft?.manuscript) return;
+    const chs = chapters();
+    const anyWords = chs.some((c) => proseOf(c.n).trim().length > 0);
+    gaitSection.hidden = chs.length === 0 || (!anyWords && chs.length === 1);
+    if (gaitSection.hidden) { layoutBoxes = []; return; }
+
+    const W = Math.floor(gaitStage.clientWidth);
+    const H_avail = Math.floor(gaitStage.clientHeight);
+    if (W <= 0 || H_avail <= 0) return;
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    gaitCanvas.width = Math.round(W * dpr);
+    gaitCanvas.height = Math.round(H_avail * dpr);
+    gaitCanvas.style.width = `${W}px`;
+    gaitCanvas.style.height = `${H_avail}px`;
+
+    const g = gaitCanvas.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H_avail);
+
+    const css = getComputedStyle(root);
+    const theme = document.documentElement.dataset.theme || 'mordant';
+    const ink = css.getPropertyValue('--ink').trim() || '#D4D1C6';
+    const soft = css.getPropertyValue('--ink-soft').trim() || '#9698A4';
+    const rule = css.getPropertyValue('--rule').trim() || '#2E303A';
+    const accent = css.getPropertyValue('--accent').trim() || '#8C9AFF';
+    const fText = css.getPropertyValue('--f-text').trim() || 'serif';
+    const fLabel = css.getPropertyValue('--f-label').trim() || 'monospace';
+
+    const n = chs.length;
+    const allSents = chs.map((ch) => sentencesForChapter(ch));
+    const allWordCounts = [];
+    for (const s of allSents) for (const [, w] of s) allWordCounts.push(w);
+    allWordCounts.sort((a, b) => a - b);
+    const p95 = allWordCounts.length ? allWordCounts[Math.min(allWordCounts.length - 1, Math.floor(allWordCounts.length * 0.95))] : 28;
+    const refWords = Math.max(20, Math.min(64, p95));
+
+    // Decide 1 row vs 2 rows: stay on one row as long as each column is >= 24px wide.
+    const singleGap = n <= 4 ? 34 : n <= 20 ? 20 : 10;
+    const singleW = (W - singleGap * (n - 1)) / n;
+    const rows = singleW >= 24 ? 1 : 2;
+    const perRow = rows === 1 ? n : Math.ceil(n / 2);
+    const gap = rows === 2 ? Math.max(8, Math.min(14, Math.floor(W / (perRow * 5)))) : singleGap;
+    const cw = rows === 1 && n <= 4
+      ? Math.min(190, (W - gap * (n - 1)) / n)
+      : Math.min(190, (W - gap * (perRow - 1)) / perRow);
+    const dense = rows === 2 || cw < 68;
+    const labelH = dense ? 24 : 52;
+    const rowGap = rows === 2 ? 12 : 0;
+    const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
+    const strokeAreaH = Math.max(40, rowTotalH - labelH);
+    const baseLh = rows === 2 ? 2.5 : (H_avail < 205 ? 2.85 : 3.5);
+    const strokeH = theme === 'legenda' ? (rows === 2 ? 1.2 : 1.4) : (rows === 2 ? 1.4 : 1.7);
+
+    const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
+    layoutBoxes = [];
+
+    for (let i = 0; i < n; i++) {
+      const ch = chs[i];
+      const sents = allSents[i];
+      const row = rows === 1 ? 0 : (i < perRow ? 0 : 1);
+      const colInRow = rows === 1 ? i : (row === 0 ? i : i - perRow);
+      const x = colInRow * (cw + gap);
+      const rowTop = row * (rowTotalH + rowGap) + 2;
+      const baselineY = row * (rowTotalH + rowGap) + strokeAreaH;
+      const isNow = Number(ch.n) === Number(stoppedN);
+      const isFocusedCh = activeHit?.chIdx === i;
+
+      const perBase = Math.max(6, Math.floor((baselineY - rowTop) / baseLh));
+      const maxCols = Math.max(1, Math.floor((cw + 4) / 14));
+      let cols = sents.length ? Math.min(maxCols, Math.max(1, Math.ceil(sents.length / perBase))) : 1;
+      const per = sents.length ? Math.max(perBase, Math.ceil(sents.length / cols)) : perBase;
+      const lh = sents.length > perBase * maxCols ? Math.max(1.4, (baselineY - rowTop) / per) : baseLh;
+      const colGap = cols > 1 ? 5 : 0;
+      const subW = Math.max(6, (cw - (cols - 1) * colGap) / cols);
+      const usedRows = Math.min(per, Math.max(sents.length, 4));
+      const topY = cols > 1 ? rowTop : baselineY - usedRows * lh;
+
+      const strokeRects = [];
+
+      if (!sents.length) {
+        // Planned or empty chapter: quiet dotted outline sitting on the baseline.
+        const boxH = Math.min(46, Math.max(24, strokeAreaH - 6));
+        const by = baselineY - boxH;
+        g.save();
+        g.strokeStyle = isFocusedCh ? accent : rule;
+        g.lineWidth = isFocusedCh ? 1.5 : 1;
+        g.setLineDash([2, 4]);
+        g.strokeRect(x + 0.5, by + 0.5, cw - 1, boxH - 1);
+        g.restore();
+      } else {
+        for (let j = 0; j < sents.length; j++) {
+          const [at, words] = sents[j];
+          const frac = Math.min(1, Math.max(0.06, Math.sqrt(words / refWords)));
+          const subCol = Math.floor(j / per);
+          const rowInCol = j % per;
+          const cx = x + subCol * (subW + colGap);
+          const y = (cols > 1 ? rowTop : topY) + rowInCol * lh;
+          const sw = Math.max(2, frac * subW);
+          const isHitSent = isFocusedCh && activeHit.sentIdx === j;
+
+          g.save();
+          if (isHitSent) {
+            g.fillStyle = accent;
+            g.globalAlpha = 1;
+          } else if (isNow) {
+            g.fillStyle = accent;
+            g.globalAlpha = isFocusedCh ? 0.92 : 0.96;
+          } else {
+            g.fillStyle = ink;
+            g.globalAlpha = isFocusedCh ? 0.84 : 0.62;
+          }
+
+          if (theme === 'mordant') {
+            // Drypoint etched stroke: slightly fuller body with soft tapered ends.
+            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
+            g.beginPath();
+            g.roundRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw, hDraw * 0.45);
+            g.fill();
+          } else if (theme === 'legenda') {
+            // Codex pen stroke: fine hairline with a crisp start nib on highlighted/first strokes.
+            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
+            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
+            if (isHitSent) {
+              g.fillRect(cx - 4, y - 1, 2, hDraw + 2);
+            }
+          } else {
+            // Proof (and default): crisp pixel-sharp bar, exact match to draw-a.png.
+            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
+            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
+            if (isHitSent) {
+              g.fillRect(cx - 5, y - 1, 2.5, hDraw + 2);
+            }
+          }
+          g.restore();
+
+          strokeRects.push({ j, at, x: cx, y, w: subW, h: lh });
+        }
+
+        // Coloured remark marks at the left of a stroke (marks: [{ n, at, colour }]).
+        for (const mk of marks) {
+          if (Number(mk.n) !== Number(ch.n)) continue;
+          let sj = sents.findLastIndex(([at]) => at <= mk.at);
+          if (sj < 0) sj = 0;
+          const sr = strokeRects[sj];
+          if (!sr) continue;
+          g.save();
+          g.fillStyle = resolveColor(css, mk.colour);
+          g.globalAlpha = 1;
+          g.fillRect(x - 9, sr.y - 2.5, 5, 7);
+          g.restore();
+        }
+      }
+
+      // Current chapter accent tick beneath the baseline.
+      if (isNow) {
+        g.save();
+        g.fillStyle = accent;
+        g.fillRect(x, baselineY + 2, 2, 8);
+        g.restore();
+      }
+
+      // Keyboard focus outline around the active chapter column when listbox has focus.
+      if (document.activeElement === gaitStage && focusChIdx === i) {
+        g.save();
+        g.strokeStyle = accent;
+        g.lineWidth = 1.5;
+        g.strokeRect(x - 4.5, rowTop - 1.5, cw + 9, rowTotalH - 2);
+        g.restore();
+      }
+
+      // Chapter number and (when not dense) up to two wrapped lines of chapter title.
+      const numStr = String(i + 1);
+      const showNum = !dense || cw >= 18 || isNow || isFocusedCh || i === 0 || i === n - 1 || (i + 1) % 5 === 0;
+      const numPx = dense ? 10.5 : (cw < 95 ? 11 : 12);
+      const titlePx = cw < 95 ? 12.5 : cw < 120 ? 13.5 : 15;
+      const labelBaseY = baselineY + (dense ? 18 : 23);
+
+      g.save();
+      g.beginPath();
+      g.rect(x - 1, baselineY, cw + Math.min(gap * 0.55, 10), labelH + 2);
+      g.clip();
+
+      let numW = 0;
+      if (showNum) {
+        g.font = `400 ${numPx}px ${fLabel}`;
+        g.fillStyle = isNow || isFocusedCh ? accent : soft;
+        g.textBaseline = 'alphabetic';
+        g.fillText(numStr, x, labelBaseY);
+        numW = Math.ceil(g.measureText(numStr).width);
+      }
+
+      if (!dense) {
+        const title = ch.title?.trim() || '';
+        if (title) {
+          g.font = `400 ${titlePx}px ${fText}`;
+          g.fillStyle = ink;
+          g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
+          g.textBaseline = 'alphabetic';
+          const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
+          const maxTitleW = i === n - 1 ? cw - numPad - 1 : cw - numPad + Math.min(gap * 0.25, 4);
+          const lines = wrapTitleLines(g, title, maxTitleW, 2);
+          lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * (titlePx + 3.5)));
+        }
+      }
+      g.restore();
+
+      layoutBoxes.push({
+        chIdx: i,
+        n: Number(ch.n),
+        x,
+        y: rowTop,
+        w: cw,
+        h: rowTotalH,
+        baselineY,
+        dense,
+        empty: sents.length === 0,
+        strokes: strokeRects,
+      });
+    }
+  }
+
+  function hitTestGait(clientX, clientY) {
+    const r = gaitCanvas.getBoundingClientRect();
+    const px = clientX - r.left;
+    const py = clientY - r.top;
+    const box = layoutBoxes.find((b) => px >= b.x - 6 && px <= b.x + b.w + 6 && py >= b.y && py <= b.y + b.h);
+    if (!box) return null;
+    if (box.empty || py > box.baselineY + 4) return { chIdx: box.chIdx, sentIdx: -1 };
+    let best = null, bestDist = Infinity;
+    for (const s of box.strokes) {
+      const dx = px < s.x ? s.x - px : px > s.x + s.w ? px - (s.x + s.w) : 0;
+      const dy = Math.abs(py - (s.y + s.h * 0.5));
+      const d = dx * 2 + dy;
+      if (d < bestDist) { bestDist = d; best = s; }
+    }
+    return { chIdx: box.chIdx, sentIdx: best ? best.j : -1 };
+  }
+
+  function activateHit(hit) {
+    if (!hit || hit.chIdx < 0) return;
+    const ch = chapters()[hit.chIdx];
+    if (!ch) return;
+    const sents = sentencesForChapter(ch);
+    if (!sents.length) {
+      openChapterAt(ch.n, 0, '?panel=plan');
+      return;
+    }
+    if (hit.sentIdx >= 0 && sents[hit.sentIdx]) {
+      openChapterAt(ch.n, sents[hit.sentIdx][0]);
+      return;
+    }
+    openChapterAt(ch.n, 0);
+  }
+
+  gaitStage.addEventListener('pointermove', (e) => {
+    const hit = hitTestGait(e.clientX, e.clientY);
+    const same = hit?.chIdx === hoverHit?.chIdx && hit?.sentIdx === hoverHit?.sentIdx;
+    if (same) return;
+    hoverHit = hit;
+    gaitStage.style.cursor = hit ? 'pointer' : 'default';
+    drawGait();
+    updateEcho(hit);
+  });
+
+  gaitStage.addEventListener('pointerleave', () => {
+    if (!hoverHit) return;
+    hoverHit = null;
+    gaitStage.style.cursor = 'default';
+    drawGait();
+    updateEcho(document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
+  });
+
+  gaitStage.addEventListener('click', (e) => {
+    const hit = hitTestGait(e.clientX, e.clientY);
+    if (hit) activateHit(hit);
+  });
+
+  gaitStage.addEventListener('focus', () => {
+    const chs = chapters();
+    if (!chs.length) return;
+    if (focusChIdx < 0 || focusChIdx >= chs.length) {
+      focusChIdx = Math.max(0, chs.findIndex((c) => Number(c.n) === Number(stoppedN)));
+      const sents = sentencesForChapter(chs[focusChIdx]);
+      focusSentIdx = sents.length ? 0 : -1;
+    }
+    syncA11yOptions();
+    drawGait();
+    updateEcho({ chIdx: focusChIdx, sentIdx: focusSentIdx });
+  });
+
+  gaitStage.addEventListener('blur', () => {
+    drawGait();
+    if (!hoverHit) updateEcho(null);
+  });
+
+  gaitStage.addEventListener('keydown', (e) => {
+    const chs = chapters();
+    if (!chs.length) return;
+    if (focusChIdx < 0) focusChIdx = Math.max(0, chs.findIndex((c) => Number(c.n) === Number(stoppedN)));
+
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      e.stopPropagation();
+      const dir = e.key === 'ArrowRight' ? 1 : -1;
+      focusChIdx = (focusChIdx + dir + chs.length) % chs.length;
+      const sents = sentencesForChapter(chs[focusChIdx]);
+      focusSentIdx = sents.length ? 0 : -1;
+      syncA11yOptions();
+      drawGait();
+      updateEcho({ chIdx: focusChIdx, sentIdx: focusSentIdx });
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const sents = sentencesForChapter(chs[focusChIdx]);
+      if (!sents.length) return;
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      if (focusSentIdx < 0) focusSentIdx = dir > 0 ? 0 : sents.length - 1;
+      else focusSentIdx = Math.max(0, Math.min(sents.length - 1, focusSentIdx + dir));
+      drawGait();
+      updateEcho({ chIdx: focusChIdx, sentIdx: focusSentIdx });
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      activateHit({ chIdx: focusChIdx, sentIdx: focusSentIdx });
+    }
+  });
+
+  // ---- Optional Letter Card slot ----
+
+  async function mountOptionalLetter() {
+    if (dead || !draft?.manuscript) return;
+    if (letterHandle?.unmount) { try { letterHandle.unmount(); } catch {} letterHandle = null; }
+    letterEl.replaceChildren();
+    letterChecked = true;
+    try {
+      const mod = await import(LETTER_MODULE);
+      if (dead || !mod?.mountLetterCard) return;
+      const chs = chapters();
+      const openCh = chapterByN(stoppedN) || chs[0] || null;
+      const res = await mod.mountLetterCard(letterEl, { id: msId, chapters: chs, chapter: openCh });
+      if (dead) { res?.unmount?.(); return; }
+      letterHandle = res && typeof res === 'object' ? res : null;
+      if (letterHandle?.has) renderStage();
+    } catch {
+      // letter-card.js not joined yet: open book of two facing pages stands instead.
+    }
+  }
+
+  function maybeLoadSources() {
+    if (sourcesLoaded || sourcesLoading || dead || reads.signal.aborted || !draft) return;
+    const hasCite = Object.values(draft.texts || {}).some((t) => t?.text && t.text.includes('@'));
+    if (!hasCite) return;
+    sourcesLoading = true;
+    read('/api/sources').then((res) => {
+      sourcesLoading = false;
+      if (dead || reads.signal.aborted) return;
+      sourceIndex = buildSourceIndex(res);
+      sourcesLoaded = true;
+      if (draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
+    }).catch(() => { sourcesLoading = false; });
+  }
+
+  function applyGaitResponse(res) {
+    if (!res || !Array.isArray(res.chapters)) return;
+    const map = new Map();
+    for (const c of res.chapters) {
+      map.set(Number(c.n), Array.isArray(c.sentences) ? c.sentences : []);
+    }
+    gaitData = map;
+    keepFrontCache(msId, { gaitData: map });
+  }
+
+  function renderAll() {
+    if (dead || !draft?.manuscript) return;
+    renderHead();
+    renderStage();
+    syncA11yOptions();
+    drawGait();
+    document.fonts?.ready?.then?.(() => {
+      if (!dead && draft) { renderStage(); drawGait(); }
+    });
+  }
+
+  async function loadAll() {
+    let pendingSettled = true;
+    let pendingPromise = null;
+    if (ctx.pending) {
+      pendingSettled = false;
+      pendingPromise = Promise.resolve(ctx.pending()).catch(() => {}).finally(() => { pendingSettled = true; });
+      await Promise.race([pendingPromise, new Promise((resolve) => setTimeout(resolve, 60))]);
+    }
+    if (dead || reads.signal.aborted) return;
+    const encId = encodeURIComponent(msId);
+    const cached = frontCache.get(msId) || null;
+    const warmDraft = ctx.initialDraft || cached?.draft || null;
+
+    if (warmDraft?.manuscript) {
+      draft = warmDraft;
+      if (cached?.gaitData) gaitData = cached.gaitData;
+      if (cached?.projectsList) { projectsList = cached.projectsList; switcher.syncProjects(); }
+      stoppedN = resolveStoppedChapter();
+      renderAll();
+      maybeLoadSources();
+      mountOptionalLetter();
+
+      // Reconcile fresh draft, gait, and projects quietly in the background.
+      (async () => {
+        await ctx.pending?.();
+        if (dead || reads.signal.aborted) return;
+        const [draftRes, gaitRes, projRes] = await Promise.all([
+          read(`/api/manuscripts/${encId}/draft`).catch(() => null),
+          read(`/api/manuscripts/${encId}/gait`).catch(() => null),
+          read('/api/studio/projects').catch(() => null),
+        ]);
+        if (dead || reads.signal.aborted) return;
+        if (draftRes) { draft = draftRes; keepFrontCache(msId, { draft: draftRes }); }
+        if (gaitRes) applyGaitResponse(gaitRes);
+        if (projRes?.projects) { projectsList = projRes.projects; keepFrontCache(msId, { projectsList }); switcher.syncProjects(); }
+        if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
+        renderAll();
+        maybeLoadSources();
+      })();
+      return;
+    }
+
+    const [draftRes, gaitRes, projRes] = await Promise.all([
+      read(`/api/manuscripts/${encId}/draft`),
+      read(`/api/manuscripts/${encId}/gait`).catch(() => null),
+      read('/api/studio/projects').catch(() => null),
+    ]);
+    if (dead || reads.signal.aborted) return;
+    draft = draftRes;
+    keepFrontCache(msId, { draft: draftRes });
+    if (gaitRes) applyGaitResponse(gaitRes);
+    if (projRes?.projects) { projectsList = projRes.projects; keepFrontCache(msId, { projectsList }); switcher.syncProjects(); }
+    stoppedN = resolveStoppedChapter();
+    renderAll();
+    maybeLoadSources();
+    mountOptionalLetter();
+
+    if (!pendingSettled && pendingPromise) {
+      pendingPromise.then(() => { if (!dead && !reads.signal.aborted) reloadDraft(); });
+    } else if (needFollow) {
+      needFollow = false;
+      reloadDraft();
+    }
+  }
+
+  async function reloadDraft() {
+    if (dead || reads.signal.aborted) return;
+    const epoch = ++reloadEpoch;
+    await ctx.pending?.();
+    if (dead || reads.signal.aborted || epoch !== reloadEpoch) return;
+    const encId = encodeURIComponent(msId);
+    const [draftRes, gaitRes, projRes] = await Promise.all([
+      read(`/api/manuscripts/${encId}/draft`).catch(() => null),
+      read(`/api/manuscripts/${encId}/gait`).catch(() => null),
+      read('/api/studio/projects').catch(() => null),
+    ]);
+    if (dead || reads.signal.aborted || epoch !== reloadEpoch || !draftRes) return;
+    draft = draftRes;
+    keepFrontCache(msId, { draft: draftRes });
+    if (gaitRes) applyGaitResponse(gaitRes);
+    if (projRes?.projects) { projectsList = projRes.projects; keepFrontCache(msId, { projectsList }); switcher.syncProjects(); }
+    if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
+    renderAll();
+    if (!letterChecked) mountOptionalLetter();
+  }
+
+  // ---- Events & Keyboard ----
+
+  const onDocClick = (e) => {
+    switcher.handleDocClick(e);
+    const btn = headEl.querySelector('.sf-switch');
+    if (btn) btn.setAttribute('aria-expanded', String(!switcher.menuEl.hidden));
+  };
+  document.addEventListener('click', onDocClick);
+
+  const onKey = (e) => {
+    if (dead || !draft || ctx.over?.(e)) return;
+    if (switcher.handleKey(e)) return;
+    const target = e.target;
+    const alt = altKey(e);
+    if ((alt === 'o' || alt === 'j' || alt === 'v' || alt === 's') && !target?.closest?.('#hand, #finder, .dlg, .menu, [role="menu"], input, textarea, select, [contenteditable]')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const which = { o: 'people', j: 'days', v: 'versions', s: 'sources' }[alt];
+      const chCode = nn(stoppedN || chapters()[0]?.n || 1);
+      ctx.go(`#studio/${msId}/${chCode}?panel=${which}&from=home`);
+      return;
+    }
+    if (target?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing) {
+      if (target?.closest?.('button, a, summary, [role="button"], [role="listbox"], [role="menuitem"], [role="option"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      openStoppedForWriting();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+
+  let resizeTimer = 0;
+  const onResize = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (!dead && draft) { renderStage(); drawGait(); } }, 60);
+  };
+  window.addEventListener('resize', onResize);
+
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!dead && draft) drawGait(); }) : null;
+  ro?.observe(gaitStage);
+
+  const ready = loadAll().catch((err) => {
+    if (reads.signal.aborted) return;
+    root.replaceChildren(h('p', { class: 'desk-gone' }, err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.'));
+  });
+
+  return {
+    table: true,
+    front: true,
+    id: msId,
+    ready,
+    setMarks(nextMarks) { marks = Array.isArray(nextMarks) ? nextMarks : []; drawGait(); },
+    snapshotDraft: () => (draft && !draft.provisional ? draft : null),
+    snapshotDesk: () => null,
+    again() { if (draft) renderAll(); },
+    follow() {
+      if (dead || reads.signal.aborted) return;
+      if (!draft) { needFollow = true; return; }
+      reloadDraft();
+    },
+    followProjects() {
+      if (dead || !draft || reads.signal.aborted) return;
+      read('/api/studio/projects').catch(() => null).then((r) => {
+        if (dead || !r?.projects) return;
+        projectsList = r.projects;
+        keepFrontCache(msId, { projectsList });
+        switcher.syncProjects();
+      });
+    },
+    followNotes() {},
+    focus() { root.focus({ preventScroll: true }); },
+    save() { return null; },
+    leave() { reads.abort(); },
+    destroy() {
+      reads.abort();
+      dead = true;
+      ro?.disconnect();
+      clearTimeout(resizeTimer);
+      try { letterHandle?.unmount?.(); } catch {}
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
+      root.remove();
+      return null;
+    },
+  };
+}

@@ -1348,9 +1348,81 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-conti
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) while docked */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: Find (and any worn painting control) lives inside #rail-here when docked so nothing floats alone on the map */
+html[data-nav="left"]:not([data-rail-folded="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]),
+html[data-nav="left"] #rail-here .gfoot.in-rail > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
+}
+html[data-nav="left"] #rail-here:has(> .rh-graph-foot) {
+  overflow: visible;
+}
+html[data-nav="left"] .rh-graph-foot {
+  flex: none;
+  position: relative;
+  z-index: 4;
+  padding: 0 var(--rail-pad) var(--s-3);
+}
+html[data-nav="left"] .rh-graph-foot:empty {
+  display: none;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+  background: transparent;
+  color: inherit;
+  --soft: var(--ground-soft);
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-which {
+  height: calc(32 * var(--u));
+  padding: 0;
+  justify-content: flex-start;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find {
+  width: 100%;
+  height: calc(34 * var(--u));
+  padding: 0;
+  color: inherit;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  transition: border-color var(--m-1);
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find:hover {
+  background: transparent;
+  border-bottom-color: color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find:is(:focus, :focus-visible, :not(:placeholder-shown)) {
+  width: 100%;
+  box-shadow: inset 0 -2px 0 var(--focus, var(--accent));
+  border-bottom-color: transparent;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-hits {
+  position: absolute;
+  left: calc(-1 * var(--rail-pad));
+  right: calc(-1 * var(--rail-pad));
+  top: calc(100% + var(--s-1));
+  bottom: auto;
+  width: auto;
+  max-height: min(56vh, calc(460 * var(--u)));
+  background: var(--leaf);
+  color: var(--ink);
+  --soft: var(--ink-soft);
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: 0 calc(8 * var(--u)) calc(22 * var(--u)) color-mix(in srgb, #000 22%, transparent);
+  z-index: 20;
 }
 
 /* Row 4: Agent arrangement signature (#stamp) — floats at top-right whenever the left bar is folded so Step back stays in sight */

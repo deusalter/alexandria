@@ -100,11 +100,16 @@ try {
 
     const dashOn = (id) => p.evaluate((bid) => {
       const el = document.querySelector(`[data-block="${bid}"]`);
+      const mark = el?.querySelector('mark[data-a]') || null;
       const cs = el ? getComputedStyle(el) : null;
+      const mcs = mark ? getComputedStyle(mark) : null;
       return {
         active: document.activeElement === el,
-        quiet: Boolean(el?.hasAttribute('data-quiet-focus')),
+        markActive: Boolean(mark && document.activeElement === mark),
+        quiet: Boolean((mark || el)?.hasAttribute('data-quiet-focus')),
         bg: cs?.backgroundImage || 'none',
+        markOutline: mcs?.outlineStyle || 'none',
+        markShadow: mcs?.boxShadow || 'none',
       };
     }, id);
 
@@ -116,28 +121,37 @@ try {
     const afterMouseMark = await dashOn('t-walk-small-1:2');
     equal(afterMouseMark.bg, 'none', 'mouse marking shows no blue focus dash: ' + JSON.stringify(afterMouseMark));
 
-    // 2b. Keyboard margin note shows the brief landmark right on Escape, then clears on its own (~1.4 s) while keeping focus.
+    // 2b. Keyboard margin note shows the brief landmark on the marked sentence right on Escape, then clears on its own (~1.4 s) while keeping focus.
     await select(p, 't-walk-small-1:3', 'timber along');
     await p.keyboard.press('n');
     await p.waitForSelector('.note .nt:focus');
     await p.keyboard.type('Check the oak ribs');
     await p.keyboard.press('Escape');
-    await p.waitForFunction(() => document.activeElement?.dataset.block === 't-walk-small-1:3');
-    await p.waitForFunction(() => getComputedStyle(document.querySelector('[data-block="t-walk-small-1:3"]')).backgroundImage === 'none', { timeout: 3500 });
+    await p.waitForFunction(() => document.activeElement?.matches?.('mark[data-a]') && document.activeElement.closest('[data-block]')?.dataset.block === 't-walk-small-1:3');
+    const rightAfterEsc = await dashOn('t-walk-small-1:3');
+    equal(rightAfterEsc.markOutline, 'solid', 'marked sentence shows visible focus right on Escape: ' + JSON.stringify(rightAfterEsc));
+    await p.waitForFunction(() => {
+      const m = document.querySelector('[data-block="t-walk-small-1:3"] mark[data-a]');
+      return m && getComputedStyle(m).outlineStyle === 'none' && getComputedStyle(m).boxShadow === 'none';
+    }, { timeout: 3500 });
     const afterSettle = await dashOn('t-walk-small-1:3');
-    equal(afterSettle.active, true, 'paragraph keeps DOM focus for keyboard/screen reader after dash clears');
+    equal(afterSettle.markActive, true, 'marked sentence keeps DOM focus for keyboard/screen reader after landmark clears');
     equal(afterSettle.bg, 'none', 'blue dash does not linger after writing a note by keyboard');
+    equal(afterSettle.markOutline, 'none', 'mark focus outline does not linger after writing a note by keyboard');
 
-    // 2c. Keyboard note followed by a second Escape or pointer press clears the dash immediately.
+    // 2c. Keyboard note followed by a second Escape clears the focus landmark immediately.
     await select(p, 't-walk-small-1:4', 'coastal brig');
     await p.keyboard.press('n');
     await p.waitForSelector('.note .nt:focus');
     await p.keyboard.type('Ebb tide');
     await p.keyboard.press('Control+Enter');
-    await p.waitForFunction(() => document.activeElement?.dataset.block === 't-walk-small-1:4');
+    await p.waitForFunction(() => document.activeElement?.matches?.('mark[data-a]') && document.activeElement.closest('[data-block]')?.dataset.block === 't-walk-small-1:4');
     await p.keyboard.press('Escape');
     const afterEsc = await dashOn('t-walk-small-1:4');
-    equal(afterEsc.bg, 'none', 'second Escape clears the focus dash immediately: ' + JSON.stringify(afterEsc));
+    equal(afterEsc.bg, 'none', 'second Escape clears paragraph dash: ' + JSON.stringify(afterEsc));
+    equal(afterEsc.markOutline, 'none', 'second Escape clears mark focus outline immediately: ' + JSON.stringify(afterEsc));
+    equal(afterEsc.markShadow, 'none', 'second Escape clears mark focus halo immediately: ' + JSON.stringify(afterEsc));
+    equal(afterEsc.markActive, true, 'second Escape keeps DOM focus on the marked sentence');
     await p.close();
   });
 

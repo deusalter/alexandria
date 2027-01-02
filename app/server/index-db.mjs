@@ -15,6 +15,7 @@ import { notePlace } from './passage-blocks.mjs';
 import { span } from '../ui/reader/annotation-ranges.js';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
+import { knownIndexedNotePaths } from './notes/index-db.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, formatChapterId, numberInName } from './manuscripts/paths.mjs';
@@ -916,6 +917,7 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   const results = [];
   const archiveDir = path.resolve(notesRoot, '..', '..');
   const peers = await knownPeerMachines(archiveDir);
+  const seenNotes = knownIndexedNotePaths(archiveDir);
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
@@ -929,7 +931,7 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
         ent.isFile() &&
         (isSyncTempFile(ent.name) ||
           detectCloudPlaceholder(ent.name) ||
-          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers, seenNotes, relPrefix })) ||
           (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames })))
       ) {
         continue;
@@ -5633,7 +5635,9 @@ export class ArchiveIndex extends EventEmitter {
         if (await isWaitingIdenticalCopy(this.archiveDir, `memory/notes/${c.rel}`, { siblingNames: sibs })) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
+        const noteDir = path.posix.dirname(c.rel) === '.' ? '' : path.posix.dirname(c.rel);
+        const seenNotes = knownIndexedNotePaths(this.archiveDir);
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs, { seenNotes, relPrefix: noteDir }))) {
           return { ...c, fileRel, st: null, skippedSyncArtifact: true };
         }
       }
