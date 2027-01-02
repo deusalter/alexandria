@@ -1135,6 +1135,11 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
   grid-template-columns: minmax(0, calc(820 * var(--u))) calc(244 * var(--u));
   justify-content: center;
 }
+html[data-nav="left"] .nts.has-beside:not(:has(> .nt-col)) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 0;
+}
 @media (max-width: 74.9375em) {
   html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     grid-template-columns: minmax(0, 1fr) calc(192 * var(--u));

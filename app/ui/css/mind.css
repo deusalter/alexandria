@@ -703,6 +703,34 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 @media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .md-prop-edit, .db-write:placeholder-shown, .md-edit:placeholder-shown):focus-visible, #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
+/* Two notes side by side: facing leaves with a single seam between them. */
+.nts.has-beside > .nt-side { display: none; }
+.nts.has-beside:has(> .nt-col) { grid-template-columns: min(calc(240 * var(--u)), 20vw) minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+@media (max-width: 74.9375em) {
+  .nts.has-beside:has(> .nt-col) { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+}
+.nts.has-beside > .nt-leaf { max-width: none; }
+.nt-beside { position: relative; min-width: 0; min-height: 0; margin: calc(28 * var(--u)) 0 0; display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); border-inline-start: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); overflow: hidden; }
+.nt-beside[hidden] { display: none; }
+.nt-beside-shut { position: absolute; top: var(--s-2); right: var(--s-3); z-index: 3; min-width: var(--control-h); min-height: var(--control-h); font-size: var(--t-4); line-height: 1; color: var(--ink-soft); background: var(--leaf); border: 0; cursor: pointer; }
+.nt-beside-shut:hover { color: var(--ink); background: var(--wash-1); }
+.nt-beside-place { position: relative; flex: 1; min-height: 0; }
+.nt-beside .note-beside, .nt-beside .note-beside .nt-leaf { position: absolute; inset: 0; margin: 0; box-shadow: none; background: var(--leaf); }
+.nt-beside .note-beside .ns { padding: var(--s-6) var(--s-6) var(--s-7); height: 100%; box-sizing: border-box; }
+.nt-beside .note-beside .sheet-end { min-height: max(1lh, var(--rest, 0px)); }
+.nt-beside-choose { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; padding: var(--s-6) var(--s-6) 0; color: var(--ink); }
+.nt-beside-choose .pp-find { flex: none; width: 100%; height: var(--control-h); border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-3)/1 var(--f-text); padding: 0; }
+.nt-beside-choose .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
+.nt-beside-choose .pp-find:focus-visible { outline: none !important; border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
+.nt-beside-list { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; margin: var(--s-3) calc(-1 * var(--s-2)) 0; padding: 0 var(--s-2) var(--s-5); }
+.nt-beside-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); min-width: 0; padding: var(--s-2); cursor: pointer; }
+.nt-beside-row:hover { background: var(--wash-1); }
+.nt-beside-row[aria-selected="true"] { background: var(--wash-2); }
+.nt-beside-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-3)/1.35 var(--f-you); }
+.nt-beside-row-by { flex: none; font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
+@media (max-width: 53.6875em) {
+  .nts.has-beside > .nt-beside { position: absolute; inset: 0; z-index: 6; margin: 0; border-inline-start: 0; }
+}
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
 .mind .fp .ns-title { margin: 0 0 var(--s-5) calc(116 * var(--u)); }
 .fp-dir { display: flex; gap: var(--s-3); align-items: baseline; max-width: calc(620 * var(--u)); margin-left: calc(116 * var(--u)); padding-block: var(--s-2); text-decoration: none; color: inherit; font: var(--t-4)/1.35 var(--f-you); }
