@@ -13,6 +13,7 @@ import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
+import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, strokeWeight } from './strokes.js';
 import { makeStudioSwitcher } from './switcher.js';
 import { renderFormattedInline } from './table-plan.js';
 
@@ -345,14 +346,6 @@ function clickedOffsetInSheet(e, proseEl, rawProse, fallbackOffset) {
 
 /** Room at the left of the strip for what stands beside the first chapter. */
 const BESIDE = 12;
-
-/** Resolve a CSS custom property or colour string on an element. */
-function resolveColor(css, raw) {
-  if (!raw) return css.getPropertyValue('--accent').trim() || '#8C9AFF';
-  const m = /^var\((--[^,)]+)(?:,\s*(.+))?\)$/.exec(String(raw).trim()); // what stands after the comma may be a var() again
-  if (!m) return raw;
-  return css.getPropertyValue(m[1]).trim() || (m[2] ? resolveColor(css, m[2]) : '') || css.getPropertyValue('--accent').trim();
-}
 
 /** Wrap a chapter title into at most 2 lines that fit `maxW` on canvas 2D context, never splitting a word. */
 function wrapTitleLines(ctx2d, title, maxW, maxLines = 2) {
@@ -865,22 +858,14 @@ export function mountFront(host, route, ctx) {
     g.setTransform(dpr, 0, 0, dpr, BESIDE * dpr, 0);
     g.clearRect(-BESIDE, 0, W + BESIDE, H_avail);
 
-    const css = getComputedStyle(root);
-    const theme = document.documentElement.dataset.theme || 'mordant';
-    const ink = css.getPropertyValue('--ground-ink').trim() || css.getPropertyValue('--ink').trim() || '#D4D1C6';
-    const soft = css.getPropertyValue('--ground-soft').trim() || css.getPropertyValue('--ink-soft').trim() || '#9698A4';
-    const rule = css.getPropertyValue('--rule').trim() || '#2E303A';
-    const accent = css.getPropertyValue('--accent').trim() || '#8C9AFF';
+    const pen = penOf(root);
+    const { css, theme, ink, soft, rule, accent } = pen;
     const fText = css.getPropertyValue('--f-text').trim() || 'serif';
     const fLabel = css.getPropertyValue('--f-label').trim() || 'monospace';
 
     const n = chs.length;
     const allSents = chs.map((ch) => sentencesForChapter(ch));
-    const allWordCounts = [];
-    for (const s of allSents) for (const [, w] of s) allWordCounts.push(w);
-    allWordCounts.sort((a, b) => a - b);
-    const p95 = allWordCounts.length ? allWordCounts[Math.min(allWordCounts.length - 1, Math.floor(allWordCounts.length * 0.95))] : 28;
-    const refWords = Math.max(20, Math.min(64, p95));
+    const refWords = refWordsOf(allSents);
 
     // Decide 1 row vs 2 rows: stay on one row as long as each column is >= 24px wide.
     const singleGap = n <= 4 ? 34 : n <= 20 ? 20 : 10;
@@ -897,9 +882,7 @@ export function mountFront(host, route, ctx) {
     const rowTotalH = (H_avail - rowGap * (rows - 1)) / rows;
     const strokeAreaH = Math.max(40, rowTotalH - labelH);
     const baseLh = rows === 2 ? 2.5 : (H_avail < 210 ? 2.8 : 3.5);
-    const strokeH = (theme === 'legenda' || theme === 'tacet' || theme === 'glossa')
-      ? (rows === 2 ? 1.15 : 1.35)
-      : (theme === 'engine' ? (rows === 2 ? 1.6 : 1.95) : (rows === 2 ? 1.4 : 1.7));
+    const strokeH = strokeWeight(theme, rows === 2);
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
     layoutBoxes = [];
@@ -915,122 +898,14 @@ export function mountFront(host, route, ctx) {
       const isNow = Number(ch.n) === Number(stoppedN);
       const isFocusedCh = activeHit?.chIdx === i;
 
-      const perBase = Math.max(6, Math.floor((baselineY - rowTop) / baseLh));
-      const maxCols = Math.max(1, Math.floor((cw + 4) / 14));
-      let cols = sents.length ? Math.min(maxCols, Math.max(1, Math.ceil(sents.length / perBase))) : 1;
-      const per = sents.length ? Math.max(perBase, Math.ceil(sents.length / cols)) : perBase;
-      const lh = sents.length > perBase * maxCols ? Math.max(1.4, (baselineY - rowTop) / per) : baseLh;
-      const colGap = cols > 1 ? 5 : 0;
-      const subW = Math.max(6, (cw - (cols - 1) * colGap) / cols);
-      const usedRows = Math.min(per, Math.max(sents.length, 4));
-      const topY = cols > 1 ? rowTop : baselineY - usedRows * lh;
-
-      const strokeRects = [];
+      let strokeRects = [];
 
       if (!sents.length) {
         // Planned or empty chapter: quiet dotted outline sitting on the baseline.
-        const boxH = Math.min(46, Math.max(24, strokeAreaH - 6));
-        const by = baselineY - boxH;
-        g.save();
-        g.strokeStyle = isFocusedCh ? accent : rule;
-        g.lineWidth = isFocusedCh ? 1.5 : 1;
-        g.setLineDash([2, 4]);
-        g.strokeRect(x + 0.5, by + 0.5, cw - 1, boxH - 1);
-        g.restore();
+        drawPlanned(g, { x, cw, baselineY, height: strokeAreaH, colour: isFocusedCh ? accent : rule, width: isFocusedCh ? 1.5 : 1 });
       } else {
-        for (let j = 0; j < sents.length; j++) {
-          const [at, words] = sents[j];
-          const frac = Math.min(1, Math.max(0.06, Math.sqrt(words / refWords)));
-          const subCol = Math.floor(j / per);
-          const rowInCol = j % per;
-          const cx = x + subCol * (subW + colGap);
-          const y = (cols > 1 ? rowTop : topY) + rowInCol * lh;
-          const sw = Math.max(2, frac * subW);
-          const isHitSent = isFocusedCh && activeHit.sentIdx === j;
-
-          g.save();
-          if (isHitSent) {
-            g.fillStyle = accent;
-            g.globalAlpha = 1;
-          } else if (isNow) {
-            g.fillStyle = accent;
-            g.globalAlpha = isFocusedCh ? 0.92 : 0.96;
-          } else {
-            g.fillStyle = ink;
-            g.globalAlpha = isFocusedCh ? 0.84 : 0.62;
-          }
-
-          if (theme === 'mordant' || theme === 'lucubration') {
-            // Drypoint etched (Mordant) / lamplit warm pen (Lucubration): tapered rounded ends.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            g.beginPath();
-            g.roundRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw, hDraw * 0.45);
-            g.fill();
-          } else if (theme === 'selvedge') {
-            // Woven linen thread: fine weft thread with a crisp selvedge knot at the start edge.
-            const hDraw = isHitSent ? strokeH + 0.6 : Math.max(1.2, strokeH - 0.2);
-            g.fillRect(cx + 2, y, Math.max(1, sw - 2), hDraw);
-            g.globalAlpha = Math.min(1, g.globalAlpha + 0.22);
-            g.fillRect(cx, y - 0.25, 1.5, hDraw + 0.5);
-          } else if (theme === 'tacet') {
-            // Musical silence & sound: whisper-faint measure line across the full width, crisp sound bar on top.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            const prevAlpha = g.globalAlpha;
-            g.fillStyle = ink;
-            g.globalAlpha = 0.09;
-            g.fillRect(cx, y + hDraw * 0.35, subW, 0.75);
-            g.fillStyle = isHitSent || isNow ? accent : ink;
-            g.globalAlpha = prevAlpha;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
-          } else if (theme === 'engine') {
-            // Cut paper strips: crisp slightly thicker slip with a hairline underside cut shadow.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            const prevAlpha = g.globalAlpha;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), sw, hDraw);
-            g.fillStyle = rule;
-            g.globalAlpha = prevAlpha * 0.45;
-            g.fillRect(cx + 0.5, y + hDraw, Math.max(1, sw - 0.5), 0.7);
-          } else if (theme === 'glossa') {
-            // Scholarly quill line: fine hairline tapering gently at the right end.
-            const hDraw = isHitSent ? strokeH + 0.7 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.35 : 0), Math.max(1.5, sw - 1.5), hDraw);
-            if (sw > 4) {
-              g.globalAlpha *= 0.65;
-              g.fillRect(cx + sw - 1.5, y + 0.2, 1.5, Math.max(0.8, hDraw - 0.4));
-            }
-          } else if (theme === 'legenda' || theme === 'fairsheet') {
-            // Codex pen (Legenda) / press proof hairline (Fair Sheet): crisp fine stroke with nib tick on focus.
-            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
-            if (isHitSent) {
-              g.fillRect(cx - 4, y - 1, 2, hDraw + 2);
-            }
-          } else {
-            // Proof, Habitus, Zwischenraum: crisp pixel-sharp bar, exact match to draw-a.png.
-            const hDraw = isHitSent ? strokeH + 0.8 : strokeH;
-            g.fillRect(cx, y - (isHitSent ? 0.4 : 0), sw, hDraw);
-            if (isHitSent) {
-              g.fillRect(cx - 5, y - 1, 2.5, hDraw + 2);
-            }
-          }
-          g.restore();
-
-          strokeRects.push({ j, at, x: cx, y, w: subW, h: lh });
-        }
-
-        // Coloured remark marks at the left of a stroke (marks: [{ n, at, colour }]).
-        for (const mk of marks) {
-          if (Number(mk.n) !== Number(ch.n)) continue;
-          let sj = sents.findLastIndex(([at]) => at <= mk.at);
-          if (sj < 0) sj = 0;
-          const sr = strokeRects[sj];
-          if (!sr) continue;
-          g.save();
-          g.fillStyle = resolveColor(css, mk.colour);
-          g.globalAlpha = 1;
-          g.fillRect(x - 9, sr.y - 2.5, 5, 7);
-          g.restore();
-        }
+        strokeRects = drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx });
+        drawMarks(g, pen, marks, { n: ch.n, sents, rects: strokeRects, x });
       }
 
       // Current chapter accent tick beneath the baseline.
