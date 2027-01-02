@@ -106,7 +106,7 @@ let adoptedGraphFoot = null; // { foot, footParent, footNext }
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
-let studioExtraCache = new Map(); // msId -> { people, folders, at }
+let studioExtraCache = new Map(); // msId -> { folders, sources, questions, at }
 let notesVerifySeq = 0;
 let anyFolderNotes = null;
 let folderNotesSeq = 0;
@@ -2033,7 +2033,7 @@ function drawStudioRail(host, seq) {
     }
   };
 
-  // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
+  // Below the chapters stand a few words and no more. Sources and Questions only where the book has some.
   let linkedFolder = '';
   const notesLink = h('a', {
     href: '#human-memory',
@@ -2075,7 +2075,7 @@ function drawStudioRail(host, seq) {
           if (attached) {
             const href = attached.getAttribute('href');
             linkedFolder = decodeURIComponent(href.replace(/^#human-memory\/f\//, ''));
-            studioExtraCache.set(ms.id, { folders: [linkedFolder], at: Date.now() });
+            studioExtraCache.set(ms.id, { ...studioExtraCache.get(ms.id), folders: [linkedFolder], at: Date.now() });
             notesLink.href = href;
             notesLink.title = linkedFolder;
             notesLink.removeAttribute('aria-expanded');
@@ -2092,41 +2092,23 @@ function drawStudioRail(host, seq) {
         mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
-  }, h('span', { class: 'rh-name' }, 'Note folder'));
-  const toolsGrid = h('div', { class: 'rh-tools-grid' },
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, h('span', { class: 'rh-name' }, 'People')),
+  }, h('span', { class: 'rh-name' }, 'Notes'));
+  const word = (label, which) => h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel(which) }, h('span', { class: 'rh-name' }, label));
+  const link = (label, href, on) => h('a', { href, class: 'rh-item' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null }, h('span', { class: 'rh-name' }, label));
+  const sourcesLink = link('Sources', '#sources', r.surface === 'sources');
+  const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
+  sourcesLink.hidden = r.surface !== 'sources';
+  questionsLink.hidden = r.surface !== 'questions';
+  const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
+    word('People', 'people'),
     notesLink,
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('days') }, h('span', { class: 'rh-name' }, 'Days')),
-    h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Sources')),
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('versions') }, h('span', { class: 'rh-name' }, 'Versions')),
-    h('a', { href: '#questions/' + ms.id, class: 'rh-item' + (r.surface === 'questions' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Questions')),
-    h('a', { href: '#export/' + ms.id, class: 'rh-item' + (r.surface === 'export' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Export')),
-  );
-  const toolsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Project'),
-    toolsGrid,
+    word('History', 'days'),
+    link('Export', '#export/' + ms.id, r.surface === 'export'),
+    sourcesLink,
+    questionsLink,
   );
 
-  // Other projects (1-click switching, full words wrapped cleanly without slicing the bottom row)
-  const projList = h('div', { class: 'rh-proj-list' },
-    ...all.filter(m => m.id !== ms.id).slice(0, 2).map(m =>
-      h('a', {
-        href: `#studio/${m.id}/home`,
-        class: 'rh-item rh-sub',
-        title: m.title || 'Untitled',
-      }, m.title || 'Untitled')),
-    h('a', {
-      href: '#studio/projects',
-      class: 'rh-item rh-sub' + (isProjects ? ' on' : ''),
-      'aria-current': isProjects ? 'page' : null,
-    }, 'All projects'),
-  );
-  const projGroup = h('div', { class: 'rh-group rh-projects' },
-    h('h2', { class: 'rh-label' }, 'Projects'),
-    projList,
-  );
-
-  const pinned = h('div', { class: 'rh-pinned' }, toolsGroup, projGroup);
+  const pinned = h('div', { class: 'rh-pinned' }, toolsGrid);
 
   if (studioDrawer) {
     releaseStudioDrawer();
@@ -2150,8 +2132,8 @@ function drawStudioRail(host, seq) {
       }, ms.title || 'Untitled'),
     );
 
-    // Chapters live in their own scrollable pane so even a 60-chapter book keeps Project and Projects in sight.
-    const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id });
+    // Chapters live in their own scrollable pane so even a 60-chapter book keeps the words below in sight.
+    const chaptersPane = h('div', { class: 'rh-chapters', 'data-ms': ms.id, role: 'group', 'aria-label': 'Chapters' });
     const chaptersFolded = hand.layout.chapters === 'folded';
     const maxWords = Math.max(1, ...chapters.map(c => c.words || (c.rawText ? c.rawText.split(/\s+/).length : 0)));
     const chGroup = h('div', { class: 'rh-group' });
@@ -2172,7 +2154,6 @@ function drawStudioRail(host, seq) {
       chGroup.append(toggleBtn, listWrap);
       populateChapters(listWrap, ms, chapters, activeChN, maxWords);
     } else {
-      chGroup.append(h('h2', { class: 'rh-label' }, 'Chapters'));
       populateChapters(chGroup, ms, chapters, activeChN, maxWords);
     }
     chaptersPane.append(chGroup);
@@ -2181,12 +2162,13 @@ function drawStudioRail(host, seq) {
     requestAnimationFrame(() => revealActiveInPane(chaptersPane, '.rh-ch.on'));
   }
 
-  // Point the aligned "Notes" link at the project's linked folder when present (cached briefly)
+  // What is only known by asking: which folder of notes is the book's, and whether it has sources and questions.
   const cached = studioExtraCache.get(ms.id);
   const paintExtras = (extra) => {
     if (!notesLink.isConnected) return;
-    const folders = extra.folders || [];
-    const first = folders[0];
+    sourcesLink.hidden = !extra.sources && r.surface !== 'sources';
+    questionsLink.hidden = !extra.questions && r.surface !== 'questions';
+    const first = extra.folders?.[0];
     const folderPath = typeof first === 'string' ? first : first?.path || first?.folder || '';
     linkedFolder = folderPath;
     if (folderPath) {
@@ -2198,17 +2180,25 @@ function drawStudioRail(host, seq) {
       notesLink.removeAttribute('title');
     }
   };
-  if (cached && Date.now() - cached.at < 30000) {
-    paintExtras(cached);
-  } else {
-    Promise.resolve(state.place?.arriving).catch(() => {}).then(() => {
+  if (cached) paintExtras(cached);
+  if (!cached || Date.now() - cached.at >= 2000) {
+    Promise.resolve(state.place?.arriving).catch(() => {}).then(async () => {
       if (seq !== contextSeq || !notesLink.isConnected) return;
-      return api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
-        if (seq !== contextSeq) return;
-        const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
-        studioExtraCache.set(ms.id, extra);
-        paintExtras(extra);
-      });
+      const id = encodeURIComponent(ms.id);
+      const [belongs, cited, research] = await Promise.all([
+        api('GET', `/api/manuscripts/${id}/belongs`).catch(() => null),
+        api('POST', `/api/manuscripts/${id}/citations`, {}).catch(() => null),
+        api('GET', '/api/scholar/projects').catch(() => null),
+      ]);
+      if (seq !== contextSeq) return;
+      const extra = {
+        folders: Array.isArray(belongs?.folders) ? belongs.folders : [],
+        sources: Boolean(cited?.works?.length || cited?.missing?.length),
+        questions: Boolean(research?.projects?.some((p) => p.manuscriptId === ms.id && p.noteCount > 0)),
+        at: Date.now(),
+      };
+      studioExtraCache.set(ms.id, extra);
+      paintExtras(extra);
     }).catch(() => {});
   }
 }

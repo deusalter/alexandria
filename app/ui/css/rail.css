@@ -900,57 +900,35 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   scrollbar-width: thin;
 }
-/* The chapters have the height of the bar: the project's own links and the other projects run on in lines, not one under another.
-   Their two headings are still read aloud; on screen the rule between them says as much. */
-html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
-  margin-top: var(--s-1);
-  padding-top: var(--s-1);
-}
-html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: max(24px, calc(24 * var(--u)));
-  line-height: max(24px, calc(24 * var(--u)));
-  padding-block: 0;
-}
-html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  column-gap: 0;
+/* The chapters have the height of the bar: the book's own words stand under them in two columns. */
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--s-2);
   padding-inline-start: calc(var(--rail-pad) - var(--s-2) - var(--s-1));
-}
-html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) .rh-item {
-  display: block;
-  box-sizing: border-box;
-  width: auto;
-  height: max(24px, calc(24 * var(--u)));
-  vertical-align: top;
-  max-width: 100%;
-  min-width: calc(24 * var(--u));
-  margin: 0;
-  border: 0;
-  padding-inline: var(--s-1); /* the bar that marks the open one stands in this, clear of its first letter */
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* A button centres its words and a link does not: both are set the same way, so a line of them has one baseline. */
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  min-height: max(24px, calc(24 * var(--u)));
+  margin: 0;
+  border: 0;
+  padding: 0 var(--s-1); /* the bar that marks the open one stands in this, clear of its first letter */
 }
-html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) .rh-item > .rh-name {
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item[hidden] {
+  display: none;
+}
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item > .rh-name {
   display: block;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: max(24px, calc(24 * var(--u)));
 }
 html[data-nav="left"] .rh-group + .rh-group {
