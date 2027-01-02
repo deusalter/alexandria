@@ -866,6 +866,15 @@ html[data-nav="left"] .rh-ch-t {
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
+html[data-nav="left"] .rh-ch-p {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--s-2);
+  font: var(--t-1)/1.35 var(--f-label);
+  color: var(--soft);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  white-space: nowrap;
+}
 html[data-nav="left"] .rh-bar {
   position: absolute;
   left: calc(var(--rail-pad) - var(--s-2));
