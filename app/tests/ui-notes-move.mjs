@@ -437,6 +437,11 @@ try {
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'ArrowUp did not return to Put it here');
 
+    // From the empty field, ArrowUp goes straight to Put it here
+    await page.locator('.nc-dest').focus();
+    await page.keyboard.press('ArrowUp');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'ArrowUp in the empty field did not go to Put it here');
+
     // Backspace from Put it here leaves Harbours, focuses Harbours in root, and announces Notes
     await page.keyboard.press('Backspace');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours' && document.activeElement?.classList.contains('nc-dir')), 'Backspace from Put it here did not return to root on Harbours');

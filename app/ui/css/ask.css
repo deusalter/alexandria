@@ -296,11 +296,6 @@ html[data-theme] .summon.composer.summon-bar {
 .summon.answer .dl-elapsed[hidden] { display: none; }
 .dl-a.is-waiting > .who { justify-content: flex-start; gap: 2px .4em; flex-wrap: wrap; }
 .dl-a.is-waiting > .ans-body:empty { display: none; }
-.dl-stopped {
-  margin: var(--s-1) 0 0;
-  font: var(--t-2)/1.4 var(--f-label);
-  color: color-mix(in srgb, currentColor 76%, transparent);
-}
 .dl-a .ans-body > .dl-stopped:first-child { margin-top: 0; }
 
 @keyframes live-summon-pulse {

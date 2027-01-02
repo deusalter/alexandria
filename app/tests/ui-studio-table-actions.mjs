@@ -151,4 +151,34 @@ await check('left bar Note folder opens a quiet chooser when unlinked, lists nes
   await p.close();
 });
 
+await check('choosing a folder of notes leaves Sources where it is in the left bar', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }, { n: 2, title: 'The Gate', text: 'Nobody had locked it.' }],
+  });
+  writeFile(a.dir, 'memory/notes/Salt Notes/Ledger.md', '# Ledger\nTide heights.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  const p = await openFront(a);
+  // The book cites something; the folder is taken by a stand-in, so that no news of a change asks for everything anew.
+  await p.route('**/api/manuscripts/*/citations', (r) => r.fulfill({ json: { works: [{ id: 'w-moby-dick' }], missing: [] } }));
+  await p.route('**/api/manuscripts/*/belongs', (r) => r.fulfill({ json: { folders: r.request().method() === 'PUT' ? r.request().postDataJSON().folders : [] } }));
+  await p.reload();
+  const sources = p.locator('#rail-here .rh-item:not([hidden])', { hasText: 'Sources' });
+  await sources.waitFor({ state: 'visible' });
+  await p.locator('#rail-here .rh-studio-notes').click();
+  await p.locator('.rh-notes-leaf .rh-notes-leaf-item', { hasText: 'Salt Notes' }).click();
+  await p.waitForSelector('.rh-notes-leaf', { state: 'detached' });
+  // Another page of the same book, at once: the bar is drawn from what it knows.
+  const seen = await p.evaluate(async (id) => {
+    const shown = () => [...document.querySelectorAll('#rail-here .rh-item:not([hidden])')].some((el) => el.textContent.includes('Sources'));
+    const was = document.querySelector('#rail-here .rh-studio-notes');
+    AX.go(`#studio/${id}/people`);
+    for (let i = 0; i < 120 && document.querySelector('#rail-here .rh-studio-notes') === was; i += 1) await new Promise(requestAnimationFrame);
+    return { drawn: document.querySelector('#rail-here .rh-studio-notes') !== was, shown: shown() };
+  }, t.MS);
+  ok(seen.drawn, 'the bar was drawn again');
+  ok(seen.shown, 'Sources is still there');
+  await p.close();
+});
+
 await t.finish();

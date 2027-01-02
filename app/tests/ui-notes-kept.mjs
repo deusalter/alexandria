@@ -827,15 +827,29 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await waitForCondition(() => has('Garden/Untitled.md') && read('Garden/Untitled.md') === 'x', 'autosaved draft for refused rename');
     await page.keyboard.press('Backspace');
     await waitForCondition(() => read('Garden/Untitled.md') === '', 'cleared draft before refused rename');
+    await page.route('**/api/notes/move', r => r.fulfill({ status: 409, json: { error: 'There is already a note of that name there.' } }));
     await page.click('.ns-title');
     await page.keyboard.type('Ideas');
-    must((await keep()) === 'failed', 'duplicate title on cleared draft refuses close');
+    must((await keep()) === 'failed', 'a refused title on a cleared draft refuses close');
     must((await page.inputValue('.ns-title')) === 'Ideas', 'attempted title is retained for retry');
+    await page.unroute('**/api/notes/move');
     must(has('Garden/Untitled.md'), 'refused rename does not discard the draft');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Fresh Ideas');
     must((await keep()) === 'kept', 'retried unique title saves on close');
     await waitForCondition(() => has('Garden/Fresh Ideas.md') && !has('Garden/Untitled.md'), 'retried title moved the draft');
+    // a name another note has already is kept too, with the next number, and the other note stays as it is
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('y');
+    await open('Garden/Untitled.md');
+    await waitForCondition(() => has('Garden/Untitled.md') && read('Garden/Untitled.md') === 'y', 'autosaved draft for a taken name');
+    await page.click('.ns-title');
+    await page.keyboard.type('Ideas');
+    must((await keep()) === 'kept', 'a taken name does not hold the window');
+    await waitForCondition(() => has('Garden/Ideas 2.md') && !has('Garden/Untitled.md'), 'the taken name got the next number');
+    must(read('Garden/Ideas 2.md') === 'y' && read('Garden/Ideas.md') === 'Existing.\n', 'the words of either note changed');
     // a new autosaved note cleared before closing the window leaves no empty file behind
     await at('/new/Garden');
     await page.waitForSelector('.ns-title:focus');
