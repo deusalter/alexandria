@@ -8,7 +8,7 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -240,11 +240,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -358,6 +354,64 @@ let savedRailW = 0;
 let faceFrame = 0;
 let lastFaceSig = '';
 let lastFaceTheme = '';
+const fadedFootEls = new Set();
+let footFadeFrame = 0;
+let wasRailFloating = false;
+
+function clearFootFade() {
+  if (footFadeFrame) { cancelAnimationFrame(footFadeFrame); footFadeFrame = 0; }
+  if (!fadedFootEls.size) return;
+  for (const el of fadedFootEls) el.classList.remove('rail-foot-cut');
+  fadedFootEls.clear();
+}
+
+function isRailFloating() {
+  return isLeft() && (peeking || (isOverlayMode() && !isFolded()));
+}
+
+function syncFootOcclusion() {
+  if (!isRailFloating()) {
+    wasRailFloating = false;
+    clearFootFade();
+    return;
+  }
+  const head = document.getElementById('head');
+  const barRight = head ? Math.ceil(head.getBoundingClientRect().width) : 0;
+  if (barRight <= 0) {
+    clearFootFade();
+    return;
+  }
+  const nextCut = new Set();
+  const candidates = document.querySelectorAll(
+    '#main .read-foot > .acts > :not(.ocr-foot), ' +
+    '#main .read-foot > .acts > .ocr-foot > *, ' +
+    '#main .read-foot > .middle > .read-place, ' +
+    '#main .read-foot > .middle > .read-status, ' +
+    '#main .page.graph .gfoot, ' +
+    '#main .fd-foot > *'
+  );
+  for (const el of candidates) {
+    if (el.hidden || el.matches(':focus-within')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.left < barRight) nextCut.add(el);
+  }
+  for (const el of fadedFootEls) {
+    if (!nextCut.has(el)) el.classList.remove('rail-foot-cut');
+  }
+  for (const el of nextCut) {
+    if (!fadedFootEls.has(el)) el.classList.add('rail-foot-cut');
+  }
+  fadedFootEls.clear();
+  for (const el of nextCut) fadedFootEls.add(el);
+  if (!wasRailFloating) {
+    wasRailFloating = true;
+    if (footFadeFrame) cancelAnimationFrame(footFadeFrame);
+    footFadeFrame = requestAnimationFrame(() => {
+      footFadeFrame = 0;
+      if (isRailFloating()) syncFootOcclusion();
+    });
+  }
+}
 
 function clearRailFace(head = document.getElementById('head')) {
   if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
@@ -705,6 +759,8 @@ export function syncRailState() {
     delete html.dataset.railNarrow;
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
+    wasRailFloating = false;
+    clearFootFade();
     if (head) head.inert = finderOpen;
     clearRailFace(head);
     syncCornerPlacement(false);
@@ -753,6 +809,7 @@ export function syncRailState() {
   if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
   if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
   syncPeekWidth();
+  syncFootOcclusion();
   if (instantJump) {
     void head.offsetWidth;
     requestAnimationFrame(() => html.classList.remove('rail-instant'));
@@ -1372,10 +1429,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1420,6 +1474,7 @@ function drawReaderRail(host, seq) {
         const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac })
           || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
+        const hdTitle = displayHeadingTitle(hd.title);
         const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
         list.append(h('a', {
           href: target,
@@ -1428,7 +1483,7 @@ function drawReaderRail(host, seq) {
           'data-block': hd.blockId,
           'data-heading-idx': String(i),
           'aria-current': on ? 'location' : null,
-          title: pg ? `${hd.title}, p.\u00a0${pg}` : hd.title,
+          title: pg ? `${hdTitle}, p.\u00a0${pg}` : hdTitle,
           onclick: (e) => {
             if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
@@ -1436,7 +1491,7 @@ function drawReaderRail(host, seq) {
             else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
             if (isOverlayMode()) setPeek(false);
           },
-        }, h('span', { class: 'rh-ch-t' }, hd.title), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
+        }, h('span', { class: 'rh-ch-t' }, hdTitle), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
       }
     } else if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
       list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
@@ -1482,8 +1537,7 @@ function drawReaderRail(host, seq) {
   } else if (readerTab === 'questions') {
     for (const q of questionsList) {
       const ch = A.get(q.textId);
-      const foundHd = headingsOf(work).length ? headingAt(work, q) : null;
-      const chName = foundHd ? foundHd.title : (ch?.title || ch?.label || '');
+      const chName = chapterNameAt(work, q, ch);
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
@@ -1504,7 +1558,8 @@ function drawReaderRail(host, seq) {
     for (const bm of bookmarks) {
       const ch = A.get(bm.textId);
       const target = `#reader/${bm.textId}${bm.block ? '?at=' + bm.block : ''}`;
-      const label = bm.label || ch?.title || ch?.label || 'Bookmark';
+      const chName = chapterNameAt(work, bm, ch);
+      const label = bm.label || chName || 'Bookmark';
       list.append(h('a', {
         href: target,
         class: 'rh-item',
@@ -1636,15 +1691,15 @@ function drawStudioRail(host, seq) {
         mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'], childList: true });
       }
     },
-  }, 'Note folder');
+  }, h('span', { class: 'rh-name' }, 'Note folder'));
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, h('span', { class: 'rh-name' }, 'People')),
     notesLink,
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('days') }, 'Days'),
-    h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, 'Sources'),
-    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('versions') }, 'Versions'),
-    h('a', { href: '#questions/' + ms.id, class: 'rh-item' + (r.surface === 'questions' ? ' on' : '') }, 'Questions'),
-    h('a', { href: '#export/' + ms.id, class: 'rh-item' + (r.surface === 'export' ? ' on' : '') }, 'Export'),
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('days') }, h('span', { class: 'rh-name' }, 'Days')),
+    h('a', { href: '#sources', class: 'rh-item' + (r.surface === 'sources' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Sources')),
+    h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('versions') }, h('span', { class: 'rh-name' }, 'Versions')),
+    h('a', { href: '#questions/' + ms.id, class: 'rh-item' + (r.surface === 'questions' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Questions')),
+    h('a', { href: '#export/' + ms.id, class: 'rh-item' + (r.surface === 'export' ? ' on' : '') }, h('span', { class: 'rh-name' }, 'Export')),
   );
   const toolsGroup = h('div', { class: 'rh-group' },
     h('h2', { class: 'rh-label' }, 'Project'),
@@ -2100,6 +2155,7 @@ export function initRail() {
       if (save) store.set(KEY_WIDTH, clamped);
     }
     if (isRailOpen()) queueRailFace();
+    if (isRailFloating()) syncFootOcclusion();
     if (notify) requestAnimationFrame(() => dispatchEvent(new Event('resize')));
   }
   if (savedRailW >= RAIL_MIN_W) applyRailWidth(savedRailW);
@@ -2480,7 +2536,8 @@ export function initRail() {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
-    const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill');
+    const onPlaceLink = Boolean(e.target?.closest?.('#places a[href], #places .rail-fill'));
+    const dest = onPlaceLink || (!e.defaultPrevented && Boolean(e.target?.closest?.('a[href]:not(.nc-dir)')));
     if (dest) {
       leaveAfterPlace();
       return;
@@ -2638,7 +2695,8 @@ export function initRail() {
     if (afterPlacePending) return;
     const main = document.getElementById('main');
     if (e.target && e.target !== main && main?.contains(e.target)) {
-      setPeek(false);
+      const corner = document.getElementById('rail-corner');
+      if (!head.matches(':hover') && !corner?.matches(':hover')) setPeek(false);
     }
   });
 
@@ -2696,9 +2754,9 @@ export function initRail() {
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
-  on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
-  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); });
-  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) queueRailFace(); });
+  on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
+  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
+  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) { queueRailFace(); if (isRailFloating()) syncFootOcclusion(); } });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {
@@ -2819,7 +2877,7 @@ export function initRail() {
         const badge = row.querySelector('.rh-ch-p');
         if (badge && pg && badge.textContent !== pg) {
           badge.textContent = pg;
-          row.title = `${hd.title}, p.\u00a0${pg}`;
+          row.title = `${displayHeadingTitle(hd.title)}, p.\u00a0${pg}`;
         }
       });
     }

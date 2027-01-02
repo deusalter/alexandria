@@ -1,7 +1,7 @@
 // The contents of the book, your marks, notes and bookmarks in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { capitals, h, printed } from './set.js';
-import { headingWithPage } from '../js/found-headings.js';
+import { displayHeadingTitle, headingWithPage } from '../js/found-headings.js';
 import { runs } from '../js/script.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { pattern } from './book.js';
@@ -53,8 +53,9 @@ export function makePanel(o) {
       if (!cachedChapters || cachedChapters.length !== hds.length || !cachedChapters._found) {
         cachedChapters = hds.map((hd, i) => {
           const p = pageBadge(o.placePage?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }));
+          const title = displayHeadingTitle(hd.title || '');
           const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
-            h('span', { class: 'pp-t' + (capitals(hd.title || '') ? ' capitals' : ''), ...runs(hd.title || '') }, printed(hd.title || '', o.book.lang)),
+            h('span', { class: 'pp-t' + (capitals(title) ? ' capitals' : ''), ...runs(title) }, printed(title, o.book.lang)),
             p);
           r._place = { textId: hd.textId, block: hd.blockId, at: 0 };
           r._badge = p; namePage(r);
@@ -165,7 +166,7 @@ export function makePanel(o) {
       const hd = id >= 0 ? o.book.headings[id] : null;
       if (!hd) return h('div', { class: 'pp-head', role: 'presentation' }, printed(o.book.work.short || o.book.work.title || '', o.book.lang));
       const pg = o.placePage?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || '';
-      return h('div', { class: 'pp-head', role: 'presentation' }, headingWithPage(printed(hd.title, o.book.lang), pg));
+      return h('div', { class: 'pp-head', role: 'presentation' }, headingWithPage(printed(displayHeadingTitle(hd.title), o.book.lang), pg));
     }
     const c = o.book.chapter(id);
     return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang));

@@ -168,6 +168,18 @@ try {
     id: 't-ac-1', workId: shapeBId, n: 1, title: 'Section 1', short: 'Section 1',
     blocks: makeBlocks('t-ac-1', acLines, 1), footnotes: [],
   }, null, 2));
+  await fs.writeFile(path.join(archiveDir, 'notes', `${shapeBId}.jsonl`), JSON.stringify({
+    id: 'a-ac-1',
+    workId: shapeBId,
+    textId: 't-ac-1',
+    target: 't-ac-1:11',
+    start: 4,
+    end: 23,
+    quote: 'silver pocket watch',
+    note: 'June cedar note',
+    kind: 'mark',
+    date: '2026-12-28',
+  }) + '\n');
 
   // 4. Negative invented book with shouted dialogue in capitals: must keep "Pages 1-40" / "Pages 41-80"
   const shoutId = 'w-night-watch';
@@ -234,11 +246,15 @@ try {
 
   const setState = async (theme, light) => {
     await page.evaluate(([t, l]) => {
-      window.AX?.userSetTheme?.(t, { quiet: true });
-      if (document.documentElement.dataset.light !== l) document.documentElement.dataset.light = l;
+      window.AX.userSetTheme(t, { quiet: true });
+      window.AX.setLight(l);
     }, [theme, light]);
     await dressAll(page);
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      ([t, l]) => document.documentElement.dataset.theme === t && document.documentElement.dataset.light === l,
+      [theme, light],
+      { timeout: 6000 },
+    );
   };
 
   await page.goto(`${srv.baseUrl}/#reader/${workId}`, { waitUntil: 'domcontentloaded' });
@@ -296,7 +312,7 @@ try {
       count: document.querySelector('.read-foot .read-n')?.textContent?.trim() || '',
       left: document.querySelector('.read-foot .read-left')?.textContent?.trim() || '',
     }));
-    if (foot.name !== 'CLARA') throw new Error(`expected foot chapter name CLARA, got ${JSON.stringify(foot)}`);
+    if (foot.name !== 'Clara') throw new Error(`expected foot chapter name Clara, got ${JSON.stringify(foot)}`);
     if (!/\d+\s+of\s+\d+/.test(foot.count)) throw new Error(`expected "n of m" in foot, got ${JSON.stringify(foot)}`);
     if (!/\d+\s+left in this chapter/.test(foot.left)) throw new Error(`expected "N left in this chapter", got ${JSON.stringify(foot)}`);
   });
@@ -313,7 +329,7 @@ try {
       }))
     );
     const titles = railRows.map((r) => r.title);
-    if (titles.join(',') !== 'CLARA,TOMAS,NORA,ELIAS,CLARA,TOMAS,NORA') {
+    if (titles.join(',') !== 'Clara,Tomas,Nora,Elias,Clara,Tomas,Nora') {
       throw new Error(`unexpected rail titles: ${JSON.stringify(titles)}`);
     }
     if (railRows.some((r) => !/^\d+$/.test(r.page))) {
@@ -339,7 +355,7 @@ try {
       count: document.querySelector('.read-foot .read-n')?.textContent?.trim() || '',
       left: document.querySelector('.read-foot .read-left')?.textContent?.trim() || '',
     }));
-    if (!/^Back to CLARA,\s*p\.\s*\d+/.test(afterJump.wayBack)) {
+    if (!/^Back to Clara,\s*p\.\s*\d+/.test(afterJump.wayBack)) {
       throw new Error(`expected Back button with heading and page number, got ${JSON.stringify(afterJump)}`);
     }
 
@@ -363,7 +379,7 @@ try {
         here: r.classList.contains('here'),
       }))
     );
-    if (contentsRows.map((r) => r.title).join(',') !== 'CLARA,TOMAS,NORA,ELIAS,CLARA,TOMAS,NORA') {
+    if (contentsRows.map((r) => r.title).join(',') !== 'Clara,Tomas,Nora,Elias,Clara,Tomas,Nora') {
       throw new Error(`unexpected Contents rows: ${JSON.stringify(contentsRows)}`);
     }
     if (contentsRows.some((r) => !/^\d+$/.test(r.page))) {
@@ -383,8 +399,8 @@ try {
       wayBack: document.querySelector('.read-foot .way-back')?.textContent?.trim() || '',
     }));
     if (!tomasHeading.found) throw new Error('expected TOMAS heading block t-hv-1:9');
-    if (!/^Back to CLARA,\s*p\.\s*\d+/.test(tomasHeading.wayBack)) {
-      throw new Error(`expected Back to CLARA with page number after same-textId jump, got ${JSON.stringify(tomasHeading)}`);
+    if (!/^Back to Clara,\s*p\.\s*\d+/.test(tomasHeading.wayBack)) {
+      throw new Error(`expected Back to Clara with page number after same-textId jump, got ${JSON.stringify(tomasHeading)}`);
     }
 
     if (shotDir) {
@@ -420,15 +436,15 @@ try {
     const passageHits = await page.evaluate(() =>
       [...document.querySelectorAll('#finder .fi-hit')].map((el) => el.textContent.replace(/\s+/g, ' ').trim())
     );
-    const noraHit = passageHits.find((t) => t.includes('NORA') && /p\.\s*\d+/.test(t));
-    if (!noraHit) throw new Error(`expected NORA + page number in passage search, got ${JSON.stringify(passageHits)}`);
+    const noraHit = passageHits.find((t) => t.includes('Nora') && /p\.\s*\d+/.test(t));
+    if (!noraHit) throw new Error(`expected Nora + page number in passage search, got ${JSON.stringify(passageHits)}`);
     if (passageHits.some((t) => /Pages\s+41[-–]80/.test(t))) throw new Error(`Search must not show synthetic "Pages 41-80": ${JSON.stringify(passageHits)}`);
 
-    // Search for repeated chapter heading name "Clara" -> lists both CLARA chapters with distinct page numbers
+    // Search for repeated chapter heading name "Clara" -> lists both Clara chapters with distinct page numbers
     await page.fill('#finder input', 'Clara');
     await page.waitForFunction(() => {
       const hits = [...document.querySelectorAll('#finder .fi-hit')];
-      return hits.filter((r) => /\bCLARA\b/.test(r.textContent || '') && /p\.\s*\d+/.test(r.textContent || '')).length >= 2;
+      return hits.filter((r) => /\bClara\b/.test(r.textContent || '') && /p\.\s*\d+/.test(r.textContent || '')).length >= 2;
     }, undefined, { timeout: 6000 });
     await page.keyboard.press('Escape');
   });
@@ -463,36 +479,50 @@ try {
       name: document.querySelector('.read-foot .read-name')?.textContent?.trim() || '',
       left: document.querySelector('.read-foot .read-left')?.textContent?.trim() || '',
     }));
-    if (scrollFoot.name !== 'MARA') throw new Error(`expected MARA in Shape A foot, got ${JSON.stringify(scrollFoot)}`);
+    if (scrollFoot.name !== 'Mara') throw new Error(`expected Mara in Shape A foot, got ${JSON.stringify(scrollFoot)}`);
     if (/Pages\s+41/i.test(scrollFoot.name)) throw new Error(`page range leaked into foot: ${JSON.stringify(scrollFoot)}`);
 
-    // Go back to Details and pick a DIFFERENT chapter inside the SAME stored page range (ELENA, row 7 in t-fy-2):
-    // must move to ELENA instead of staying at MARA!
+    // Bookmark in Mara and verify the left bar's Bookmarks tab uses page-case ("Mara", never "MARA")
+    await page.keyboard.press('b');
+    await page.waitForTimeout(200);
+    await nav.show(page);
+    await page.waitForSelector('#rail-here .rh-tabs button[role="tab"]', { timeout: 6000 });
+    await page.click('#rail-here .rh-tabs button[role="tab"]:has-text("Bookmarks")');
+    await waitInPage(page, () => document.querySelectorAll('#rail-here .rh-item').length > 0, null, 'Shape A rail bookmark listed');
+    const shapeABm = await page.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map((e) => e.textContent.trim()));
+    if (!shapeABm.includes('Mara') || shapeABm.includes('MARA')) {
+      throw new Error(`left bar Bookmarks must use page spelling "Mara" (not "MARA"), got ${JSON.stringify(shapeABm)}`);
+    }
+    await nav.hide(page);
+    await page.waitForTimeout(150);
+
+    // Go back to Details and pick a DIFFERENT chapter inside the SAME stored page range (Elena, row 7 in t-fy-2):
+    // must move to Elena instead of staying at Mara!
     await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book-sheet .bs-tab', { timeout: 10000 });
     await page.click('.book-sheet .bs-tab:has-text("chapter")');
     await page.waitForSelector('.book-sheet .bs-chap:nth-of-type(7)', { timeout: 6000 });
     await page.click('.book-sheet .bs-chap:nth-of-type(7)');
-    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'ELENA', null, 'same-range Details row moved to ELENA');
-    // Return to MARA (row 5 in t-fy-2) by pressing Enter on the focused row
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'Elena', null, 'same-range Details row moved to Elena');
+    // Return to Mara (row 5 in t-fy-2) by pressing Enter on the focused row
     await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book-sheet .bs-tab', { timeout: 10000 });
     await page.click('.book-sheet .bs-tab:has-text("chapter")');
     await page.locator('.book-sheet .bs-chap:nth-of-type(5)').focus();
     await page.keyboard.press('Enter');
-    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'MARA', null, 'Enter on same-range Details row moved to MARA');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'Mara', null, 'Enter on same-range Details row moved to Mara');
 
-    // Step forward with ] -> JONAS, then back with [ -> MARA
+    // Step forward with ] -> Jonas, then back with [ -> Mara
     await page.keyboard.press(']');
-    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'JONAS', null, 'Shape A ] steps to JONAS');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'Jonas', null, 'Shape A ] steps to Jonas');
     await page.keyboard.press('[');
-    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'MARA', null, 'Shape A [ steps back to MARA');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'Mara', null, 'Shape A [ steps back to Mara');
 
-    // Switch to Facing Pages (p) and check foot still shows MARA
+    // Switch to Facing Pages (p) and check foot still shows Mara
     await page.keyboard.press('p');
     await page.waitForTimeout(300);
     const pagesFoot = await page.evaluate(() => document.querySelector('.read-foot .read-name')?.textContent?.trim() || '');
-    if (pagesFoot !== 'MARA') throw new Error(`expected MARA in facing pages foot, got ${JSON.stringify(pagesFoot)}`);
+    if (pagesFoot !== 'Mara') throw new Error(`expected Mara in facing pages foot, got ${JSON.stringify(pagesFoot)}`);
     // Toggle back to Scroll
     await page.keyboard.press('p');
     await page.waitForTimeout(200);
@@ -590,9 +620,57 @@ try {
     if (!hits.some((h) => h.includes('June 2, 1910'))) throw new Error(`expected "June 2, 1910" in Search, got ${JSON.stringify(hits)}`);
     if (hits.some((h) => /Section 1/i.test(h))) throw new Error(`Search must not show "Section 1": ${JSON.stringify(hits)}`);
     await page.keyboard.press('Escape');
+
+    // Add a bookmark at June 2, 1910 and check the left-rail Bookmarks tab
+    await page.keyboard.press('b');
+    await page.waitForTimeout(200);
+    await nav.show(page);
+    await page.waitForSelector('#rail-here .rh-tabs button[role="tab"]', { timeout: 6000 });
+    await page.click('#rail-here .rh-tabs button[role="tab"]:has-text("Bookmarks")');
+    await waitInPage(page, () => document.querySelectorAll('#rail-here .rh-item').length > 0, null, 'rail bookmark listed');
+    const railBm = await page.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map((e) => e.textContent.trim()));
+    if (!railBm.some((t) => t.includes('June 2, 1910')) || railBm.some((t) => /Section 1/i.test(t))) {
+      throw new Error(`rail Bookmarks must show "June 2, 1910", never "Section 1": ${JSON.stringify(railBm)}`);
+    }
+    await nav.hide(page);
+    await page.waitForTimeout(150);
+
+    // Morning page: stopped reading in Shape B -> shows "June 2, 1910", NEVER "Section 1"
+    await page.goto(`${srv.baseUrl}/#morning`, { waitUntil: 'domcontentloaded' });
+    await waitInPage(page, () => (document.querySelector('#main')?.textContent || '').includes('April Chronicle'), null, 'Morning shows April Chronicle');
+    const morningText = await page.evaluate(() => document.querySelector('#main')?.textContent || '');
+    if (!morningText.includes('June 2, 1910')) {
+      throw new Error(`Morning page must show found chapter "June 2, 1910", got: ${morningText.slice(0, 600)}`);
+    }
+    if (/Section 1\b/i.test(morningText)) {
+      throw new Error(`Morning page must never show "Section 1": ${morningText.slice(0, 600)}`);
+    }
+
+    // Search "Lately" (empty query) while on Morning: April Chronicle must say "June 2, 1910", never "Section 1"
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) .fi-hit', { timeout: 6000 });
+    await page.waitForTimeout(200);
+    const latelyHits = await page.evaluate(() => [...document.querySelectorAll('#finder .fi-hit')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+    const acLately = latelyHits.filter((h) => h.includes('April Chronicle'));
+    if (acLately.some((h) => /Section 1/i.test(h))) {
+      throw new Error(`Search Lately must not show "Section 1": ${JSON.stringify(acLately)}`);
+    }
+    if (acLately.length && !acLately.some((h) => h.includes('June 2, 1910'))) {
+      throw new Error(`Search Lately for April Chronicle must show "June 2, 1910": ${JSON.stringify(acLately)}`);
+    }
+    await page.keyboard.press('Escape');
+
+    // Marks list in Notes (daybook): the saved mark in Shape B shows "June 2, 1910", never "Section 1"
+    await page.goto(`${srv.baseUrl}/#human-memory/marks/${shapeBId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.db-note', { timeout: 10000 });
+    const markRows = await page.evaluate(() => [...document.querySelectorAll('.db-note')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+    if (!markRows.some((r) => r.includes('June 2, 1910')) || markRows.some((r) => /Section 1/i.test(r))) {
+      throw new Error(`Notes marks list must show "June 2, 1910", never "Section 1": ${JSON.stringify(markRows)}`);
+    }
   });
 
   await runner.check('negative book with shouted dialogue keeps its page ranges and renders no false headings', async () => {
+    await nav.hide(page);
     await page.goto(`${srv.baseUrl}/#reader/${shoutId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk', { timeout: 10000 });
     await page.waitForTimeout(250);

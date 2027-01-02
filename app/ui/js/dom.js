@@ -41,7 +41,10 @@ export function twin(el) {
   if (!el || el.isConnected) return el || null;
   const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
   const all = pageAll(el.tagName), to = el.getAttribute('href');
-  return all.find(x => says(x) === says(el)) || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className)) || null; // a count in a link may be another one now
+  return all.find(x => says(x) === says(el))
+    || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className))
+    || (el.closest?.('.lib-flap') && ['.lib-flap-open', '.lib-about', '.lib-flap-close'].map(s => el.matches(s) && pageOne('.lib-flap ' + s)).find(Boolean))
+    || null; // a count in a link may be another one now
 }
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
 export function picture(src, attrs) {
