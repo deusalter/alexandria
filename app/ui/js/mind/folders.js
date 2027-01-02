@@ -1543,7 +1543,15 @@ export function column(P) {
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
       () => {
-        if (!P.page.isConnected || mine !== turn || list.querySelector('a')) return;
+        if (!P.page.isConnected || mine !== turn) return;
+        const rootPane = !cur && !moving ? list.querySelector(':scope > .nc-pane[data-folder=""]') : null;
+        if (rootPane) {
+          if (rootPane.querySelector('.nc-tree, .nc-none')) return;
+          rootPane.append(keyedEl('reading:', h('p', { class: 'nc-none' }, 'Reading your notes')));
+          announce('Reading your notes');
+          return;
+        }
+        if (list.querySelector('a')) return;
         list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
         announce('Reading your notes');
       },

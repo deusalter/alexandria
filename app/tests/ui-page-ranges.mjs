@@ -6,6 +6,7 @@ import { authenticateContext, startRealServer, launchBrowser } from './ui-harnes
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'page-ranges-'));
 const folder = path.join(dir, 'books', 'w-voices'), text = path.join(folder, 'text');
+const titles = ['MARA', 'SIMON', 'MARA', 'NELL'];
 const textIds = ['t-v-1', 't-v-2'];
 let server, browser;
 try {
@@ -18,6 +19,7 @@ try {
     const blocks = [];
     for (const n of [2 * i, 2 * i + 1]) {
       const page = n * 20 + 1;
+      blocks.push({ id: id + ':' + (blocks.length + 1), kind: 'h', level: 3, text: titles[n], page });
       blocks.push({ id: id + ':' + (blocks.length + 1), kind: 'p', page, text: ('The old road ran between the houses and the fields, past a stone wall and down to the shore. ').repeat(30).trim() });
     }
     const raw = JSON.stringify({ id, workId: meta.id, title: meta.toc[i].label, blocks, form: 'prose', footnotes: [] });

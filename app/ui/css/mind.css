@@ -253,13 +253,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-more { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: var(--s-2); }
 :is(.nc-more, .nc-row-act) > .more-dots { width: calc(14 * var(--u)); height: calc(14 * var(--u)); display: block; flex: none; }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
-.nc-name { display: block; width: calc(100% - var(--s-3)); margin-left: var(--s-3); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
+.nc-name { display: block; box-sizing: border-box; width: calc(100% - var(--s-3) + .52em); margin: 0 -.26em var(--s-2) calc(var(--s-3) - .26em); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) .26em; }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-2) 0; margin-inline: calc(-1 * var(--s-3)); border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
 .nc-list .nc-make { margin-left: 0; padding: var(--s-1) var(--s-3); height: auto; min-height: var(--control-h); max-width: 100%; box-sizing: border-box; white-space: normal; color: var(--ground-soft); }
 .nc-list a.nc-make { display: flex; width: fit-content; }
 .mind .nc-none, #rail-here.is-notes .nc-none { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; margin: 0; }
+.mind .nc-pane > .nc-none, #rail-here.is-notes .nc-pane > .nc-none { padding-inline: var(--s-3); }
 .nc-empty-folder { margin-left: var(--s-3); }
 .nc-none + .mbt { margin-left: calc(-1 * var(--s-3)); }
 .nc-find-sec { margin: var(--s-3) 0 var(--s-1) var(--s-3); font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); text-transform: var(--label-case, none); letter-spacing: var(--label-track, 0); }
@@ -745,6 +746,7 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 .ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; overflow-wrap: anywhere; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.2 var(--f-display); font-style: var(--title-style); }
+.mind :is(textarea, input).ns-title { box-sizing: border-box; width: auto; padding-inline: .26em; margin-inline: -.26em; }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
 .mind :is(.ns-title, .md-edit, .md-prop-edit, .db-write, .nc-find, .nc-name):focus-visible, #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
 .nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
@@ -1054,7 +1056,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind .sh-title { grid-area: title; margin: 0; font: var(--title-weight, 400) var(--t-6)/var(--l-6) var(--f-display); font-style: var(--title-style); font-size-adjust: none; color: var(--ground-ink); text-wrap: balance; }
 .mind .sh-title[data-long] { font-size: var(--t-5); line-height: var(--l-5); }
 .mind .sh-title[data-long=very] { font-size: var(--t-4); line-height: var(--l-4); }
-input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
+.mind input.sh-title { width: calc(100% + .52em); box-sizing: border-box; padding: 0 .26em; margin-inline: -.26em; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
 input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .sh-title[hidden] { display: none; }
@@ -1244,7 +1246,7 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
 .dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
-.dl-line { resize: none; overflow: hidden; border: 0; background: none; padding: var(--s-1) 0; min-height: var(--control-h); box-sizing: border-box; }
+.dl-line { resize: none; overflow: hidden; border: 0; background: none; padding: var(--s-1) .26em; margin-inline: -.26em; width: calc(100% + .52em); min-height: var(--control-h); box-sizing: border-box; }
 html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .dl-line::placeholder { color: var(--ink-soft); opacity: 1; }
 .dl-send { color: var(--ink-soft); }
@@ -1825,92 +1827,92 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 .folded-left .margin > .ex-sign .ex-sign-q,
 .glosses-folded .ex-sign .ex-sign-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
-/* On narrow facing and single pages there is no margin wide enough for text: leave a quiet sign in the outer strip. */
-html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss) {
+/* On narrow pages (turned or scrolled) there is no margin wide enough for text: leave a quiet sign in the outer strip. */
+html[data-theme] .book.narrow .margin > :is(.ex-sign, .gloss) {
   width: calc(24 * var(--u, 1px)); height: calc(24 * var(--u, 1px));
-  padding: 0; border: 0; background: none; box-shadow: none; pointer-events: auto;
+  padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; pointer-events: auto;
   max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none;
   color: var(--p-claude);
 }
 html[data-theme] .book.turned.full-book.narrow .margin.left > :is(.ex-sign, .gloss) { left: 0; right: auto; }
 html[data-theme] .book.turned.full-book.narrow .margin.right > :is(.ex-sign, .gloss) { left: auto; right: 0; }
-html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=codex] { color: var(--p-codex); }
-html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=antigravity] { color: var(--p-antigravity); }
-html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)::before,
-html[data-theme] .book.turned.full-book.narrow .margin > :is(.ex-sign, .gloss)::after { content: none !important; display: none !important; }
-.book.turned.full-book.narrow .ex-sign .ex-sign-btn {
+html[data-theme] .book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=codex] { color: var(--p-codex); }
+html[data-theme] .book.narrow .margin > :is(.ex-sign, .gloss)[data-agent=antigravity] { color: var(--p-antigravity); }
+html[data-theme] .book.narrow .margin > :is(.ex-sign, .gloss)::before,
+html[data-theme] .book.narrow .margin > :is(.ex-sign, .gloss)::after { content: none !important; display: none !important; }
+.book.narrow .ex-sign .ex-sign-btn {
   position: relative; width: 100%; height: 100%; padding: 0; display: grid; place-items: center;
 }
-.book.turned.full-book.narrow .ex-sign :is(.ex-sign-who, .ex-sign-lead, .ex-sign-q) { display: none; }
-.book.turned.full-book.narrow .ex-sign .ex-sign-btn::before {
+.book.narrow .ex-sign :is(.ex-sign-who, .ex-sign-lead, .ex-sign-q) { display: none; }
+.book.narrow .ex-sign .ex-sign-btn::before {
   content: ""; width: calc(10 * var(--u, 1px)); height: calc(10 * var(--u, 1px));
   background: currentColor;
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
   forced-color-adjust: none;
   transition: transform var(--m-1, 120ms) var(--ease);
 }
-.book.turned.full-book.narrow .ex-sign .ex-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.4); }
-.book.turned.full-book.narrow .ex-sign.is-sign-open .ex-sign-btn::after {
+.book.narrow .ex-sign .ex-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.4); }
+.book.narrow .ex-sign.is-sign-open .ex-sign-btn::after {
   content: ""; position: absolute; width: calc(16 * var(--u, 1px)); height: calc(16 * var(--u, 1px));
   border: 1.5px solid currentColor; border-radius: 50%; box-sizing: border-box; pointer-events: none;
 }
-.book.turned.full-book.narrow .ex-sign .ex-sign-btn:focus-visible {
+.book.narrow .ex-sign .ex-sign-btn:focus-visible {
   box-shadow: none; padding-left: 0;
   outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
 }
 
 /* Saved Ask answers on narrow pages: a circle sign in the outer strip; pressing opens the leaf beside its words. */
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > :not(.gloss-toggle) { display: none !important; }
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle {
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > :not(.gloss-toggle) { display: none !important; }
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle {
   appearance: none; border: 0; background: none; position: relative;
   width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
   font-size: 0; line-height: 0; text-decoration: none;
   display: grid; place-items: center; color: inherit; cursor: pointer;
 }
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle::before {
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle::before {
   content: ""; width: calc(9.5 * var(--u, 1px)); height: calc(9.5 * var(--u, 1px));
   border-radius: 50%; background: currentColor;
   forced-color-adjust: none;
   transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease);
 }
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:is(:hover, :focus-visible)::before { transform: scale(1.35); }
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]).is-sign-open > .gloss-toggle::before {
-  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:is(:hover, :focus-visible)::before { transform: scale(1.35); }
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]).is-sign-open > .gloss-toggle::before {
+  box-shadow: 0 0 0 2px var(--leaf-paper, var(--leaf)), 0 0 0 4px currentColor;
   transform: scale(1.2);
 }
-.book.turned.full-book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:focus-visible {
+.book.narrow .margin > .gloss:not(.ex-sign, [data-taken], [data-two]) > .gloss-toggle:focus-visible {
   outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
 }
 
 /* Taken agent notes and multi-agent discussions on narrow pages: distinct quiet edge signs opening in a leaf. */
-.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > :not(.edge-sign-btn) { display: none !important; }
-.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn {
+.book.narrow .margin > .gloss:is([data-taken], [data-two]) > :not(.edge-sign-btn) { display: none !important; }
+.book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn {
   appearance: none; border: 0; background: none; position: relative;
   width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer;
   display: grid; place-items: center; color: inherit;
 }
-.book.turned.full-book.narrow .margin > .gloss[data-taken] > .edge-sign-btn::before {
+.book.narrow .margin > .gloss[data-taken] > .edge-sign-btn::before {
   content: ""; width: calc(8.5 * var(--u, 1px)); height: calc(8.5 * var(--u, 1px));
   border-radius: 1.5px; background: currentColor;
   forced-color-adjust: none;
   transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease);
 }
-.book.turned.full-book.narrow .margin > .gloss[data-two] > .edge-sign-btn::before {
+.book.narrow .margin > .gloss[data-two] > .edge-sign-btn::before {
   content: ""; width: calc(10 * var(--u, 1px)); height: calc(10 * var(--u, 1px));
   border-radius: 50%; background: transparent; border: 2.5px solid currentColor; box-sizing: border-box;
   forced-color-adjust: none;
   transition: transform var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease), background-color var(--m-1, 120ms) var(--ease);
 }
-.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.35); }
-.book.turned.full-book.narrow .margin > .gloss[data-taken].is-sign-open > .edge-sign-btn::before {
-  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+.book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:is(:hover, :focus-visible)::before { transform: scale(1.35); }
+.book.narrow .margin > .gloss[data-taken].is-sign-open > .edge-sign-btn::before {
+  box-shadow: 0 0 0 2px var(--leaf-paper, var(--leaf)), 0 0 0 4px currentColor;
   transform: scale(1.2);
 }
-.book.turned.full-book.narrow .margin > .gloss[data-two].is-sign-open > .edge-sign-btn::before {
+.book.narrow .margin > .gloss[data-two].is-sign-open > .edge-sign-btn::before {
   background: currentColor;
-  box-shadow: 0 0 0 2px var(--leaf-paper), 0 0 0 4px currentColor;
+  box-shadow: 0 0 0 2px var(--leaf-paper, var(--leaf)), 0 0 0 4px currentColor;
   transform: scale(1.2);
 }
-.book.turned.full-book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:focus-visible {
+.book.narrow .margin > .gloss:is([data-taken], [data-two]) > .edge-sign-btn:focus-visible {
   outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px;
 }

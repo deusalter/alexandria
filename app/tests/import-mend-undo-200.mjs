@@ -601,13 +601,25 @@ try {
       'John      14      York',
       'Anne       9      Hull',
       '',
+      'Harbour Roll',
+      '-----------------------',
+      'Mary      12      Leeds',
+      'John      14      York',
+      '',
       'All hands stood Wait\u00AC ing  by the stone pier.',
     ].join('\n');
     const { work } = await importTextBuffer(impArch, Buffer.from(txtPayload, 'utf8'), 'register.txt');
     const impCh = JSON.parse(await fs.readFile(path.join(impArch, 'books', work.id, 'text', '001.json'), 'utf8'));
-    const colBlock = impCh.blocks.find((b) => b.text.includes('Mary'));
+    const colBlock = impCh.blocks.find((b) => b.text.startsWith('Mary'));
     assert.ok(colBlock, 'imported column block present');
     assert.equal(colBlock.text, 'Mary      12      Leeds\nJohn      14      York\nAnne       9      Hull', 'imported txt preserves column spacing');
+    const headedColBlock = impCh.blocks.find((b) => b.text.startsWith('Harbour Roll'));
+    assert.ok(headedColBlock, 'imported headed table block present');
+    assert.equal(
+      headedColBlock.text,
+      'Harbour Roll\n-----------------------\nMary      12      Leeds\nJohn      14      York',
+      'imported txt preserves column spacing alongside a title and dashed rule'
+    );
     const proseBlock = impCh.blocks.find((b) => b.text.includes('Waiting'));
     assert.equal(proseBlock.text, 'All hands stood Waiting by the stone pier.', 'ordinary prose broken words and double spaces still mend');
   });

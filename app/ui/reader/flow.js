@@ -59,7 +59,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => {
     cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer);
@@ -1548,10 +1549,13 @@ export function makeFlow(scroller, o) {
     P.page.style.setProperty('--verse', set + 'px');
   }
   // No room beside the text, or notes wanted under it: each thing stands after the paragraph it belongs to.
+  const NARROW_SIGNS = '◆●■◇○□';
   function under(P) {
     let moved = P.recount; P.recount = false;
     for (const side of ['left', 'right']) {
-      const below = (!geo.fullBook && geo.narrow) || (side === 'right' && o.notesUnder?.());
+      // Agent answers on the left stay in .margin.left as quiet edge signs on narrow pages too,
+      // so they are never hidden 30 lines below a long paragraph.
+      const below = side === 'right' && ((!geo.fullBook && geo.narrow) || o.notesUnder?.());
       for (const it of P.items[side]) {
         if (it.beside || it.leaf) continue;   // stands beside the text or not at all
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
@@ -1564,7 +1568,14 @@ export function makeFlow(scroller, o) {
         }
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
         if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } it._shown = false; it._top = null; if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
-        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
+        else if (!below && it.el.classList.contains('under')) {
+          const z = P[side].currentCSSZoom || 1;
+          const prevY = P[side].isConnected ? Math.max(0, Math.round((it.el.getBoundingClientRect().top - P[side].getBoundingClientRect().top) / z)) : 0;
+          it.el.classList.remove('under');
+          if (prevY > 0) it.el.style.top = prevY + 'px';
+          move(P[side], it.el);
+          moved = true;
+        }
       }
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
@@ -1573,8 +1584,10 @@ export function makeFlow(scroller, o) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     P.progress = progress(P);
-    for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
-    for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    if (!geo.narrow) {
+      for (const it of P.items.right) if (it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
+      for (const it of P.items.left) if (it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    }
     outside(P);
     if (!geo.narrow) {
       P._narrowOverlay = false;
@@ -1598,7 +1611,7 @@ export function makeFlow(scroller, o) {
           if (active?.page?.isConnected) into = still - active.page.offsetTop;
         }
       }
-    } else if (geo.fullBook) {
+    } else {
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
         if (it.el.classList.contains('under')) continue;
         if (it.el.matches('.gloss:is([data-taken], [data-two]), .cf')) {
@@ -1628,20 +1641,25 @@ export function makeFlow(scroller, o) {
         }
       }
       layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
-      // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
-      for (const it of P.items.right) {
-        if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
-        if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
-        if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
-      }
-      P._narrowOverlay = true;
-      P.tethers.replaceChildren();
-    }
-    else {
-      P._narrowOverlay = false;
-      for (const side of ['left', 'right']) for (const it of P.items[side]) {
-        it.el.querySelector(':scope > .edge-sign-btn')?.remove();
-        it.el.classList.remove('is-sign-open');
+      if (geo.fullBook) {
+        // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
+        for (const it of P.items.right) {
+          if (it.kind !== 'yours' || it.leaf || it.el.classList.contains('under')) continue;
+          if ((!P._narrowOverlay || !it._shown) && !it.el.contains(document.activeElement)) it.open = false;
+          if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
+        }
+        P._narrowOverlay = true;
+      } else {
+        P._narrowOverlay = false;
+        // On narrow scrolled pages, keep each saved note's sign beside its highlighted words so notes are never out of sight.
+        let signIdx = 0;
+        for (const it of P.items.right) {
+          if (it.kind !== 'yours') continue;
+          const m = it.last?.();
+          const sign = NARROW_SIGNS[signIdx++ % NARROW_SIGNS.length];
+          it.el.dataset.no = sign;
+          if (m) m.dataset.no = sign;
+        }
       }
       P.tethers.replaceChildren();
     }
@@ -2338,8 +2356,8 @@ export function makeFlow(scroller, o) {
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
     if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); return; } }
-    if (x) { reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
-    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
+    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
+    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
   }
   const sameType = (a, b) => a.size === b.size && a.leading === b.leading && a.chars === b.chars && a.edge === b.edge && a.turned === b.turned && a.numbers === b.numbers && Boolean(a.ownSize) === Boolean(b.ownSize) && Boolean(a.ownChars) === Boolean(b.ownChars);
