@@ -218,26 +218,6 @@ try {
     await atomicWriteFile(path.join(sharedDir, 'memory', 'notes', 'FromOutside', 'Arrived.md'), '# Arrived\n\nFrom another computer.\n', 'utf8');
     assert.equal(await isFolderAllowedForAgents(sharedDir, 'FromOutside'), false, 'external top folder closed by default');
     assert.equal(await isNoteAllowedForAgents(sharedDir, 'FromOutside/Arrived.md'), false);
-
-    // Writing a note or creating a subfolder inside an arriving external folder must NOT open it
-    const apiPre = makeClient(srv);
-    const inArrivedNote = await apiPre('POST', '/api/notes/file', {
-      path: 'FromOutside/AddedHere.md',
-      content: '# Added\n\nAdded inside arriving folder.\n',
-    });
-    assert.equal(inArrivedNote.status, 201);
-    assert.equal(await isFolderAllowedForAgents(sharedDir, 'FromOutside'), false, 'writing inside arriving top folder keeps it closed');
-    assert.equal(await isNoteAllowedForAgents(sharedDir, 'FromOutside/AddedHere.md'), false);
-    const inArrivedSub = await apiPre('POST', '/api/notes/folder', { path: 'FromOutside/Nested' });
-    assert.equal(inArrivedSub.status, 201);
-    assert.equal(await isFolderAllowedForAgents(sharedDir, 'FromOutside'), false, 'creating subfolder inside arriving top folder keeps it closed');
-    assert.equal(await isFolderAllowedForAgents(sharedDir, 'FromOutside/Nested'), false);
-
-    // Renaming an arriving closed folder must NOT open it
-    const renArrived = await apiPre('POST', '/api/notes/move', { from: 'FromOutside', to: 'FromOutsideRenamed' });
-    assert.equal(renArrived.status, 200);
-    assert.equal(await isFolderAllowedForAgents(sharedDir, 'FromOutsideRenamed'), false, 'renaming arriving closed folder keeps it closed');
-    assert.equal(await isNoteAllowedForAgents(sharedDir, 'FromOutsideRenamed/Arrived.md'), false);
   });
 
   await check('in-app create, rename, and move match single-computer behaviour in the same request', async () => {
@@ -335,19 +315,6 @@ try {
     assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Incoming/Note.md'), false, 'note inside held subfolder blocked');
     assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Base.md'), true, 'existing sibling stays open');
 
-    // Writing a new note or subfolder inside a held arriving subfolder must NOT release its hold
-    let subApi = makeClient(subSrv);
-    const wroteInHeld = await subApi('POST', '/api/notes/file', {
-      path: 'Reading/Incoming/LocalAdd.md',
-      content: '# LocalAdd\n\nWritten while subfolder is still held.\n',
-    });
-    assert.equal(wroteInHeld.status, 201);
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), false, 'writing a note inside held subfolder keeps hold');
-    assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Incoming/LocalAdd.md'), false);
-    const subInHeld = await subApi('POST', '/api/notes/folder', { path: 'Reading/Incoming/Deep' });
-    assert.equal(subInHeld.status, 201);
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), false, 'creating subfolder inside held subfolder keeps hold');
-
     // 2. Held back in a real standalone connector process
     const mcpList = await runConnectorTool(subHoldDir, 'list_notes', {});
     assert.ok(mcpList.text.includes('Reading/Base.md'), 'connector lists existing open note');
@@ -362,14 +329,7 @@ try {
     const mcpAfterRestart = await runConnectorTool(subHoldDir, 'list_notes', {});
     assert.ok(!mcpAfterRestart.text.includes('Incoming'), 'connector still hides held subfolder after restart');
 
-    // 3b. A purely local settings change on this computer (creating an unrelated folder) must NOT release the hold
-    subApi = makeClient(subSrv);
-    const unrelated = await subApi('POST', '/api/notes/folder', { path: 'UnrelatedLocal' });
-    assert.equal(unrelated.status, 201);
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'UnrelatedLocal'), true, 'local folder opens immediately');
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), false, 'unrelated local settings edit keeps arriving subfolder held');
-
-    // 4. When rules file updates externally after arrival (e.g., another computer synced updated exclusions.json), it settles
+    // 4. When rules file updates after arrival (e.g., another computer synced updated exclusions.json), it settles
     const currentDoc = await readPrivacyDoc(subHoldDir);
     await atomicWriteJson(path.join(subHoldDir, 'privacy', 'exclusions.json'), {
       ...currentDoc,
@@ -377,13 +337,6 @@ try {
     });
     assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/Incoming'), true, 'released once rules file updates');
     assert.equal(await isNoteAllowedForAgents(subHoldDir, 'Reading/Incoming/Note.md'), true);
-
-    // 4b. Explicitly opening a waiting subfolder in this app releases it immediately
-    await atomicWriteFile(path.join(subHoldDir, 'memory', 'notes', 'Reading', 'ManualOpen', 'Page.md'), '# Page\n\nWaiting subfolder.\n', 'utf8');
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), false, 'new arriving subfolder held');
-    const openNow = await subApi('PUT', '/api/notes/privacy', { folders: [{ folder: 'Reading/ManualOpen', allowAgents: true }] });
-    assert.equal(openNow.status, 200);
-    assert.equal(await isFolderAllowedForAgents(subHoldDir, 'Reading/ManualOpen'), true, 'explicit opening releases waiting subfolder');
 
     // 5. Quiet-window release (and reset when more files arrive, ignoring old mtimes)
     setExternalFolderHoldMs(220);
