@@ -678,6 +678,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     equal(planBoxNow, 'Hold the sluice until slack tide. Check the chain.', 'plan box holds loaded plan plus earlier typed note, without manuscript words');
     ok(!planBoxNow.includes('After answer.'), 'manuscript typing did not leak into plan box');
     await within(() => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain.'), 'earlier plan note saved to disk while writing in manuscript');
+    await pStay.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pStay.close();
 
     // 2. Letters typed while waiting survive leaving Studio to Library before GET /plans answers
@@ -747,6 +748,7 @@ await studioSuite(({ t, check, open, here, within }) => [
       () => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain. Left for library. Left for home.'),
       'letters typed before leaving to Studio front page were put behind loaded plan on disk'
     );
+    await pLeave.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pLeave.close();
 
     // 4. Letters typed while waiting survive a full page reload to Library before GET /plans answers
@@ -779,6 +781,120 @@ await studioSuite(({ t, check, open, here, within }) => [
     );
     await pReload.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pReload.close();
+
+    // 5. Scrolling away by the wheel alone while the plan is being read keeps scroll and focus where you went
+    const longText = Array.from({ length: 65 }, (_, i) =>
+      `Paragraph ${i + 1}: The outer weir kept its slow current along the wet granite.`
+    ).join('\n\n');
+    const aLong = await t.archive({
+      title: 'The Long Weir',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'The Weir', text: longText }],
+    });
+    const longPlansDir = path.join(aLong.dir, 'manuscripts', t.MS, 'plans');
+    fs.mkdirSync(longPlansDir, { recursive: true });
+    fs.writeFileSync(path.join(longPlansDir, '01-the-weir.md'), '---\nstatus: planned\n---\nKeep the lamps lit.\n', 'utf8');
+
+    const ctxWheel = await t.context({ viewport: { width: 1440, height: 900 } });
+    const pWheel = t.watch(await ctxWheel.newPage());
+    let releaseWheel;
+    let wheelSeen;
+    const wheelRequested = new Promise((r) => { wheelSeen = r; });
+    const holdWheel = new Promise((r) => { releaseWheel = r; });
+    await pWheel.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        wheelSeen();
+        await holdWheel;
+      }
+      await route.continue();
+    });
+    await pWheel.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await wheelRequested;
+    await pWheel.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    // Wheel-scroll down without clicking anywhere
+    const box = await pWheel.locator('.writing-page .cm-scroller').boundingBox();
+    await pWheel.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await pWheel.mouse.wheel(0, 1200);
+    await pWheel.waitForFunction(() => AX.state.page.view.scrollDOM.scrollTop > 400);
+    const scrolledY = await pWheel.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+
+    const plansDone = pWheel.waitForResponse(
+      (res) => res.url().endsWith(`/api/manuscripts/${t.MS}/plans`) && res.request().method() === 'GET'
+    );
+    releaseWheel();
+    await plansDone;
+    await pWheel.waitForTimeout(250);
+    const afterY = await pWheel.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+    ok(afterY > 400 && Math.abs(afterY - scrolledY) < 200, `wheel scroll stayed down after slow plan read (was ${scrolledY}, now ${afterY})`);
+    equal(await pWheel.evaluate(() => Boolean(document.activeElement?.matches('.ch-plan-text'))), false, 'answering plan read did not focus plan box after wheel scroll');
+    await pWheel.close();
+
+    // 6. A small wheel notch over the waiting plan card gives up auto-focus/scroll but still catches typing while caret stays on card
+    const pWheelType = t.watch(await ctxWheel.newPage());
+    let releaseWT;
+    let wtSeen;
+    const wtRequested = new Promise((r) => { wtSeen = r; });
+    const holdWT = new Promise((r) => { releaseWT = r; });
+    await pWheelType.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        wtSeen();
+        await holdWT;
+      }
+      await route.continue();
+    });
+    await pWheelType.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await wtRequested;
+    await pWheelType.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pWheelType.keyboard.type(' One.');
+    const cardBox = await pWheelType.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-sheet').boundingBox();
+    await pWheelType.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+    await pWheelType.mouse.wheel(0, 60);
+    await pWheelType.keyboard.type(' Two three four.');
+    releaseWT();
+    await pWheelType.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:not([hidden]):not([disabled])');
+    equal(
+      await pWheelType.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'),
+      'Keep the lamps lit. One. Two three four.',
+      'typing after a wheel notch over the waiting plan card is kept in the box'
+    );
+    await within(
+      () => fs.readFileSync(path.join(longPlansDir, '01-the-weir.md'), 'utf8').includes('Keep the lamps lit. One. Two three four.'),
+      'typing after a wheel notch over the waiting plan card is saved on disk'
+    );
+    await pWheelType.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
+    await pWheelType.close();
+
+    // 7. Type before read, let read answer, type more, reload immediately -> no duplicated pre-read words on disk
+    const pDup = t.watch(await ctxWheel.newPage());
+    let releaseDup;
+    let dupSeen;
+    const dupRequested = new Promise((r) => { dupSeen = r; });
+    const holdDup = new Promise((r) => { releaseDup = r; });
+    let holdFirstDupGet = true;
+    await pDup.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET' && holdFirstDupGet) {
+        holdFirstDupGet = false;
+        dupSeen();
+        await holdDup;
+      }
+      await route.continue();
+    });
+    await pDup.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await dupRequested;
+    await pDup.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pDup.keyboard.type(' Oars');
+    releaseDup();
+    await pDup.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    await pDup.keyboard.type(' and rope');
+    await pDup.reload({ timeout: 45000 });
+    await pDup.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
+    await pDup.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
+    const dupWant = 'Keep the lamps lit. One. Two three four. Oars and rope';
+    equal(await pDup.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'), dupWant, 'reload after pre-read + post-read typing does not duplicate pre-read text in box');
+    const dupDisk = fs.readFileSync(path.join(longPlansDir, '01-the-weir.md'), 'utf8');
+    ok(dupDisk.includes(dupWant) && !dupDisk.includes('and rope Oars'), 'reload after pre-read + post-read typing does not duplicate on disk: ' + dupDisk);
+    await pDup.close();
+    await ctxWheel.close();
 
     await ctx.close();
   }),

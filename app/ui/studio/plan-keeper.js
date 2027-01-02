@@ -65,12 +65,22 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
   let releasePendingLock = null;
   let pendingLockActive = false;
 
+  const TEXT_FIELDS = ['plan', 'scenes', 'lines', 'questions'];
+  const draftHasText = (d) => Boolean(d && TEXT_FIELDS.some((k) => Object.prototype.hasOwnProperty.call(d, k)));
+  const hasStoredDraft = (e) => Boolean(draftHasText(e.draft) && e.baseRev);
+
   const pendingKeyOf = (msId, n) => `${PENDING_PLANS_PREFIX}${windowId} ${keyOf(msId, n)}`;
   const parseStoredPending = (raw) => {
     try {
       const it = JSON.parse(raw);
-      if (it && typeof it === 'object' && typeof it.msId === 'string' && Number.isInteger(Number(it.n)) && typeof it.text === 'string' && it.text.length) {
-        return { msId: it.msId, n: Number(it.n), text: it.text, fallbackSummary: String(it.fallbackSummary || ''), at: Number(it.at || 0) };
+      if (!it || typeof it !== 'object' || typeof it.msId !== 'string' || !Number.isInteger(Number(it.n))) return null;
+      const base = { msId: it.msId, n: Number(it.n), at: Number(it.at || 0) };
+      if (typeof it.text === 'string' && typeof it.rev === 'string' && it.rev.length) {
+        return { ...base, kind: 'draft', text: it.text, rev: it.rev };
+      }
+      const typed = typeof it.typed === 'string' ? it.typed : (typeof it.text === 'string' && !it.rev ? it.text : '');
+      if (typed.length) {
+        return { ...base, kind: 'typed', typed, fallbackSummary: String(it.fallbackSummary || '') };
       }
     } catch {}
     return null;
@@ -89,7 +99,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     if (!locks) return;
     let any = false;
     for (const e of entries.values()) {
-      if (e.pendingText && !e.externalPendingKey) { any = true; break; }
+      if (e.pendingText || hasStoredDraft(e)) { any = true; break; }
     }
     if (any && !pendingLockActive) {
       pendingLockActive = true;
@@ -104,30 +114,50 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       done?.();
     }
   }
-  function persistPendingEntry(e) {
-    if (!storage) return;
-    const key = e.externalPendingKey || pendingKeyOf(e.msId, e.n);
+  function writeStoredPending(key, payload) {
+    if (!storage || !key) return false;
     try {
-      if (e.pendingText) {
-        if (!e.externalPendingKey) {
-          storage.setItem(key, JSON.stringify({
-            msId: e.msId,
-            n: e.n,
-            text: e.pendingText,
-            fallbackSummary: e.pendingFallback || '',
-            at: e.pendingAt || Date.now(),
-          }));
-          onStorage?.();
-        }
-      } else {
-        if (storage.getItem(key) !== null) {
-          storage.removeItem(key);
-          onStorage?.();
-        }
-        e.externalPendingKey = '';
+      storage.setItem(key, JSON.stringify(payload));
+      onStorage?.();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function removeStoredPending(key) {
+    if (!storage || !key) return;
+    try {
+      if (storage.getItem(key) !== null) {
+        storage.removeItem(key);
+        onStorage?.();
       }
     } catch {}
+  }
+  function syncStoredEntry(e) {
+    if (!storage) return false;
+    const key = pendingKeyOf(e.msId, e.n);
+    let wrote = false;
+    if (e.pendingText) {
+      wrote = writeStoredPending(key, {
+        msId: e.msId,
+        n: e.n,
+        typed: e.pendingText,
+        fallbackSummary: e.pendingFallback || '',
+        at: e.pendingAt || Date.now(),
+      });
+    } else if (hasStoredDraft(e)) {
+      wrote = writeStoredPending(key, {
+        msId: e.msId,
+        n: e.n,
+        text: planToText(planOf(e.msId, e.n)),
+        rev: e.conflict?.storedRev || e.baseRev,
+        at: Date.now(),
+      });
+    } else {
+      removeStoredPending(key);
+    }
     syncPendingLock();
+    return wrote;
   }
   function clearPendingRetryTimer(msId) {
     const id = pendingRetryTimers.get(msId);
@@ -174,7 +204,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         pendingAt: 0,
         pendingRead: null,
         pendingFailCount: 0,
-        externalPendingKey: '',
+        recoveredPending: null,
       };
       entries.set(k, e);
     }
@@ -220,13 +250,13 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
 
   function isDirty(msId, n) {
     const e = entries.get(keyOf(msId, n));
-    return Boolean(e && (e.inFlight || e.draft || e.conflict || e.pendingText));
+    return Boolean(e && (e.inFlight || e.draft || e.conflict || e.pendingText || e.recoveredPending));
   }
 
   function hasUnsaved(msId = null) {
     for (const e of entries.values()) {
       if (msId !== null && e.msId !== msId) continue;
-      if (e.inFlight || e.draft || e.conflict || e.pendingText) return true;
+      if (e.inFlight || e.draft || e.conflict || e.pendingText || e.recoveredPending) return true;
     }
     return false;
   }
@@ -264,7 +294,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       e.pendingFailCount = 0;
       if (!hasPendingReadText(msId)) clearPendingRetryTimer(msId);
     }
-    persistPendingEntry(e);
+    syncStoredEntry(e);
     emit({ msId: e.msId, n: e.n, kind: 'state' });
     return e.pendingText;
   }
@@ -311,14 +341,25 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         const fresh = parseStoredPending(raw);
         if (!fresh) return;
         const e = entryOf(fresh.msId, fresh.n);
-        if (fresh.fallbackSummary && !e.pendingFallback) e.pendingFallback = fresh.fallbackSummary;
-        e.pendingText = fresh.text + e.pendingText;
-        e.pendingAt = fresh.at || e.pendingAt || Date.now();
-        persistPendingEntry(e);
-        try {
-          storage.removeItem(item.key);
-          onStorage?.();
-        } catch {}
+        if (fresh.kind === 'typed') {
+          if (fresh.fallbackSummary && !e.pendingFallback) e.pendingFallback = fresh.fallbackSummary;
+          const nextText = fresh.typed + e.pendingText;
+          const nextAt = fresh.at || e.pendingAt || Date.now();
+          const myKey = pendingKeyOf(e.msId, e.n);
+          const wroteMine = writeStoredPending(myKey, {
+            msId: e.msId,
+            n: e.n,
+            typed: nextText,
+            fallbackSummary: e.pendingFallback || '',
+            at: nextAt,
+          });
+          e.pendingText = nextText;
+          e.pendingAt = nextAt;
+          if (wroteMine) removeStoredPending(item.key);
+          syncPendingLock();
+        } else if (fresh.kind === 'draft' && !e.recoveredPending) {
+          e.recoveredPending = { key: item.key, kind: 'draft', text: fresh.text, rev: fresh.rev, at: fresh.at };
+        }
       });
     }
   }
@@ -371,6 +412,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
             lastSaved = savedPlan;
             if (e.draftGen === sentGen) {
               e.draft = null;
+              syncStoredEntry(e);
               emit({ msId: e.msId, n: e.n, kind: 'saved', plan: savedPlan, resolvedConflict: isResolve });
               break;
             }
@@ -387,10 +429,12 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
                 if (!sentKeys.has(k) || JSON.stringify(v) !== JSON.stringify(savedPlan[k])) nextDraft[k] = v;
               }
               e.draft = Object.keys(nextDraft).length ? nextDraft : null;
-              e.conflict = { serverPlan: savedPlan, serverRev: savedRev };
+              e.conflict = { serverPlan: savedPlan, serverRev: savedRev, storedRev: prevBase?.rev || 'stale' };
+              syncStoredEntry(e);
               emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: savedPlan });
               return null;
             }
+            syncStoredEntry(e);
             emit({ msId: e.msId, n: e.n, kind: 'saved', plan: savedPlan, resolvedConflict: isResolve });
             curExpectedRev = savedRev;
             isResolve = false;
@@ -449,17 +493,64 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     const normalized = clonePlan(serverPlan || null, n, emptyRev || emptyRevOf(msId));
     const serverRev = normalized.rev || emptyRev || emptyRevOf(msId) || '';
 
-    if (e.pendingText) {
-      const typed = e.pendingText;
-      const fallback = e.pendingFallback;
+    if (e.pendingText || e.recoveredPending) {
+      const recovered = e.recoveredPending;
+      const localTyped = e.pendingText;
+      const fallback = e.pendingFallback || recovered?.fallbackSummary || '';
+      e.recoveredPending = null;
       e.pendingText = '';
       e.pendingFallback = '';
       e.pendingAt = 0;
       e.pendingFailCount = 0;
       if (!hasPendingReadText(msId)) clearPendingRetryTimer(msId);
-      persistPendingEntry(e);
 
       const hasExistingState = Boolean(e.inFlight || e.conflict || e.draft);
+      const serverText = planToText(normalized, normalized.file ? '' : fallback);
+      const myKey = pendingKeyOf(msId, n);
+      const dropRecoveredKey = (wroteMine) => {
+        if (recovered?.key && recovered.key !== myKey && (wroteMine || !hasStoredDraft(e))) {
+          removeStoredPending(recovered.key);
+        }
+      };
+
+      if (recovered?.kind === 'draft') {
+        const recoveredCanonical = planToText(textToPlan(recovered.text));
+        if (!hasExistingState) {
+          e.basePlan = normalized;
+          e.baseRev = serverRev;
+        }
+        if (!hasExistingState && recoveredCanonical === serverText) {
+          if (!localTyped) {
+            const wrote = syncStoredEntry(e);
+            dropRecoveredKey(wrote);
+            return { adopted: true, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
+          }
+          const appliedText = serverText + localTyped;
+          type(msId, n, textToPlan(appliedText), send || e.lastSend, { delayMs: deferPendingSave ? 650 : 0 });
+          const wrote = hasStoredDraft(e) ? syncStoredEntry(e) : false;
+          dropRecoveredKey(wrote);
+          return { adopted: true, promotedConflict: false, retried: false, appliedPending: true, appliedText };
+        }
+        if (!hasExistingState && serverRev === recovered.rev) {
+          const appliedText = recovered.text + localTyped;
+          type(msId, n, textToPlan(appliedText), send || e.lastSend, { delayMs: deferPendingSave ? 650 : 0 });
+          const wrote = hasStoredDraft(e) ? syncStoredEntry(e) : false;
+          dropRecoveredKey(wrote);
+          return { adopted: true, promotedConflict: false, retried: false, appliedPending: true, appliedText };
+        }
+        const appliedText = recovered.text + localTyped;
+        e.basePlan = normalized;
+        e.baseRev = recovered.rev;
+        e.draft = textToPlan(appliedText);
+        e.draftGen++;
+        e.conflict = { serverPlan: normalized, serverRev };
+        const wrote = syncStoredEntry(e);
+        dropRecoveredKey(wrote);
+        emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: normalized });
+        return { adopted: false, promotedConflict: true, retried: false, appliedPending: true, appliedText };
+      }
+
+      const typed = (recovered?.typed || '') + localTyped;
       if (!hasExistingState) {
         e.basePlan = normalized;
         e.baseRev = serverRev;
@@ -469,6 +560,8 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       const appliedText = baseText + typed;
       const parsed = textToPlan(appliedText);
       type(msId, n, parsed, send || e.lastSend, { delayMs: deferPendingSave ? 650 : 0 });
+      const wrote = hasStoredDraft(e) ? syncStoredEntry(e) : false;
+      dropRecoveredKey(wrote);
       return { adopted: !hasExistingState, promotedConflict: false, retried: false, appliedPending: true, appliedText };
     }
 
@@ -569,7 +662,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
           } catch {}
         }
         for (const e of entries.values()) {
-          if (e.msId === msId && e.pendingText) extras.add(e.n);
+          if (e.msId === msId && (e.pendingText || e.recoveredPending)) extras.add(e.n);
         }
         for (const n of extras) {
           if (seen.has(n)) continue;
@@ -589,7 +682,9 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       } catch (err) {
         let needRetry = false;
         for (const e of entries.values()) {
-          if (e.msId !== msId || !e.pendingText) continue;
+          if (e.msId !== msId) continue;
+          if (e.recoveredPending && !claimingKeys.has(e.recoveredPending.key)) e.recoveredPending = null;
+          if (!e.pendingText) continue;
           e.pendingFailCount++;
           needRetry = true;
           emit({ msId: e.msId, n: e.n, kind: 'error', error: err });
@@ -628,6 +723,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       const sameAsBase = Object.entries(e.draft).every(([k, v]) => JSON.stringify(v) === JSON.stringify(e.basePlan[k]));
       if (sameAsBase) e.draft = null;
     }
+    syncStoredEntry(e);
     return true;
   }
 
@@ -703,6 +799,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     if (livePlanText !== undefined && e.draft && e.draft.plan !== undefined && livePlanText !== e.draft.plan) {
       e.draft = { ...e.draft, plan: livePlanText };
       e.draftGen++;
+      syncStoredEntry(e);
     }
     const useRev = e.conflict.serverRev || emptyRevOf(msId) || '';
     const fn = send || e.lastSend;
@@ -729,6 +826,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     e.conflict = null;
     e.resolving = false;
     e.failCount = 0;
+    syncStoredEntry(e);
     emit({ msId: e.msId, n: e.n, kind: 'resolved', plan: adopted });
     return adopted;
   }
@@ -746,7 +844,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
       const seenRead = new Set();
       for (const e of entries.values()) {
         if (msId !== null && e.msId !== msId) continue;
-        if (!e.pendingText || seenRead.has(e.msId)) continue;
+        if ((!e.pendingText && !e.recoveredPending) || seenRead.has(e.msId)) continue;
         seenRead.add(e.msId);
         if (send) e.lastSend = send;
         const inFlight = readsInFlight.get(e.msId);
@@ -833,41 +931,24 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
         const readFn = () => api('GET', `/api/manuscripts/${encodeURIComponent(item.msId)}/plans`);
         const sendFn = (id, num, payload, opts) => api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(num)}`, payload, opts);
         const e = entryOf(item.msId, item.n);
-        const hadLocal = Boolean(e.pendingText);
-        const prevFallback = e.pendingFallback;
-        if (!hadLocal) {
-          e.externalPendingKey = key;
-          e.pendingText = item.text;
-          e.pendingFallback = item.fallbackSummary || '';
-          e.pendingAt = item.at || Date.now();
-          e.pendingRead = readFn;
-          e.lastSend = sendFn;
-        } else {
-          e.pendingText = item.text + e.pendingText;
-          persistPendingEntry(e);
-          try { local?.removeItem(key); onStorage?.(); } catch {}
-        }
+        const prevRead = e.pendingRead;
+        const prevSend = e.lastSend;
+        if (!e.pendingRead) e.pendingRead = readFn;
+        if (!e.lastSend) e.lastSend = sendFn;
+        e.recoveredPending = { key, ...item };
         const r = await readPlans(item.msId, { read: readFn, send: sendFn });
         if (!r.ok) {
+          if (e.recoveredPending?.key === key) e.recoveredPending = null;
+          if (!e.pendingText) {
+            e.pendingRead = prevRead;
+            e.lastSend = prevSend;
+          }
           if (r.error?.status === 404) {
-            if (!hadLocal) {
-              e.pendingText = '';
-              e.pendingFallback = '';
-              e.pendingFailCount = 0;
-              clearPendingRetryTimer(item.msId);
-              persistPendingEntry(e);
-            }
-            try { local?.removeItem(key); onStorage?.(); } catch {}
+            removeStoredPending(key);
             return { how: 'gone' };
           }
-          if (!hadLocal) {
-            // Leave the stored key intact so unsent.js shows "Not saved" and retries on backoff/online/focus
-            e.pendingText = '';
-            e.pendingFallback = prevFallback;
-            e.pendingFailCount = 0;
-            e.externalPendingKey = '';
-            clearPendingRetryTimer(item.msId);
-          }
+          // Leave the stored key intact so unsent.js shows "Not saved" and retries on backoff/online/focus,
+          // while preserving any letters typed in this window during the failed read.
           return { how: 'no', raw };
         }
         const clean = await settle(item.msId, sendFn);
@@ -908,9 +989,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout,
     for (const e of entries.values()) {
       clearTimer(e, 'debounceTimer');
       clearTimer(e, 'retryTimer');
-      if (storage && e.pendingText && !e.externalPendingKey) {
-        try { storage.removeItem(pendingKeyOf(e.msId, e.n)); } catch {}
-      }
+      if (storage && (e.pendingText || hasStoredDraft(e))) removeStoredPending(pendingKeyOf(e.msId, e.n));
     }
     for (const msId of [...pendingRetryTimers.keys()]) clearPendingRetryTimer(msId);
     readsInFlight.clear();

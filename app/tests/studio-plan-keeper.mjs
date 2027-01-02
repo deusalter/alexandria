@@ -561,11 +561,12 @@ await check('pre-read queued plan letters survive leaving, failed reads with bac
   releaseRead();
   await readP;
   await Promise.resolve();
-  assert.equal(mem.size, 0, 'stored pending key cleared once read folded letters into keeper draft');
+  assert.equal(mem.size, 1, 'stored pending key stays in browser storage until PUT succeeds on disk');
   assert.equal(srv.pending.length, 1, 'PUT fired immediately after read when user left');
   assert.equal(srv.pending[0].payload.plan, 'Hold the sluice. Watch the lanterns.');
   srv.deliver(0, 'normal');
   assert.equal(await settleP, true, 'settle resolves true once combined plan is saved');
+  assert.equal(mem.size, 0, 'stored pending key cleared only after PUT succeeded on disk');
   assert.equal(srv.getRaw('ms-slow', 2).plan, 'Hold the sluice. Watch the lanterns.');
 
   // 2. Failed GET /plans while away preserves pendingText, schedules backoff retry, and saves once read succeeds
@@ -614,6 +615,321 @@ await check('pre-read queued plan letters survive leaving, failed reads with bac
   assert.equal(rec.how, 'sent', 'new window recovered and saved pre-reload typed letters');
   assert.equal(mem.size, 0, 'storage cleared after recovery');
   assert.equal(srv.getRaw('ms-rel', 3).plan, 'Existing plan. Typed before reload.');
+
+  // 4. Letters typed while a recovery read is in flight survive if that recovery read fails
+  const kPrev = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-rec-fail', 2, 'Base plan.');
+  kPrev.queuePending('ms-rec-fail', 2, ' Old reload.', { send: srv.send });
+  const kCur = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const storedRecFail = kCur.storedPendingEntries(fakeStorage);
+  assert.equal(storedRecFail.length, 1);
+  let rejectRecRead;
+  let recReadStarted;
+  const recReadBegan = new Promise((r) => { recReadStarted = r; });
+  let shouldRecReadFail = true;
+  const recFailApi = (method, url, payload) => {
+    if (method === 'GET') {
+      if (shouldRecReadFail) {
+        return new Promise((_resolve, reject) => {
+          rejectRecRead = () => { const e = new Error('Server offline'); e.status = 500; reject(e); };
+          recReadStarted();
+        });
+      }
+      return Promise.resolve({ plans: { '02': srv.getRaw('ms-rec-fail', 2) }, emptyRev: srv.EMPTY_REV });
+    }
+    const p = srv.send('ms-rec-fail', 2, payload);
+    queueMicrotask(() => srv.deliver(0, 'normal'));
+    return p;
+  };
+  const recFailP = kCur.recoverStoredPending(storedRecFail[0].key, { api: recFailApi, local: fakeStorage });
+  await recReadBegan;
+  // While the recovery GET is slow, the user types more for the same chapter
+  kCur.queuePending('ms-rec-fail', 2, ' Fresh typed.', {
+    read: () => recFailApi('GET'),
+    send: (id, n, payload) => recFailApi('PUT', '', payload),
+  });
+  rejectRecRead();
+  const recFailRes = await recFailP;
+  assert.equal(recFailRes.how, 'no', 'failed recovery read reports no');
+  assert.equal(kCur.hasUnsaved('ms-rec-fail'), true, 'freshly typed letters stay unsaved after failed recovery read');
+  assert.equal(kCur.pendingTextOf('ms-rec-fail', 2), ' Fresh typed.', 'freshly typed letters stay in memory');
+  const allStoredText = [...mem.values()].join(' ');
+  assert.ok(allStoredText.includes(' Old reload.'), 'older recovered letters stayed in storage');
+  assert.ok(allStoredText.includes(' Fresh typed.'), 'freshly typed letters were persisted to storage');
+  // Once the server recovers, both old and fresh letters land behind the plan and storage empties
+  shouldRecReadFail = false;
+  assert.equal(await kCur.settle('ms-rec-fail'), true, 'later settle saves both old and fresh letters');
+  assert.equal(srv.getRaw('ms-rec-fail', 2).plan, 'Base plan. Old reload. Fresh typed.');
+  assert.equal(mem.size, 0, 'storage cleared once both sets of letters are on disk');
+
+  // 5. Recovered letters stay in storage if GET succeeds and PUT fails, surviving window shut until save succeeds
+  const kPutOld = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-put-fail', 4, 'Stone quay.');
+  kPutOld.queuePending('ms-put-fail', 4, ' Keep until saved.', { send: srv.send });
+  const kPutMid = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const storedPutFail = kPutMid.storedPendingEntries(fakeStorage);
+  assert.equal(storedPutFail.length, 1);
+  let failPut = true;
+  const putFailApi = (method, url, payload) => {
+    if (method === 'GET') return Promise.resolve({ plans: { '04': srv.getRaw('ms-put-fail', 4) }, emptyRev: srv.EMPTY_REV });
+    const p = srv.send('ms-put-fail', 4, payload);
+    queueMicrotask(() => srv.deliver(0, failPut ? '500' : 'normal'));
+    return p;
+  };
+  const putFailRes = await kPutMid.recoverStoredPending(storedPutFail[0].key, { api: putFailApi, local: fakeStorage });
+  assert.equal(putFailRes.how, 'no', 'failed PUT during recovery reports no');
+  assert.equal(srv.getRaw('ms-put-fail', 4).plan, 'Stone quay.', 'disk still has old plan after 500');
+  assert.equal(mem.size, 1, 'recovered letters stay in storage when PUT fails');
+  assert.ok([...mem.values()][0].includes(' Keep until saved.'), 'storage still carries the recovered letters');
+
+  // Simulate shutting the window right after the failed PUT: a brand-new keeper recovers and saves them
+  failPut = false;
+  const kAfterShut = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const afterShutEntries = kAfterShut.storedPendingEntries(fakeStorage);
+  assert.equal(afterShutEntries.length, 1, 'new window after shut still sees unsaved recovered letters');
+  const afterShutRes = await kAfterShut.recoverStoredPending(afterShutEntries[0].key, { api: putFailApi, local: fakeStorage });
+  assert.equal(afterShutRes.how, 'sent', 'new window saves recovered letters once PUT succeeds');
+  assert.equal(srv.getRaw('ms-put-fail', 4).plan, 'Stone quay. Keep until saved.');
+  assert.equal(mem.size, 0, 'storage cleared only after PUT confirmed letters are on disk');
+
+  // 6. If the previous window shut right after the server committed PUT (before 200 reached browser), recovery does not duplicate
+  const kLost200 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const revBefore = srv.otherWrite('ms-lost-200', 1, 'Harbour wall.').rev;
+  kLost200.queuePending('ms-lost-200', 1, ' Once only.', { send: srv.send });
+  const lost200Read = kLost200.readPlans('ms-lost-200', {
+    read: () => Promise.resolve({ plans: { '01': srv.getRaw('ms-lost-200', 1) }, emptyRev: srv.EMPTY_REV }),
+    send: async (id, n, payload) => {
+      // Server commits the write, then the window closes before the response returns
+      srv.otherWrite(id, n, payload.plan);
+      const e = new Error('Window closed');
+      e.status = 0;
+      throw e;
+    },
+  });
+  await lost200Read;
+  await Promise.resolve();
+  assert.equal(srv.getRaw('ms-lost-200', 1).plan, 'Harbour wall. Once only.');
+  assert.equal(mem.size, 1, 'entry still in storage after lost 200');
+  assert.ok([...mem.values()][0].includes(revBefore), 'stored entry records rev');
+  const kNext = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const nextEntries = kNext.storedPendingEntries(fakeStorage);
+  assert.equal(nextEntries.length, 1);
+  let extraPuts = 0;
+  const nextRes = await kNext.recoverStoredPending(nextEntries[0].key, {
+    api: (method) => {
+      if (method === 'GET') return Promise.resolve({ plans: { '01': srv.getRaw('ms-lost-200', 1) }, emptyRev: srv.EMPTY_REV });
+      extraPuts++;
+      return Promise.resolve({});
+    },
+    local: fakeStorage,
+  });
+  assert.equal(nextRes.how, 'sent', 'already-committed entry clears cleanly');
+  assert.equal(extraPuts, 0, 'no duplicate PUT sent when plan on disk already holds the letters');
+  assert.equal(srv.getRaw('ms-lost-200', 1).plan, 'Harbour wall. Once only.');
+  assert.equal(mem.size, 0, 'storage cleared once confirmed on disk');
+});
+
+await check('stored plan entry holds whole box state {text, rev} after read: no duplication, deletions stay gone, post-read edits survive failed saves', async () => {
+  const rng = mulberry32(2823);
+  const clock = makeFakeClock();
+  const srv = makeFakeServer(rng);
+  const makeMemStorage = () => {
+    const map = new Map();
+    return {
+      map,
+      get length() { return map.size; },
+      key(i) { return [...map.keys()][i] ?? null; },
+      getItem(k) { return map.has(k) ? map.get(k) : null; },
+      setItem(k, v) { map.set(k, String(v)); },
+      removeItem(k) { map.delete(k); },
+    };
+  };
+  const apiFor = (msId, n, { failPut = () => false } = {}) => (method, _url, payload) => {
+    if (method === 'GET') {
+      const cur = srv.getRaw(msId, n);
+      return Promise.resolve({ plans: cur.file ? { [String(n).padStart(2, '0')]: cur } : {}, emptyRev: srv.EMPTY_REV });
+    }
+    const p = srv.send(msId, n, payload);
+    queueMicrotask(() => srv.deliver(0, failPut() ? '500' : 'normal'));
+    return p;
+  };
+  const keepaliveSaveWithoutConfirm = (msId, n, keeper) => {
+    // Simulates browser pagehide sending keepalive PUT that commits on disk before the old window receives 200
+    const draft = keeper.planOf(msId, n);
+    const cur = srv.getRaw(msId, n);
+    const sent = srv.send(msId, n, {
+      plan: draft.plan,
+      scenes: draft.scenes,
+      lines: draft.lines,
+      questions: draft.questions,
+      expectedRev: cur.rev,
+    });
+    sent.catch(() => {});
+    srv.deliver(0, 'normal');
+  };
+
+  // Recipe 1a: type ' Oars' before read, read answers, type ' and rope' in box, reload while keepalive saves
+  {
+    const st = makeMemStorage();
+    const ms = 'ms-r1a';
+    srv.otherWrite(ms, 1, 'Wait until the ice is gone.');
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    k1.queuePending(ms, 1, ' Oars', { send: srv.send });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(ms, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+      deferPendingSave: () => true,
+    });
+    k1.type(ms, 1, { plan: 'Wait until the ice is gone. Oars and rope', scenes: [], lines: [], questions: [] }, srv.send, { delayMs: 650 });
+    keepaliveSaveWithoutConfirm(ms, 1, k1);
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    for (const e of k2.storedPendingEntries(st)) {
+      await k2.recoverStoredPending(e.key, { api: apiFor(ms, 1), local: st });
+    }
+    assert.equal(srv.getRaw(ms, 1).plan, 'Wait until the ice is gone. Oars and rope', 'recipe 1a: no duplicate Oars');
+    assert.equal(st.map.size, 0, 'recipe 1a: storage cleared');
+  }
+
+  // Recipe 1b & 1c: empty plan, leading space ' Oars.' and leading newline '\nOars.' before read, reload at once
+  for (const [label, ms, typed] of [
+    ['recipe 1b (leading space)', 'ms-r1b', ' Oars.'],
+    ['recipe 1c (leading Enter)', 'ms-r1c', '\nOars.'],
+  ]) {
+    const st = makeMemStorage();
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    k1.queuePending(ms, 1, typed, { send: srv.send });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: {}, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+      deferPendingSave: () => true,
+    });
+    keepaliveSaveWithoutConfirm(ms, 1, k1);
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    for (const e of k2.storedPendingEntries(st)) {
+      await k2.recoverStoredPending(e.key, { api: apiFor(ms, 1), local: st });
+    }
+    assert.equal(srv.getRaw(ms, 1).plan, 'Oars.', `${label}: saved once without duplication`);
+    assert.equal(st.map.size, 0, `${label}: storage cleared`);
+  }
+
+  // Recipe 1d: new scene typed after a scene list before read
+  {
+    const st = makeMemStorage();
+    const ms = 'ms-r1d';
+    const cur = srv.otherWrite(ms, 1, 'Harbour.');
+    // Seed a scene directly on the fake server via an edit
+    const kSeed = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+    kSeed.observeRead(ms, 1, cur, { emptyRev: srv.EMPTY_REV });
+    const seedP = kSeed.edit(ms, 1, { plan: 'Harbour.', scenes: ['First'], lines: [], questions: [] }, srv.send);
+    srv.deliver(0, 'normal');
+    await seedP;
+
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    k1.queuePending(ms, 1, '\n- Oars', { send: srv.send });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(ms, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+      deferPendingSave: () => true,
+    });
+    keepaliveSaveWithoutConfirm(ms, 1, k1);
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    for (const e of k2.storedPendingEntries(st)) {
+      await k2.recoverStoredPending(e.key, { api: apiFor(ms, 1), local: st });
+    }
+    assert.deepEqual(srv.getRaw(ms, 1).scenes, ['First', 'Oars'], 'recipe 1d: scene not duplicated');
+    assert.equal(st.map.size, 0, 'recipe 1d: storage cleared');
+  }
+
+  // Recipe 1e: typo ' Oasr' typed before read, mended to ' Oars' before save
+  {
+    const st = makeMemStorage();
+    const ms = 'ms-r1e';
+    srv.otherWrite(ms, 1, 'Written.');
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    k1.queuePending(ms, 1, ' Oasr', { send: srv.send });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(ms, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+      deferPendingSave: () => true,
+    });
+    k1.type(ms, 1, { plan: 'Written. Oars', scenes: [], lines: [], questions: [] }, srv.send, { delayMs: 650 });
+    keepaliveSaveWithoutConfirm(ms, 1, k1);
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    for (const e of k2.storedPendingEntries(st)) {
+      await k2.recoverStoredPending(e.key, { api: apiFor(ms, 1), local: st });
+    }
+    assert.equal(srv.getRaw(ms, 1).plan, 'Written. Oars', 'recipe 1e: mended typo not appended with old Oasr');
+    assert.equal(st.map.size, 0, 'recipe 1e: storage cleared');
+  }
+
+  // Recipe 2: letters typed before read, then deleted back to original in box before first save
+  {
+    const st = makeMemStorage();
+    const ms = 'ms-r2';
+    srv.otherWrite(ms, 1, 'Written.');
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    k1.queuePending(ms, 1, ' Oars', { send: srv.send });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(ms, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+      deferPendingSave: () => true,
+    });
+    k1.type(ms, 1, { plan: 'Written.', scenes: [], lines: [], questions: [] }, srv.send, { delayMs: 650 });
+    assert.equal(k1.hasUnsaved(ms), false, 'recipe 2: draft equals plan so hasUnsaved is false');
+    assert.equal(st.map.size, 0, 'recipe 2: stored entry removed when text equals plan again');
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    assert.equal(k2.storedPendingEntries(st).length, 0, 'recipe 2: next window sees nothing to recover');
+    assert.equal(srv.getRaw(ms, 1).plan, 'Written.', 'recipe 2: deleted letters do not come back');
+  }
+
+  // Later point: typed in the box AFTER read while saves fail, then window shut -> recovered cleanly (or conflict if disk changed)
+  {
+    const st = makeMemStorage();
+    const ms = 'ms-after-read';
+    srv.otherWrite(ms, 1, 'Initial.');
+    const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    await k1.readPlans(ms, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(ms, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+    });
+    const failPutP = k1.edit(ms, 1, { plan: 'Initial. Typed after read.', scenes: [], lines: [], questions: [] }, srv.send);
+    srv.deliver(0, '500');
+    await failPutP;
+    assert.equal(st.map.size, 1, 'post-read edit stays in storage while saves fail');
+
+    // Case A: disk still at same rev -> recovered through ordinary save
+    const k2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: st });
+    const entriesA = k2.storedPendingEntries(st);
+    assert.equal(entriesA.length, 1);
+    const resA = await k2.recoverStoredPending(entriesA[0].key, { api: apiFor(ms, 1), local: st });
+    assert.equal(resA.how, 'sent', 'post-read failed save recovered cleanly when rev matches');
+    assert.equal(srv.getRaw(ms, 1).plan, 'Initial. Typed after read.');
+    assert.equal(st.map.size, 0, 'storage cleared once saved');
+
+    // Case B: disk moved to another rev before recovery -> ordinary conflict (Keep mine / Use other), nothing overwritten
+    const stB = makeMemStorage();
+    const msB = 'ms-after-conflict';
+    srv.otherWrite(msB, 1, 'Original.');
+    const kB1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: stB });
+    await kB1.readPlans(msB, {
+      read: () => Promise.resolve({ plans: { '01': srv.getRaw(msB, 1) }, emptyRev: srv.EMPTY_REV }),
+      send: srv.send,
+    });
+    const failB = kB1.edit(msB, 1, { plan: 'My offline edit.', scenes: [], lines: [], questions: [] }, srv.send);
+    srv.deliver(0, '500');
+    await failB;
+    srv.otherWrite(msB, 1, 'Changed elsewhere.');
+    const kB2 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: stB });
+    const entriesB = kB2.storedPendingEntries(stB);
+    assert.equal(entriesB.length, 1);
+    const resB = await kB2.recoverStoredPending(entriesB[0].key, { api: apiFor(msB, 1), local: stB });
+    assert.equal(resB.how, 'refused', 'different rev on disk surfaces conflict');
+    assert.ok(kB2.conflictOf(msB, 1), 'ordinary conflict available for Keep mine / Use other');
+    assert.equal(kB2.planOf(msB, 1).plan, 'My offline edit.', 'local edit preserved without appending');
+    assert.equal(srv.getRaw(msB, 1).plan, 'Changed elsewhere.', 'other window edit not overwritten');
+    kB2.useOther(msB, 1);
+    assert.equal(stB.map.size, 0, 'Use other clears stored entry');
+  }
 });
 
 console.log(`${passed + failed} checks, failed: ${failed}`);
