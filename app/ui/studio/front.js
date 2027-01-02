@@ -8,7 +8,7 @@ import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
-import { buildSourceIndex } from './cite-plain.js';
+import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
@@ -340,7 +340,7 @@ export function mountFront(host, route, ctx) {
   let draft = null;
   let gaitData = null; // Map<chapterN, [[at, words], ...]>
   let projectsList = [];
-  let sourceIndex = null, sourcesLoaded = false, sourcesLoading = false;
+  let sourceIndex = getCachedSourcesIndex(), sourcesLoaded = Boolean(sourceIndex), sourcesLoading = false;
   let stoppedN = 1;
   let marks = []; // [{ n, at, colour }] — empty for now, ready for letter/remarks integration
   let letterHandle = null;
@@ -1174,16 +1174,19 @@ export function mountFront(host, route, ctx) {
   }
 
   function maybeLoadSources() {
-    if (sourcesLoaded || sourcesLoading || dead || reads.signal.aborted || !draft) return;
+    if (dead || reads.signal.aborted || !draft) return;
+    const cached = getCachedSourcesIndex();
+    if (cached) { sourceIndex = cached; sourcesLoaded = true; return; }
+    if (sourcesLoaded || sourcesLoading) return;
     const hasCite = Object.values(draft.texts || {}).some((t) => t?.text && t.text.includes('@'));
     if (!hasCite) return;
     sourcesLoading = true;
-    read('/api/sources').then((res) => {
+    loadSourcesIndex(ctx.api).then((idx) => {
       sourcesLoading = false;
       if (dead || reads.signal.aborted) return;
-      sourceIndex = buildSourceIndex(res);
-      sourcesLoaded = true;
-      if (draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
+      sourceIndex = idx;
+      sourcesLoaded = Boolean(idx);
+      if (idx && draft) { renderStage(); if (hoverHit) updateEcho(hoverHit); }
     }).catch(() => { sourcesLoading = false; });
   }
 
