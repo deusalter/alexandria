@@ -135,7 +135,9 @@ export function makePanel(o) {
     const keptOn = keepingSearch ? on : -1;
     const keptTop = keepingSearch ? list.scrollTop : 0;
     rows = []; on = -1; coming = ''; drawn = q; const here = o.here(); count.textContent = '';
-    el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
+    const searching = openedAs === 'search' || !!q;
+    el.classList.toggle('pp-searching', searching);
+    o.host.classList.toggle('panel-searching', open && searching);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
@@ -370,7 +372,7 @@ export function makePanel(o) {
     }
     const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true; document.documentElement.classList.remove('contents-open');
+    open = false; el.hidden = true; o.host.classList.remove('has-panel', 'panel-searching'); document.documentElement.classList.remove('contents-open');
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
@@ -387,7 +389,7 @@ export function makePanel(o) {
   function show(what, focus) {
     from = focus || document.activeElement;
     openedAs = what || 'contents';
-    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; document.documentElement.classList.add('contents-open');   // (rail.css)
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; o.host.classList.add('has-panel'); document.documentElement.classList.add('contents-open');   // (rail.css)
     reg.open({ from, trigger: focus || null });
     if (what === 'search') {
       if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
@@ -410,5 +412,5 @@ export function makePanel(o) {
   }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); if (open) document.documentElement.classList.remove('contents-open'); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); o.host.classList.remove('has-panel', 'panel-searching'); if (open) document.documentElement.classList.remove('contents-open'); } };
 }

@@ -416,8 +416,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot .read-door { display: inline-flex; align-items: center; flex: none; font: inherit; line-height: inherit; }
 .read-foot .read-time { flex: none; font: inherit; line-height: inherit; color: inherit; min-height: var(--control-h, 36px); padding-inline: var(--s-1); outline-offset: -2px; }
 .read-foot:not(.foot-no-time) .read-tail.is-merged > .read-left { display: none; }
-.reading-host:has(.book-end:not([inert]) .be-time) .read-time { display: none; }
-.reading-host:has(.book-end:not([inert]) .be-time) .read-year-label { display: inline; }
+.reading-host.has-end-time .read-time { display: none; }
+.reading-host.has-end-time .read-year-label { display: inline; }
 .read-n:not([hidden]):not(:empty) ~ .read-tail .read-door::before,
 :is(.read-n, .read-left):not([hidden]):not(:empty) ~ .read-door::before { content: '·'; margin-inline: var(--s-2) calc(var(--s-2) - var(--s-1)); color: var(--ground-soft); }
 .read-n { flex: none; white-space: nowrap; cursor: pointer; }
@@ -504,7 +504,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .read-thread svg { position: absolute; inset: 0; height: 100%; width: 100%; } .read-thread .read { color: var(--accent); clip-path: inset(0 calc(100% - var(--at, 0) * 100%) 0 0); }
 .read-thread i { position: absolute; bottom: 0; width: 3px; height: 11px; margin-left: -1px; background: var(--p-you); }
 .thread-label { position: absolute; z-index: 22; bottom: calc(54 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); padding: var(--s-1) var(--s-3); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); white-space: nowrap; pointer-events: none; }
-.desk-host.away > .thread-label, body.book-away .reading-host.turning.full-book > .thread-label, .reading-host:has(> .read-foot[hidden]) > .thread-label { bottom: calc(14 * var(--u, 1px)); }
+.desk-host.away > .thread-label, body.book-away .reading-host.turning.full-book > .thread-label, .reading-host > .read-foot[hidden] ~ .thread-label { bottom: calc(14 * var(--u, 1px)); }
 .thread-label:has(.thread-words) { width: min(46ch, 100% - 16px); } .thread-label > * { display: block; overflow: hidden; text-overflow: ellipsis; } .thread-label:has(.thread-words) .thread-name { font-style: italic; color: var(--ink-soft); }
 
 /* A bookmark hangs from the head of the page. */
@@ -562,7 +562,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 /* Contents, bookmarks, notes and finding: one list over the left margin. */
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; contain: layout style; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); --edge: var(--s-6); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
-.reading-host:has(> .page-panel:not([hidden])) :is(.margin.left, .tether.on-left) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
+.reading-host.has-panel :is(.margin.left, .tether.on-left) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) { display: flex; align-items: center; gap: var(--s-1); }
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-find { flex: 1; min-width: 0; }
 .page-panel > .pp-top:not(.lw-top, .pp-toc-top) .pp-count { position: static; flex: none; padding-inline-start: var(--s-1); background: none; }

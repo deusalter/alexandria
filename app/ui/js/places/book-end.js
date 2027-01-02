@@ -35,6 +35,7 @@ export function bookEnd(work) {
   // Keep the line in the existing space above the bindings. It must never move a word.
   const line = h('span', { class: 'be-time', dir: 'ltr' });
   let request = 0;
+  const syncEndTime = () => el.closest('.reading-host')?.classList.toggle('has-end-time', !el.inert && line.parentNode === el && Boolean(line.textContent));
   el.refreshTime = async () => {
     if (el.inert || !el.isConnected) return;
     const mine = ++request;
@@ -43,11 +44,13 @@ export function bookEnd(work) {
       if (mine !== request || !el.isConnected) return;
       line.textContent = lastLine(rows, store.get('reading.days', {}));
       if (line.textContent) el.prepend(line); else line.remove();
-    } catch { if (mine === request) line.remove(); }
+      syncEndTime();
+    } catch { if (mine === request) { line.remove(); syncEndTime(); } }
   };
   // The keyboard finds them when you are there: Tab in the middle of the chapter would carry you to its end.
   new IntersectionObserver(seen => {
     el.inert = !seen.at(-1).isIntersecting;
+    syncEndTime();
     if (!el.inert) el.refreshTime();
   }).observe(el);
   el.placed = draw; return el;
