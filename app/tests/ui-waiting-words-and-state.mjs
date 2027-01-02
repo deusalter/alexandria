@@ -743,8 +743,10 @@ try {
       });
 
       const readerPromptOf = (prompt) => {
-        const m = /<reader-prompt>\s*([\s\S]*?)\s*<\/reader-prompt>/.exec(String(prompt || ''));
-        return m ? m[1].trim() : String(prompt || '').trim();
+        const s = String(prompt || '');
+        const start = s.lastIndexOf('<reader-prompt>');
+        const end = s.lastIndexOf('</reader-prompt>');
+        return start >= 0 && end > start ? s.slice(start + '<reader-prompt>'.length, end).trim() : s.trim();
       };
       const expireCache = (dropLast = false) => p.evaluate(async (drop) => {
         const { invalidateAgents } = await import('/ui/js/yours.js');
