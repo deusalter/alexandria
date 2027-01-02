@@ -374,6 +374,7 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
             parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/reading/open' &&
             parsedUrl.pathname !== '/api/book-pages' &&
+            parsedUrl.pathname !== '/api/chunk-cuts' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== '/api/studio/notes' &&

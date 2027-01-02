@@ -427,8 +427,20 @@ export function makeNotes(o) {
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
   function explain(sel = current()) { if (sel) { hide(); o.explain?.(sel); } }
+  const wholeChapterText = (page) => {
+    const out = [];
+    for (const b of page?.chapter?.blocks || []) {
+      if (!b || b.duplicateTitle || b.kind === 'pdf-page') continue;
+      const t = Array.isArray(b.lines) ? b.lines.map((l) => (typeof l === 'string' ? l : l?.text || '')).join('\n')
+        : Array.isArray(b.rows) ? b.rows.map((row) => row.join('\t')).join('\n')
+        : String(b.text || '');
+      const clean = asWritten(t).trim();
+      if (clean) out.push(clean);
+    }
+    return out.join('\n\n');
+  };
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
-  const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // a selection that also contains material outside the book’s text
+  const said = (sel) => (P()?._chunked && P()._selectedAll ? wholeChapterText(P()) : sel.other ? asWritten(getSelection().toString()) : sel.quote);   // a selection that also contains material outside the book’s text
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
   function quote(sel = current()) { if (!sel) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: pageOf(sel.parts[0].el).id, block: sel.parts[0].block, start: sel.parts[0].start }); }
@@ -546,11 +558,13 @@ export function makeNotes(o) {
   function hide() { if (!barReg.close({ reason: 'program', restoreFocus: false })) { bar.onkeydown = null; if (!bar.hidden) bar.hidden = true; held = null; shownKey = null; if (getSelection()?.isCollapsed) light(null); } }
   function current() { return P() && selected(o.scroller); }
   function selectAll() {
-    const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
+    const page = P();
+    const els = [...page.col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
     if (!els.length) return;
     const r = rangeOf(els[0], 0, 1), end = rangeOf(els.at(-1), 0, els.at(-1)._text.length);
     r.setEnd(end.endContainer, end.endOffset);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    if (page._chunked) page._selectedAll = true;
   }
   // A word or a short phrase selected inside a footnote, margin gloss, or (with Alt+W) margin note.
   function asideSelection({ editable = false } = {}) {
@@ -589,6 +603,12 @@ export function makeNotes(o) {
   function over() {
     if (dead || dragging || !host.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
+    if (P()?._selectedAll) {
+      const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());
+      if (!s.rangeCount || s.isCollapsed || !els.length || !s.containsNode(els[0], true) || !s.containsNode(els.at(-1), true)) {
+        P()._selectedAll = false;
+      }
+    }
     if (!s.rangeCount || s.isCollapsed) { light(null); if (!held && !bar.hidden) hide(); return; }
     if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {
       light(null);

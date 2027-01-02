@@ -13,6 +13,8 @@ const SVG = 'http://www.w3.org/2000/svg';
 const plain = (t) => t;                            // our words are broken by the rules of the page's language: another's are left whole
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let fontGen = 0;                                   // shared across Reader mounts so lines.js width cache hits on reopen
+const chunkCountCache = new Map();                 // bounded per-(chapter, layout) exact chunk chain + heading pages
+const CHUNK_CACHE_MAX = 24;
 // Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
 // Shared at module scope so no MessagePort closes over a Reader mount and retains detached DOM after destroy().
 let sliceChannel = null;
@@ -35,7 +37,9 @@ export function makeFlow(scroller, o) {
   let geo = null, active = null, sheet = 0, dead = false, suspended = false, moving = 0;
   let neighborFrame = 0, neighborTimer = 0, neighborIdle = 0;
   let lastUserAt = 0;
+  let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
   let pendingFaces = false, facesTimer = 0;
+  const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 64, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -45,6 +49,11 @@ export function makeFlow(scroller, o) {
     try { gen.return(); } catch {}
   };
   const stopAllSteps = () => { for (const P of [...activeSteps]) stopSteps(P); };
+  const stopChunkMeasure = () => {
+    chunkMeasureGen++;
+    clearTimeout(chunkTimer); chunkTimer = 0;
+    if (chunkMeasureBox) { chunkMeasureBox.remove(); chunkMeasureBox = null; }
+  };
   const hasSelection = (P) => { const s = getSelection?.(); return Boolean(s && !s.isCollapsed && P?.col?.contains(s.anchorNode)); };
   const flushPendingFaces = () => {
     if (!pendingFaces || dead || suspended) return;
@@ -58,6 +67,7 @@ export function makeFlow(scroller, o) {
     if (neighborIdle && typeof globalThis.cancelIdleCallback === 'function') globalThis.cancelIdleCallback(neighborIdle);
     neighborFrame = neighborTimer = neighborIdle = 0;
     stopAllSteps();
+    stopChunkMeasure();
   };
   const afterPaint = (fn, delay = 0) => {
     cancelNeighbors();
@@ -229,7 +239,7 @@ export function makeFlow(scroller, o) {
     s.style.setProperty('--ribbon', Math.round(rOff) + 'px');
     s.style.setProperty('--ribbon-left', Math.round(Math.max(12 * geo.scale, lOff)) + 'px');
   }
-  function dress(P, { deferCompose = false } = {}) {
+  function dress(P, { deferCompose = false, headOnly = false } = {}) {
     const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');
     s.setProperty('--margin-w', g.margin + 'px'); s.setProperty('--gutter', g.gutter + 'px'); s.setProperty('--open-w', g.open + 'px');
@@ -242,7 +252,7 @@ export function makeFlow(scroller, o) {
     P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; if (!type.turned) large(P); placeVerse(P);
     // The opening takes whole lines, so facing pages keep one set of baselines; measure before compose mutates text nodes.
     evenHead(P);
-    if (P.page.isConnected) compose(P, { defer: deferCompose });
+    if (P.page.isConnected) compose(P, { defer: deferCompose, headOnly });
   }
   function evenHead(P) {
     const g = geo, head = P.col.querySelector('.text-head');
@@ -260,16 +270,35 @@ export function makeFlow(scroller, o) {
   // keepWhole() took out comes back first, and what lines.js did lies over it. One that is folded to a line waits until it is opened.
   const folded = (el) => el.classList.contains('shut');
   const proseOf = (P) => prose([...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote') && !folded(el)));
-  function compose(P, { defer = false } = {}) {
+  function compose(P, { defer = false, headOnly = false } = {}) {
     stopSteps(P);
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el));
     if (!setting) { P.setting = ''; lines.free(all); for (const el of todo) el._late = false; return false; }
+    if (defer && P._chunked && lines.steps) {
+      lines.free(todo);
+      for (const el of todo) el._late = true;
+      P._chunkHeadOnly = true;
+      P.setting = null;
+      return true;
+    }
+    if (headOnly && P._chunked && lines.steps && todo.length > CHUNK_HEAD_COMPOSE) {
+      const headTodo = todo.slice(0, CHUNK_HEAD_COMPOSE);
+      const restTodo = todo.slice(CHUNK_HEAD_COMPOSE);
+      lines.free(restTodo);
+      P.setting = setting;
+      set(P, headTodo);
+      for (const el of headTodo) el._late = false;
+      for (const el of restTodo) el._late = true;
+      P._chunkHeadOnly = true;
+      return true;
+    }
     if (defer && lines.steps && todo.length && prose(todo).reduce((n, el) => n + el._text.length, 0) >= 2000) {
       lines.free(todo);
       P.setting = null;
       return true;
     }
+    P._chunkHeadOnly = false;
     P.setting = setting;
     set(P, todo);
     for (const el of todo) el._late = false;
@@ -370,7 +399,7 @@ export function makeFlow(scroller, o) {
   // Measure in the actual column width without multi-column fragmentation until its lines are ready,
   // out of scroller flow so it never creates a scrollbar or triggers a resize.
   async function prepare(P, move) {
-    if (dead || move !== moving || active || !type.turned || type.edge === 'ragged' || !lines.steps || P.own.dir === 'rtl') return P;
+    if (dead || move !== moving || active || !type.turned || P._chunked || type.edge === 'ragged' || !lines.steps || P.own.dir === 'rtl') return P;
     const els = prose([...P.blocks.values()].map(x => x.el).filter(el => el.matches('p.blk, .blk-quote') && !folded(el)));
     if (els.reduce((n, el) => n + el._text.length, 0) < 12000) return P;
     const g = geo;
@@ -454,7 +483,855 @@ export function makeFlow(scroller, o) {
 
   // ---- a chapter as a page ----
   const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
-  function makePage(chapter, soften) {
+  const estimateSlicePages = (blocks, start, end, g, hasHead) => {
+    const linesPerPage = Math.max(6, Math.floor((g?.pageH || 700) / Math.max(1, g?.line || 30)));
+    const cpl = Math.max(20, (Number(g?.shownChars) || ((g?.measure || 600) / Math.max(1, g?.avg || 10)) || 60) * 0.82);
+    let totalLines = hasHead ? Math.ceil(linesPerPage * 0.45) : 0;
+    for (let i = start; i < end; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      if (b.kind === 'h') totalLines += 3;
+      else if (b.kind === 'verse' || Array.isArray(b.lines)) totalLines += Math.max(1, (b.lines?.length || 1) + 1);
+      else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
+      else totalLines += Math.max(1, Math.ceil(String(b.text || '').length / cpl));
+    }
+    let pages = Math.max(1, Math.ceil(totalLines / linesPerPage));
+    if (g?.spread && end < blocks.length && pages % 2) pages++;
+    return pages;
+  };
+  const chapterStamp = (blocks) => {
+    const N = blocks.length;
+    let h = 2166136261 ^ N;
+    const mix = (s) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); };
+    let chars = 0;
+    for (let i = 0; i < N; i++) {
+      const b = blocks[i];
+      chars += b.text ? b.text.length : (b.lines ? b.lines.length * 40 : (b.rows ? b.rows.length * 30 : 12));
+    }
+    h = Math.imul(h ^ chars, 16777619);
+    for (const i of [0, N >> 2, N >> 1, (N * 3) >> 2, N - 1]) {
+      const b = blocks[i];
+      if (b) mix(`${i}:${b.id || ''}:${b.kind || ''}:${b.text ? b.text.length : 0}`);
+    }
+    return (h >>> 0).toString(36);
+  };
+  const chunkLayoutKey = (P) => {
+    const theme = typeof document !== 'undefined' ? (document.documentElement.dataset.theme || '') : '';
+    const avgKey = Number.isFinite(geo.avg) ? geo.avg.toFixed(3) : '0';
+    const closeKey = Number.isFinite(geo.close) ? geo.close.toFixed(4) : '0';
+    const face = String(geo.letters || '').split(',')[0] || '';
+    const stamp = P._chapterStamp || (P._chapterStamp = chapterStamp(P.chapter.blocks));
+    return `${P.id}|${P.chapter.blocks.length}|${stamp}|${theme}|${face}|${geo.read}|${avgKey}|${closeKey}|${geo.measure}|${geo.pageH}|${geo.fold}|${geo.spread ? 1 : 0}|${type.edge}|${P.own?.dir || 'ltr'}|${geo.narrow ? 1 : 0}|${o.notesUnder?.() ? 1 : 0}`;
+  };
+  const packChunk = (c) => [
+    c.start,
+    c.end,
+    Math.round((c.spacerH || 0) * 100) / 100,
+    c.textIndent ?? null,
+    c.carryLong ? 1 : 0,
+    c.globalColStart,
+    c.showStart,
+    c.showEnd,
+    c.ownedPages,
+  ];
+  const unpackChunks = (packed) => {
+    const out = packed.map((t) => ({
+      start: t[0],
+      end: t[1],
+      spacerH: t[2],
+      textIndent: t[3],
+      carryLong: Boolean(t[4]),
+      globalColStart: t[5],
+      showStart: t[6],
+      showEnd: t[7],
+      ownedPages: t[8],
+      exact: true,
+      nextSpec: null,
+    }));
+    for (let i = 0; i < out.length - 1; i++) out[i].nextSpec = out[i + 1];
+    return out;
+  };
+  function hydrateChunkCache(P) {
+    const key = chunkLayoutKey(P);
+    let cached = chunkCountCache.get(key);
+    if (!cached && Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS)) {
+      const row = globalThis.ALEXANDRIA_CHUNK_CUTS.find((r) => r && r.key === key && Array.isArray(r.chunks) && r.chunks.length);
+      if (row) {
+        cached = { chunks: unpackChunks(row.chunks), headingPages: Array.isArray(row.headingPages) ? row.headingPages : [] };
+        chunkCountCache.set(key, cached);
+        while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+      }
+    }
+    if (!cached?.chunks?.length) return false;
+    const cloned = cached.chunks.map((c) => ({ ...c, exact: true, nextSpec: null }));
+    for (let i = 0; i < cloned.length - 1; i++) cloned[i].nextSpec = cloned[i + 1];
+    P._chunks = cloned;
+    P._headingPages = new Map(cached.headingPages || []);
+    P._chunkHeldTotal = null;
+    P._chunksComplete = true;
+    P._provisional = null;
+    return true;
+  }
+  function saveChunkCache(P) {
+    if (!P?._chunks?.length || !P._chunksComplete) return;
+    const key = chunkLayoutKey(P);
+    const cloned = P._chunks.map((c) => ({ ...c, exact: true, nextSpec: null }));
+    for (let i = 0; i < cloned.length - 1; i++) cloned[i].nextSpec = cloned[i + 1];
+    const headingPages = [...(P._headingPages?.entries() || [])];
+    if (chunkCountCache.has(key)) chunkCountCache.delete(key);
+    chunkCountCache.set(key, { chunks: cloned, headingPages });
+    while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+    if (!o.beside && P.chapter.blocks.length >= CHUNK_THRESHOLD && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.protocol)) {
+      const row = { key, chunks: cloned.map(packChunk), ...(headingPages.length ? { headingPages } : {}) };
+      const rows = Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS) ? globalThis.ALEXANDRIA_CHUNK_CUTS : [];
+      globalThis.ALEXANDRIA_CHUNK_CUTS = [row, ...rows.filter((r) => r && r.key !== key)].slice(0, CHUNK_CACHE_MAX);
+      fetch('/api/chunk-cuts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(row),
+        keepalive: true,
+        cache: 'no-store',
+      }).catch(() => {});
+    }
+  }
+  function initChunks(P) {
+    const blocks = P.chapter.blocks, N = blocks.length;
+    if (!P._blockIndex || P._blockIndex.size !== N) {
+      const idx = new Map();
+      for (let i = 0; i < N; i++) idx.set(blocks[i].id, i);
+      P._blockIndex = idx;
+    }
+    P._chunked = true;
+    P._chunkIdx = 0;
+    P._chunkLo = 0;
+    P._chunkHi = 0;
+    P._domStart = 0;
+    P._domEnd = 0;
+    P._chunkGlobalColStart = 0;
+    P._chunkPageStart = 0;
+    P._chunkSheetStart = 0;
+    P._chunkSheetEnd = 1;
+    P._chunkPages = 1;
+    P._chunkSheets = 1;
+    P._chunkLocalCols = 1;
+    P._chunkTail = 0;
+    P._chunkWordPages = 0;
+    P._chunkCountReported = false;
+    P._chunksReportedComplete = false;
+    P._provisional = null;
+    if (hydrateChunkCache(P)) {
+      recomputeChunkTotals(P);
+      return;
+    }
+    const end0 = Math.min(N, CHUNK_FIRST);
+    const est0 = estimateSlicePages(blocks, 0, end0, geo, true);
+    const estRest = end0 < N ? estimateSlicePages(blocks, end0, N, geo, false) : 0;
+    P._chunks = [{
+      start: 0, end: end0, spacerH: 0, textIndent: null, carryLong: false,
+      globalColStart: 0, showStart: 0, showEnd: 0, ownedPages: est0,
+      exact: false, nextSpec: null,
+    }];
+    P._headingPages = new Map();
+    P._chunkHeldTotal = Math.max(1, est0 + estRest);
+    P._chunksComplete = false;
+  }
+  const chunkIndexForBlock = (P, blockId) => {
+    if (!P?._chunked || !blockId) return 0;
+    const bi = P._blockIndex?.get(blockId);
+    if (bi == null) return -1;
+    const exactPage = P._headingPages?.get(blockId);
+    if (exactPage != null) {
+      const col0 = exactPage - 1;
+      for (let i = 0; i < P._chunks.length; i++) {
+        const c = P._chunks[i];
+        if (!c.exact) break;
+        const lo = c.globalColStart + c.showStart, hi = c.globalColStart + c.showEnd;
+        if (col0 >= lo && col0 < hi) return i;
+      }
+    }
+    for (let i = 0; i < P._chunks.length; i++) {
+      const c = P._chunks[i];
+      if (!c.exact && i > 0) return -1;
+      const next = P._chunks[i + 1];
+      const cutBlock = c.nextSpec ? c.nextSpec.start : (next ? next.start : c.end);
+      if (bi >= c.start && (bi < cutBlock || (c.exact && c.end >= P.chapter.blocks.length && bi < c.end))) return i;
+    }
+    if (P._chunksComplete) return P._chunks.length - 1;
+    return -1;
+  };
+  const chunkIndexForPage = (P, localPage) => {
+    if (!P?._chunked) return 0;
+    const col0 = Math.max(0, Math.round(localPage) - 1);
+    for (let i = 0; i < P._chunks.length; i++) {
+      const c = P._chunks[i];
+      if (!c.exact) return -1;
+      const lo = c.globalColStart + c.showStart, hi = c.globalColStart + c.showEnd;
+      if (col0 >= lo && col0 < hi) return i;
+    }
+    if (P._chunksComplete) return P._chunks.length - 1;
+    return -1;
+  };
+  function makeProvisionalSpec(P, { block = null, localPage = 0 } = {}) {
+    const blocks = P.chapter.blocks, N = blocks.length;
+    let bi = block ? (P._blockIndex?.get(block) ?? -1) : -1;
+    if (bi < 0 && localPage > 1) {
+      const totalEst = Math.max(1, P._chunkHeldTotal || P.wordPages || 1);
+      bi = clamp(Math.floor(((localPage - 1) / totalEst) * N), 0, N - 1);
+    }
+    if (bi < 0) bi = 0;
+    const start = Math.max(0, bi - 10);
+    const end = Math.min(N, Math.max(bi + CHUNK_STEP, start + CHUNK_STEP));
+    let estBefore = start > 0 ? estimateSlicePages(blocks, 0, start, geo, true) : 0;
+    if (geo.spread && estBefore % 2) estBefore++;
+    return {
+      start, end, spacerH: 0, textIndent: null, carryLong: false,
+      globalColStart: estBefore, showStart: 0, showEnd: 0, totalCols: 1,
+      targetBlock: block || blocks[bi]?.id || null,
+    };
+  }
+  function recomputeChunkTotals(P) {
+    if (!P?._chunked) return;
+    const last = P._chunks.at(-1);
+    const complete = Boolean(last && last.exact && last.end >= P.chapter.blocks.length);
+    P._chunksComplete = complete;
+    if (P._provisional) {
+      const pv = P._provisional;
+      const isLast = pv.end >= P.chapter.blocks.length;
+      const tailSheets = isLast && P._chunkTail ? P._chunkTail : 0;
+      const ownedColStart = pv.globalColStart + pv.showStart;
+      const ownedColEnd = pv.globalColStart + Math.max(pv.showStart + 1, pv.showEnd || pv.totalCols || 1);
+      P._chunkGlobalColStart = pv.globalColStart;
+      P._chunkPageStart = ownedColStart;
+      P._chunkSheetStart = geo.spread ? Math.floor(ownedColStart / 2) : ownedColStart;
+      P._chunkSheetEnd = geo.spread ? Math.ceil(ownedColEnd / 2) : ownedColEnd;
+      P._chunkPages = Math.max(1, ownedColEnd - ownedColStart);
+      P._chunkSheets = Math.max(1, P._chunkSheetEnd - P._chunkSheetStart) + tailSheets;
+      const displayed = Math.max(P._chunkHeldTotal || 1, ownedColEnd);
+      P.wordPages = displayed;
+      P.pages = displayed;
+      P.sheets = (geo.spread ? Math.ceil(displayed / 2) : displayed) + tailSheets;
+      P.tail = tailSheets;
+      return;
+    }
+    const loCi = clamp(P._chunkLo ?? P._chunkIdx ?? 0, 0, P._chunks.length - 1);
+    const hiCi = clamp(P._chunkHi ?? P._chunkIdx ?? 0, loCi, P._chunks.length - 1);
+    const loC = P._chunks[loCi], hiC = P._chunks[hiCi];
+    const isLastMounted = hiC.end >= P.chapter.blocks.length;
+    const tailSheets = isLastMounted && P._chunkTail ? P._chunkTail : 0;
+    const ownedColStart = loC.globalColStart + loC.showStart;
+    const hiShowEnd = hiC.showEnd > hiC.showStart ? hiC.showEnd : Math.max(hiC.showStart + 1, P._chunkLocalCols || 1);
+    const ownedColEnd = hiC.globalColStart + hiShowEnd;
+    P._chunkGlobalColStart = loC.globalColStart;
+    P._chunkPageStart = ownedColStart;
+    P._chunkSheetStart = geo.spread ? Math.floor(ownedColStart / 2) : ownedColStart;
+    P._chunkSheetEnd = geo.spread ? Math.ceil(ownedColEnd / 2) : ownedColEnd;
+    P._chunkPages = Math.max(1, ownedColEnd - ownedColStart);
+    P._chunkSheets = Math.max(1, P._chunkSheetEnd - P._chunkSheetStart) + tailSheets;
+    if (complete) {
+      const totalWordPages = Math.max(1, last.globalColStart + last.showEnd);
+      P._chunkHeldTotal = null;
+      P.wordPages = totalWordPages;
+      P.pages = totalWordPages;
+      const wordSheets = geo.spread ? Math.ceil(totalWordPages / 2) : totalWordPages;
+      P.sheets = wordSheets + tailSheets;
+      P.tail = tailSheets;
+      return;
+    }
+    const displayed = Math.max(P._chunkHeldTotal || 1, ownedColEnd);
+    P.wordPages = displayed;
+    P.pages = displayed;
+    const wordSheets = geo.spread ? Math.ceil(displayed / 2) : displayed;
+    P.sheets = wordSheets + tailSheets;
+    P.tail = tailSheets;
+  }
+  function measureTotalCols(col, isRtl, g) {
+    const one = g.measure + g.fold;
+    let n = Math.max(1, Math.round((col.scrollWidth + g.fold) / one));
+    if (g.spread && n === 2) {
+      const cRect = col.getBoundingClientRect();
+      let maxFrom = -1;
+      for (const el of col.children) {
+        if (el.classList.contains('blank') || el.classList.contains('chunk-spacer')) continue;
+        for (const r of el.getClientRects()) {
+          if (!r.width && !r.height) continue;
+          const from = isRtl ? cRect.right - r.right - col.scrollLeft : r.left - cRect.left + col.scrollLeft;
+          if (from > maxFrom) maxFrom = from;
+        }
+      }
+      if (maxFrom >= 0 && maxFrom < g.measure + g.fold / 2) n = 1;
+    }
+    return n;
+  }
+  function finalizeChunkCut(P, col, chunk, totalCols, g) {
+    const blocks = P.chapter.blocks, N = blocks.length;
+    const isLast = chunk.end >= N;
+    const cRect = col.getBoundingClientRect(), scroll = col.scrollLeft, one = g.measure + g.fold, isRtl = rtl(P);
+    const colOfRect = (r) => Math.max(0, Math.floor(((isRtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
+    let cutLocal = totalCols;
+    if (!isLast) {
+      const rawCut = totalCols - 2;
+      let cutGlobal = chunk.globalColStart + rawCut;
+      if (g.spread) cutGlobal -= cutGlobal % 2;
+      cutLocal = cutGlobal - chunk.globalColStart;
+      if (cutLocal <= chunk.showStart) return { needMoreBlocks: true };
+    }
+    let nextSpec = null;
+    for (const el of col.children) {
+      const bid = el.dataset?.block;
+      if (!bid) continue;
+      const rects = [...el.getClientRects()].filter((r) => r.width > 0.5 || r.height > 0.5);
+      if (!rects.length) continue;
+      const firstCol = colOfRect(rects[0]);
+      let lastCol = firstCol;
+      for (let k = 1; k < rects.length; k++) { const c = colOfRect(rects[k]); if (c > lastCol) lastCol = c; }
+      const bi = P._blockIndex?.get(bid);
+      const b = bi != null ? blocks[bi] : null;
+      if (b && (b.foundHeading || b.kind === 'h') && firstCol >= chunk.showStart && firstCol < cutLocal) {
+        P._headingPages?.set(bid, chunk.globalColStart + firstCol + 1);
+      }
+      if (!isLast && !nextSpec && lastCol >= cutLocal && bi != null) {
+        const yRaw = Math.max(0, rects[0].top - cRect.top);
+        const spacerH = yRaw < 0.5 ? 0 : Math.round(yRaw * 100) / 100;
+        const textIndent = el.matches('p.blk') ? getComputedStyle(el).textIndent : null;
+        const carryLong = el.classList.contains('goes');
+        nextSpec = {
+          start: bi,
+          end: Math.min(N, bi + CHUNK_STEP),
+          spacerH,
+          textIndent,
+          carryLong,
+          globalColStart: chunk.globalColStart + firstCol,
+          showStart: cutLocal - firstCol,
+          showEnd: 0,
+          ownedPages: 0,
+          exact: false,
+          nextSpec: null,
+        };
+      }
+    }
+    if (!isLast && !nextSpec) return { needMoreBlocks: true };
+    chunk.showEnd = cutLocal;
+    chunk.ownedPages = Math.max(1, cutLocal - chunk.showStart);
+    chunk.exact = true;
+    chunk.nextSpec = nextSpec;
+    return { done: isLast, nextSpec };
+  }
+  function populateRange(P, start, end, { rebuildItems = false, spacerH = 0, textIndent = null, carryLong = false } = {}) {
+    const chapter = P.chapter, inf = info.get(chapter.id) || {}, head = P.col.querySelector(':scope > .text-head');
+    if (head) {
+      if (chapter.range || inf.range || start > 0) head.style.display = 'none';
+      else head.style.removeProperty('display');
+    }
+    for (let node = head ? head.nextSibling : P.col.firstChild; node;) {
+      const next = node.nextSibling;
+      node.remove();
+      node = next;
+    }
+    P.blocks.clear();
+    P.setting = null;
+    P._evenHead = '';
+    P.kept = [];
+    P._domStart = start;
+    P._domEnd = end;
+    const marks = marksByBlock(chapter.marks);
+    const titleNorm = normHead(P.title);
+    const first = start === 0 ? chapter.blocks.find((b) => !b.picture) : null;
+    const skipFirstHead = start === 0 && chapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+    let leafNo = null;
+    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+    const sliceBlocks = chapter.blocks.slice(start, end);
+    const els = [], ways = differing(sliceBlocks.map(wordsOf), P.own);
+    for (let j = 0; j < sliceBlocks.length; j++) {
+      const i = start + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
+      if (b === first && skipFirstHead) continue;
+      const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+      const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
+      P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
+      els.push(el);
+    }
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el]));
+    if (start === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
+    if (start > 0 && els.length) {
+      const spacer = document.createElement('div');
+      spacer.className = 'chunk-spacer';
+      spacer.setAttribute('data-x', '');
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.height = (spacerH || 0) + 'px';
+      els[0].style.marginTop = '0px';
+      if (textIndent != null) els[0].style.textIndent = textIndent;
+      if (carryLong) { els[0].classList.add('long', 'goes'); els[0].dataset.carryLong = '1'; }
+      P.col.append(spacer, ...els);
+    } else {
+      P.col.append(...els);
+    }
+    const isLast = end >= chapter.blocks.length;
+    if (isLast) { syncColophon(P); syncEnd(P); }
+    else { P.col.querySelector(':scope > .book-colophon')?.remove(); if (P.end?.parentNode === P.col) P.end.remove(); }
+    for (let k = P.items.right.length - 1; k >= 0; k--) {
+      if (P.items.right[k].kind === 'book') { P.items.right[k].el.remove(); P.items.right.splice(k, 1); }
+    }
+    P.notes.clear();
+    const refs = new Map();
+    for (const a of P.col.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);
+    if (refs.size || (!P._chunked && chapter.footnotes?.length)) {
+      for (const f of chapter.footnotes || []) {
+        const ref = refs.get(String(f.id));
+        if (!ref) {
+          if (!P._chunked) { const el = setNote(f, { soften: P.soften, lang: chapter.lang, page: P.own }); P.notes.set(f.id, el); P.col.append(h('div', { class: 'under' }, el)); }
+          continue;
+        }
+        const el = setNote(f, { soften: P.soften, lang: chapter.lang, page: P.own });
+        P.notes.set(f.id, el);
+        add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
+      }
+    }
+    if (rebuildItems) o.items?.(P);
+    else tie(P);
+    for (const img of P.col.querySelectorAll('.plate.sized img')) {
+      if (!img.complete) {
+        img.addEventListener('load', () => {
+          if (!dead && type.turned && active === P && img.isConnected) {
+            stay(() => { count(P); });
+            leafBed.invalidate();
+            settle(P);
+          }
+        }, { once: true });
+      }
+    }
+  }
+  function appendMoreBlocksToLive(P, newEnd) {
+    const chapter = P.chapter, from = P._domEnd, toEnd = Math.min(chapter.blocks.length, newEnd);
+    if (toEnd <= from) return [];
+    const marks = marksByBlock(chapter.marks);
+    const sliceBlocks = chapter.blocks.slice(from, toEnd);
+    const els = [], ways = differing(sliceBlocks.map(wordsOf), P.own);
+    let leafNo = null;
+    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+    for (let j = 0; j < sliceBlocks.length; j++) {
+      const i = from + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
+      const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+      const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
+      P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
+      els.push(el);
+    }
+    P.col.querySelector(':scope > .blank')?.remove();
+    const tailAnchor = P.col.querySelector(':scope > .book-colophon') || (P.end?.parentNode === P.col ? P.end : null);
+    if (tailAnchor) tailAnchor.before(...els);
+    else P.col.append(...els);
+    P._domEnd = toEnd;
+    if (toEnd >= chapter.blocks.length) { syncColophon(P); syncEnd(P); }
+    const refs = new Map();
+    for (const el of els) for (const a of el.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);
+    if (refs.size) {
+      for (const f of chapter.footnotes || []) {
+        if (P.notes.has(f.id)) continue;
+        const ref = refs.get(String(f.id));
+        if (!ref) continue;
+        const el = setNote(f, { soften: P.soften, lang: chapter.lang, page: P.own });
+        P.notes.set(f.id, el);
+        add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
+      }
+    }
+    tie(P);
+    if (P.setting && type.edge !== 'ragged' && !rtl(P)) {
+      const proseNew = els.filter((el) => el.matches('p.blk, .blk-quote') && !folded(el));
+      if (proseNew.length) { set(P, proseNew); for (const el of proseNew) el._late = false; }
+    }
+    return els;
+  }
+  function prependMoreBlocksToLive(P, prevChunk) {
+    const chapter = P.chapter, from = prevChunk.start, toEnd = P._domStart;
+    if (toEnd <= from) return [];
+    const marks = marksByBlock(chapter.marks);
+    const titleNorm = normHead(P.title);
+    const first = from === 0 ? chapter.blocks.find((b) => !b.picture) : null;
+    const skipFirstHead = from === 0 && chapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+    const sliceBlocks = chapter.blocks.slice(from, toEnd);
+    const els = [], ways = differing(sliceBlocks.map(wordsOf), P.own);
+    let leafNo = null;
+    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+    for (let j = 0; j < sliceBlocks.length; j++) {
+      const i = from + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
+      if (b === first && skipFirstHead) continue;
+      const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+      const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
+      P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
+      els.push(el);
+    }
+    const head = P.col.querySelector(':scope > .text-head');
+    const oldSpacer = P.col.querySelector(':scope > .chunk-spacer');
+    const firstOld = oldSpacer ? oldSpacer.nextElementSibling : (head ? head.nextElementSibling : P.col.firstElementChild);
+    if (firstOld) { firstOld.style.removeProperty('margin-top'); firstOld.style.removeProperty('text-indent'); delete firstOld.dataset.carryLong; }
+    oldSpacer?.remove();
+    const inf = info.get(chapter.id) || {};
+    if (head) {
+      if (chapter.range || inf.range || from > 0) head.style.display = 'none';
+      else head.style.removeProperty('display');
+    }
+    if (from === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
+    const frag = document.createDocumentFragment();
+    if (from > 0 && els.length) {
+      const spacer = document.createElement('div');
+      spacer.className = 'chunk-spacer';
+      spacer.setAttribute('data-x', '');
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.height = (prevChunk.spacerH || 0) + 'px';
+      els[0].style.marginTop = '0px';
+      if (prevChunk.textIndent != null) els[0].style.textIndent = prevChunk.textIndent;
+      if (prevChunk.carryLong) { els[0].classList.add('long', 'goes'); els[0].dataset.carryLong = '1'; }
+      frag.append(spacer, ...els);
+    } else {
+      frag.append(...els);
+    }
+    if (firstOld) firstOld.before(frag);
+    else P.col.append(frag);
+    P._domStart = from;
+    const refs = new Map();
+    for (const el of els) for (const a of el.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);
+    if (refs.size) {
+      for (const f of chapter.footnotes || []) {
+        if (P.notes.has(f.id)) continue;
+        const ref = refs.get(String(f.id));
+        if (!ref) continue;
+        const el = setNote(f, { soften: P.soften, lang: chapter.lang, page: P.own });
+        P.notes.set(f.id, el);
+        add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
+      }
+    }
+    tie(P);
+    if (P.setting && type.edge !== 'ragged' && !rtl(P)) {
+      const proseNew = els.filter((el) => el.matches('p.blk, .blk-quote') && !folded(el));
+      if (proseNew.length) { set(P, proseNew); for (const el of proseNew) el._late = false; }
+    }
+    return els;
+  }
+  function ensureNextChunk(P, ci) {
+    if (!P?._chunked || P._provisional) return false;
+    if (ci + 1 < P._chunks.length) return true;
+    const cur = P._chunks[ci];
+    if (!cur || cur.end >= P.chapter.blocks.length) return false;
+    if (!cur.exact) {
+      if (P._chunkHeadOnly) {
+        stopSteps(P);
+        P._chunkHeadOnly = false;
+        compose(P);
+      }
+      count(P);
+    }
+    if (!cur.nextSpec) return false;
+    P._chunks.push({ ...cur.nextSpec });
+    return true;
+  }
+  function extendChunkForward(P) {
+    if (!P?._chunked) return false;
+    if (P._provisional) {
+      const pv = P._provisional;
+      if (pv.end >= P.chapter.blocks.length) return false;
+      const nextEnd = Math.min(P.chapter.blocks.length, pv.end + CHUNK_STEP);
+      appendMoreBlocksToLive(P, nextEnd);
+      pv.end = nextEnd;
+      const totalCols = measureTotalCols(P.col, rtl(P), geo);
+      pv.totalCols = totalCols;
+      const isLast = pv.end >= P.chapter.blocks.length;
+      pv.showEnd = isLast ? totalCols : Math.max(pv.showStart + (geo.spread ? 2 : 1), totalCols - 2);
+      if (isLast && geo.spread && ((pv.globalColStart + totalCols) % 2 === 1)) P.col.append(h('div', { class: 'blank' }));
+      recomputeChunkTotals(P);
+      return true;
+    }
+    const hiCi = P._chunkHi ?? P._chunkIdx;
+    if (!ensureNextChunk(P, hiCi)) return false;
+    const nextCi = hiCi + 1;
+    const nextChunk = P._chunks[nextCi];
+    if (nextChunk.end > P._domEnd) appendMoreBlocksToLive(P, nextChunk.end);
+    if (!nextChunk.exact) {
+      // Measure nextChunk offscreen or from the newly appended tail so showEnd / nextSpec are accurate.
+      const totalCols = measureTotalCols(P.col, rtl(P), geo);
+      const isLast = nextChunk.end >= P.chapter.blocks.length;
+      const localOffset = nextChunk.globalColStart - P._chunkGlobalColStart;
+      const subCols = Math.max(1, totalCols - localOffset);
+      nextChunk.showEnd = isLast ? subCols : Math.max(nextChunk.showStart + (geo.spread ? 2 : 1), subCols - 2);
+      if (geo.spread && !isLast) {
+        let gEnd = nextChunk.globalColStart + nextChunk.showEnd;
+        gEnd -= gEnd % 2;
+        nextChunk.showEnd = Math.max(nextChunk.showStart + 2, gEnd - nextChunk.globalColStart);
+      }
+      nextChunk.ownedPages = Math.max(1, nextChunk.showEnd - nextChunk.showStart);
+      if (isLast && geo.spread && ((P._chunkGlobalColStart + totalCols) % 2 === 1)) P.col.append(h('div', { class: 'blank' }));
+    } else if (nextChunk.end >= P.chapter.blocks.length && geo.spread && ((nextChunk.globalColStart + nextChunk.showEnd) % 2 === 1)) {
+      P.col.append(h('div', { class: 'blank' }));
+    }
+    P._chunkHi = nextCi;
+    P._chunkIdx = nextCi;
+    recomputeChunkTotals(P);
+    return true;
+  }
+  function extendChunkBackward(P) {
+    if (!P?._chunked || P._provisional) return false;
+    const loCi = P._chunkLo ?? P._chunkIdx;
+    if (loCi <= 0) return false;
+    const prevCi = loCi - 1;
+    const prevChunk = P._chunks[prevCi];
+    prependMoreBlocksToLive(P, prevChunk);
+    P._chunkLo = prevCi;
+    P._chunkIdx = prevCi;
+    recomputeChunkTotals(P);
+    return true;
+  }
+  function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0 } = {}) {
+    if (!P?._chunked || ci < 0 || ci >= P._chunks.length) return;
+    stopSteps(P);
+    if (type.turned && P === active) leafBed.invalidate({ defer: true });
+    P._provisional = null;
+    P._chunkIdx = ci;
+    P._chunkLo = ci;
+    P._chunkHi = ci;
+    const chunk = P._chunks[ci];
+    P._chunkGlobalColStart = chunk.globalColStart;
+    populateRange(P, chunk.start, chunk.end, { rebuildItems: false, spacerH: chunk.spacerH, textIndent: chunk.textIndent, carryLong: chunk.carryLong });
+    dress(P, { deferCompose: false });
+    count(P);
+    if (type.turned && P === active) {
+      if (targetBlock && P.blocks.has(targetBlock)) {
+        const el = P.blocks.get(targetBlock).el;
+        const target = el._text ? rangeOf(el, targetAt, Math.min(el._text.length, targetAt + 1)) || el : el;
+        const first = target.startContainer ? headOf(target) : target.getClientRects?.()[0] || target.getBoundingClientRect();
+        sheet = sheetOf(P, first);
+      } else {
+        const lastWordSheet = Math.max(P._chunkSheetStart, P._chunkSheetEnd - 1);
+        sheet = atEnd === 'words'
+          ? lastWordSheet
+          : (atEnd ? (P._chunkSheetStart + P._chunkSheets - 1) : P._chunkSheetStart);
+      }
+      P.col.scrollLeft = to(P, sheet);
+      leafBed.invalidate();
+      if (!quiet) { settle(P); tellNow(); }
+      else { settle(P); tellNow(); }
+      const activeId = P.id;
+      afterPaint(() => {
+        if (active?.id !== activeId || !type.turned || !P._chunked) return;
+        if (!P._chunksComplete) scheduleChunkMeasure(P);
+      });
+    }
+  }
+  function mountChunkForHint(P, hint = null, { rebuildItems = false } = {}) {
+    const blocks = P.chapter.blocks, N = blocks.length;
+    if (!hint?.block && (!hint?.localPage || hint.localPage <= 1)) {
+      P._provisional = null;
+      P._chunkIdx = P._chunkLo = P._chunkHi = 0;
+      const c0 = P._chunks[0];
+      P._chunkGlobalColStart = c0.globalColStart;
+      populateRange(P, c0.start, c0.end, { rebuildItems, spacerH: c0.spacerH, textIndent: c0.textIndent, carryLong: c0.carryLong });
+      return;
+    }
+    let ci = -1;
+    if (hint?.block) ci = chunkIndexForBlock(P, hint.block);
+    else if (hint?.localPage > 1) ci = chunkIndexForPage(P, hint.localPage);
+    if (ci >= 0 && ci < P._chunks.length && (ci === 0 || P._chunks[ci].exact || P._chunksComplete)) {
+      P._provisional = null;
+      P._chunkIdx = P._chunkLo = P._chunkHi = ci;
+      const c = P._chunks[ci];
+      P._chunkGlobalColStart = c.globalColStart;
+      populateRange(P, c.start, c.end, { rebuildItems, spacerH: c.spacerH, textIndent: c.textIndent, carryLong: c.carryLong });
+      return;
+    }
+    const pv = makeProvisionalSpec(P, hint);
+    P._provisional = pv;
+    P._chunkIdx = P._chunkLo = P._chunkHi = 0;
+    P._chunkGlobalColStart = pv.globalColStart;
+    populateRange(P, pv.start, pv.end, { rebuildItems, spacerH: 0 });
+  }
+  function ensureFullBlocks(P) {
+    if (!P?._chunked) return;
+    stopChunkMeasure();
+    stopSteps(P);
+    P._chunked = false;
+    P._chunks = null;
+    P._headingPages = null;
+    P._provisional = null;
+    P._chunksComplete = false;
+    P._chunksReportedComplete = false;
+    P._chunkGlobalColStart = 0;
+    P._chunkPageStart = 0;
+    P._chunkSheetStart = 0;
+    P._chunkSheetEnd = 1;
+    P._chunkTail = 0;
+    P._chunkWordPages = 0;
+    P._chunkHeldTotal = null;
+    P._chunkCountReported = false;
+    populateRange(P, 0, P.chapter.blocks.length, { rebuildItems: false });
+  }
+  function ensureChunkMeasureBox(P) {
+    if (chunkMeasureBox?.isConnected) return chunkMeasureBox;
+    const g = geo;
+    const hostEl = scroller.parentElement;
+    const pageCs = getComputedStyle(P.page);
+    const box = document.createElement('div');
+    box.className = hostEl ? hostEl.className : 'reading-host turning';
+    box.setAttribute('aria-hidden', 'true');
+    box.inert = true;
+    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
+    box.style.width = g.W + 'px';
+    box.style.height = g.H + 'px';
+    const uVal = pageCs.getPropertyValue('--u');
+    if (uVal) box.style.setProperty('--u', uVal);
+    const rfVal = hostEl?.style?.getPropertyValue('--reader-face') || pageCs.getPropertyValue('--reader-face');
+    if (rfVal) box.style.setProperty('--reader-face', rfVal);
+    const pageEl = document.createElement('section');
+    pageEl.className = P.page.className;
+    pageEl.classList.remove('reading-now');
+    pageEl.lang = P.own.lang || 'en';
+    pageEl.dir = P.own.dir || 'ltr';
+    for (const prop of ['--close', '--read', '--line', '--measure', '--margin-w', '--gutter', '--open-w', '--fold', '--page-h', '--book-top', '--book-x', '--overlay-m', '--verse', '--title-room', '--title-low', '--fit']) {
+      const v = P.page.style.getPropertyValue(prop);
+      if (v) pageEl.style.setProperty(prop, v);
+    }
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'reading-body';
+    bodyEl.style.paddingTop = g.top + 'px';
+    const col = document.createElement('article');
+    col.className = 'column';
+    col.style.height = g.pageH + 'px';
+    bodyEl.append(col);
+    pageEl.append(bodyEl);
+    box.append(pageEl);
+    box._page = pageEl;
+    box._col = col;
+    document.body.append(box);
+    chunkMeasureBox = box;
+    return box;
+  }
+  function scheduleChunkMeasure(P) {
+    if (dead || suspended || !type.turned || !P?._chunked || P._chunksComplete || active !== P) return;
+    stopChunkMeasure();
+    const gen = ++chunkMeasureGen, g = geo, chapter = P.chapter, blocks = chapter.blocks, N = blocks.length;
+    const inf = info.get(chapter.id) || {};
+    const marks = marksByBlock(chapter.marks);
+    const titleNorm = normHead(P.title);
+    const firstNonPic = blocks.find((b) => !b.picture);
+    const skipFirstHead = blocks.length > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
+    const finishChain = () => {
+      stopChunkMeasure();
+      P._chunksComplete = true;
+      saveChunkCache(P);
+      if (P._provisional) {
+        if (leafBed.busy || hasSelection(P)) {
+          recomputeChunkTotals(P);
+          o.onCount?.(P);
+          return;
+        }
+        const cur = place();
+        const targetBlock = cur?.block || P._provisional.targetBlock;
+        const targetAt = cur?.at || 0;
+        const targetCi = Math.max(0, chunkIndexForBlock(P, targetBlock));
+        loadChunk(P, targetCi, { quiet: true, targetBlock, targetAt });
+        o.onCount?.(P);
+        if (P === active) tellNow();
+        return;
+      }
+      const prevSheetStart = P._chunkSheetStart;
+      recomputeChunkTotals(P);
+      if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+      o.onCount?.(P);
+      if (P === active) tellNow();
+    };
+    const step = async () => {
+      chunkTimer = 0;
+      if (dead || suspended || gen !== chunkMeasureGen || !type.turned || active !== P || g !== geo || !P._chunked) { stopChunkMeasure(); return; }
+      const sinceTurn = performance.now() - lastTurnAt;
+      if (leafBed.busy || hasSelection(P) || sinceTurn < 350) {
+        chunkTimer = setTimeout(step, Math.max(120, 380 - sinceTurn));
+        return;
+      }
+      let ci = P._chunks.findIndex((c) => !c.exact);
+      if (ci < 0) {
+        const last = P._chunks.at(-1);
+        if (!last || last.end >= N || !last.nextSpec) { finishChain(); return; }
+        P._chunks.push({ ...last.nextSpec });
+        ci = P._chunks.length - 1;
+      }
+      const chunk = P._chunks[ci];
+      const box = ensureChunkMeasureBox(P), col = box._col, pageEl = box._page;
+      pageEl.style.removeProperty('--sink');
+      pageEl.classList.remove('close');
+      const frag = document.createDocumentFragment();
+      let headClone = null;
+      if (chunk.start === 0) {
+        const liveHead = P.col.querySelector(':scope > .text-head');
+        if (liveHead) {
+          headClone = liveHead.cloneNode(true);
+          headClone.style.marginBottom = '';
+          if (chapter.range || inf.range) headClone.style.display = 'none';
+          else headClone.style.removeProperty('display');
+          frag.append(headClone);
+        }
+      }
+      const sliceBlocks = blocks.slice(chunk.start, chunk.end);
+      const ways = differing(sliceBlocks.map(wordsOf), P.own);
+      const els = [];
+      const sliceMap = new Map();
+      let leafNo = null;
+      const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+      for (let j = 0; j < sliceBlocks.length; j++) {
+        const i = chunk.start + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
+        if (chunk.start === 0 && b === firstNonPic && skipFirstHead) continue;
+        const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+        const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
+        sliceMap.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
+        els.push(el);
+      }
+      markPlay(sliceBlocks.map((b, j) => [b, els[j]]).filter((x) => x[1]));
+      if (chunk.start === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
+      if (chunk.start > 0 && els.length) {
+        const spacer = document.createElement('div');
+        spacer.className = 'chunk-spacer';
+        spacer.setAttribute('data-x', '');
+        spacer.setAttribute('aria-hidden', 'true');
+        spacer.style.height = (chunk.spacerH || 0) + 'px';
+        els[0].style.marginTop = '0px';
+        if (chunk.textIndent != null) els[0].style.textIndent = chunk.textIndent;
+        if (chunk.carryLong) { els[0].classList.add('long', 'goes'); els[0].dataset.carryLong = '1'; }
+        frag.append(spacer, ...els);
+      } else {
+        frag.append(...els);
+      }
+      col.replaceChildren(frag);
+      const pendingImgs = [...col.querySelectorAll('img')].filter((im) => !im.complete || !im.naturalHeight);
+      if (pendingImgs.length) {
+        for (const im of pendingImgs) if (im.loading === 'lazy') im.loading = 'eager';
+        await Promise.all(pendingImgs.map((im) => im.decode().catch(() => {})));
+        if (dead || suspended || gen !== chunkMeasureGen || !type.turned || active !== P || g !== geo || !P._chunked) { stopChunkMeasure(); return; }
+      }
+      const M = {
+        page: pageEl, col, own: P.own, blocks: sliceMap, kept: [], setting: null, end: null,
+        _chunked: true, _domStart: chunk.start, _chunkGlobalColStart: chunk.globalColStart, _evenHead: '',
+      };
+      if (headClone) evenHead(M);
+      if (type.edge !== 'ragged' && !rtl(P)) {
+        const proseEls = els.filter((el) => el.matches('p.blk, .blk-quote') && !folded(el));
+        if (proseEls.length) set(M, proseEls);
+        M.setting = g.letters + g.measure;
+      }
+      large(M); filled(M); pictures(M); keepWhole(M); if (chunk.start === 0) level(M); pictures(M, true);
+      const totalCols = measureTotalCols(col, rtl(P), g);
+      const res = finalizeChunkCut(P, col, chunk, totalCols, g);
+      if (res.needMoreBlocks && chunk.end < N) {
+        chunk.end = Math.min(N, chunk.end + 50);
+        chunkTimer = setTimeout(step, 4);
+        return;
+      }
+      if (res.done) {
+        finishChain();
+        return;
+      }
+      if (res.nextSpec) {
+        if (ci + 1 < P._chunks.length) P._chunks[ci + 1] = { ...res.nextSpec };
+        else P._chunks.push({ ...res.nextSpec });
+      }
+      chunkTimer = setTimeout(step, 16);
+    };
+    chunkTimer = setTimeout(step, 80);
+  }
+  function makePage(chapter, soften, hint = null) {
     const own = ownOf(chapter), page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), right = h('div', { class: 'margin right' }), col = h('article', { class: 'column', tabindex: '-1' });
     const tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
@@ -488,6 +1365,13 @@ export function makeFlow(scroller, o) {
       col.setAttribute('aria-label', 'Book text');
     }
     col.append(head);
+    P.cut = cutVerse(chapter.blocks);
+    if (type.turned && chapter.blocks.length >= CHUNK_THRESHOLD) {
+      initChunks(P);
+      mountChunkForHint(P, hint, { rebuildItems: true });
+      above.observe(page);
+      return P;
+    }
     const marks = marksByBlock(chapter.marks);
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
     // unless a mark, note, or footnote is anchored to it.
@@ -495,7 +1379,7 @@ export function makeFlow(scroller, o) {
     const first = chapter.blocks.find((b) => !b.picture);   // a cover may stand before it
     const skipFirstHead = chapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-    P.cut = cutVerse(chapter.blocks); const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
+    const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (b === first && skipFirstHead) continue;
@@ -626,8 +1510,9 @@ export function makeFlow(scroller, o) {
   // The same thing says something else now: it stays where it stood.
   function swap(P, it, el) { const under = it.el.classList.contains('under'); P.recount ||= under; el.classList.toggle('under', under); it.el.replaceWith(el); it.el = el; if (type.turned && P === active) leafBed.invalidate(); foldable(P, it); }
 
-  // What stood beside a block that was set again stands beside the new one.
-  function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (!(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
+  // What stood beside a block that was set again stands beside the new one. Items that find their own anchor via a getter are left alone.
+  const canSetAnchor = (it) => { const d = Object.getOwnPropertyDescriptor(it, 'anchor'); return !d || ('writable' in d ? d.writable : Boolean(d.set)); };
+  function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (canSetAnchor(it) && !(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
 
   function replaceBlock(P, id, marks = marksByBlock(P.chapter.marks)) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
@@ -636,7 +1521,7 @@ export function makeFlow(scroller, o) {
     const is = ['first', 'drop', 'speech', 'stage', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement, wasQuiet = had && x.el.hasAttribute('data-quiet-focus'); x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id, { quiet: wasQuiet });
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
-    for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
+    for (const s of ['left', 'right']) for (const it of P.items[s]) if (!canSetAnchor(it)) continue; else if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
     if (type.turned && P === active) leafBed.invalidate();
   }
 
@@ -780,7 +1665,16 @@ export function makeFlow(scroller, o) {
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
   // Pages of a text written from right to left lie the other way, and the browser counts them below nothing.
   // page.css sets .book[dir=rtl] .column { direction: rtl } from P.own.dir, so no getComputedStyle recalc is needed.
-  const rtl = (P) => P.own?.dir === 'rtl' || P.page?.dir === 'rtl', to = (P, n) => (rtl(P) ? -1 : 1) * n * stride();
+  const rtl = (P) => P.own?.dir === 'rtl' || P.page?.dir === 'rtl';
+  const localSheetOf = (P, n) => (P?._chunked ? Math.max(0, n - (P._chunkSheetStart || 0)) : n);
+  const to = (P, n) => {
+    if (P?._chunked) {
+      const globalCol = geo.spread ? n * 2 : n;
+      const localCol = Math.max(0, globalCol - (P._chunkGlobalColStart || 0));
+      return (rtl(P) ? -1 : 1) * localCol * (geo.measure + geo.fold);
+    }
+    return (rtl(P) ? -1 : 1) * n * stride();
+  };
   // No word is divided over the turn of a page, as in a well-printed book: the places where that word could be broken are taken out, and it goes over whole.
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
   // A paragraph set as a whole is chosen anew instead, with a divided word at the end of a page costing more: all its lines make room for it.
@@ -789,9 +1683,10 @@ export function makeFlow(scroller, o) {
   function whole(P, el, off) { if (Array.isArray(off)) { el._turns = off; P.kept.push({ el, off }); return; } const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { P.kept.push({ el, off, to: offsetAt(el, node, at + i) }); node.deleteData(at + i, 1); } }
   function keepWhole(P) {
     if (P.kept?.length) compose(P); if (rtl(P)) return;
+    const colOff = P._chunked ? (P._chunkGlobalColStart || 0) : 0;
     const all = [...P.blocks.values()].map((x) => x.el); let start = 0;   // what stands before the first change stays as it is
     for (let pass = 0; pass < 16; pass++) {
-      const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, leafOf = (r) => Math.floor((r.left - from + geo.fold / 2) / (geo.measure + geo.fold)), turns = (a, b) => !geo.spread || a >> 1 !== b >> 1, found = [];
+      const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, leafOf = (r) => colOff + Math.floor((r.left - from + geo.fold / 2) / (geo.measure + geo.fold)), turns = (a, b) => !geo.spread || a >> 1 !== b >> 1, found = [];
       for (let i = start; i < all.length; i++) {
         const el = all[i], boxes = el._text && el.dataset.shy !== 'own' ? [...el.getClientRects()] : [], parts = boxes.map(leafOf), led = P.setting && el._held; if (parts.length < 2) continue;
         const high = led && parseFloat(getComputedStyle(el).lineHeight); let n = 0; const lies = (b) => Math.round(b.height / high), ends = led ? parts.slice(1).map((p, i) => [(n = i + 2 < parts.length ? n + lies(boxes[i]) : el._lines - lies(boxes[i + 1])) - 1, turns(parts[i], p) ? TURN : FACING]) : null;   // counted from the end: a page may be left a line short for the last two
@@ -809,7 +1704,7 @@ export function makeFlow(scroller, o) {
   // The first page of a chapter ends on the same line as the page that faces it: what is left under it goes over the title, and what
   // is too much is taken from there. A title may have any height, so it is seldom a whole line.
   function level(P) {
-    P.page.style.removeProperty('--sink'); if (!geo.spread || rtl(P)) return;
+    P.page.style.removeProperty('--sink'); if (!geo.spread || rtl(P) || (P._chunked && P._domStart > 0)) return;
     const from = P.col.getBoundingClientRect().left - P.col.scrollLeft + geo.measure + geo.fold / 2, r = document.createRange(), ends = [0, 0], over = from + geo.measure + geo.fold;
     const measure = () => { ends.fill(0); for (const el of P.col.children) { const l = el.getBoundingClientRect().left; if (l > over || el === P.end) break; r.selectNodeContents(el); for (const x of r.getClientRects()) if (x.width && x.left < over) { const i = x.left < from ? 0 : 1; ends[i] = Math.max(ends[i], x.bottom); } } return ends[0] ? (ends[1] - ends[0]) / geo.line : 0; };
     const free = measure(); if (Math.abs(free) < .04 || free > 3.5 || free < -1.4) return; P.page.style.setProperty('--sink', free - .01); if (Math.abs(measure()) > .1) P.page.style.removeProperty('--sink');   // not if anything went over the page for it
@@ -818,9 +1713,9 @@ export function makeFlow(scroller, o) {
   // either, it stays as it was. And a stanza that would leave two fifths of a page empty begins on it, a list of persons already for less.
   function filled(P) {
     const c = P.page.classList, leafOf = (r) => Math.round((r.left - P.col.getBoundingClientRect().left + P.col.scrollLeft) / (geo.measure + geo.fold)); if (c.contains('close')) { c.remove('close'); compose(P); evenHead(P); }
-    for (const el of P.col.querySelectorAll('.stanza.goes')) el.classList.remove('long', 'goes');
+    for (const el of P.col.querySelectorAll('.stanza.goes')) if (!el.dataset.carryLong) el.classList.remove('long', 'goes');
     if (!P.page.isConnected || !P.col.getClientRects().length) return;   // not in sight: it is counted again when it is
-    const first = P.col.querySelector(':scope > .text-head ~ .blk:not(.blk-h, .plate)');
+    const first = (!P._chunked || P._domStart === 0) ? P.col.querySelector(':scope > .text-head ~ .blk:not(.blk-h, .plate)') : null;
     if (!geo.spread && first?._text && first.getClientRects().length && leafOf(first.getClientRects()[0]) === 1) { c.add('close'); compose(P); evenHead(P); if (leafOf(first.getClientRects()[0]) && !first.matches('.stanza')) { c.remove('close'); compose(P); evenHead(P); } }
     for (const el of P.col.querySelectorAll(':scope > .stanza:not(.long)')) {
       if (el.childElementCount < 6) continue; const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || !at || leafOf(at) === leafOf(up)) continue;
@@ -863,30 +1758,76 @@ export function makeFlow(scroller, o) {
   }
   function count(P) {
     P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); keepWhole(P); level(P); pictures(P, true);
-    if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
-    const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
-    if (geo.spread && n === 2) {
-      const cRect = P.col.getBoundingClientRect();
-      let maxFrom = -1;
-      for (const el of P.col.children) {
-        if (el.classList.contains('blank')) continue;
-        for (const r of el.getClientRects()) {
-          if (!r.width && !r.height) continue;
-          const from = rtl(P) ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
-          if (from > maxFrom) maxFrom = from;
-        }
-      }
-      if (maxFrom >= 0 && maxFrom < geo.measure + geo.fold / 2) n = 1;
-    }
-    if (geo.spread && n % 2) P.col.append(h('div', { class: 'blank' }));
-    P.pages = n; const sheets = geo.spread ? Math.ceil(n / 2) : n, last = P.end && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.sheets = sheets; P.tail = last ? sheets - 1 - sheetOf(P, last) : 0;
-    if (P.tail > 0 && last) {
+    if (P.end && P.end.parentNode === P.col) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
+    const one = geo.measure + geo.fold;
+    let n = measureTotalCols(P.col, rtl(P), geo);
+    const endAttached = P.end && P.end.parentNode === P.col;
+    const last = endAttached && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1);
+    let localWordPages = n;
+    if (last) {
       const cRect = P.col.getBoundingClientRect();
       const from = rtl(P) ? cRect.right - last.right - P.col.scrollLeft : last.left - cRect.left + P.col.scrollLeft;
-      P.wordPages = clamp(Math.floor((from + 2) / one) + 1, 1, n);
-    } else P.wordPages = n;
+      localWordPages = clamp(Math.floor((from + 2) / one) + 1, 1, n);
+    }
+    if (P._chunked) {
+      if (P._provisional) {
+        const pv = P._provisional;
+        const isLast = pv.end >= P.chapter.blocks.length;
+        const globalWordEnd = pv.globalColStart + localWordPages;
+        if (isLast && geo.spread && globalWordEnd % 2 === 1) P.col.append(h('div', { class: 'blank' }));
+        const totalSheetsWithEnd = geo.spread ? Math.ceil((pv.globalColStart + n) / 2) : (pv.globalColStart + n);
+        const wordSheetsEnd = geo.spread ? Math.ceil(globalWordEnd / 2) : globalWordEnd;
+        P._chunkTail = isLast && endAttached ? Math.max(0, totalSheetsWithEnd - wordSheetsEnd) : 0;
+        pv.totalCols = localWordPages;
+        pv.showEnd = isLast ? localWordPages : Math.max(pv.showStart + (geo.spread ? 2 : 1), localWordPages - 2);
+        P._chunkLocalCols = localWordPages;
+        P._chunkWordPages = localWordPages;
+        recomputeChunkTotals(P);
+        if (!P._chunkCountReported) { P._chunkCountReported = true; o.onCount?.(P); }
+        return P.sheets;
+      }
+      const chunk = P._chunks[P._chunkIdx];
+      const isLastChunk = chunk.end >= P.chapter.blocks.length;
+      if (!P._chunkHeadOnly && P._chunkLo === P._chunkHi && !chunk.exact) {
+        const res = finalizeChunkCut(P, P.col, chunk, localWordPages, geo);
+        if (res.needMoreBlocks && chunk.end < P.chapter.blocks.length) {
+          chunk.end = Math.min(P.chapter.blocks.length, chunk.end + 50);
+          appendMoreBlocksToLive(P, chunk.end);
+          return count(P);
+        }
+        if (res.nextSpec && P._chunkIdx + 1 >= P._chunks.length) P._chunks.push({ ...res.nextSpec });
+      } else if (P._chunkHeadOnly && P._chunkLo === P._chunkHi && !chunk.exact) {
+        let tempEnd = isLastChunk ? localWordPages : Math.max(chunk.showStart + (geo.spread ? 2 : 1), localWordPages - 2);
+        if (geo.spread && !isLastChunk) {
+          let gEnd = chunk.globalColStart + tempEnd;
+          gEnd -= gEnd % 2;
+          tempEnd = Math.max(chunk.showStart + 2, gEnd - chunk.globalColStart);
+        }
+        chunk.showEnd = tempEnd;
+      }
+      const globalWordEnd = chunk.globalColStart + localWordPages;
+      if (isLastChunk && geo.spread && globalWordEnd % 2 === 1) P.col.append(h('div', { class: 'blank' }));
+      const totalSheetsWithEnd = geo.spread ? Math.ceil((chunk.globalColStart + n) / 2) : (chunk.globalColStart + n);
+      const wordSheetsEnd = geo.spread ? Math.ceil(globalWordEnd / 2) : globalWordEnd;
+      P._chunkTail = isLastChunk && endAttached ? Math.max(0, totalSheetsWithEnd - wordSheetsEnd) : 0;
+      P._chunkLocalCols = localWordPages;
+      P._chunkWordPages = localWordPages;
+      const prevSheetStart = P._chunkSheetStart;
+      recomputeChunkTotals(P);
+      if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+      if (!P._chunkCountReported || P._chunksComplete) {
+        P._chunkCountReported = true;
+        o.onCount?.(P);
+      }
+      return P.sheets;
+    }
+    if (geo.spread && n % 2) P.col.append(h('div', { class: 'blank' }));
+    const localSheets = geo.spread ? Math.ceil(n / 2) : n;
+    P.sheets = localSheets;
+    const localTail = last ? localSheets - 1 - sheetOf(P, last) : 0;
+    P.pages = n; P.tail = localTail; P.wordPages = localWordPages;
     o.onCount?.(P);
-    return sheets;
+    return localSheets;
   }
   const words = (P) => P.sheets - (P.tail || 0), high = (P) => P.page.offsetHeight - (P.end?.isConnected ? P.end.offsetHeight + geo.line * 3 : 0);   // what the chapter itself takes, in sheets or in pixels
   const progress = (P) => {
@@ -907,10 +1848,10 @@ export function makeFlow(scroller, o) {
     const far = Math.max(0, high(active) - geo.H) / pageStep(); return { sheet: 1 + Math.round(progress(active) * far), sheets: 1 + Math.round(far) };
   }
 
-  async function open(id) {
+  async function open(id, hint = null) {
     if (pages.has(id)) return pages.get(id);
     const move = moving;
-    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return prepare(makePage(c, hy.soften), move); })();
+    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return prepare(makePage(c, hy.soften, hint), move); })();
     pages.set(id, job); try { const P = await job; pages.set(id, P); return P; } catch (e) { pages.delete(id); throw e; }   // asked for again the next time
   }
   const near = (id, d) => order[order.indexOf(id) + d];
@@ -970,7 +1911,12 @@ export function makeFlow(scroller, o) {
     const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : 0; };
     const on = () => { const b = box(), c = P.col.getBoundingClientRect(); return b ? Math.floor(((rtl(P) ? c.right - b.right : b.left - c.left) + Math.abs(P.col.scrollLeft) + 2) / stride()) : 0; };
-    if (type.turned) { const was = on(); change(); const d = on() - was; if (d) { sheet = clamp(sheet + d, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); return true; } return false; }
+    if (type.turned) {
+      const was = on(); change();
+      const d = on() - was;
+      if (d) { sheet = clamp(sheet + d, P._chunked ? P._chunkSheetStart : 0, P._chunked ? P._chunkSheetStart + P._chunkSheets - 1 : P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); return true; }
+      return false;
+    }
     const was = y(), top = scroller.scrollTop, moved = !carrying && strayed(); change(); const d = y() - was;
     if (carrying) { if (d) { still += d; scroller.scrollTop = still; into = still - active.page.offsetTop; } return; }
     if (d) scroller.scrollTop = top + d;
@@ -986,17 +1932,69 @@ export function makeFlow(scroller, o) {
     if (Math.abs(d) > 2) { scroller.scrollTop += d; still = scroller.scrollTop; tall = scroller.scrollHeight; }
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
+  async function composeChunkTail(P, activeId) {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      if (dead || suspended || !type.turned || !P?._chunked || !P._chunkHeadOnly || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
+      const g = geo, setting = g.letters + g.measure;
+      const todo = proseOf(P).filter((el) => el._late);
+      if (!todo.length) { P._chunkHeadOnly = false; return; }
+      stopSteps(P);
+      const gen = lines.steps(P.col, todo, g.letters + ',' + fontGen);
+      P._steps = gen;
+      activeSteps.add(P);
+      let dirty = false, interrupted = false;
+      try {
+        while (true) {
+          if (leafBed.busy || hasSelection(P)) {
+            dirty = await yieldWatching(P.col, () => new Promise((r) => setTimeout(r, 80)));
+            if (P._steps !== gen) { interrupted = true; break; }
+            if (dirty || dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) break;
+            continue;
+          }
+          const step = gen.next();
+          if (step.done) break;
+          dirty = await yieldWatching(P.col, yieldSlice);
+          if (P._steps !== gen) { interrupted = true; break; }
+          if (dirty || dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) break;
+        }
+      } finally {
+        if (P._steps === gen) { P._steps = null; activeSteps.delete(P); }
+      }
+      if (dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected || !P._chunkHeadOnly) return;
+      if (dirty || interrupted) {
+        await new Promise((r) => setTimeout(r, 60));
+        continue;
+      }
+      P._chunkHeadOnly = false;
+      P.setting = setting;
+      for (const el of todo) el._late = false;
+      stay(() => { count(P); });
+      leafBed.invalidate();
+      return;
+    }
+  }
   function setActive(P, again) {
     if (active === P) return; const prevActive = active; active = P; cancelNeighbors(); for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
     if (type.turned) {
       for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); }
       if (!P.page.isConnected) scroller.append(P.page);
       scroller.scrollTop = 0;
-      dress(P);
+      const useHeadOnly = Boolean(P._chunked && !P._chunksComplete);
+      dress(P, { deferCompose: useHeadOnly });
       P.sheets = count(P);
+      if (useHeadOnly) compose(P, { headOnly: true });
       leafBed.invalidate();
       const activeId = P.id;
-      afterPaint(() => { if (active?.id !== activeId || !type.turned) return; [1, -1].forEach((d) => { const n = near(activeId, d); if (n) open(n).catch(() => {}); }); }, prevActive ? 0 : 220);
+      afterPaint(() => {
+        if (active?.id !== activeId || !type.turned) return;
+        const goNext = () => {
+          if (active?.id !== activeId || !type.turned) return;
+          if (P._chunked && !P._chunksComplete) scheduleChunkMeasure(P);
+          [1, -1].forEach((d) => { const n = near(activeId, d); if (n) open(n).catch(() => {}); });
+        };
+        if (P._chunked && P._chunkHeadOnly) composeChunkTail(P, activeId).then(goNext);
+        else goNext();
+      }, prevActive ? 0 : 220);
     }
     else {
       if (P.page.isConnected && P.setting === null) stay(() => { compose(P); settle(P); });
@@ -1042,7 +2040,7 @@ export function makeFlow(scroller, o) {
   const colOf = (P, q) => {
     const c = P.col.getBoundingClientRect();
     const from = rtl(P) ? c.right - q.right - P.col.scrollLeft : q.left - c.left + P.col.scrollLeft;
-    return Math.floor((from + 2) / colStride());
+    return (P?._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.floor((from + 2) / colStride());
   };
   const firstOffset = (el, past) => {
     const text = el._text;
@@ -1113,7 +2111,13 @@ export function makeFlow(scroller, o) {
   }
   const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
 
-  function sheetOf(P, r) { const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft; return clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); }
+  function sheetOf(P, r) {
+    const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft;
+    const localCol = Math.max(0, Math.floor((from + 2) / colStride()));
+    const globalCol = (P?._chunked ? (P._chunkGlobalColStart || 0) : 0) + localCol;
+    const globalSheet = geo.spread ? Math.floor(globalCol / 2) : globalCol;
+    return clamp(globalSheet, 0, Math.max(0, (P.sheets || 1) - 1));
+  }
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
@@ -1121,8 +2125,27 @@ export function makeFlow(scroller, o) {
     if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
-    const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
+    const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
+    if (!type.turned && P._chunked) ensureFullBlocks(P);
+    if (type.turned && P._chunked) {
+      let needRemount = false;
+      if (block) {
+        const targetCi = chunkIndexForBlock(P, block);
+        if (targetCi >= 0 && (P._provisional || targetCi < P._chunkLo || targetCi > P._chunkHi || !P.blocks.has(block))) {
+          needRemount = true;
+        } else if (targetCi < 0 && !P.blocks.has(block)) {
+          needRemount = true;
+        }
+      } else if (localPage > 1) {
+        const targetCi = chunkIndexForPage(P, localPage);
+        if (targetCi >= 0 && (P._provisional || targetCi < P._chunkLo || targetCi > P._chunkHi)) needRemount = true;
+        else if (targetCi < 0) needRemount = true;
+      } else if (start && (P._provisional || P._chunkLo !== 0)) {
+        needRemount = true;
+      }
+      if (needRemount) mountChunkForHint(P, { block, localPage }, { rebuildItems: false });
+    }
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); dress(P); scroller.append(P.page); compose(P); evenHead(P); }
@@ -1157,9 +2180,18 @@ export function makeFlow(scroller, o) {
   function turnSelecting(d) {
     if (!type.turned || !active) return false;
     arrive();
+    const P = active;
     const next = sheet + d;
-    if (next < 0 || next >= words(active)) return false;
-    held = null; endCarry(); sheet = next; rejoin(); settle(active); tellNow();
+    if (next < 0 || next >= words(P)) return false;
+    if (P._chunked) {
+      const minS = P._chunkSheetStart, maxS = P._chunkSheetEnd - 1;
+      if (next > maxS) {
+        if (!extendChunkForward(P)) return false;
+      } else if (next < minS) {
+        if (!extendChunkBackward(P)) return false;
+      }
+    }
+    held = null; endCarry(); sheet = next; rejoin(); settle(P); tellNow();
     return true;
   }
   async function turn(d) {
@@ -1168,13 +2200,58 @@ export function makeFlow(scroller, o) {
     arrive();
     const next = sheet + d;
     if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(); return; }
+    if (P._chunked) {
+      const minS = P._chunkSheetStart, maxS = P._chunkSheetEnd - 1;
+      if (P._provisional) {
+        if (next > maxS && P._provisional.end < P.chapter.blocks.length) {
+          lastTurnAt = performance.now();
+          if (extendChunkForward(P)) { sheet = next; P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); settle(P); tellNow(); return; }
+        }
+        if (next < minS && P._provisional.start > 0) {
+          lastTurnAt = performance.now();
+          const prevIdx = Math.max(0, P._provisional.start - 36);
+          await go(P.id, { block: P.chapter.blocks[prevIdx].id, at: 0 });
+          return;
+        }
+      } else {
+        if (next > maxS) {
+          if (ensureNextChunk(P, P._chunkHi)) { lastTurnAt = performance.now(); loadChunk(P, P._chunkHi + 1, { atEnd: false }); return; }
+          if (P._chunkTail > 0 && next < P._chunkSheetStart + P._chunkSheets) {
+            lastTurnAt = performance.now();
+            leafBed.animate(P, sheet, next, d);
+            return;
+          }
+          return;
+        }
+        if (next < minS && P._chunkLo > 0) { lastTurnAt = performance.now(); loadChunk(P, P._chunkLo - 1, { atEnd: true }); return; }
+      }
+    }
+    lastTurnAt = performance.now();
     const from = sheet;
     leafBed.animate(P, from, next, d);
   }
   // A chapter on or back; the start or the end of this one.
   function edge(end) {
     const P = active; if (!P) return; held = null; endCarry();
-    if (type.turned) { const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; leafBed.animate(P, from, next, next > from ? 1 : -1); }
+    if (type.turned) {
+      if (P._chunked) {
+        if (end) {
+          if (P._chunksComplete) {
+            const targetCi = P._chunks.length - 1;
+            if (P._provisional || P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words' }); return; }
+          } else {
+            lastTurnAt = performance.now();
+            go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0 });
+            return;
+          }
+        } else if (P._provisional || P._chunkLo !== 0) {
+          lastTurnAt = performance.now();
+          loadChunk(P, 0, { atEnd: false });
+          return;
+        }
+      }
+      const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
+    }
     else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1222,7 +2299,15 @@ export function makeFlow(scroller, o) {
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lastScale = geo.scale; lie();   // measured as it will stand: turned pages are higher than the scrolled one
     const P = active;
     for (const [, Q] of pages) if (Q.page && Q !== P && type.turned && Q.page.isConnected) Q.page.remove();
-    if (P?.page && !type.turned) dress(P);
+    if (P?.page) {
+      if (type.turned && P.chapter.blocks.length >= CHUNK_THRESHOLD) {
+        initChunks(P);
+        mountChunkForHint(P, at?.block ? { block: at.block } : null, { rebuildItems: false });
+      } else if (!type.turned && P._chunked) {
+        ensureFullBlocks(P);
+      }
+      if (!type.turned) dress(P);
+    }
     o.onSet?.(gone); if (!at || !P) { leafBed.invalidate(); return; }
     active = null;
     if (!type.turned && !P.page.isConnected) { scroller.append(P.page); dress(P); }
