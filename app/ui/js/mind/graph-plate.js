@@ -743,7 +743,223 @@ function drawPlanet(ctx, W, H, P) {
   drawRings(true);
 }
 
+const ATLAS_LAND_HUES = {
+  mordant:      { day: ['#8C3A1E', '#245275', '#7A5B0A'], night: ['#E9A36B', '#8FB0D0', '#E2C96B'] },
+  zwischenraum: { day: ['#E8D5A8', '#74BCE0', '#EB785E'], night: ['#E8D5A8', '#74BCE0', '#EB785E'] },
+  proof:        { day: ['#2B3BD9', '#C2410C', '#0B7A68'], night: ['#8C9AFF', '#F2C94C', '#5FD0E6'] },
+  habitus:      { day: ['#A8102F', '#184A94', '#855208'], night: ['#FF6A84', '#7CA6FF', '#F2B857'] },
+  engine:       { day: ['#B0361E', '#265894', '#855C08'], night: ['#EB7B64', '#7AA6EB', '#E6BF4E'] },
+  legenda:      { day: ['#2438C8', '#B3245F', '#077052'], night: ['#8A9BFF', '#FF7CAE', '#52D9A8'] },
+  glossa:       { day: ['#A5321B', '#1D4B8F', '#7A5908'], night: ['#F27C64', '#86AEFA', '#EBC44F'] },
+  fairsheet:    { day: ['#1B4D91', '#A3471A', '#3B6E24'], night: ['#64BBE0', '#EB9654', '#8ED172'] },
+  selvedge:     { day: ['#AD174E', '#214AC1', '#096554'], night: ['#FF82AB', '#96B2FF', '#5EDBB4'] },
+  tacet:        { day: ['#AD2710', '#2040C7', '#006E58'], night: ['#FF7A59', '#88A4FF', '#4AD49C'] },
+  lucubration:  { day: ['#8C3B0C', '#1D4B82', '#705808'], night: ['#F2AE5C', '#90B6FA', '#EBD96E'] },
+};
+
+function drawAtlas(ctx, W, H, P) {
+  // Full-bleed living cartographic map: three organic tinted lands, bundled strait streams, notes & books.
+  ctx.fillStyle = rgba(P.ground, 1);
+  ctx.fillRect(0, 0, W, H);
+
+  const theme = document.documentElement.dataset.theme || 'mordant';
+  const darkGround = (P.ground[0] * 0.2126 + P.ground[1] * 0.7152 + P.ground[2] * 0.0722) < 95;
+  const spec = ATLAS_LAND_HUES[theme] || ATLAS_LAND_HUES.mordant;
+  const landCols = spec[darkGround ? 'night' : 'day'].map(h => parseRgb(h, P.accent));
+
+  // Organic land definitions (2 top lands + 1 lower-right land with a nested sub-land)
+  const lands = [
+    { name: 'Notes', cx: W * 0.27, cy: H * 0.44, rx: W * 0.18, ry: H * 0.30, rot: -0.18, seed: 11, col: landCols[0], count: 9 },
+    { name: 'Letters', cx: W * 0.72, cy: H * 0.36, rx: W * 0.17, ry: H * 0.25, rot: 0.22, seed: 29, col: landCols[1], count: 8 },
+    { name: 'Maps', cx: W * 0.60, cy: H * 0.75, rx: W * 0.16, ry: H * 0.21, rot: -0.12, seed: 47, col: landCols[2], count: 6 },
+  ];
+
+  const blobPoints = (cx, cy, rx, ry, rot, seed, scale = 1) => {
+    const pts = [];
+    const steps = 28;
+    const ca = Math.cos(rot), sa = Math.sin(rot);
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const wobble = 1 + 0.11 * Math.sin(a * 3 + seed) + 0.065 * Math.cos(a * 5 - seed * 0.7);
+      const lx = Math.cos(a) * rx * scale * wobble;
+      const ly = Math.sin(a) * ry * scale * wobble;
+      pts.push([cx + lx * ca - ly * sa, cy + lx * sa + ly * ca]);
+    }
+    return pts;
+  };
+  const traceClosed = pts => {
+    ctx.beginPath();
+    const n = pts.length;
+    const sx = (pts[n - 1][0] + pts[0][0]) * 0.5, sy = (pts[n - 1][1] + pts[0][1]) * 0.5;
+    ctx.moveTo(sx, sy);
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5);
+    }
+    ctx.closePath();
+  };
+
+  // Water lines echoing outside each coast, then layered topographic height tiers + crisp shore
+  for (const l of lands) {
+    for (const [sc, alpha] of [[1.26, P.dark ? 0.11 : 0.09], [1.13, P.dark ? 0.18 : 0.14]]) {
+      traceClosed(blobPoints(l.cx, l.cy, l.rx, l.ry, l.rot, l.seed, sc));
+      ctx.strokeStyle = rgba(l.col, alpha);
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+    for (const [sc, fillA] of [[1.0, P.dark ? 0.17 : 0.14], [0.74, P.dark ? 0.13 : 0.11], [0.46, P.dark ? 0.11 : 0.09]]) {
+      traceClosed(blobPoints(l.cx, l.cy, l.rx, l.ry, l.rot, l.seed, sc));
+      ctx.fillStyle = rgba(l.col, fillA);
+      ctx.fill();
+      if (sc < 1.0) {
+        ctx.strokeStyle = rgba(l.col, P.dark ? 0.24 : 0.20);
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+      }
+    }
+    // Crisp shore contour
+    traceClosed(blobPoints(l.cx, l.cy, l.rx, l.ry, l.rot, l.seed, 1.0));
+    ctx.strokeStyle = rgba(l.col, P.dark ? 0.62 : 0.52);
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+  }
+
+  // Deterministic note positions within each land
+  const landNotes = lands.map((l, li) => {
+    const pts = [];
+    for (let k = 0; k < l.count; k++) {
+      const ang = k * 2.399963 + l.seed * 0.3;
+      const rad = k === 0 ? 0.12 : 0.22 + Math.sqrt((k + 0.5) / l.count) * 0.56;
+      const lx = Math.cos(ang) * l.rx * rad;
+      const ly = Math.sin(ang) * l.ry * rad;
+      const ca = Math.cos(l.rot), sa = Math.sin(l.rot);
+      pts.push({
+        x: l.cx + lx * ca - ly * sa,
+        y: l.cy + lx * sa + ly * ca,
+        r: k === 0 ? 3.8 : 2.1 + ((k * 13 + li * 7) % 5) * 0.32,
+        kind: k === 0 && li < 2 ? 'book' : k === 2 && li === 0 ? 'sheet' : 'note',
+        col: l.col,
+      });
+    }
+    return pts;
+  });
+
+  // Internal land links
+  ctx.lineCap = 'round';
+  for (let li = 0; li < landNotes.length; li++) {
+    const pts = landNotes[li];
+    ctx.strokeStyle = rgba(mix(lands[li].col, P.ink, 0.2), P.dark ? 0.34 : 0.28);
+    ctx.lineWidth = 0.9;
+    for (let k = 1; k < pts.length; k++) {
+      const prev = pts[k % 3 === 0 ? 0 : k - 1];
+      const cur = pts[k];
+      const mx = (prev.x + cur.x) * 0.5 + (cur.y - prev.y) * 0.08;
+      const my = (prev.y + cur.y) * 0.5 - (cur.x - prev.x) * 0.08;
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.quadraticCurveTo(mx, my, cur.x, cur.y);
+      ctx.stroke();
+    }
+  }
+
+  // Bundled inter-land strait streams (solid links + subtle dotted mentions)
+  const straits = [
+    [0, 1, [[0, 0], [1, 2], [3, 1], [5, 4]], 0.12, false],
+    [0, 2, [[2, 0], [4, 2], [6, 3]], -0.14, false],
+    [1, 2, [[1, 1], [3, 4], [5, 2]], 0.11, false],
+    [0, 1, [[4, 5], [7, 3]], 0.16, true],
+    [0, 2, [[7, 4]], -0.18, true],
+  ];
+  for (const [la, lb, pairs, bend, dashed] of straits) {
+    const A = lands[la], B = lands[lb];
+    const gx = B.cx - A.cx, gy = B.cy - A.cy, gl = Math.hypot(gx, gy) || 1;
+    const nx = -gy / gl, ny = gx / gl;
+    const sx = (A.cx + B.cx) * 0.5 + nx * bend * gl;
+    const sy = (A.cy + B.cy) * 0.5 + ny * bend * gl;
+    ctx.save();
+    if (dashed) ctx.setLineDash([3, 3.5]);
+    for (const [ia, ib] of pairs) {
+      const a = landNotes[la][ia % landNotes[la].length];
+      const b = landNotes[lb][ib % landNotes[lb].length];
+      const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+      grad.addColorStop(0, rgba(mix(A.col, P.ink, 0.2), dashed ? (P.dark ? 0.34 : 0.28) : (P.dark ? 0.54 : 0.44)));
+      grad.addColorStop(1, rgba(mix(B.col, P.ink, 0.2), dashed ? (P.dark ? 0.34 : 0.28) : (P.dark ? 0.54 : 0.44)));
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = dashed ? 0.85 : 1.15;
+      const mx = (a.x + b.x) * 0.5 * 0.22 + sx * 0.78;
+      const my = (a.y + b.y) * 0.5 * 0.22 + sy * 0.78;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.quadraticCurveTo(mx, my, b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Notes, book spines, and turned-corner sheets with crisp ground halos
+  for (const pts of landNotes) {
+    for (const p of pts) {
+      const fill = mix(p.col, P.ink, P.dark ? 0.14 : 0.08);
+      if (p.kind === 'book') {
+        const bw = p.r * 1.45, bh = p.r * 1.95;
+        ctx.fillStyle = rgba(P.ground, 0.85);
+        ctx.fillRect(p.x - bw * 0.5 - 1.2, p.y - bh * 0.5 - 1.2, bw + 2.4, bh + 2.4);
+        ctx.fillStyle = rgba(fill, 0.96);
+        ctx.fillRect(p.x - bw * 0.5, p.y - bh * 0.5, bw, bh);
+        ctx.fillStyle = rgba(mix(fill, P.ground, 0.35), 0.9);
+        ctx.fillRect(p.x - bw * 0.5, p.y - bh * 0.5, bw * 0.28, bh);
+      } else if (p.kind === 'sheet') {
+        const sw = p.r * 1.5, sh = p.r * 1.9;
+        ctx.fillStyle = rgba(P.ground, 0.9);
+        ctx.strokeStyle = rgba(fill, 0.92);
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(p.x - sw * 0.5, p.y - sh * 0.5);
+        ctx.lineTo(p.x + sw * 0.15, p.y - sh * 0.5);
+        ctx.lineTo(p.x + sw * 0.5, p.y - sh * 0.15);
+        ctx.lineTo(p.x + sw * 0.5, p.y + sh * 0.5);
+        ctx.lineTo(p.x - sw * 0.5, p.y + sh * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = rgba(P.ground, 0.8);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rgba(fill, 0.95);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Land names set cleanly just outside each land's shore with a crisp paper halo
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const namePx = Math.max(11, Math.round(H * 0.072));
+  ctx.font = `500 ${namePx}px ${P.display}`;
+  const labelPos = [
+    [lands[0].cx - W * 0.01, lands[0].cy - lands[0].ry - namePx * 0.65],
+    [lands[1].cx + W * 0.01, lands[1].cy - lands[1].ry - namePx * 0.55],
+    [lands[2].cx - lands[2].rx - W * 0.05, lands[2].cy + H * 0.03],
+  ];
+  lands.forEach((l, i) => {
+    const [lx, ly] = labelPos[i];
+    const cx = Math.max(28, Math.min(W - 28, lx));
+    const cy = Math.max(12, Math.min(H - 12, ly));
+    ctx.strokeStyle = rgba(P.ground, 0.92);
+    ctx.lineWidth = 4;
+    ctx.strokeText(l.name, cx, cy);
+    ctx.fillStyle = rgba(mix(l.col, P.ink, 0.24), 0.95);
+    ctx.fillText(l.name, cx, cy);
+  });
+}
+
 const PAINTERS = {
+  atlas: drawAtlas,
   celestial: drawCelestial,
   cloisonne: drawCloisonne,
   murmuration: drawMurmuration,
@@ -759,8 +975,8 @@ export function drawGraphPlate(host, gid) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const theme = document.documentElement.dataset.theme || 'mordant';
   const light = document.documentElement.dataset.light || 'day';
-  const painter = PAINTERS[gid] || drawPlanet;
-  const key = `${PAINTERS[gid] ? gid : 'planet'}|${theme}|${light}|${W}x${H}|${dpr}`;
+  const painter = PAINTERS[gid] || drawAtlas;
+  const key = `${PAINTERS[gid] ? gid : 'atlas'}|${theme}|${light}|${W}x${H}|${dpr}`;
 
   let cached = cache.get(key);
   if (!cached) {

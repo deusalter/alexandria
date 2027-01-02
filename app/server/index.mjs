@@ -45,7 +45,6 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishSplit },
@@ -55,7 +54,6 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
-  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./notes/split.mjs'),
@@ -67,33 +65,72 @@ let checkMod = null;
 let checkModPromise = null;
 const loadCheckMod = () => (checkModPromise ||= import('./check/index.mjs').then((m) => (checkMod = m)));
 
-const BOOT_ROUTE_FILES = [
+export const BOOT_ROUTE_FILES = [
   'annotations.mjs',
   'data.mjs',
+  'daybook.mjs',
   'events.mjs',
+  'manuscripts.mjs',
   'memory.mjs',
+  'notes.mjs',
   'reading.mjs',
   'start.mjs',
   'state.mjs',
 ];
 
-const DEFERRED_ROUTE_HINTS = [
+export const DEFERRED_ROUTE_HINTS = [
   ['/api/works', 'works.mjs'],
+  ['/api/works', 'pdf-source.mjs'],
+  ['/api/works', 'import.mjs'],
+  ['/api/works', 'scholar.mjs'],
+  ['/api/works', 'agents.mjs'],
   ['/api/trash', 'works.mjs'],
   ['/api/collections', 'works.mjs'],
-  ['/api/notes', 'notes.mjs'],
-  ['/api/templates', 'notes.mjs'],
-  ['/api/manuscripts', 'manuscripts.mjs'],
+  ['/api/notes', 'people.mjs'],
+  ['/api/manuscripts', 'suggestions.mjs'],
+  ['/api/manuscripts', 'pictures.mjs'],
+  ['/api/manuscripts', 'people.mjs'],
+  ['/api/manuscripts', 'scholar.mjs'],
   ['/api/manuscripts', 'asked.mjs'],
-  ['/api/studio', 'manuscripts.mjs'],
   ['/api/studio/notes', 'asked.mjs'],
+  ['/api/project-skills', 'asked.mjs'],
+  ['/api/project-rules', 'asked.mjs'],
+  ['/api/novel-of', 'asked.mjs'],
   ['/api/search', 'search.mjs'],
   ['/api/graph', 'graph.mjs'],
+  ['/api/links', 'graph.mjs'],
   ['/api/errands', 'errands.mjs'],
   ['/api/two', 'two.mjs'],
-  ['/api/agents', 'agents.mjs'],
-  ['/api/conversations', 'agents.mjs'],
   ['/api/import', 'import.mjs'],
+  ['/api/ocr', 'import.mjs'],
+  ['/api/export', 'export.mjs'],
+  ['/api/drafts', 'export.mjs'],
+  ['/api/backup', 'export.mjs'],
+  ['/api/history', 'history.mjs'],
+  ['/api/sync', 'sync.mjs'],
+  ['/api/words', 'words.mjs'],
+  ['/api/starters', 'starters.mjs'],
+  ['/api/guide', 'starters.mjs'],
+  ['/api/morning', 'morning.mjs'],
+  ['/api/answers', 'answers.mjs'],
+  ['/api/compositions', 'compositions.mjs'],
+  ['/api/discoveries', 'connections.mjs'],
+  ['/api/connections', 'connections.mjs'],
+  ['/api/sources', 'scholar.mjs'],
+  ['/api/styles', 'scholar.mjs'],
+  ['/api/scholar', 'scholar.mjs'],
+  ['/api/dictionary', 'dictionary.mjs'],
+  ['/api/archive', 'check.mjs'],
+  ['/api/app', 'check.mjs'],
+  ['/api/agents', 'agents.mjs'],
+  ['/api/mcp', 'agents.mjs'],
+  ['/api/summon', 'agents.mjs'],
+  ['/api/conversations', 'agents.mjs'],
+  ['/api/arrange', 'agents.mjs'],
+  ['/api/arrangements', 'agents.mjs'],
+  ['/api/agent-memory', 'agents.mjs'],
+  ['/api/privacy', 'agents.mjs'],
+  ['/api/proposals', 'agents.mjs'],
 ];
 
 async function hasPath(p) {
@@ -205,6 +242,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
   // An agent may be at work in these for minutes: what is written elsewhere meanwhile must not wait for it.
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
+  if (pathname.startsWith('/api/conversations/') && pathname.endsWith('/keep-note')) return ['summons', 'memory/notes'];
   if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
   if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
@@ -598,7 +636,15 @@ export async function startServer({
     } catch {}
     await nextTurn();
     if (releasedIndex) return;
-    if (routePlan) routePlan.loadRest().catch(() => {});
+    if (routePlan) {
+      await routePlan.warmRest({
+        shouldPause: () => releasedIndex || (archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined),
+      }).catch(() => {});
+      if (!releasedIndex && !routePlan.fullRoutes && archiveIndex.isColdIndexing() && process.env.ALEXANDRIA_MEND_DELAY_MS === undefined) {
+        warmRestTimer = setTimeout(runWarmRest, 500);
+        if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
+      }
+    }
   };
   const runPostListen = async () => {
     postListenTimer = null;

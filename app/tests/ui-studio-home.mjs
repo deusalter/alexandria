@@ -152,6 +152,69 @@ await check('long names stay whole or end in dots, and small buttons can be pres
     const panel = document.querySelector('.desk-beside').getBoundingClientRect();
     return [...document.querySelectorAll('.beside-choose :is(.begin-name, .begin-n)')].filter(x => x.getBoundingClientRect().right > panel.right + 1).map(x => 'runs out of the panel: ' + x.textContent);
   }));
+
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.goto(a.base + '/ui/index.html?theme=proof&light=night&nohint#studio/' + t.MS + '/01');
+  await p.waitForSelector('.writing-page .cm-content');
+  if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+  await p.waitForSelector('#rail-here.is-studio .pp-end button');
+  for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'day']]) {
+    await p.evaluate(([th, lt]) => { AX.userSetTheme(th, { quiet: true }); AX.setLight(lt, { transient: true }); }, [theme, light]);
+    await p.evaluate(() => document.fonts.ready);
+    wrong.push(...await p.evaluate((label) => {
+      const out = [];
+      const toc = document.querySelector('#rail-here.is-studio .desk-panel.pp-toc.embedded');
+      const list = toc?.querySelector('.pp-list');
+      const end = toc?.querySelector('.pp-end');
+      const pinned = document.querySelector('#rail-here.is-studio .rh-pinned');
+      if (!toc || !list || !end) return [label + ': missing embedded toc/list/end'];
+      if (list.contains(end)) out.push(label + ': .pp-end sits inside .pp-list and can be clipped/faded');
+      const tr = toc.getBoundingClientRect(), lr = list.getBoundingClientRect(), pr = pinned?.getBoundingClientRect();
+      for (const name of ['New chapter', 'New part']) {
+        const btn = [...end.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
+        if (!btn) { out.push(`${label}: missing ${name}`); continue; }
+        const br = btn.getBoundingClientRect();
+        if (br.height < 24 || br.width < 40) out.push(`${label}: ${name} too small (${Math.round(br.width)}x${Math.round(br.height)})`);
+        if (br.top < tr.top - 1 || br.bottom > tr.bottom + 1 || br.left < tr.left - 1 || br.right > tr.right + 1) {
+          out.push(`${label}: ${name} clipped outside drawer (${Math.round(br.bottom)} > ${Math.round(tr.bottom)})`);
+        }
+        if (br.top < lr.bottom - 1) out.push(`${label}: ${name} overlaps .pp-list`);
+        if (pr && br.bottom > pr.top + 1) out.push(`${label}: ${name} overlaps .rh-pinned (${Math.round(br.bottom)} > ${Math.round(pr.top)})`);
+      }
+      return out;
+    }, `${theme}/${light} 1280×800`));
+  }
+  await p.locator('#rail-here.is-studio .pp-tab', { hasText: 'Notes' }).click();
+  if (await p.locator('#rail-here.is-studio .pp-end').isVisible()) wrong.push('1280×800 Notes tab still shows New chapter/New part');
+  await p.locator('#rail-here.is-studio .pp-tab', { hasText: 'Chapters' }).click();
+
+  // Short windows (1280×650 and 1280×600): at least three whole chapter rows remain visible, and .pp-end falls back inside .pp-list when tight.
+  for (const [w, h] of [[1280, 650], [1280, 600]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    wrong.push(...await p.evaluate((label) => {
+      const out = [];
+      const toc = document.querySelector('#rail-here.is-studio .desk-panel.pp-toc.embedded');
+      const list = toc?.querySelector('.pp-list');
+      const end = toc?.querySelector('.pp-end');
+      const rows = [...(list?.querySelectorAll('.pp-row.chapter') || [])];
+      if (!list || !end || rows.length < 3) return [label + ': missing list/end/rows'];
+      const lr = list.getBoundingClientRect();
+      const wholeVisible = rows.filter((row) => {
+        const r = row.getBoundingClientRect();
+        return r.height > 0 && r.top >= lr.top - 1 && r.bottom <= lr.bottom + 1;
+      }).length;
+      if (wholeVisible < 3) out.push(`${label}: only ${wholeVisible} whole chapter rows visible (listH=${Math.round(lr.height)}, endInList=${list.contains(end)})`);
+      return out;
+    }, `mordant/day ${w}×${h}`));
+  }
+  // Growing back to 1280×800 pins .pp-end below .pp-list again.
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  if (await p.evaluate(() => document.querySelector('#rail-here.is-studio .pp-list')?.contains(document.querySelector('#rail-here.is-studio .pp-end')))) {
+    wrong.push('1280×800 after resize: .pp-end stayed inside .pp-list instead of pinning below it');
+  }
+
   equal(wrong, []);
   await p.close();
 });

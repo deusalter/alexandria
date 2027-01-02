@@ -80,9 +80,66 @@ try {
       ok(dNodes < 120, `${theme}: DOM nodes grew by ${dNodes} across 6 visits (${base.nodes} -> ${after.nodes})`);
       ok(dListeners < 40, `${theme}: listeners grew by ${dListeners} across 6 visits (${base.listeners} -> ${after.listeners})`);
 
+      // Leaving the Library must release backing stores on any detached shelf canvases.
+      const { result: proto } = await cdp.send('Runtime.evaluate', { expression: 'HTMLCanvasElement.prototype' });
+      const { objects } = await cdp.send('Runtime.queryObjects', { prototypeObjectId: proto.objectId });
+      const { result: detached } = await cdp.send('Runtime.callFunctionOn', {
+        objectId: objects.objectId,
+        functionDeclaration: `function () {
+          let px = 0, count = 0; const items = [];
+          for (const c of this) if (!c.isConnected && c.width * c.height > 0 && !c.closest('.m-washes')) { count++; px += c.width * c.height; items.push([c.className, c.parentElement?.className || '', c.width, c.height]); }
+          return { count, px, items };
+        }`,
+        returnByValue: true,
+      });
+      await cdp.send('Runtime.releaseObject', { objectId: proto.objectId }).catch(() => {});
+      await cdp.send('Runtime.releaseObject', { objectId: objects.objectId }).catch(() => {});
+      ok(detached.value.px === 0, `${theme}: retained ${detached.value.count} non-zero detached shelf canvases (${detached.value.px} px): ${JSON.stringify(detached.value.items)}`);
+
       await context.close();
     });
   }
+
+  await runner.check('Suspending the Mordant Reader releases chapter-opening canvases and redraws them on return', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(context, srv);
+    const page = await context.newPage();
+    page.on('pageerror', e => pageErrors.push(`reader-suspend: ${e.message}`));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nohint#reader`, { waitUntil: 'load' });
+    await page.waitForSelector('.book .opens canvas', { timeout: 12000 });
+    const openPx = await page.evaluate(() => [...document.querySelectorAll('.book .opens canvas')].reduce((s, c) => s + c.width * c.height, 0));
+    ok(openPx > 100000, `expected chapter opening canvas to be painted, got ${openPx} px`);
+
+    // Leave Reader (suspending it) -> detached opening canvases must be cleared to 0 px.
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.page.library .shelf', { timeout: 12000 });
+    await cdp.send('HeapProfiler.collectGarbage').catch(() => {});
+    const { result: proto } = await cdp.send('Runtime.evaluate', { expression: 'HTMLCanvasElement.prototype' });
+    const { objects } = await cdp.send('Runtime.queryObjects', { prototypeObjectId: proto.objectId });
+    const { result: leftOpen } = await cdp.send('Runtime.callFunctionOn', {
+      objectId: objects.objectId,
+      functionDeclaration: `function () {
+        let px = 0, count = 0;
+        for (const c of this) if (!c.isConnected && c.closest('.opens') && c.width * c.height > 0) { count++; px += c.width * c.height; }
+        return { count, px };
+      }`,
+      returnByValue: true,
+    });
+    await cdp.send('Runtime.releaseObject', { objectId: proto.objectId }).catch(() => {});
+    await cdp.send('Runtime.releaseObject', { objectId: objects.objectId }).catch(() => {});
+    ok(leftOpen.value.px === 0, `suspended Reader still held ${leftOpen.value.count} non-zero opening canvases (${leftOpen.value.px} px)`);
+
+    // Returning to Reader redraws the opening cleanly on the active chapter.
+    await page.evaluate(() => { location.hash = '#reader'; });
+    await page.waitForSelector('.book .opens canvas', { timeout: 12000 });
+    const backPx = await page.evaluate(() => [...document.querySelectorAll('.book .opens canvas')].reduce((s, c) => s + c.width * c.height, 0));
+    ok(backPx > 100000, `expected chapter opening canvas to redraw on return, got ${backPx} px`);
+
+    await context.close();
+  });
 
   await runner.check('No uncaught page errors', () => ok(!pageErrors.length, pageErrors.join('; ')));
 } finally {

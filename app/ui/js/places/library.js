@@ -8,7 +8,7 @@ import { A, defaultWork, known } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { count, pick, shelfSaid } from '../pieces.js';
+import { announce, count, pick, shelfSaid } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
@@ -294,10 +294,11 @@ export function prepare(r) {
 let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 let keepChosenOnRedraw = undefined; // preserves chosen state across Library redraws (sort/filter/theme)
+let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (archive refresh/sort/filter)
 
-on('library:choose', id => { keepChosenOnRedraw = id; });
+on('library:choose', id => { keepChosenOnRedraw = id; keepCursorOnRedraw = id; });
 on('route', () => {
-  if (state.route?.surface !== 'library') keepChosenOnRedraw = undefined;
+  if (state.route?.surface !== 'library') { keepChosenOnRedraw = undefined; keepCursorOnRedraw = undefined; }
 });
 
 function bookFromPrevRoute() {
@@ -354,7 +355,8 @@ export function mount(main, r, app) {
   const cameFromId = bookFromPrevRoute();
   const cameFromBook = cameFromId && all.some(w => w.id === cameFromId) ? cameFromId : null;
   const closedBook = closed && all.some(w => w.id === closed) ? closed : null;
-  const cursorInit = [restoredSel, named, closedBook, cameFromBook, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  const keptCursor = keepCursorOnRedraw && all.some(w => w.id === keepCursorOnRedraw) ? keepCursorOnRedraw : null;
+  const cursorInit = [restoredSel, named, closedBook, keptCursor, cameFromBook, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
   // Returning from a book, opening #library/<id>, or redrawing while a book is open keeps that book chosen.
   // A fresh visit to #library starts with nothing chosen so the first press on any book pulls up its details.
   let initialChosen = null;
@@ -370,6 +372,7 @@ export function mount(main, r, app) {
     initialChosen = r.state.chosen && all.some(w => w.id === r.state.chosen) ? r.state.chosen : null;
   }
   keepChosenOnRedraw = undefined;
+  keepCursorOnRedraw = undefined;
   if (initialChosen) store.set('libSel', initialChosen);
 
   // ----- the line above -----
@@ -410,13 +413,16 @@ export function mount(main, r, app) {
       if (!keepStillPress) stillPress = null;
       if (id !== named) unname();
       const other = id !== ctx.selected;
+      const openedSame = !ctx.selected && id === ctx.cursor;
       ctx.selected = id;
       ctx.cursor = id;
       store.set('libSel', id);
       body.classList.add('has-flap');
+      flapEl.hidden = false;
       draw();
       const w = A.get(id);
-      if (other) told(w.title || w.id, linesOf(w).by);
+      if (openedSame && shelf.contains(document.activeElement)) announce(`${w.title || w.id}, chosen.`);
+      else if (other) told(w.title || w.id, linesOf(w).by);
     },
     moveCursor(id) {
       if (!A.get(id)) return;
@@ -540,12 +546,16 @@ export function mount(main, r, app) {
   const flap = {
     show(w, opts) {
       flapPending = { w, opts };
+      flapEl.hidden = false;
       if (flapInstance) { flapInstance.show(w, opts); return; }
       import('../library-details.js').then(m => {
         come.flap = m;
         if (flapDead) return;
         if (!flapInstance) flapInstance = m.createBookFlap(flapEl, flapOpts);
-        if (flapPending) flapInstance.show(flapPending.w, flapPending.opts);
+        if (flapPending) {
+          flapInstance.show(flapPending.w, flapPending.opts);
+          if (shelf.isConnected) shelf._update?.({ ...ctx });
+        }
       }).catch(e => console.error(e));
     },
     hide() {
@@ -607,8 +617,10 @@ export function mount(main, r, app) {
       const nextArg = state.route?.arg || '';
       const stayingOnShelf = state.route?.surface === 'library' && !nextArg.includes('/') && !['waiting', 'calibre', 'classics'].includes(nextArg);
       if (stayingOnShelf && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;
+      if (stayingOnShelf && keepCursorOnRedraw === undefined) keepCursorOnRedraw = ctx.cursor;
       flap.destroy();
-      unseen = !shelf.dataset.mode ? ctx.unseen : (ctx.selected && movedOn(shelf, ctx.selected) ? ctx.selected : null);
+      const focusId = ctx.selected || ctx.cursor;
+      unseen = !shelf.dataset.mode ? ctx.unseen : (focusId && movedOn(shelf, focusId) ? focusId : null);
       setTimeout(() => { unseen = null; });
       adding.leave();
       leave();
