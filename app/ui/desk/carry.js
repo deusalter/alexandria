@@ -314,9 +314,9 @@ export function buildTrace(text, from, to, otherText = null) {
     if (i < blIn) keepBlIn++;
   }
 
-  // Salted token hashes of the immediate non-blank line above `anchorL0` (only when that line is unique in `text`,
-  // for recognizing a renamed heading like `## Mira` -> `## Mira Vane` while rejecting a replaced sheet).
-  let abt = null;
+  // Salted token hashes of the immediate non-blank line above `anchorL0` and below `anchorL1`
+  // (only when that line is unique in `text`, for recognizing a renamed heading or lightly edited neighbour).
+  let abt = null, blt = null;
   for (let i = anchorL0 - 1; i >= 0; i--) {
     const vis = lines[i].vis;
     if (isSepLine(vis)) continue;
@@ -325,6 +325,24 @@ export function buildTrace(text, from, to, otherText = null) {
       if (toks.length) abt = toks.map((t) => tHash(salt, t));
     }
     break;
+  }
+  for (let i = anchorL1 + 1; i < lines.length; i++) {
+    const vis = lines[i].vis;
+    if (isSepLine(vis)) continue;
+    if (!isLikeLine(lines[i], i) && lineFreq.get(vis) === 1) {
+      const toks = sampleTokens(lineTokens(vis)).slice(0, 12);
+      if (toks.length) blt = toks.map((t) => tHash(salt, t));
+    }
+    break;
+  }
+  const hasColon = singleVis !== null && /[:：]/.test(singleVis);
+  const tight = abIn > 0 || blIn > 0;
+  const emptyLine = to === from && !lines[anchorL0].vis.trim();
+  let pb = 0, nb = 0;
+  if (emptyLine) {
+    for (let i = anchorL0 - 1; i >= 0 && !lines[i].vis.trim(); i--) pb++;
+    const lastReal = lines.length - (lines.length > 1 && !lines.at(-1).text ? 1 : 0);
+    for (let i = anchorL0 + 1; i < lastReal && !lines[i].vis.trim(); i++) nb++;
   }
 
   const out = {
@@ -337,13 +355,19 @@ export function buildTrace(text, from, to, otherText = null) {
     ...(tnl && { tnl: 1 }),
     ...(eof && { eof: 1 }),
     ...(eol && { eol: 1 }),
+    ...(emptyLine && { el: 1 }),
+    ...(pb && { pb }),
+    ...(nb && { nb }),
     ab: keepAb,
     bl: keepBl,
     ...(keepAbIn && { abIn: keepAbIn }),
     ...(keepBlIn && { blIn: keepBlIn }),
+    ...(tight && { tight: 1 }),
     ...(ab.length && { hadAb: 1 }),
     ...(bl.length && { hadBl: 1 }),
     ...(abt && { abt }),
+    ...(blt && { blt }),
+    ...(hasColon && { col: 1 }),
     ...(dup && { dup: 1 }),
     ...(oabSet.size && { oab: [...oabSet] }),
     ...(oblSet.size && { obl: [...oblSet] }),
@@ -488,19 +512,24 @@ function matchEditedAnchorLine(tr, line) {
 function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
   if (!candidates.length) return -1;
   const salt = tr.s;
-  const candLineSet = new Set();
-  for (const c of candidates) for (let i = c.l0; i <= c.l1; i++) candLineSet.add(i);
+  const exactLineSet = new Set();
+  for (const c of candidates) if (c.exact) for (let i = c.l0; i <= c.l1; i++) exactLineSet.add(i);
   const likeSet = new Set([tr.lh[0]]);
-  const stopAt = (ln, idx) => candLineSet.has(idx) || likeSet.has(sHash(salt, ln.vis));
+  const stopAt = (ln, idx) => exactLineSet.has(idx) || likeSet.has(sHash(salt, ln.vis));
 
-  const useSameBlock = (tr.abIn || 0) > 0 || (tr.blIn || 0) > 0;
-  const thenAb = useSameBlock ? tr.ab.slice(0, tr.abIn || 0) : tr.ab;
-  const thenBl = useSameBlock ? tr.bl.slice(0, tr.blIn || 0) : tr.bl;
+  // Directional same-block scope: only slice a direction to same-block lines when that direction actually had
+  // same-block lines in `then` (so e.g. `## Mira\n\n- Eyes: grey\n- Hair: black` keeps `## Mira` above while
+  // keeping below scoped to `- Hair: black`).
+  const useAbIn = (tr.abIn || 0) > 0;
+  const useBlIn = (tr.blIn || 0) > 0;
+  const thenAb = useAbIn ? tr.ab.slice(0, tr.abIn) : tr.ab;
+  const thenBl = useBlIn ? tr.bl.slice(0, tr.blIn) : tr.bl;
   const thenAbSet = new Set(thenAb);
   const thenBlSet = new Set(thenBl);
   const oabSet = new Set(tr.oab || []);
   const oblSet = new Set(tr.obl || []);
   const abtSet = tr.abt?.length ? new Set(tr.abt) : null;
+  const bltSet = tr.blt?.length ? new Set(tr.blt) : null;
 
   const firstAboveVis = (l0) => {
     for (let i = l0 - 1; i >= 0; i--) {
@@ -509,11 +538,18 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
     }
     return null;
   };
+  const firstBelowVis = (l1) => {
+    for (let i = l1 + 1; i < lines.length; i++) {
+      if (isSepLine(lines[i].vis)) continue;
+      return stopAt(lines[i], i) ? null : lines[i].vis;
+    }
+    return null;
+  };
 
   const enriched = candidates.map((c) => {
     const h = hoodOf(lines, c.l0, c.l1, stopAt, salt);
-    const rawAb = useSameBlock ? h.ab.slice(0, h.abIn) : h.ab;
-    const rawBl = useSameBlock ? h.bl.slice(0, h.blIn) : h.bl;
+    const rawAb = useAbIn ? h.ab.slice(0, h.abIn) : h.ab;
+    const rawBl = useBlIn ? h.bl.slice(0, h.blIn) : h.bl;
     // Scan outward from the candidate: any distinguishing line of another original copy (`oab`/`obl`)
     // encountered before our own lines vetoes the candidate (and cuts off walking past another block).
     const abEff = [], blEff = [];
@@ -546,11 +582,12 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
   if (!alive.length) return -1;
 
   // Zero-neighbour file (a 1-line text with no other content lines in `then`): unique candidate wins.
-  if (enriched.length === 1 && !tr.dup && !tr.hadAb && !tr.hadBl && !tr.ab.length && !tr.bl.length) {
+  if (enriched.length === 1 && (!tr.dup || alive[0].exact) && !tr.hadAb && !tr.hadBl && !tr.ab.length && !tr.bl.length) {
     return alive[0].pos;
   }
 
   // Rule 3: count distinguishing neighbourhood lines (directional: above vs below) across ALL candidates.
+  const standaloneProse = !tr.tight && !tr.col;
   const winners = [];
   for (const c of alive) {
     const others = enriched.filter((o) => o !== c);
@@ -561,11 +598,12 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
     for (const y of c.blSet) {
       if (thenBlSet.has(y) && !others.some((o) => o.blSet.has(y))) uniqBl++;
     }
-    // If there was a line above in `then` and 0 distinguishing lines above match now, only allow a below-match
-    // when the immediate line below is still intact AND the immediate line above still carries all of its original tokens
-    // (e.g. a renamed heading `## Mira` -> `## Mira Vane`), never a replaced sheet (`Mira` -> `Wren`).
+    // If there was a line above in `then` and 0 distinguishing lines above match now, allow a below-match when:
+    // - nothing stood above originally, OR
+    // - the line above still carries all its original tokens (renamed heading) AND immediate line below is intact, OR
+    // - this is a standalone unlabelled prose paragraph separated by blank lines (never a tight sheet or key:value line).
     const immediateBlMatch = c.blEff.length > 0 && thenBl.length > 0 && c.blEff[0] === thenBl[0] && !others.some((o) => o.blSet.has(c.blEff[0]));
-    const blAllowed = !tr.hadAb || (c.headSimilar && immediateBlMatch);
+    const blAllowed = !tr.hadAb || (c.headSimilar && immediateBlMatch) || standaloneProse;
     if (uniqAb > 0 || (uniqBl > 0 && blAllowed)) {
       winners.push(c);
     }
@@ -573,8 +611,26 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
 
   if (winners.length === 1) return winners[0].pos;
   if (winners.length > 1) {
-    return resolveSameResult(now, winners.map((w) => w.pos), spanLen, rep);
+    const exactWinners = winners.filter((w) => w.exact);
+    if (exactWinners.length === 1) return exactWinners[0].pos;
+    return resolveSameResult(now, (exactWinners.length ? exactWinners : winners).map((w) => w.pos), spanLen, rep);
   }
+
+  // Standalone unlabelled prose paragraph whose immediate neighbour was lightly edited (e.g. a few words changed in
+  // the paragraph above or below, while this paragraph itself stands exact, once in `then` and once in `now`).
+  if (standaloneProse && enriched.length === 1 && alive.length === 1 && alive[0].exact && !tr.dup && !tr.oab?.length && !tr.obl?.length) {
+    const c = alive[0];
+    const neighbourSimilar = (vis, refToks) => {
+      if (!vis || !refToks || refToks.size < 2) return false;
+      const toks = lineTokens(vis).map((t) => tHash(salt, t));
+      const matched = lcsLen([...refToks], toks);
+      return matched >= 2 && matched * 2 >= refToks.size;
+    };
+    if (neighbourSimilar(firstAboveVis(c.l0), abtSet) || neighbourSimilar(firstBelowVis(c.l1), bltSet)) {
+      return c.pos;
+    }
+  }
+
   return -1;
 }
 
@@ -603,7 +659,7 @@ export function carryTrace(tr, words, now, rep = null) {
         for (let k = 0; k < spanLines; k++) {
           if (sHash(salt, lines[j + k].vis) !== tr.lh[k]) { eq = false; break; }
         }
-        if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos });
+        if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos, exact: true });
       }
       return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
     }
@@ -616,7 +672,7 @@ export function carryTrace(tr, words, now, rep = null) {
         for (let k = 0; k < spanLines; k++) {
           if (sHash(salt, lines[j + k].vis) !== tr.lh[k]) { eq = false; break; }
         }
-        if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos });
+        if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos, exact: true });
       }
       return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
     }
@@ -632,20 +688,20 @@ export function carryTrace(tr, words, now, rep = null) {
         if (sHash(salt, lines[j].vis) === tr.lh[0]) {
           const pos = lines[j].start + visToRawCol(lines[j], tr.c0);
           if (now.startsWith(words, pos)) {
-            candidates.push({ l0: j, l1: j, pos });
+            candidates.push({ l0: j, l1: j, pos, exact: true });
             continue;
           }
         }
         if (!tr.tnl) {
           const pos = matchEditedLine(tr, lines[j], words, rep, now);
-          if (pos >= 0) candidates.push({ l0: j, l1: j, pos });
+          if (pos >= 0) candidates.push({ l0: j, l1: j, pos, exact: false });
         }
       }
     } else {
       for (let j = 0; j < lines.length; j++) {
         if (sHash(salt, lines[j].vis) !== tr.lh[0]) continue;
         const pos = lines[j].start + visToRawCol(lines[j], tr.c0);
-        if (now.startsWith(words, pos)) candidates.push({ l0: j, l1: j, pos });
+        if (now.startsWith(words, pos)) candidates.push({ l0: j, l1: j, pos, exact: true });
       }
     }
     return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
@@ -655,12 +711,29 @@ export function carryTrace(tr, words, now, rep = null) {
   const r = typeof rep === 'string' ? rep : '';
   if (r && carryTraceStandsAs(tr, now, r)) return -1;
 
+  // Empty/blank document where the deleted paragraph was the entire content.
+  if (!now.trim() && sHash(salt, '') === tr.lh[0] && !tr.hadAb && !tr.hadBl) {
+    return 0;
+  }
+
+  const isTrailingSentinel = (j) => j === lines.length - 1 && !lines[j].text && j > 0;
+  const lastReal = lines.length - (lines.length > 1 && !lines.at(-1).text ? 1 : 0);
+  const emptyLineOk = (j) => {
+    if (!tr.el) return true;
+    let hasPb = 0, hasNb = 0;
+    for (let i = j - 1; i >= 0 && !lines[i].vis.trim(); i--) hasPb++;
+    for (let i = j + 1; i < lastReal && !lines[i].vis.trim(); i++) hasNb++;
+    return (tr.pb || 0) === hasPb && (tr.nb || 0) === hasNb;
+  };
   const candidates = [];
   // Deleted whole line/paragraph attached to the end of line `l0` (e.g. "\n- Hair: red").
   if (r.startsWith('\n') && tr.eol) {
     for (let j = 0; j < lines.length; j++) {
-      if (sHash(salt, lines[j].vis) === tr.lh[0] || matchEditedAnchorLine(tr, lines[j])) {
-        candidates.push({ l0: j, l1: j, pos: lines[j].end });
+      if (isTrailingSentinel(j) || !emptyLineOk(j)) continue;
+      if (sHash(salt, lines[j].vis) === tr.lh[0]) {
+        candidates.push({ l0: j, l1: j, pos: lines[j].end, exact: true });
+      } else if (matchEditedAnchorLine(tr, lines[j])) {
+        candidates.push({ l0: j, l1: j, pos: lines[j].end, exact: false });
       }
     }
     return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
@@ -670,15 +743,21 @@ export function carryTrace(tr, words, now, rep = null) {
   if (r.endsWith('\n') && tr.c0 === 0) {
     if (tr.eof) {
       for (let j = 0; j < lines.length; j++) {
-        if (sHash(salt, lines[j].vis) === tr.lh[0] || matchEditedAnchorLine(tr, lines[j])) {
-          candidates.push({ l0: j, l1: j, pos: lines[j].fullEnd });
+        if (isTrailingSentinel(j)) continue;
+        if (sHash(salt, lines[j].vis) === tr.lh[0]) {
+          candidates.push({ l0: j, l1: j, pos: lines[j].fullEnd, exact: true });
+        } else if (matchEditedAnchorLine(tr, lines[j])) {
+          candidates.push({ l0: j, l1: j, pos: lines[j].fullEnd, exact: false });
         }
       }
       return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
     }
     for (let j = 0; j < lines.length; j++) {
-      if (sHash(salt, lines[j].vis) === tr.lh[0] || matchEditedAnchorLine(tr, lines[j])) {
-        candidates.push({ l0: j, l1: j, pos: lines[j].start });
+      if (isTrailingSentinel(j) || !emptyLineOk(j)) continue;
+      if (sHash(salt, lines[j].vis) === tr.lh[0]) {
+        candidates.push({ l0: j, l1: j, pos: lines[j].start, exact: true });
+      } else if (matchEditedAnchorLine(tr, lines[j])) {
+        candidates.push({ l0: j, l1: j, pos: lines[j].start, exact: false });
       }
     }
     return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
@@ -686,9 +765,9 @@ export function carryTrace(tr, words, now, rep = null) {
 
   // Inline empty span inside line `l0`.
   for (let j = 0; j < lines.length; j++) {
-    if (sHash(salt, lines[j].vis) === tr.lh[0]) {
-      candidates.push({ l0: j, l1: j, pos: lines[j].start + visToRawCol(lines[j], tr.c0) });
-    }
+    if (!tr.eof && isTrailingSentinel(j)) continue;
+    if (sHash(salt, lines[j].vis) !== tr.lh[0] || !emptyLineOk(j)) continue;
+    candidates.push({ l0: j, l1: j, pos: lines[j].start + visToRawCol(lines[j], tr.c0), exact: true });
   }
   return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
 }
@@ -702,9 +781,10 @@ export function carryTraceStandsAs(tr, now, want) {
   if (!want.length) return false;
   const { lines } = parsedOf(now);
   const salt = tr.s;
-  const useSameBlock = (tr.abIn || 0) > 0 || (tr.blIn || 0) > 0;
-  const thenAbSet = new Set(useSameBlock ? tr.ab.slice(0, tr.abIn || 0) : tr.ab);
-  const thenBlSet = new Set(useSameBlock ? tr.bl.slice(0, tr.blIn || 0) : tr.bl);
+  const useAbIn = (tr.abIn || 0) > 0;
+  const useBlIn = (tr.blIn || 0) > 0;
+  const thenAbSet = new Set(useAbIn ? tr.ab.slice(0, tr.abIn) : tr.ab);
+  const thenBlSet = new Set(useBlIn ? tr.bl.slice(0, tr.blIn) : tr.bl);
   const noHood = !tr.ab.length && !tr.bl.length;
   const stopAt = () => false;
 
@@ -716,11 +796,12 @@ export function carryTraceStandsAs(tr, now, want) {
     // For a deleted line attached to end of line `j0` (want = "\n- Hair: red"), line `j0` itself must match `tr.lh[0]`.
     if (leadNl && tr.eol) {
       if (sHash(salt, lines[j0].vis) !== tr.lh[0] && !matchEditedAnchorLine(tr, lines[j0])) continue;
-      if (noHood) return true;
       const h = hoodOf(lines, j0, j1, stopAt, salt);
-      const ab = useSameBlock ? h.ab.slice(0, h.abIn) : h.ab;
-      const bl = useSameBlock ? h.bl.slice(0, h.blIn) : h.bl;
-      if (ab.some((x) => thenAbSet.has(x)) || bl.some((x) => thenBlSet.has(x)) || (!tr.ab.length && !tr.bl.length)) return true;
+      if (!tr.hadBl && h.bl.length > 0) continue;
+      if (noHood) return true;
+      const ab = useAbIn ? h.ab.slice(0, h.abIn) : h.ab;
+      const bl = useBlIn ? h.bl.slice(0, h.blIn) : h.bl;
+      if (ab.some((x) => thenAbSet.has(x)) || bl.some((x) => thenBlSet.has(x))) return true;
       continue;
     }
 
@@ -734,8 +815,8 @@ export function carryTraceStandsAs(tr, now, want) {
       if (sHash(salt, lines[j1].vis) !== tr.lh[0] && !matchEditedAnchorLine(tr, lines[j1])) continue;
       if (noHood) return true;
       const h = hoodOf(lines, j0, j1, stopAt, salt);
-      const ab = useSameBlock ? h.ab.slice(0, h.abIn) : h.ab;
-      const bl = useSameBlock ? h.bl.slice(0, h.blIn) : h.bl;
+      const ab = useAbIn ? h.ab.slice(0, h.abIn) : h.ab;
+      const bl = useBlIn ? h.bl.slice(0, h.blIn) : h.bl;
       if (ab.some((x) => thenAbSet.has(x)) || bl.some((x) => thenBlSet.has(x))) return true;
       continue;
     }
@@ -748,10 +829,12 @@ export function carryTraceStandsAs(tr, now, want) {
       const sufOk = tr.suf ? sHash(salt, lines[j0].vis.slice(vEnd)) === tr.suf : vEnd === lines[j0].vis.length;
       if (!preOk || !sufOk) continue;
     }
-    if (noHood) return true;
     const h = hoodOf(lines, j0, j1, stopAt, salt);
-    const ab = useSameBlock ? h.ab.slice(0, h.abIn) : h.ab;
-    const bl = useSameBlock ? h.bl.slice(0, h.blIn) : h.bl;
+    if (!tr.hadBl && h.bl.length > 0) continue;
+    if (!tr.hadAb && h.ab.length > 0) continue;
+    if (noHood) return true;
+    const ab = useAbIn ? h.ab.slice(0, h.abIn) : h.ab;
+    const bl = useBlIn ? h.bl.slice(0, h.blIn) : h.bl;
     if (ab.some((x) => thenAbSet.has(x)) || bl.some((x) => thenBlSet.has(x))) return true;
   }
   return false;

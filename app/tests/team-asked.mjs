@@ -966,8 +966,9 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
           else if (op === 'dupSheet') curLines.push({ id: 'nb', text: '', origin: 'new' }, ...curLines.slice(bStart, bEnd).map((l, k) => ({ id: 'd' + k, text: l.text, origin: 'new' })));
           else if (op === 'moveSheet') {
             const chunk = curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0)).filter((l) => l.text !== '');
-            if (bStart > 0 && bEnd >= lines.length) curLines.unshift(...chunk.map((l) => ({ ...l, origin: 'moved' })), { id: 'nb', text: '', origin: 'new' });
-            else curLines.push({ id: 'nb', text: '', origin: 'new' }, ...chunk.map((l) => ({ ...l, origin: 'moved' })));
+            const movedChunk = chunk.map((l) => ({ ...l, origin: l.id === targetId ? 'target' : 'moved' }));
+            if (bStart > 0 && bEnd >= lines.length) curLines.unshift(...movedChunk, { id: 'nb', text: '', origin: 'new' });
+            else curLines.push({ id: 'nb', text: '', origin: 'new' }, ...movedChunk);
           }
         }
         const nowText = curLines.map((l) => l.text).join('\n') + '\n';
