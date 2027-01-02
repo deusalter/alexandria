@@ -12,7 +12,7 @@ const browser = await launchBrowser(), pageErrors = [];
 put('broken.epub', 'this is not a book');
 
 // First what is added to an empty Library, one thing after another; beside it, what you were doing there meanwhile, and a disk that is away.
-await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboard stays on Read|a menu above|books on a disk|when the disk|what was still asked|it is not said once)/], async (check, after, early) => {
+await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboard stays on Read|a menu above|books on a disk|when the disk|a book you add|what was still asked|it is not said once)/], async (check, after, early) => {
   const srv = await startRealServer(); after(() => srv.stop());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => pageErrors.push(e.message));
   const works = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).works, queue = async () => (await (await fetch(srv.baseUrl + '/api/import', { headers: srv.headers })).json()).items;
@@ -207,6 +207,40 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
   await check('when the disk is back they go on by themselves, and the line goes', async () => {
     await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
     await waitForCondition(async () => (await works()).length === before + 30, 'they do not come', 40000); await waitForCondition(async () => !await line.isVisible(), 'the line stays');
+  });
+  await check('a book you add with none chosen is taken in hand and scrolled to, while one from outside moves nothing', async () => {
+    // Open the large shelf (~45 books) cleanly with no book chosen and move the cursor down with arrows.
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.shelf [role=option][data-cursor=true]');
+    ok(await page.locator('.shelf [aria-selected=true]').count() === 0 && await page.locator('.lib-flap').isHidden(), 'no book should be chosen on arrival');
+    await page.locator('.shelf').focus();
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    const scroller = () => page.evaluate(() => { const s = document.querySelector('.shelf'); return s.scrollHeight > s.clientHeight ? s.scrollTop : (s.querySelector('.st-case, .plain-shelf')?.scrollTop || 0); });
+    const cursorId = () => page.evaluate(() => document.querySelector('.shelf [data-cursor=true]')?.id || null);
+    const beforeCursor = await cursorId(), beforeCount = (await works()).length, beforeTop = await scroller();
+    ok(beforeCursor, 'cursor is set on the large shelf');
+
+    // A book arriving from outside (sync / another program) moves nothing and opens no panel.
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outside Arrival', author: 'Sync Hand' }), 'outside-arrival.epub');
+    await waitForCondition(async () => (await works()).length === beforeCount + 1 && await page.evaluate((n) => window.ALEXANDRIA.works.length >= n, beforeCount + 1), 'outside book did not reach the open Library', 15000);
+    await page.waitForTimeout(400);
+    ok(await page.locator('.shelf [aria-selected=true]').count() === 0 && await page.locator('.lib-flap').isHidden(), 'outside arrival must not open the panel or choose a book');
+    ok(await cursorId() === beforeCursor, `outside arrival moved cursor from ${beforeCursor} to ${await cursorId()}`);
+    ok(Math.abs((await scroller()) - beforeTop) <= 4, 'outside arrival moved the shelf scroll');
+
+    // A book added by the person (via Add / file picker) is always chosen, scrolled into view, and shown in its panel.
+    await files.setInputFiles(put('Zebra Harbour.md', words('Zebra Harbour')));
+    await waitForCondition(async () => (await page.locator('.lib-flap:not([hidden]) .lib-title').textContent().catch(() => ''))?.includes('Zebra Harbour'), 'added book panel did not open', 20000);
+    const added = await page.evaluate(() => {
+      const sel = document.querySelector('.shelf [aria-selected=true]');
+      const s = document.querySelector('.shelf'), sr = s?.getBoundingClientRect(), br = sel?.getBoundingClientRect();
+      return {
+        label: sel?.getAttribute('aria-label') || '',
+        inView: Boolean(sr && br && br.height > 10 && br.top >= sr.top - 4 && br.bottom <= sr.bottom + 4),
+      };
+    });
+    ok(added.label.includes('Zebra Harbour'), 'added book is not chosen on the shelf: ' + added.label);
+    ok(added.inView, 'added book was not scrolled into view on the large shelf');
   });
   await check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');

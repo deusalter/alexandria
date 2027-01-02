@@ -587,7 +587,7 @@ export function makeNotes(o) {
   }
 
   function over() {
-    if (dead || dragging || !o.scroller?.isConnected) return;
+    if (dead || dragging || !host.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (!s.rangeCount || s.isCollapsed) { light(null); if (!held && !bar.hidden) hide(); return; }
     if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {

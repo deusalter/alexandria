@@ -4,6 +4,7 @@ import { addingLine, chooseFiles, howMany, lost, waitsFor } from '../adding.js';
 import { A, api, canOpen, date, known, putNote, refresh } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { chapterNameAt } from '../found-headings.js';
 import { inSight, putBack } from '../in-sight.js';
 import { fold } from '../match.js';
 import { openMenu } from '../menu.js';
@@ -38,7 +39,8 @@ function lostBooks() {
   const books = new Map();
   for (const a of lost()) {
     const w = A.get(a.workId), t = known(a.textId); if (!books.has(w.id)) books.set(w.id, { key: 'yours:' + w.id, title: w.title, author: w.author, source: 'yours', matchedWorkId: w.id, items: [] });
-    books.get(w.id).items.push({ id: a.id, quote: a.quote, note: a.note, date: a.date, location: [t && (t.label || t.title), a.waits === 'twice' && 'stands twice now'].filter(Boolean).join(' · '), was: canOpen(a.textId) ? `#reader/${a.textId}?at=${a.target}` : null });
+    const chName = chapterNameAt(w, { textId: a.textId, block: a.target }, t);
+    books.get(w.id).items.push({ id: a.id, quote: a.quote, note: a.note, date: a.date, location: [chName, a.waits === 'twice' && 'stands twice now'].filter(Boolean).join(' · '), was: canOpen(a.textId) ? `#reader/${a.textId}?at=${a.target}` : null });
   }
   return [...books.values()];
 }
@@ -99,7 +101,7 @@ export function mountWaiting(page, app) {
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }
 
   async function load() {
-    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.last = got.total + lost().length; title.textContent = waitsFor();
+    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.set(got.total); title.textContent = waitsFor();
     if (gone) return;
     if (!all.length) { go('#library', { replace: true }); return; }
     const was = store.get('waitSel', null);
