@@ -139,7 +139,9 @@ function ditherTitle(h1) {
   const agPage = h1.closest('.page.memory.agents');
   const mode = agPage ? (agPage.dataset.agent || 'claude') : 'bayer';
   const { size, cell, pad } = titleMetrics();
-  const key = `${size}:${cell}:${mode}:${document.documentElement.dataset.light || 'day'}`;
+  const dpr = window.devicePixelRatio || 1;
+  const cellPx = Math.max(1, Math.round(cell * dpr)), cellCss = cellPx / dpr;
+  const key = `${size}:${cellPx}:${dpr}:${mode}:${document.documentElement.dataset.light || 'day'}`;
   if (h1.dataset.ditherKey === key && h1.querySelector('canvas')) return;
   h1.dataset.ditherKey = key;
   const fill = agPage
@@ -152,12 +154,19 @@ function ditherTitle(h1) {
     const src = document.createElement('canvas'); src.width = W; src.height = H;
     const s = src.getContext('2d'); s.font = `400 ${size}px Newsreader`; s.fillStyle = '#000'; s.textBaseline = 'alphabetic'; s.fillText(text, pad, size * .86);
     const data = s.getImageData(0, 0, W, H).data;
-    const out = document.createElement('canvas'); const dpr = devicePixelRatio || 1;
-    out.width = Math.round(W * dpr); out.height = Math.round(H * dpr); out.style.width = W + 'px'; out.style.height = H + 'px';
-    const o = out.getContext('2d'); o.scale(dpr, dpr); o.fillStyle = fill;
-    for (let y = 0, cy = 0; y < H; y += cell, cy++) for (let x = 0, cx = 0; x < W; x += cell, cx++) {
-      let a = 0, n = 0; for (let yy = y; yy < Math.min(H, y + cell); yy++) for (let xx = x; xx < Math.min(W, x + cell); xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
-      if (a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(x, y, cell, cell);
+    const cols = Math.ceil(W / cellCss), rows = Math.ceil(H / cellCss);
+    const out = document.createElement('canvas');
+    out.width = cols * cellPx; out.height = rows * cellPx;
+    out.style.width = +(out.width / dpr).toFixed(4) + 'px'; out.style.height = +(out.height / dpr).toFixed(4) + 'px';
+    const o = out.getContext('2d'); o.fillStyle = fill;
+    for (let cy = 0; cy < rows; cy++) {
+      const y0 = Math.floor(cy * cellCss), y1 = Math.min(H, Math.max(y0 + 1, Math.floor((cy + 1) * cellCss)));
+      for (let cx = 0; cx < cols; cx++) {
+        const x0 = Math.floor(cx * cellCss), x1 = Math.min(W, Math.max(x0 + 1, Math.floor((cx + 1) * cellCss)));
+        let a = 0, n = 0;
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { a += data[(yy * W + xx) * 4 + 3]; n++; }
+        if (n && a / n / 255 > screenThresh(mode, cx, cy)) o.fillRect(cx * cellPx, cy * cellPx, cellPx, cellPx);
+      }
     }
     h1.textContent = ''; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = text;
     h1.append(sr, out); if (ep) h1.append(ep);
@@ -179,7 +188,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
@@ -221,6 +230,7 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines are marked as inferred beside each machine’s name. The colour bar at the right edge prints itself as you read.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),
@@ -250,8 +260,12 @@ kit.registerTheme({
           ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const dpr = window.devicePixelRatio || 1;
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dotPx = b.h > 260 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr)), wide = plate(b.w / u, b.h / u) * u;
+          const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
+          const fit = (px) => Math.max(step, Math.round(px / step) * step);
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
+          Object.assign(c.style, { width: +(c.width * dotPx / dpr).toFixed(4) + 'px', height: +(c.height * dotPx / dpr).toFixed(4) + 'px' });
           const p = palette(night);
           const seedId = w.offered ? w.id + ' pull' : w.id;
           const hasPic = kit.hasPicture(w);

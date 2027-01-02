@@ -226,7 +226,10 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
     if (patch.expected && typeof patch.expected === 'object' && !Array.isArray(patch.expected)) {
       for (const [k, exp] of Object.entries(patch.expected)) {
         const cur = existing[k];
-        if (Array.isArray(cur) || Array.isArray(exp)) {
+        if (exp && typeof exp === 'object' && !Array.isArray(exp) && Array.isArray(exp.oneOf)) {
+          const ok = exp.oneOf.some((cand) => String(cur ?? '') === String(cand ?? ''));
+          if (!ok) throw httpError(409, 'Book details changed elsewhere.');
+        } else if (Array.isArray(cur) || Array.isArray(exp)) {
           if (JSON.stringify(cur ?? []) !== JSON.stringify(exp ?? [])) throw httpError(409, 'Book details changed elsewhere.');
         } else if (String(cur ?? '') !== String(exp ?? '')) {
           throw httpError(409, 'Book details changed elsewhere.');

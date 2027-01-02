@@ -41,6 +41,7 @@ kit.registerTheme({
   graph: 'cloisonne', outlines: true,
   reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it. In a chapter, every passage you mark opens a blossom, and a note puts out leaves.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),

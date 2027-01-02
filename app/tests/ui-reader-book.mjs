@@ -523,4 +523,53 @@ await check('fore-edge page stacks reflect book progress and onFocus reveals off
   ok(moved, 'focusing an out-of-sight block opens its sheet');
 });
 
+await check('trackpad two-finger swipe with small deltas and inertial momentum turns exactly one spread', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  const sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet);
+  const start = await sheet();
+
+  // 1. After resting > 500ms, a gentle small-delta horizontal swipe accumulates and turns once.
+  await p.waitForTimeout(500);
+  await p.evaluate(async () => {
+    const sc = document.querySelector('.page-run');
+    for (const dx of [6, 10, 14, 18, 12]) {
+      sc.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  });
+  equal(await sheet(), start + 1, 'gentle small-delta two-finger swipe turns one spread');
+
+  // 2. A brisk swipe with ~700ms decaying macOS inertial momentum turns only once (not 2-4 spreads).
+  await p.waitForTimeout(200);
+  await p.evaluate(async () => {
+    const sc = document.querySelector('.page-run');
+    const tail = [18, 42, 54, 48, 40, 34, 28, 24, 20, 17, 14, 12, 10, 9, 8, 7, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    for (const dx of tail) {
+      sc.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 18));
+    }
+  });
+  equal(await sheet(), start + 2, 'brisk swipe with long momentum tail turns exactly one spread');
+
+  // 3. Immediate reverse swipe turns back once without waiting for momentum to finish.
+  await p.evaluate(async () => {
+    const sc = document.querySelector('.page-run');
+    for (const dx of [-20, -36, -24, -12, -6]) {
+      sc.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  });
+  equal(await sheet(), start + 1, 'reverse two-finger swipe turns back one spread');
+
+  // 4. Scrolling inside #rail-here (left bar drawer) does not turn the book.
+  const atBeforeRail = await sheet();
+  await p.evaluate(() => {
+    const here = document.getElementById('rail-here');
+    if (here) here.dispatchEvent(new WheelEvent('wheel', { deltaY: 160, bubbles: true, cancelable: true }));
+  });
+  equal(await sheet(), atBeforeRail, 'wheel over #rail-here does not turn the book');
+});
+
 await t.finish();
