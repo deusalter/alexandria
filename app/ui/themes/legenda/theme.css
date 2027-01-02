@@ -961,9 +961,9 @@ html[data-nav="left"][data-theme=legenda] #head {
   background-color: var(--ground);
   border-right: 1px solid color-mix(in srgb, var(--rule) 90%, transparent);
 }
-html[data-nav="left"][data-theme=legenda] #places .place.here { color: var(--ink); background: transparent; }
-html[data-nav="left"][data-theme=legenda][data-light=night] #places .place.here { color: #F0EAE0; }
-html[data-nav="left"][data-theme=legenda] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=legenda][data-light=night] #places :is(.place, .rail-morning).here { color: #F0EAE0; }
+html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: none; }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=legenda] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: block; }
 }

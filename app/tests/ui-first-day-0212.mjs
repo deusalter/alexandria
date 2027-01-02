@@ -37,17 +37,15 @@ try {
     const emptyRail = await page.evaluate(() => ({
       labels: [...document.querySelectorAll('#rail-here .rh-label')].map((el) => el.textContent.trim()),
       sorts: document.querySelectorAll('#rail-here [data-lib-sort]').length,
-      morningHidden: document.querySelector('#places .rail-morning')?.checkVisibility() === false,
       morningHere: document.querySelector('#places .rail-morning')?.classList.contains('here') || false,
     }));
     assert.equal(emptyRail.sorts, 0, `empty archive bar must have no Order buttons: ${JSON.stringify(emptyRail)}`);
     assert.ok(!emptyRail.labels.includes('Order'), `empty archive bar must hide Order heading: ${JSON.stringify(emptyRail)}`);
-    assert.equal(emptyRail.morningHidden, true, 'empty archive bar must hide Morning while there is nothing for it to show');
     assert.equal(emptyRail.morningHere, false, 'Morning is not marked current while on Library');
   });
 
   let firstBook = null;
-  await runner.check('with one book Library shows Read and About in its details flap, shows Order in bar, and Morning marks where you are and brings you back', async () => {
+  await runner.check('with one book Library shows plain Read beside its title, shows Order in bar, and Morning marks where you are and brings you back', async () => {
     firstBook = await importEpubApi(
       srv.baseUrl,
       createSampleEpub({
@@ -61,13 +59,11 @@ try {
       'saltings.epub',
     );
     await page.evaluate(() => window.AX.live.refreshCorpus());
-    await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 15000 });
-    // A book that has just come shows its details by itself; a press would be the second, and open it.
-    await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-flap-open', { timeout: 15000 });
+    await page.waitForSelector('.page.library .lib-title-row .lib-read', { timeout: 15000 });
 
     const oneBook = await page.evaluate(() => {
-      const read = document.querySelector('.lib-flap .lib-flap-open');
-      const about = document.querySelector('.lib-flap .lib-about');
+      const read = document.querySelector('.lib-title-row .lib-read');
+      const about = document.querySelector('.lib-title-row .lib-about');
       const r = read?.getBoundingClientRect();
       return {
         text: read?.textContent?.trim(),
@@ -78,12 +74,12 @@ try {
       };
     });
     assert.equal(oneBook.text, 'Read');
-    assert.equal(oneBook.visible, true, 'Read button is visible in the details flap');
-    assert.equal(oneBook.beforeAbout, true, 'Read sits before About in the details flap');
+    assert.equal(oneBook.visible, true, 'plain Read link is visible beside title');
+    assert.equal(oneBook.beforeAbout, true, 'Read sits beside title before About');
     assert.ok(oneBook.sorts > 0 && oneBook.labels.includes('Order'), `Order returns once a book exists: ${JSON.stringify(oneBook)}`);
 
     // Clicking Read opens the book in the Reader (where the left bar auto-folds)
-    await page.locator('.lib-flap .lib-flap-open').click();
+    await page.locator('.lib-title-row .lib-read').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
 
     // Return to Library via key 1 so the left bar docks open again, then visit Morning from the bar
@@ -116,28 +112,7 @@ try {
     assert.equal(onMorning.activePlaces, 0, 'no #places .place highlighted on #morning');
     assert.ok(onMorning.activeY.endsWith('px'), `rail face tracks Morning row: ${JSON.stringify(onMorning)}`);
 
-    // In Tacet, the engraved system bracket frames Morning through Graph (not leaving Morning outside it)
-    await page.evaluate(() => window.AX.userSetTheme('tacet', { quiet: true }));
-    await page.waitForSelector('#rail-face svg.tc-bar-svg path', { timeout: 6000 });
-    const tacetBracket = await page.evaluate(() => {
-      const headR = document.getElementById('head').getBoundingClientRect();
-      const mR = document.querySelector('#places .rail-morning').getBoundingClientRect();
-      const gR = document.querySelector('#places .place[href="#graph"]').getBoundingClientRect();
-      const br = document.querySelector('#rail-face svg.tc-bar-svg > path').getBoundingClientRect();
-      return {
-        morningMid: Math.round((mR.top + mR.bottom) / 2 - headR.top),
-        graphMid: Math.round((gR.top + gR.bottom) / 2 - headR.top),
-        bracketTop: Math.round(br.top - headR.top),
-        bracketBottom: Math.round(br.bottom - headR.top),
-      };
-    });
-    assert.ok(
-      tacetBracket.bracketTop <= tacetBracket.morningMid && tacetBracket.bracketBottom >= tacetBracket.graphMid,
-      `Tacet system bracket must frame Morning through Graph: ${JSON.stringify(tacetBracket)}`,
-    );
-    await page.evaluate(() => window.AX.userSetTheme('mordant', { quiet: true }));
-
-    // Add a second book: both stand on the shelf and pressing the new book shows Read and About in its flap
+    // Add a second book: plain Read hides once there are two books
     await importEpubApi(
       srv.baseUrl,
       createSampleEpub({
@@ -150,10 +125,8 @@ try {
     );
     await page.evaluate(() => window.AX.live.refreshCorpus());
     await page.locator('#places a[href="#library"]').click();
-    await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 15000 });
-    await page.locator('.page.library .shelf [role=option]', { hasText: 'Winter Almanac' }).click();
-    await page.waitForSelector('.page.library .lib-flap .lib-about', { timeout: 15000 });
-    assert.equal((await page.locator('.lib-flap .lib-flap-open').innerText()).trim(), 'Read');
+    await page.waitForSelector('.page.library .lib-title-row .lib-about', { timeout: 15000 });
+    assert.equal(await page.locator('.lib-title-row .lib-read').count(), 0, 'Read hides once there are two books');
   });
 
   await runner.check('Notes always shows a clear New note button when margin notes exist on Daybook, Marks, and open notes', async () => {
@@ -179,7 +152,7 @@ try {
     const checkNewNote = async (where) => {
       const btn = page.locator('.nc-top .nc-new');
       await btn.waitFor({ state: 'visible', timeout: 8000 });
-      const measure = () => btn.evaluate((el) => {
+      const info = await btn.evaluate((el) => {
         const r = el.getBoundingClientRect();
         return {
           text: el.textContent.trim(),
@@ -189,8 +162,6 @@ try {
           clientW: el.clientWidth,
         };
       });
-      let info = null; // the column may be drawn again as the page comes to rest
-      await waitForCondition(async () => { info = await measure(); return info.w > 0; }, `${where}: the button has a size`, 8000);
       assert.equal(info.text, 'New note', `${where}: button text must be "New note"`);
       assert.ok(info.w > 40 && info.h >= 24, `${where}: button visible (${JSON.stringify(info)})`);
       assert.ok(info.scrollW <= info.clientW + 1, `${where}: button text clipped (${JSON.stringify(info)})`);

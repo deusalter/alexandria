@@ -947,12 +947,12 @@ html[data-nav="left"][data-theme=engine] #head {
 }
 html[data-nav="left"][data-theme=engine] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=engine] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=engine] #places .place.here { color: var(--accent); background: transparent; }
-html[data-nav="left"][data-theme=engine] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=engine] #places :is(.place, .rail-morning).here { color: var(--accent); background: transparent; }
+html[data-nav="left"][data-theme=engine] #places :is(.place, .rail-morning).here::after { display: none; }
 html[data-nav="left"][data-theme=engine] #rail-face .en-bar-glide { transition: transform 220ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=engine] #rail-face .en-bar-glide { transition: none; }
 }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=engine] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=engine] #places :is(.place, .rail-morning).here::after { display: block; }
 }
