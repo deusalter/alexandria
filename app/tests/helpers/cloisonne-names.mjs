@@ -34,7 +34,7 @@ export async function namesSuite(checks) {
     page.setDefaultTimeout(60000);
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
-    await page.goto(`${srv.baseUrl}/ui/graphs/cloisonne/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/cloisonne/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'commit' });
     const rests = () => page.waitForFunction(() => window.isReady && window.graph?.resting?.());
     await rests();
     await page.evaluate(() => document.fonts.ready);

@@ -1,6 +1,7 @@
 /* A whole book as one line, from its first page to its last, in the hand of the theme: thick where your words stand, and
    in the colour of the chapter you are at. The arrows go along it from one place to the next, a press goes to the nearest. */
 import { h, shape } from './dom.js';
+import { scale as uiScale } from './scale.js';
 import { coming, slot } from './themes.js';
 
 let hand = null; // the plain line, and how thick one is. It comes with the first line that is drawn, not with the app.
@@ -21,7 +22,7 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
   function draw(plain = false) {
     const W = el.clientWidth; if (!W) return; wide = W;
     const wait = toCome(plain); if (wait) { wait.then(() => draw(plain), () => hand && draw(true)); return; } // a theme's own line comes the first time it is asked for
-    const u = HIGH * (parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1), pad = 2 * u, X = f => pad + f * (W - 2 * pad), H = el.clientHeight;
+    const u = HIGH * (uiScale || 1), pad = 2 * u, X = f => pad + f * (W - 2 * pad), H = el.clientHeight;
     const xs = hits.flatMap(x => Array(Math.min(4, x.n || 1)).fill(X(x.f))), dens = hand.thickness(xs, Math.max((W - 2 * pad) * .0036, 1.3 * u));
     let most = 0; for (const x of xs) most = Math.max(most, dens(x));
     const gain = Math.max(1.25, Math.min(3.4, 6.2 / Math.pow(Math.max(1, most), .62))) * u, g = shape('g'), own = shape('g', { class: 'whole-own', transform: `translate(0 ${H / 2})` }); own.append(g);
@@ -56,7 +57,7 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
 /** Where you are on such a line, in the same hand: a bud, a needle, a bar. `el` stands in the middle of the line, and has no width. */
 export function handMark(el, height, plain = false) {
   const wait = !plain && coming('here'); if (wait) { wait.then(() => handMark(el, height), () => handMark(el, height, true)); return; }
-  const unit = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, g = shape('g'), bar = () => g.append(shape('path', { d: `M0 ${-height / 2}V${height / 2}`, stroke: 'currentColor', 'stroke-width': 1.5 * unit }));
+  const unit = uiScale || 1, g = shape('g'), bar = () => g.append(shape('path', { d: `M0 ${-height / 2}V${height / 2}`, stroke: 'currentColor', 'stroke-width': 1.5 * unit }));
   if (plain) bar(); else slot('here', g, { height, unit }, bar); const svg = shape('svg', { 'aria-hidden': 'true', width: 1, height: 1 }); svg.append(g); el.replaceChildren(svg);
 }
 
@@ -71,7 +72,7 @@ export function handLine(el, name, { under = [], at: places = null, size = 2.1 }
   const wait = toCome(plain); if (wait) { wait.then(() => el.isConnected && handLine(el, name, how, plain), () => hand && handLine(el, name, how, true)); return; }
   follows(el, () => handLine(el, name, how));
   const svg = shape('svg', { 'aria-hidden': 'true' }), g = shape('g'); el.querySelector('svg')?.remove(); el.append(svg); const { left, width: W, height: H } = svg.getBoundingClientRect(); if (!W) return;
-  const scale = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => b > 0 && a < W).map(([a, b]) => [Math.max(0, a), Math.min(W, b)]), // a mark stands a little out of its word
+  const scale = uiScale || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => b > 0 && a < W).map(([a, b]) => [Math.max(0, a), Math.min(W, b)]), // a mark stands a little out of its word
     hits = places ? places.map(f => f * W) : said.length ? said.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / (5 * u))); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); }).sort((a, b) => a - b) : [at - 7 * u, at, at, at + 5 * u], dens = hand.thickness(hits, 4 * u);
   g.setAttribute('transform', `translate(0 ${H / 2})`); svg.append(g);
   slot('strand', g, { from: 0, to: W, hits, half: x => Math.min(size > 2 ? 5 * u : 3.4 * u, 2.6 * u * Math.pow(dens(x), .62)), seed: seedOf(name), unit: u, kind: 'words', scale: u }, hand.yarn);

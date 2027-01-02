@@ -16,7 +16,7 @@ import { buildRealGraph, graphToTyped, GRAPH_TYPES, GRAPH_EDGE_KINDS, GRAPH_PROV
 import { importEpubBuffer } from '../server/epub.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 import { startServer } from '../server/index.mjs';
-import { createSampleEpub, launchBrowser } from './ui-harness.mjs';
+import { createSampleEpub, launchBrowser, nav } from './ui-harness.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..');
@@ -306,17 +306,16 @@ async function run() {
         page.on('pageerror', (e) => errs.push(e.message));
 
         await page.goto(`http://127.0.0.1:${srvOne.port}/ui/index.html?theme=mordant&nohint&fresh#graph`, { waitUntil: 'load' });
-        await page.waitForSelector('.gfoot-which', { timeout: 8000 });
-        await page.locator('.gfoot-which').click();
-        await page.waitForSelector('.mind-menu', { timeout: 4000 });
+        await page.waitForSelector('.page.graph .gfoot', { timeout: 8000 });
+        const labels = await nav.graphNames(page);
 
-        const menuInfo = await page.evaluate(async () => {
+        const menuInfo = await page.evaluate(async (names) => {
           const { GRAPHS } = await import('/ui/js/places/graph.js');
-          const opts = [...document.querySelectorAll('.mind-menu button')].map((b) => Object.values(GRAPHS).find((g) => g.name === b.textContent)?.id);
+          const opts = names.map((text) => Object.values(GRAPHS).find((g) => g.name === text.trim())?.id);
           const { themes } = await import('/ui/js/themes.js');
           const themeDefaults = Object.fromEntries(Object.values(themes).map((t) => [t.id, t.graph]));
           return { opts, themeDefaults };
-        });
+        }, labels);
 
         assert.deepEqual(menuInfo.opts.slice().sort(), ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
         assert.equal(Object.keys(menuInfo.themeDefaults).length, 11);

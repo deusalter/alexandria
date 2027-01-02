@@ -324,7 +324,13 @@ await Promise.all([
         seen.forEach((e, k) => { const no = e.dataset.note, ref = box(P.col.querySelector(`.fnref[data-note="${no}"]`)); if (flow.geo.spread ? (ref.left < mid) !== !i : !i) out.wrong.push(no); if (k && (box(e).top < box(seen[k - 1]).bottom || +no.slice(1) < +seen[k - 1].dataset.note.slice(1))) out.over.push(no); if (e.classList.contains('folded') && (e.scrollHeight <= e.clientHeight + 1 || Math.abs(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight) % 1 - .5) < .45)) out.cut.push(no); }); }
       return out; });
     const two = await look(); ok(two.n[0] > 2 && two.n[1] > 2, 'notes on both pages: ' + two.n); equal([two.wrong, two.over, two.cut], [[], [], []], 'two pages');
-    equal(await q.evaluate(async () => { const P = flow.active; for (const n of [1, 2, 4]) { const b = P.blocks.get('n-1:' + n), el = document.createElement('div'); el.className = 'gloss mk-agent'; el.innerHTML = '<div class="who">Agent</div><div class="gx">Words said about this line of the page.</div>'; flow.add(P, 'left', { el, anchor: b.el, block: b.b.id, agent: 'claude', kind: 'agent' }); } flow.settle(P); const e = [...P.left.children].filter((x) => x.checkVisibility()).map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top); return [e.length > 5, e.every((x, i) => !i || x.top >= e[i - 1].bottom)]; }), [true, true], 'with an agent’s words between them'); await q.evaluate(() => flow.turn(1)); await rest(q); const next = await look(); equal([next.wrong, next.over, next.cut], [[], [], []], 'the next two');
+    equal(await q.evaluate(async (fnCount) => {
+      const P = flow.active, col = P.col.getBoundingClientRect(), mid = (col.left + col.right) / 2, added = [];
+      for (const n of [1, 2, 4]) { const b = P.blocks.get('n-1:' + n), el = document.createElement('div'); el.className = 'gloss mk-agent'; el.innerHTML = '<div class="who">Agent</div><div class="gx">Words said about this line of the page.</div>'; added.push([b.el, el]); flow.add(P, 'left', { el, anchor: b.el, block: b.b.id, agent: 'claude', kind: 'agent' }); }
+      flow.settle(P);
+      const sides = [P.left, P.right].map((m) => [...m.children].filter((x) => x.checkVisibility()).map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top));
+      return [sides[0].length + sides[1].length === fnCount + 3, added.every(([b, el]) => (b.getBoundingClientRect().left < mid) === (el.parentNode === P.left)), sides.every((e) => e.every((x, i) => !i || x.top >= e[i - 1].bottom))];
+    }, two.n[0] + two.n[1]), [true, true, true], 'with an agent’s words between them'); await q.evaluate(() => flow.turn(1)); await rest(q); const next = await look(); equal([next.wrong, next.over, next.cut], [[], [], []], 'the next two');
     await q.evaluate(() => flow.setType({ turned: false })); await rest(q); const one = await look(); equal([one.n[0], one.wrong, one.over, one.cut], [0, [], [], []], 'scrolled, all on their side again');
   }),
   t.runner.check('a long footnote is whole where the margin has room for it, and says as much as fits where it has not', async () => {
@@ -386,12 +392,12 @@ await Promise.all([
     await shut(false); await q.evaluate(() => flow.unfold(flow.active)); equal([(await said()).raw, (await said()).first], [bigger.raw, bigger.first], 'set like the others'); equal((await said({ size: 20, chars: 64 })).raw, as.raw, 'and back');
   }),
   t.runner.check('words that are marked while their paragraph is set again, and no longer marked when it is set once more, change nothing in it', async () => {
-    const q = await run({ w: 900, h: 820 }, { turned: true }); await rest(q);
+    const q = await run({ w: 900, h: 580 }, { turned: true }); await rest(q);
     const raw = () => q.evaluate(() => [...flow.active.blocks.values()].filter((b) => b.el.matches('p.blk')).map((b) => b.el.textContent)), size = async (type) => { await q.evaluate((t) => flow.setType(t), type); await rest(q); };
     const mark = () => q.evaluate(() => { const all = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')); let n = 0; const cut = flow.active.kept.filter((k) => k.to > 60).map((k) => k.el); for (const el of all) { const g = (el._held || []).filter((g) => g.node === el._held[0].node && g.at > 60).at(-1), node = g?.node || (cut.includes(el) && [...el.childNodes].find((x) => x.nodeType === 3 && x.length > 60)); if (!node) continue; if (cut.includes(el)) window.cuts = (window.cuts || 0) + 1; const r = document.createRange(); r.setStart(node, 20); r.setEnd(node, 50); r.surroundContents(Object.assign(document.createElement('span'), { className: 'asked' })); n++; } return n; }), unmark = () => q.evaluate(() => { for (const m of document.querySelectorAll('.asked')) { const p = m.parentNode; m.replaceWith(...m.childNodes); p.normalize(); } });
     // Scrolled and with a ragged edge all of it is as the book has it.
     const as = { turned: false, edge: 'ragged' }, set = { turned: true, edge: 'even' }; let cuts = 0;
-    for (const n of [18, 20, 22]) {
+    for (const n of [18, 19, 20, 22]) {
       await size({ ...set, size: n }); const wide = await raw(); await size(as); const own = await raw(); ok(wide.join() !== own.join() && !/\u00A0/.test(own.join()), 'lines were led'); await size(set); equal(await raw(), wide, 'and are again');
       ok(await mark() > 3, 'some are marked'); cuts += await q.evaluate(() => window.cuts || 0); await size(as); equal(await raw(), own, 'given back while marked'); await size(set); await unmark(); await size(as); equal(await raw(), own, 'given back when no longer marked'); await size(set); equal(await raw(), wide, 'the same lines as before');
     }

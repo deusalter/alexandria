@@ -28,7 +28,7 @@ const checks = [
   }),
   () => check('the sentence is lit; paused, and Listen goes on there as long as you have not moved', async () => {
     const p = await open(); await put(p, 'The lorries', false); await hold(p, true); await p.keyboard.press('Alt+r'); await until(p, () => [...CSS.highlights.get('aloud-word')][0]?.toString() === 'lorries'); equal([await marked(p, 'aloud'), await p.evaluate(() => document.activeElement.className.includes('cm-content'))], ['The lorries came down before light.', true], 'marked; you can write');
-    equal(await p.evaluate(() => [...document.querySelectorAll('.read-foot .acts')].map((a) => [...a.children].map((b) => b.textContent))), [['Pause', 'Slower', 'Faster'], ['Find', 'Insert', 'Type']], 'the foot');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.read-foot .acts')].map((a) => [...a.children].map((b) => b.textContent))), [['Pause', 'Slower', 'Faster', '×'], ['Find', 'Insert', 'Type']], 'the foot');
     await p.keyboard.press('Alt+r'); equal((await now(p)).on, false, 'paused'); await p.keyboard.press('Alt+r'); await count(p, 2); equal((await said(p))[1], 'lorries came down before light.', 'the same word'); await p.click('.read-foot button:has-text("Pause")'); equal([(await now(p)).on, await marked(p), await marked(p, 'aloud')], [false, '', ''], 'paused');
     await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Alt+r'); await count(p, 3); ok('lorries came down before light.'.endsWith((await said(p))[2]), 'on from there: ' + (await said(p))[2]); await p.click('.read-foot button:has-text("Pause")');
     await put(p, 'It goes on.'); await p.keyboard.press('Alt+r'); await count(p, 4); equal((await said(p))[3].replace(/\s+/g, ' '), 'Second paragraph stands here .', 'at the end of a paragraph: from its beginning'); await p.click('.read-foot button:has-text("Pause")'); await put(p, 'It goe'); await p.keyboard.press('Alt+r'); await count(p, 5); equal((await said(p))[4], 'It goes on.', 'inside one: from its sentence');
@@ -79,6 +79,29 @@ const checks = [
   }),
   () => check('at the end of the draft it stops, and Listen begins again where you are; the voice stands where the type is set', async () => {
     const p = await open(3); await put(p, 'The last words.'); await p.keyboard.press('Alt+r'); await count(p, 1); await p.waitForSelector('.read-foot button:has-text("Listen")'); equal(await now(p), null, 'stopped'); await hold(p, true); await p.keyboard.press('Alt+r'); await count(p, 2); equal(await said(p), ['The last words.', 'The last words.'], 'twice'); await p.mouse.move(400, 400); await p.click('.read-foot button:has-text("Type")'); const dial = p.locator('.dial.voice'); equal([await dial.locator('.dial-v').textContent(), await dial.getAttribute('aria-valuemax')], ['David', '3'], 'nobody said in what language you write'); await p.keyboard.press('Escape'); equal([await dial.count() && await dial.isVisible(), (await now(p)).on], [false, true], 'closed, still reading');
+  }),
+  () => check('a voice without word marks keeps the sentence marked while you write, finds it again after edits, and clears when uncertain', async () => {
+    const p = await open(1, { mute: true, pace: 20 });
+    await put(p, 'The lorries', false);
+    await hold(p, true);
+    await p.keyboard.press('Alt+r');
+    await until(p, () => [...(CSS.highlights.get('aloud') || [])].some((r) => r.toString().includes('lorries')));
+    // Typing before the spoken sentence sets yours=true and shifts the sentence; without onboundary it stays marked in aloud-word
+    await p.keyboard.type('Early on. ');
+    await until(p, () => [...(CSS.highlights.get('aloud-word') || [])].map((r) => r.toString()).join('|') === 'The lorries came down before light.');
+    equal(await marked(p, 'aloud-word'), 'The lorries came down before light.', 'sentence stays marked after edit before it');
+
+    // Editing another part of the paragraph keeps the sentence marked
+    await put(p, 'Nobody spoke');
+    await p.keyboard.type(' a word');
+    await until(p, () => [...(CSS.highlights.get('aloud-word') || [])].map((r) => r.toString()).join('|') === 'The lorries came down before light.'); // the line is drawn anew a moment after the key
+
+    // Editing inside the spoken sentence makes its words uncertain -> no mark rather than a wrong one
+    await put(p, 'lorries');
+    await p.keyboard.type(' and carts');
+    await until(p, () => [...(CSS.highlights.get('aloud-word') || [])].length === 0 && [...(CSS.highlights.get('aloud') || [])].length === 0);
+    equal([await marked(p, 'aloud-word'), await marked(p, 'aloud')], ['', ''], 'uncertain sentence shows no mark');
+    await hold(p, false);
   }),
 ];
 const run = async () => { while (checks.length) await checks.shift()(); }; await Promise.all([run(), run(), run()]);

@@ -175,7 +175,17 @@ await Promise.all([
   }),
   check('the first sitting of a new manuscript, which has no version, still knows its first words', async () => {
     const b = await book(); await b.write({ 1: 'Snow came over the pass ' + words(40) }, at('09:00')); b.restart(); await b.write({ 1: 'Snow came over the pass ' + words(50) }, local('2026-11-18', '09:00'));
-    const { days, before } = await b.days(local('2026-11-18', '10:00')); equal(before, 0); deepEqual(days.map((d) => [d.day, d.written]), [[D, 45], ['2026-11-18', 10]]); ok(days[0].began.words.startsWith('Snow came over the pass')); ok(!/Snow|pass/.test(await fs.readFile(b.file(), 'utf8')), 'the file holds no words');
+    const { days, before } = await b.days(local('2026-11-18', '10:00')); equal(before, 0); deepEqual(days.map((d) => [d.day, d.written]), [[D, 45], ['2026-11-18', 10]]); ok(days[0].began.words.startsWith('Snow came over the pass')); ok(days[0].began.words.endsWith('…'), 'a longer line ends softly with an ellipsis'); equal(days[0].began.n, 1, 'still knows its chapter number'); ok(!/Snow|pass/.test(await fs.readFile(b.file(), 'utf8')), 'the file holds no words');
+  }),
+  check('dressed opening words keep their markers, do not count HTML tags as words, and end softly when cut', async () => {
+    const line = '*Ines* checked the **brass rule** against the <u>winter tide</u> while Hale set down the ==lantern== near the sea-wall, counting thirty-two paces back toward the weighbridge.';
+    const res = tally([''], [line]);
+    equal(res.added, 25, 'inline HTML tags are not counted as words');
+    ok(res.began.startsWith('*Ines* checked the **brass rule** against the <u>winter tide</u>'), 'keeps leading/closing inline signs: ' + res.began);
+    ok(res.began.endsWith('…'), 'cut line ends with ellipsis: ' + res.began);
+    const short = tally([''], ['*The* <u>gulls</u> came ==back==.']);
+    equal(short.added, 4);
+    equal(short.began, '*The* <u>gulls</u> came ==back==', 'short dressed line keeps signs without ellipsis');
   }),
   check('a target: a length, a day for it, a share for each day; none until you set it; a day gone by asks nothing', async () => {
     const b = await book({ 1: words(1000, 'old') }); equal((await b.days(at('08:00'))).target, null); await patchManuscript(b.dir, ID, { targetWords: 2000, targetDate: '2026-11-25' }); await b.write({ 1: words(1050, 'old') }, at('09:00'));

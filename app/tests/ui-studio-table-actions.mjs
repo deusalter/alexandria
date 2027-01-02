@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { nav } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -39,16 +40,18 @@ await check('Notes link without folder opens folder chooser leaf with New folder
 
   const p = await openTable(a);
   // Wait for initial notes check to finish so Notes knows no folder is attached yet
-  await p.waitForSelector('.tb-way-notes');
-  await p.click('.tb-way-notes');
+  await p.waitForSelector('.tb-way-notes', { state: 'attached' });
+  const inRail = await nav.isRailOpen(p);
+  const notesBtn = inRail ? '#rail-here .rh-studio-notes' : '.tb-way-notes';
+  await p.click(notesBtn);
   await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
-  equal(await p.getAttribute('.tb-way-notes', 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
+  equal(await p.getAttribute(notesBtn, 'aria-expanded'), 'true', 'Notes button reports expanded while leaf is open');
   ok((await p.locator('.tb-notes-leaf-item').first().textContent()).includes('Harbour Notes'), 'lists existing archive folder');
 
   // Create and attach a brand-new folder without inventing any note file
   await p.fill('.tb-new-folder-input', 'Assize Dossier');
   await p.click('.tb-new-folder-btn');
-  await p.waitForSelector('.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]');
+  await p.waitForSelector(inRail ? '#rail-here .rh-studio-notes[href*="#human-memory/f/Assize%20Dossier"]' : '.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]');
   const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
   equal(belongs.folders, ['Assize Dossier'], 'new folder attached in belongs.json');
   equal(belongs.showFirst, true, 'existing showFirst setting preserved');
@@ -199,6 +202,94 @@ await check('legacy plan with status, scenes, lines and questions is readable, u
   await pBlank.locator('.tb-open-empty-pick .tb-empty-act', { hasText: 'Plan' }).click();
   await pBlank.waitForSelector('.tb-plan-card .tb-slip-editor');
   await pBlank.close();
+});
+
+await check('Escape during a 409 plan conflict on a non-focal chapter keeps the editor and conflict notice open', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [
+      { n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, title: 'Night Watch', text: '' },
+    ],
+  });
+  const saved2 = await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Original second plan.' });
+  const rev2 = saved2.plan?.rev || saved2.rev;
+
+  const p = await openTable(a);
+  await p.locator('.tb-slot[data-n="2"] .tb-plan-edit-link').click({ force: true });
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor');
+
+  // External change advances server rev while local user edits non-focal chapter 2
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Changed elsewhere on chapter 2.', rev: rev2 });
+  await p.fill('.tb-slot[data-n="2"] .tb-slip-editor', 'My unsaved local draft on chapter 2.');
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-plan-conflict .tb-conflict-btn');
+
+  // Pressing Escape must NOT close the field or hide the conflict notice while 409 is unresolved
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(120);
+  ok(await p.locator('.tb-slot[data-n="2"] .tb-slip-editor').isVisible(), 'non-focal plan editor stays open on Escape during 409');
+  ok(await p.locator('.tb-slot[data-n="2"] .tb-plan-conflict').isVisible(), 'non-focal conflict notice stays visible on Escape during 409');
+  ok((await p.locator('.tb-slot[data-n="2"] .tb-slip-editor').inputValue()).includes('My unsaved local draft on chapter 2.'), 'unsaved local words remain in the editor');
+
+  // Resolving via Keep mine saves local words and closes the editor
+  await p.locator('.tb-slot[data-n="2"] .tb-plan-conflict .tb-conflict-btn', { hasText: 'Keep mine' }).click();
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-plan-conflict', { state: 'hidden' });
+  const final2 = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  ok(final2.plan.includes('My unsaved local draft on chapter 2.'), 'Keep mine saves non-focal chapter plan');
+  await p.close();
+});
+
+await check('dashboard plan card closes and keeps changes on a press beside, while preserving drags and 409 conflicts', async () => {
+  const a = await t.archive({
+    title: 'Press Beside Plan',
+    chapters: [
+      { n: 1, title: 'Low Water', text: 'Ines stood beside the harbour mole.' },
+      { n: 2, title: 'High Water', text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Opening note.' });
+
+  const p = await openTable(a);
+  // Focal plan card: edit, press beside on empty header space -> closes and saves.
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await p.fill('.tb-plan-card .tb-slip-editor', 'Ines checks the outer tide mark.');
+  // Drag starting inside the textarea and releasing outside does NOT close the card.
+  const taBox = await p.locator('.tb-plan-card .tb-slip-editor').boundingBox();
+  await p.mouse.move(taBox.x + 20, taBox.y + 20);
+  await p.mouse.down();
+  await p.mouse.move(taBox.x + taBox.width + 60, taBox.y + 20);
+  await p.mouse.up();
+  equal(await p.locator('.tb-plan-card .tb-slip-editor').count(), 1, 'dragging selection out of textarea keeps plan card open');
+
+  // Press beside on the dashboard header closes and keeps the edited plan.
+  const headBox = await p.locator('.tb-head').boundingBox();
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('Ines checks the outer tide mark.'), 'focal plan card closed and displays saved words');
+  await p.waitForFunction(async (url) => {
+    const r = await fetch(url).then((x) => x.json());
+    return r?.plans?.['01']?.plan?.includes('Ines checks the outer tide mark.');
+  }, `/api/manuscripts/${t.MS}/plans`);
+
+  // Spread chapter inline plan card: open, edit, press beside -> closes and keeps.
+  await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor');
+  await p.fill('.tb-slot[data-n="2"] .tb-slip-editor', 'Hale checks the northern sluice.');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor', { state: 'detached' });
+  ok((await p.locator('.tb-slot[data-n="2"]').textContent()).includes('Hale checks the northern sluice.'), 'spread plan editor closed and shows kept text');
+
+  // When a 409 conflict is shown, pressing beside keeps the editor and conflict alert open.
+  const curPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { plan: 'Changed elsewhere.', rev: curPlans.rev });
+  await p.fill('.tb-plan-card .tb-slip-editor', 'My conflicting edit.');
+  await p.waitForSelector('.tb-plan-conflict');
+  await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+  equal(await p.locator('.tb-plan-conflict').count(), 1, 'pressing beside does not dismiss an unresolved 409 conflict');
+  await p.close();
 });
 
 await t.finish();

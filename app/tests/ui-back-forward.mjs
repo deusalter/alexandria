@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -60,7 +60,7 @@ async function trailState(page) {
 
 async function stepBack(page, via = 'click') {
   const before = (await trailState(page)).at;
-  if (via === 'click') await page.locator('#back').click();
+  if (via === 'click') await nav.clickHead(page, '#back');
   else if (via === 'key') await page.keyboard.press('Alt+ArrowLeft');
   else if (via === 'mouse') await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true })));
   else if (via === 'swipe') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } })));
@@ -70,7 +70,7 @@ async function stepBack(page, via = 'click') {
 
 async function stepForward(page, via = 'click') {
   const before = (await trailState(page)).at;
-  if (via === 'click') await page.locator('#forward').click();
+  if (via === 'click') await nav.clickHead(page, '#forward');
   else if (via === 'key') await page.keyboard.press('Alt+ArrowRight');
   else if (via === 'mouse') await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 4, bubbles: true, cancelable: true })));
   else if (via === 'swipe') await page.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'forward', via: 'swipe' } })));
@@ -142,7 +142,7 @@ try {
     assert.ok(init.fw >= 28 && init.fh >= 28, `#forward too small: ${init.fw}x${init.fh}`);
     assert.notEqual(init.bColor, init.headColor, 'disabled button should be faint compared to bar ink');
 
-    // Check every theme has its own distinct glyph and exact same position across all 11 themes.
+    // Check every theme has its own distinct glyph (and consistent vertical alignment in left bar; exact position in top bar below).
     const acrossThemes = await page.evaluate(async (list) => {
       const boxes = [], glyphs = new Set();
       for (const t of list) {
@@ -151,7 +151,7 @@ try {
         await new Promise((r) => requestAnimationFrame(r));
         const b = document.getElementById('back'), f = document.getElementById('forward');
         const br = b.getBoundingClientRect(), fr = f.getBoundingClientRect();
-        boxes.push({ t, bl: Math.round(br.left), bt: Math.round(br.top), fl: Math.round(fr.left), ft: Math.round(fr.top) });
+        boxes.push({ t, bl: Math.round(br.left), bt: Math.round(br.top), fl: Math.round(fr.left), ft: Math.round(fr.top), bw: Math.round(br.width), bh: Math.round(br.height), fw: Math.round(fr.width), fh: Math.round(fr.height) });
         glyphs.add(b.querySelector('svg g').innerHTML);
       }
       await window.putOn('proof', 'night');
@@ -160,24 +160,46 @@ try {
     assert.equal(acrossThemes.uniqueGlyphs, themes.length, `Expected ${themes.length} distinct theme glyphs, got ${acrossThemes.uniqueGlyphs}`);
     const ref = acrossThemes.boxes[0];
     for (const box of acrossThemes.boxes) {
-      assert.ok(Math.abs(box.bl - ref.bl) <= 1 && Math.abs(box.bt - ref.bt) <= 1, `Back moved in ${box.t}: ${JSON.stringify(box)} vs ${JSON.stringify(ref)}`);
-      assert.ok(Math.abs(box.fl - ref.fl) <= 1 && Math.abs(box.ft - ref.ft) <= 1, `Forward moved in ${box.t}: ${JSON.stringify(box)} vs ${JSON.stringify(ref)}`);
+      assert.ok(box.bw >= 28 && box.bh >= 28 && box.fw >= 28 && box.fh >= 28, `Buttons too small in ${box.t}: ${JSON.stringify(box)}`);
+      assert.ok(Math.abs(box.bt - ref.bt) <= 1 && Math.abs(box.ft - ref.ft) <= 1, `Back/Forward top moved in ${box.t}: ${JSON.stringify(box)} vs ${JSON.stringify(ref)}`);
     }
 
-    // Narrow window: still visible, tappable, non-overlapping.
-    await page.setViewportSize({ width: 640, height: 700 });
-    await page.waitForFunction(() => document.documentElement.hasAttribute('data-lines'));
-    const narrow = await page.evaluate(() => {
+    // Top-bar placement contract: exact same position across all 11 themes, 2-line narrow bar, and macOS horizontal traffic-light offset.
+    const topPage = await ctx.newPage();
+    topPage.setDefaultTimeout(20000);
+    topPage.on('pageerror', (e) => errors.push(e.message));
+    await topPage.goto(`${srv.baseUrl}/ui/index.html?nav=top&fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load', timeout: 45000 });
+    await topPage.waitForSelector('.page.library');
+    await dressAll(topPage);
+    const topAcross = await topPage.evaluate(async (list) => {
+      const boxes = [];
+      for (const t of list) {
+        await window.putOn(t, t === 'proof' ? 'night' : 'day');
+        dispatchEvent(new Event('resize'));
+        await new Promise((r) => requestAnimationFrame(r));
+        const b = document.getElementById('back'), f = document.getElementById('forward');
+        const br = b.getBoundingClientRect(), fr = f.getBoundingClientRect();
+        boxes.push({ t, bl: Math.round(br.left), bt: Math.round(br.top), fl: Math.round(fr.left), ft: Math.round(fr.top) });
+      }
+      await window.putOn('proof', 'night');
+      return boxes;
+    }, themes);
+    const topRef = topAcross[0];
+    for (const box of topAcross) {
+      assert.ok(Math.abs(box.bl - topRef.bl) <= 1 && Math.abs(box.bt - topRef.bt) <= 1, `Top-bar Back moved in ${box.t}: ${JSON.stringify(box)} vs ${JSON.stringify(topRef)}`);
+      assert.ok(Math.abs(box.fl - topRef.fl) <= 1 && Math.abs(box.ft - topRef.ft) <= 1, `Top-bar Forward moved in ${box.t}: ${JSON.stringify(box)} vs ${JSON.stringify(topRef)}`);
+    }
+    await topPage.setViewportSize({ width: 640, height: 700 });
+    await topPage.waitForFunction(() => document.documentElement.hasAttribute('data-lines'));
+    const narrow = await topPage.evaluate(() => {
       const b = document.getElementById('back'), f = document.getElementById('forward'), mark = document.querySelector('#head .wordmark');
       const br = b.getBoundingClientRect(), fr = f.getBoundingClientRect(), mr = mark.getBoundingClientRect();
       return { bw: br.width, bh: br.height, fw: fr.width, fh: fr.height, bRight: br.right, fLeft: fr.left, fRight: fr.right, mLeft: mr.left };
     });
     assert.ok(narrow.bw >= 28 && narrow.bh >= 28 && narrow.fw >= 28 && narrow.fh >= 28, `Narrow buttons too small: ${JSON.stringify(narrow)}`);
     assert.ok(narrow.bRight <= narrow.fLeft + 1 && narrow.fRight <= narrow.mLeft + 1, `Overlap in narrow window: ${JSON.stringify(narrow)}`);
-
-    // macOS chrome simulation: clears traffic lights (>= 74px) and does not overlap wordmark.
-    await page.setViewportSize({ width: 1280, height: 800 });
-    const macBox = await page.evaluate(() => {
+    await topPage.setViewportSize({ width: 1280, height: 800 });
+    const macBox = await topPage.evaluate(() => {
       const style = document.createElement('style');
       style.id = 'test-mac-chrome';
       style.textContent = 'html.desktop-mac #head { padding-left: max(var(--edge), 84px); }';
@@ -193,6 +215,23 @@ try {
     });
     assert.ok(macBox.bLeft >= 74, `Mac #back must clear traffic lights (>= 74), got ${macBox.bLeft}`);
     assert.ok(macBox.fRight <= macBox.mLeft + 1, `Mac #forward (${macBox.fRight}) overlaps wordmark (${macBox.mLeft})`);
+    await topPage.close();
+
+    // Left-bar macOS chrome simulation: clears traffic lights vertically (padding-top) without overlapping wordmark.
+    const macLeft = await page.evaluate(() => {
+      const style = document.createElement('style');
+      style.id = 'test-mac-left';
+      style.textContent = 'html.desktop-mac[data-nav="left"] #head { padding-top: calc(var(--s-4) + 28px); }';
+      document.head.append(style);
+      document.documentElement.classList.add('desktop-mac');
+      dispatchEvent(new Event('resize'));
+      const b = document.getElementById('back').getBoundingClientRect();
+      const f = document.getElementById('forward').getBoundingClientRect();
+      document.documentElement.classList.remove('desktop-mac');
+      style.remove();
+      return { bTop: b.top, fTop: f.top };
+    });
+    assert.ok(macLeft.bTop >= 32 && macLeft.fTop >= 32, `Left-bar Mac #back/#forward must clear traffic lights vertically (>= 32), got ${JSON.stringify(macLeft)}`);
   });
 
   await runner.check('panels and drawers close with Escape and never create history steps', async () => {
@@ -284,9 +323,9 @@ try {
     assert.equal((await trailState(page)).len, lenBeforeGoto + 1, 'G + page number + Enter must count as exactly one history step');
     const page25Spot = await page.evaluate(() => AX.state.page.flow.place());
     // Verify Back immediately takes back the G page jump and Forward returns to page 25.
-    await page.locator('#back').click();
+    await nav.clickHead(page, '#back');
     await waitBookAt(page, searchSpot, 'back from G page 25 jump');
-    await page.locator('#forward').click();
+    await nav.clickHead(page, '#forward');
     await waitBookAt(page, page25Spot, 'forward to G page 25 jump');
     // Same-chapter G page jump (page 25 -> page 10) also counts as one step that Back undoes.
     const lenBeforeSame = (await trailState(page)).len;
@@ -297,7 +336,7 @@ try {
     await page.waitForSelector('.goto-line', { state: 'hidden' });
     await page.waitForFunction(() => AX.state.page?.bookPages?.position?.(AX.state.page.flow.active)?.page === 10);
     assert.equal((await trailState(page)).len, lenBeforeSame + 1, 'Same-chapter G jump must count as one history step');
-    await page.locator('#back').click();
+    await nav.clickHead(page, '#back');
     await waitBookAt(page, page25Spot, 'back from same-chapter G page 10 jump');
     await record('walden page 25 jump');
 
@@ -548,6 +587,7 @@ try {
     assert.equal((await trailState(page)).at, beforeDedup - 1, 'Simultaneous mouse button 3 + app-command must move exactly 1 step');
     // Step back forward to totalSteps so we walk cleanly from totalSteps -> 0
     await stepForward(page, 'click');
+    await page.waitForSelector('.writing-page .cm-content');
     assert.equal((await trailState(page)).at, totalSteps);
 
     // ---- Walk ALL 40 steps BACK ----
@@ -578,6 +618,8 @@ try {
         assert.ok(heading.includes('Reading') || heading.includes('Classical'), 'Opened folder restored');
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       } else if (log[target].note === 'studio ch3 line') {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'studio ch1 line') {
@@ -615,6 +657,8 @@ try {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       }
     }
 
@@ -625,6 +669,7 @@ try {
 
   await runner.check('right-click and long-press show the last ten places by name and jump directly', async () => {
     const startAt = (await trailState(page)).at;
+    await nav.show(page);
     // Right-click on #back -> opens menu with exactly 10 items
     await page.locator('#back').click({ button: 'right' });
     await page.waitForSelector('.menu-list[role="menu"]');
@@ -645,6 +690,7 @@ try {
     assert.equal((await trailState(page)).at, startAt - 6);
 
     // Long-press on #forward (> 450ms) -> opens forward menu with 6 items and does NOT also fire a single click
+    await nav.show(page);
     const fwdBox = await page.locator('#forward').boundingBox();
     await page.mouse.move(fwdBox.x + fwdBox.width / 2, fwdBox.y + fwdBox.height / 2);
     await page.mouse.down();

@@ -1,6 +1,7 @@
-// Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
-// the left, in every layout; only on a spread the book's notes to the left page stand beside it, as in a printed book. Items never overlap. When they would be pushed far from their lines, they fold instead.
-import { wordsIn } from './offsets.js';
+// Puts what stands in the margins beside the line it belongs to. On a facing-page spread, what belongs to the left page
+// stands in the left margin and what belongs to the right page stands in the right one; where the text scrolls or stands
+// on one page, yours and the book's notes stand on the right and agents on the left. Items never overlap. When they would be pushed far from their lines, they fold instead.
+import { rangeOf, wordsIn } from './offsets.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
@@ -16,10 +17,22 @@ const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; return a?.nodeType === 3 ? a.parentElement : a; };
 /** Whether the paragraph it belongs to is folded to a line by an agent (ui/js/mind/fold.js): it goes with it. */
 export const shut = (it) => !!placeOf(it)?.closest('.shut');
-const topOf = (it) => {
+const topOf = (it, view = null) => {
   if (!placeOf(it)?.isConnected || shut(it)) return null;
-  const a = (it.quote && it.anchor._text && wordsIn(it.anchor, it.quote)) || it.anchor;   // beside its words: the paragraph may have begun on the page before
-  const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
+  if (it.anchorRect) { const r = it.anchorRect(view); return r && (r.width || r.height) ? r : null; }
+  const rectsOf = (x) => { const rs = x ? [...x.getClientRects()].filter((r) => r.width || r.height) : []; return rs.length ? rs : null; };
+  const span = it.wholePage ? 12 : 1;
+  const fromStart = Number.isInteger(it.start) && it.anchor._text ? rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + span))) : null;
+  if (view && it.wholePage) {
+    const inView = (r) => r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top;
+    const on = fromStart?.find(inView) || ((!fromStart || it.open) && rectsOf(it.anchor)?.find(inView));
+    if (on) return on;
+  }
+  const rects = fromStart
+    || (it.quote && it.anchor._text && rectsOf(wordsIn(it.anchor, it.quote)))
+    || rectsOf(it.anchor);   // beside its words: the paragraph may have begun on the page before
+  if (!rects) return null;
+  return rects[0];
 };
 
 // What is folded can be opened by keyboard too.
@@ -49,7 +62,7 @@ function marginLabels(P, col, view) {
     if (r.left >= page.right - 2) out.right.push(item);
     else if (r.right <= page.left + 2) out.left.push(item);
   };
-  if (!view) {
+  if (!view && P.page.closest('.reading-host')?.classList.contains('print-pages') !== false) {
     for (const el of P.col.querySelectorAll('.leaf-no')) {
       if (getComputedStyle(el).position === 'absolute') take(el, 'leaf');
     }
@@ -93,12 +106,24 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
     // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
     if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
-    const r = topOf(it); it._ar = r;
-    it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
+    const r = topOf(it, view); it._ar = r;
+    it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
-    all[it.kind === 'book' && it._shown && view?.spread && r.left < view.middle ? 'left' : side].push(it);
+    const dest = it.fixedSide
+      ? it.fixedSide
+      : it._shown && view?.spread
+        ? (r.left < view.middle ? 'left' : 'right')
+        : (it.explain ? 'left' : side);
+    it._side = dest;
+    all[dest].push(it);
   }
   for (const side of ['left', 'right']) for (const it of all[side]) if (it.el.parentNode !== P[side]) move(P[side], it.el);
+  let no = 0, own = 0;
+  const lentOf = (side) => P.items.right
+    .filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours')
+    .map((it) => ({ it, r: topOf(it, view) }))
+    .filter(({ r }) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
+    .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
@@ -108,12 +133,24 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const shown = floating.length ? allShown.filter((it) => !it.over && !it.under) : allShown;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
-    // On a spread your notes and marks for the left page stand across the right one: a sign joins them to their words.
-    let no = 0, own = 0; for (const it of items) if (!it._shown && it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
+    // Beside its own lines a note needs no sign; signs stay where a narrow page keeps notes in a leaf, or if an item is forced across the spread.
+    for (const it of items) if (!it._shown) { if (it.el.dataset.no) delete it.el.dataset.no; const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
-    const lent = P.items[side].filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours').map((it) => ({ it, r: topOf(it, view) })).filter((x) => x.r).map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items[side].indexOf(it) }));
-    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items[side].indexOf(it)) < 0).length;
-    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own++ + before(it)) % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    const lent = lentOf(side); let sideOwn = 0, hasSign = false;
+    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items.right.indexOf(it)) < 0).length;
+    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) {
+      const far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));
+      if (far || (skipBook && it.kind === 'yours')) {
+        it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own + sideOwn++ + before(it)) % SIGNS.length] : ++no;
+        hasSign = true;
+        const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no;
+      } else {
+        if (it.el.dataset.no) delete it.el.dataset.no;
+        const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no;
+      }
+    }
+    P[side].classList.toggle('signed', hasSign);
+    own += sideOwn + lent.length;
     const measureList = (list) => list.forEach((it) => { it._h = tall(it); });
     const stackList = (list) => {
       let floor = -Infinity; for (const it of list) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; }
@@ -196,34 +233,55 @@ function drawTethers(P, body, col, view, z) {
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
   const number = (it, no, cls) => {
-    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
+    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, blockId = it.block || block?.dataset?.block || null, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
     const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls + (back ? ' back' : '')); t.setAttribute('x', back ? box.right - body.left + 10 : box.left - body.left - 10);   // where the paragraph begins
-    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
+    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => blockId && x._b === blockId && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = blockId; svg.append(t);
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
   const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
   for (const it of P.items.right) {
     if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
-    // On a spread a line from the left page would cross the right one: that note answers to a number instead. Yours have it
-    // at your mark; what comes back has no mark in this book, so it stands before the line.
-    if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') number(it, it.el.dataset.no, 'you'); continue; }
-    if (!away(it, 'right')) {
-      const y1 = it._ar.top - body.top + it._ar.height / 2, x2 = from.get(it).left - body.left - 6, y2 = high(it, 'right') + 11 * z;
-      const { tx, mx } = route('right', page.right - body.left + 8, y1, x2, y2);
-      line(tx, y1, x2, y2, it.kind === 'back' ? 'back' : 'you', mx);
+    const side = it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : null;
+    if (!side) continue;
+    const far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));
+    if (far) { if (it.kind === 'back') number(it, it.el.dataset.no, 'you'); continue; }
+    if (!away(it, side)) {
+      const box = from.get(it), y1 = it._ar.top - body.top + it._ar.height / 2, y2 = high(it, side) + 11 * z;
+      const cls = (it.kind === 'back' ? 'back' : 'you') + ' on-' + side;
+      if (side === 'right') {
+        const x2 = box.left - body.left - 6;
+        const { tx, mx } = route('right', page.right - body.left + 8, y1, x2, y2);
+        line(tx, y1, x2, y2, cls, mx);
+      } else {
+        const x1 = box.right - body.left + 6;
+        const { tx, mx } = route('left', page.left - body.left - 8, y1, x1, y2);
+        line(x1, y2, tx, y1, cls, mx);
+      }
     }
   }
-  // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
-  let no = 0; for (const it of P.items.left.filter((x) => x._shown && !x._covered).sort((a, b) => a._y - b._y)) {
-    const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
+  let no = 0;
+  for (const it of P.items.left) if (!it._shown || it._covered) it.el.querySelector('.who-no')?.remove();
+  for (const it of P.items.left.filter((x) => x._shown && !x._covered).sort((a, b) => a._y - b._y)) {
+    const side = it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : null;
+    if (!side) continue;
+    const who = it.el.querySelector('.who'), far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));
+    let mark = who?.querySelector('.who-no');
+    if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { number(it, no, 'a-' + (it.agent || '')); continue; }
     // A comparison points to the sentence under inspection without moving its list.
     const target = it.tether ? it.tether() : it._ar;
-    if (target && !it.under && !away(it, 'left')) {
-      const x1 = from.get(it).right - body.left + 6, y1 = high(it, 'left') + 12 * z, y2 = target.top - body.top + 12;
-      const { tx, mx } = route('left', page.left - body.left - 8, y2, x1, y1);
-      line(x1, y1, tx, y2, 'agent a-' + (it.agent || ''), mx);
+    if (target && !it.under && !away(it, side)) {
+      const box = from.get(it), cls = 'agent a-' + (it.agent || '') + ' on-' + side;
+      if (side === 'left') {
+        const x1 = box.right - body.left + 6, y1 = high(it, 'left') + 12 * z, y2 = target.top - body.top + 12;
+        const { tx, mx } = route('left', page.left - body.left - 8, y2, x1, y1);
+        line(x1, y1, tx, y2, cls, mx);
+      } else {
+        const y1 = target.top - body.top + 12, x2 = box.left - body.left - 6, y2 = high(it, 'right') + 12 * z;
+        const { tx, mx } = route('right', page.right - body.left + 8, y1, x2, y2);
+        line(tx, y1, x2, y2, cls, mx);
+      }
     }
   }
 }

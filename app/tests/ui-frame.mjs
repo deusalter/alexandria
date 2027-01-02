@@ -24,6 +24,7 @@ try {
   await open(page, '#library', '&theme=mordant&light=day');
 
   await runner.check('the bar says the same eight words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+    await open(page, '#library', '&nav=top&theme=mordant&light=day');
     await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
@@ -95,7 +96,7 @@ try {
       await page.setViewportSize({ width, height: 800 });
       await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
-      const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
+      const cut = await page.evaluate(() => { const card = document.querySelector('.look-lectern') || document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
       wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t} at ${width}: ${w}`));
     }
     await page.setViewportSize({ width: 600, height: 800 }); await page.emulateMedia({ forcedColors: 'active' });
@@ -117,6 +118,7 @@ try {
   });
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
+    await open(page, '#library', '&nav=top&theme=mordant&light=day');
     const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
     for (const some of steps) {
@@ -159,7 +161,7 @@ try {
   await runner.check('the bar marks where you are, and only there', async () => {
     for (const [hash, name] of [['#library', 'Library'], ['#human-memory', 'Notes'], ['#settings', 'Settings']]) {
       await open(page, hash);
-      const here = await page.locator('#head [aria-current]').allInnerTexts(); ok(here.join() === name, `${hash} marks ${here}`);
+      const here = await page.locator('#places [aria-current], #tools [aria-current]').allInnerTexts(); ok(here.join() === name, `${hash} marks ${here}`);
     }
   });
 
@@ -214,7 +216,7 @@ try {
 
   await runner.check('the bar’s buttons open what they say', async () => {
     await open(page, '#library'); await page.click('#to-search'); await page.waitForSelector('#finder:not([hidden]) input'); await page.keyboard.press('Escape');
-    await page.click('#to-settings'); await page.waitForSelector('.page.settings'); await page.click('.set-nav >> text=Archive');
+    await page.click('#to-settings'); await page.waitForSelector('.page.settings'); await page.locator('#rail-here a[href="#settings/archive"], .set-nav a[href="#settings/archive"]').first().click();
     await page.waitForFunction((dir) => document.querySelector('.set-archive > .set-lines:not(.set-wrong) .set-path')?.textContent === dir, srv.archiveDir);
     ok(/1 book/.test(await page.locator('.set-archive').innerText()), 'the archive does not say what it holds');
   });
@@ -233,8 +235,14 @@ try {
   });
 
   await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
-    await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
-    for (const part of ['agents', 'archive', 'about']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
+    await open(page, '#settings/look');
+    const navSel = await page.evaluate(() => document.documentElement.dataset.nav === 'left' ? '#rail-here' : '.set-nav');
+    await page.locator(`${navSel} .on`).focus();
+    for (const part of ['agents', 'archive', 'keys', 'about']) {
+      if (navSel === '.set-nav' && part === 'keys') continue;
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(([p, sel]) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest(sel), [part, navSel]);
+    }
     await page.click('.set-about a[href="#settings/keys"]');
     await page.locator('.set-places').getByText('Go', { exact: true }).click();
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
@@ -259,7 +267,7 @@ try {
   });
 
   await runner.check('Mordant’s stains end before the line where words begin, at every size and while the window changes', async () => {
-    const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 800 }); await open(p, '#human-memory', '&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
+    const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 800 }); await open(p, '#human-memory', '&nav=top&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
     for (const [width, height] of [[1280, 800], [1199, 800], [1024, 720], [1040, 1000], [1280, 960], [1280, 1024], [1600, 900], [1920, 1080], [2560, 1440]]) { // one page, resized, and nobody goes anywhere
       await p.setViewportSize({ width, height }); await p.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
       const { stains, edge } = await p.evaluate(() => ({ edge: document.querySelector('.wordmark').getBoundingClientRect().left, stains: [...document.querySelectorAll('.m-washes canvas')].map((c) => {
@@ -275,7 +283,7 @@ try {
   await runner.check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
     const told = [];
     for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
-      const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
+      const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&nav=top&theme=lucubration&light=night');
       const lamp = () => p.evaluate(() => document.querySelector('.luc-lamp')?.style.transform); if (place === '#library') await waitForCondition(lamp, 'no lamp'); const stood = await lamp();
       await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
       if (stood && text === '200%') await waitForCondition(async () => await lamp() !== stood, 'the lamp stays behind');   // it goes with the chosen book, which goes when the shelf is laid out again

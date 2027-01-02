@@ -21,18 +21,29 @@ import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
+const rulerOffCache = new Map();
+if (typeof document !== 'undefined' && document.fonts) {
+  document.fonts.addEventListener('loadingdone', () => rulerOffCache.clear());
+}
 /** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
     where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
-  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut); let off = null;
+  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut);
+  const offKey = font + '|' + (caps ? 1 : 0);
+  let off = null;
   const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
   return (text, px) => {
     if (!off) {
-      const say = 'The Anatomy of Melancholy, and other handsome books', at = size => {
-        const line = h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say);
-        el.append(line); const ratio = line.getBoundingClientRect().width / size / wide(say) * 1.02 || 1; line.remove(); return ratio;
-      };
-      off = [at(12) * 1.01, at(17), at(57)];
+      off = rulerOffCache.get(offKey) || null;
+      if (!off) {
+        const say = 'The Anatomy of Melancholy, and other handsome books', base = wide(say), sizes = [12, 17, 57];
+        const spans = sizes.map(size => h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say));
+        el.append(...spans);
+        const ratios = spans.map((line, i) => line.getBoundingClientRect().width / sizes[i] / base * 1.02 || 1);
+        for (const line of spans) line.remove();
+        off = [ratios[0] * 1.01, ratios[1], ratios[2]];
+        rulerOffCache.set(offKey, off);
+      }
     }
     let w = known.get(text);
     if (w == null) known.set(text, w = wide(text));
@@ -50,12 +61,28 @@ export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
 /** The largest of the sizes at which every word of a title fits a width and it takes three lines at most; a very long one is smaller. */
-export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3) {
+export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3, breakLong = false) {
   const words = title.split(/\s+/); room *= .97; // letters are cut a little differently at every size
   for (const px of sizes) {
     let x = 0, lines = 1;
     for (const w of words) { const m = measure(w, px * u), gap = .26 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
     if ((lines <= most || px < 21) && lines * px * leading * u <= height && words.every(w => measure(w, px * u) <= room)) return px * u;
+  }
+  if (breakLong) {
+    for (const px of sizes) {
+      let x = 0, lines = 1;
+      for (const w of words) {
+        const m = measure(w, px * u), gap = .26 * px * u;
+        if (m > room) {
+          if (x) { lines++; x = 0; }
+          const extra = Math.max(1, Math.ceil(m / room));
+          lines += extra - 1;
+          x = m - (extra - 1) * room;
+        } else if (x && x + gap + m > room) { lines++; x = m; }
+        else x += m + (x ? gap : 0);
+      }
+      if ((lines <= most || px < 21) && lines * px * leading * u <= height) return px * u;
+    }
   }
   return sizes.at(-1) * u;
 }
@@ -74,10 +101,13 @@ export const onBoard = (title, room, height, u, px, measure) => (px > 14 * u ? t
 export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
   // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
   const sizing = (p, look, all) => {
-    const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), own = w => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, at.sizes || sizesFor(b.w / u), at.leading, at.lines);
-    const sizes = all.map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
+    const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), list = at.sizes || sizesFor(b.w / u), least = list.at(-1) * u;
+    const fit = (w, brk) => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, list, at.leading, at.lines, brk);
+    const own = w => fit(w, at.breakLong);
+    const pool = at.each ? all.filter(w => titleOf(w).split(/\s+/).every(wd => look.measure(wd, least) <= at.wide * u * .97)) : all;
+    const sizes = (pool.length ? pool : all).map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
     look.size = w => Math.min(usual, own(w));
-    const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
+    look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
   const low = o => (ctx.close ? { least: least * .84 } : ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
@@ -138,7 +168,14 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     el.classList.toggle('lib-paired', !!p.paired);
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
   }
-  const workOf = id => now.all.find(w => w.id === id);
+  let workList = null, workById = new Map();
+  const workOf = id => {
+    if (workList !== now.all) {
+      workList = now.all;
+      workById = new Map(workList.map(w => [w.id, w]));
+    }
+    return workById.get(id);
+  };
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
