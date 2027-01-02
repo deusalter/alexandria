@@ -16,7 +16,7 @@ import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn, readThrough } from '../read.js';
 import { behind, go, readableId, readerTarget } from '../router.js';
-import { scale, textZoom } from '../scale.js';
+import { fitScale, scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
@@ -172,7 +172,7 @@ const context = (shell, { trial = false } = {}) => ({
     openQuickAsk();
   },
   A, store: trial ? trialStore : store, trial, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
-  scale: () => scale * textZoom(),
+  scale: () => { fitScale(); return scale * textZoom(); },
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',

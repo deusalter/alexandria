@@ -307,7 +307,11 @@ export function mount(host, route, ctx) {
       ? `${formatPage(pos.leftInChapter)} left in this chapter`
       : '';
     const name = top || c.range ? '' : c.title || c.label;
-    const from = trail.at(-1), fromCh = from && book.chapter(from.textId), fromLabel = fromCh && !fromCh.range ? (fromCh.label || fromCh.title || '') : '', to = from && 'Back to ' + (from.textId === from.to || !fromLabel ? 'where you were' : printed(fromLabel, book.lang)), says = to || name;
+    const from = trail.at(-1), fromCh = from && book.chapter(from.textId), fromLabel = fromCh && !fromCh.range ? (fromCh.label || fromCh.title || '') : '';
+    const normCh = (s) => String(s || '').trim().toLowerCase();
+    const repeatedFrom = Boolean(fromLabel && book.chapters.filter((x) => !x.range && normCh(x.label || x.title) === normCh(fromLabel)).length > 1);
+    const fromPg = repeatedFrom && !scan ? bookPages.placeLabel(from, usingPrintPages()) : '';
+    const to = from && 'Back to ' + (from.textId === from.to || !fromLabel ? 'where you were' : printed(fromLabel, book.lang) + (fromPg ? `, p.\u00a0${fromPg}` : '')), says = to || name;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
     if (says !== placed && to) {
