@@ -933,7 +933,14 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
   }
   const slots = slotsOf(at.c);
-  const h = keptH || (tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)), count = slots.count, rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
+  const count = slots.count, rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
+  const baseH = tall(at.w / u) * u;
+  const rowAvailH = whole ? Math.max(0, caseH / whole - air - gy) : 0;
+  const h = keptH || (
+    tight
+      ? (grow > 1 && rowAvailH > baseH ? Math.min(baseH * grow, rowAvailH) : baseH)
+      : (grow === 1 ? baseH : high(at.c, at.w, room))
+  );
   const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
   const rowH = drawn(
     whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)

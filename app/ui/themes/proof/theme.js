@@ -303,7 +303,15 @@ kit.registerTheme({
       const { h } = kit, bare = ctx.alone && !ctx.bare, coverOnly = !!ctx.coverOnly, few = !bare && !coverOnly && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
       el.classList.toggle('p-few', few);
       const beside = bare || coverOnly ? 0 : 104;
-      const plate = few ? (w, high) => Math.min(w * .44, high / 1.5) : (w, high) => Math.min(w - beside, high / 1.5);
+      const plate = few
+        ? (w, high) => Math.min(w * .44, high / 1.5)
+        : (w, high) => {
+            if (bare || coverOnly) return Math.min(w, high / 1.5);
+            const coverH = Math.max(36, high - 7);
+            const wantSlot = coverH / 1.5 * 1.16 + 3;
+            const minWords = w > 220 ? Math.max(beside, w * .42) : Math.min(beside, Math.max(84, w * .46));
+            return Math.min(w - minWords, wantSlot);
+          };
       const pagesOf = w => {
         if (w.pages > 0) return w.pages;
         if (w.spineMm > 0) return Math.round(w.spineMm * 16);
@@ -320,15 +328,15 @@ kit.registerTheme({
       };
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 14, head: few ? 10 : 7, grow: 1.25,
+        least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 8, head: few ? 10 : 2, grow: few ? 1.25 : 1.75,
         tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
         good: plate, // the larger pictures, then the wider words
         title: (w, high) => few
           ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
-          : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
+          : { wide: w - plate(w, high) - 16, high: high * .78, leading: 1.1, lines: 4, breakLong: true, keepSize: true, cssClamp: true },
         row(at, { floor, wide, runs: segs, u }) {
           if (bare || coverOnly || !wide) return;
-          const foot = Math.round(9 * u);
+          const foot = Math.round(4 * u);
           const y = Math.round(floor - foot);
           const rail = h('div', { class: 'p-rail', 'aria-hidden': 'true', style: { top: y + 'px', width: Math.ceil(wide) + 'px' } });
           for (const seg of segs || []) {
@@ -340,15 +348,15 @@ kit.registerTheme({
           const dpr = window.devicePixelRatio || 1;
           const mine = w.id.startsWith('ms-'), name = nameOf(w), slotW = plate(b.w / u, b.h / u) * u;
           const bulk = Math.max(0, Math.min(1, (Math.sqrt(pagesOf(w)) - Math.sqrt(55)) / (Math.sqrt(850) - Math.sqrt(55))));
-          const footPad = coverOnly ? 0 : Math.round(9 * u);
-          const maxEdge = coverOnly ? 0 : Math.round(Math.max(8 * u, Math.min(24 * u, slotW * .145)));
-          const thick = coverOnly ? 0 : Math.max(Math.round(3.5 * u), Math.min(maxEdge, Math.round((3.5 + bulk * 16.5) * (slotW / (145 * u)) * u)));
-          const rise = coverOnly ? 0 : Math.max(3, Math.round(thick * .44));
-          const headPad = coverOnly ? 0 : Math.round(Math.max(5 * u, Math.min(13 * u, maxEdge * .48 + 2)));
+          const footPad = coverOnly ? 0 : Math.round(4 * u);
+          const maxEdge = coverOnly ? 0 : Math.round(Math.max(6 * u, Math.min(20 * u, slotW * .13)));
+          const thick = coverOnly ? 0 : Math.max(Math.round(3.5 * u), Math.min(maxEdge, Math.round((3.5 + bulk * 15) * (slotW / (145 * u)) * u)));
+          const rise = coverOnly ? 0 : Math.max(2, Math.round(thick * .38));
+          const headPad = coverOnly ? 0 : Math.round(Math.max(2 * u, Math.min(8 * u, maxEdge * .35)));
           const mm = w.heightMm || (mine ? 232 : 212);
-          const hScale = coverOnly ? 1 : Math.max(.9, Math.min(1, .9 + ((mm - 180) / 65) * .1));
+          const hScale = coverOnly ? 1 : Math.max(.96, Math.min(1, .96 + ((mm - 180) / 65) * .04));
           const maxCoverH = coverOnly ? slotW * 1.5 : Math.max(36, b.h - footPad - headPad);
-          const maxCoverW = coverOnly ? slotW : Math.max(28, slotW - maxEdge - Math.round(3 * u));
+          const maxCoverW = coverOnly ? slotW : Math.max(28, slotW - maxEdge - Math.round(2 * u));
           const rawH = coverOnly ? slotW * 1.5 : Math.min(maxCoverH, maxCoverW * 1.5) * hScale;
           const rawW = coverOnly ? slotW : Math.min(maxCoverW, rawH / 1.5);
           // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
@@ -438,7 +446,13 @@ kit.registerTheme({
           }, vol);
           const authorText = (w.authorSort || w.author || '').split(',')[0];
           const wordsTop = b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u));
-          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
+          const titlePx = size(w);
+          const authorReserve = mine ? 0 : Math.round(20 * u);
+          const availTitleH = Math.max(titlePx * 2.25, b.h - footPad - wordsTop - authorReserve);
+          const maxLines = few ? 5 : Math.max(2, Math.min(4, Math.floor(availTitleH / (titlePx * 1.12))));
+          const titleRun = runs(name, w.lang);
+          if (!titleRun.lang) titleRun.lang = w.lang || 'en';
+          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...titleRun, style: { fontSize: titlePx + 'px', '--pf-title-lines': String(maxLines) } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

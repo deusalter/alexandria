@@ -221,6 +221,53 @@ try {
     }
   });
 
+  await runner.check('Proof covers grow to fill their row height and long words wrap across available lines instead of cutting after one line', async () => {
+    curTotal = 40;
+    curShelves = 8;
+    curSort = 'room';
+    navSeq++;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const longCorpus = corpusFor(baseCorpus, 40, 8) + `;(() => {
+      const A = ALEXANDRIA;
+      if (A.works[1]) A.works[1].title = 'The Measure of Trigonometric Portolans';
+      if (A.works[2]) A.works[2].title = 'Notes Toward Rubricated Collation Notes';
+    })();`;
+    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: longCorpus }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
+    await page.waitForSelector('.page.library .shelf .p-plate');
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const check = await page.evaluate(() => {
+      const plates = [...document.querySelectorAll('.page.library .shelf .p-plate')].map((c) => c.getBoundingClientRect());
+      const avgH = plates.reduce((s, r) => s + r.height, 0) / Math.max(1, plates.length);
+      const t1 = document.querySelector('#book-w-d-2 .p-title');
+      const t2 = document.querySelector('#book-w-d-3 .p-title');
+      const measureTitle = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.1;
+        return {
+          text: el.textContent,
+          lines: Math.round(r.height / lh),
+          hyphens: cs.hyphens,
+          wrap: cs.overflowWrap,
+          h: Math.round(r.height),
+        };
+      };
+      return { avgH: Math.round(avgH), t1: measureTitle(t1), t2: measureTitle(t2) };
+    });
+    await page.unroute('**/api/corpus.js*');
+    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
+    console.log('Proof 40b 1920 cover & title metrics:', JSON.stringify(check));
+    assert.ok(check.avgH >= 88, `Proof 1920 40b cover height should fill row (>=88px), got ${check.avgH}px`);
+    assert.ok(check.t1 && check.t1.text === 'The Measure of Trigonometric Portolans', `title must not be JS-truncated early: ${JSON.stringify(check.t1)}`);
+    assert.ok(check.t1.lines >= 2 && check.t1.lines <= 4, `long-word title should wrap across 2–4 lines: ${JSON.stringify(check.t1)}`);
+    assert.equal(check.t1.hyphens, 'auto', 'Proof titles must enable hyphens: auto');
+    assert.ok(check.t2 && check.t2.text === 'Notes Toward Rubricated Collation Notes', `second long title must not be JS-truncated early: ${JSON.stringify(check.t2)}`);
+    assert.ok(check.t2.lines >= 2 && check.t2.lines <= 4, `second long title should wrap across 2–4 lines: ${JSON.stringify(check.t2)}`);
+  });
+
   await runner.check('Mordant, Habitus, Legenda at 1280x800 and 1920x1080: short shelves share rows cleanly, no touching names, no single-thin-book orphan rows', async () => {
     for (const [theme, light] of [['mordant', 'day'], ['habitus', 'night'], ['legenda', 'night']]) {
       for (const [width, height] of [[1280, 800], [1920, 1080]]) {
