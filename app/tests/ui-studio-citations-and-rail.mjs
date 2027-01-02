@@ -141,11 +141,20 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width: 1920, height: 1080 });
 
-  // 1. Studio Desk / Front page
+  // 1. Studio Desk / Front page + Switcher (Alt+P)
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`, { timeout: 45000 });
   await p.waitForSelector('.page.studio');
   await p.waitForFunction(() => document.querySelector('.page.studio')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
   assertAllFive(await p.locator('.page.studio').textContent(), 'Studio Desk');
+
+  await p.keyboard.press('Alt+p');
+  const switcherMenu = p.locator('.tb-switcher-menu:not([hidden])');
+  if (await switcherMenu.waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)) {
+    const swText = await switcherMenu.textContent();
+    ok(!swText.includes('[@garcia') && !swText.includes('[@who'), `Switcher leaked raw citation: ${swText}`);
+    ok(swText.includes('(García Márquez, 2020, 31)'), `Switcher missing formatted citation: ${swText}`);
+    await p.keyboard.press('Escape');
+  }
 
   // 2. All projects
   await p.evaluate(() => { location.hash = '#studio/projects'; });
@@ -161,12 +170,17 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
   await searchInput.fill('Notes cite');
   await p.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
   await p.waitForFunction(() => document.querySelector('#finder')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
-  assertAllFive(await p.locator('#finder').textContent(), 'Search');
+  const finderText = await p.locator('#finder').textContent();
+  assertAllFive(finderText, 'Search');
+  ok(!finderText.includes('[@who') && !finderText.includes('[@garcia') && !finderText.includes('[@king') && !finderText.includes('[@vw') && !finderText.includes('[@ucp'), `Search leaked raw citation: ${finderText.slice(0, 500)}`);
   await p.keyboard.press('Escape');
 
-  // 4. Folder Home (notes-only project)
+  // 4. Folder Home (notes-only project): opening card + expanded note both format citations instead of blanking them
   await p.evaluate(() => { location.hash = '#studio/folder/Field%20Citations'; });
   await p.waitForSelector('.page.studio-home.is-notes-only');
+  await p.waitForFunction(() => document.querySelector('.sh-solo-sheet')?.textContent?.includes('(World Health Organization, 2020, 31)'), null, { timeout: 8000 });
+  const cardText = await p.locator('.sh-solo-sheet').first().textContent();
+  ok(!cardText.includes('[@who'), `Folder Home opening card leaked raw citation: ${cardText}`);
   const noteBtn = p.locator('.sh-folder-pane button', { hasText: 'Five Authors' }).first();
   if (!(await noteBtn.isVisible().catch(() => false))) {
     await p.locator('.sh-folder-pane .sh-folder-line').first().click();
@@ -190,12 +204,21 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
     assertAllFive(await daysEl.textContent(), 'Days');
   }
 
-  // 6. Morning page (verify replaceCitationsInText with cached index on Morning writing excerpt)
+  // 6. Morning page (verify replaceCitationsInText with cached index on Morning writing excerpt + runs() caret preservation)
   await p.evaluate(() => { location.hash = '#morning'; });
-  await p.waitForSelector('.page.morning');
-  const morningHasFive = await p.evaluate(() => document.querySelector('.page.morning')?.textContent?.includes('Notes cite') || false);
+  await p.waitForSelector('.page.morning.is-set');
+  const mRunRendered = await p.evaluate(async (sources) => {
+    const { runs } = await import('/ui/js/morning.js');
+    const { replaceCitationsInText } = await import('/ui/js/cite-plain.js');
+    const mText = 'Notes cite [@who-2020, 31][^2] and *italics* [-@king-2020, 4].';
+    return runs(mText, mText.indexOf('2020')).map((r) => (r.caret ? '|' : replaceCitationsInText(r.text, sources))).join('');
+  }, FIVE_SOURCES);
+  assert.equal(mRunRendered, 'Notes cite (World Health Organization, 2020, 31)| and italics (2020, 4).');
+  const morningText = await p.locator('.page.morning').textContent();
+  ok(!morningText.includes('[@who') && !morningText.includes('[@garcia') && !morningText.includes('[@king') && !morningText.includes('[@vw') && !morningText.includes('[@ucp'), `Morning leaked raw citation: ${morningText.slice(0, 500)}`);
+  const morningHasFive = morningText.includes('Notes cite');
   if (morningHasFive) {
-    assertAllFive(await p.locator('.page.morning').textContent(), 'Morning');
+    assertAllFive(morningText, 'Morning');
   }
 
   // 7. Live source edit without reload: editing who-2020 via API updates Studio Desk and Search immediately
