@@ -947,12 +947,36 @@ export function openLeaf(o = {}) {
       if (cur) syncMarginAside();
     });
   };
-  const onDocFocusOut = () => {
+  let pointerInLeaf = false;
+  let releaseTimer = 0;
+  const onLeafPointerDown = () => {
+    pointerInLeaf = true;
+    clearTimeout(releaseTimer);
+    const done = () => {
+      window.removeEventListener('pointerup', done, true);
+      window.removeEventListener('pointercancel', done, true);
+      clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        pointerInLeaf = false;
+        if (!isOpen || !el.isConnected || !dodgedForFocus) return;
+        if (focusedMarginItem() || el.contains(document.activeElement)) return;
+        dodgedForFocus = false;
+        place({ refit: true });
+      }, 0);
+    };
+    window.addEventListener('pointerup', done, true);
+    window.addEventListener('pointercancel', done, true);
+  };
+  el.addEventListener('pointerdown', onLeafPointerDown, true);
+
+  const onDocFocusOut = (e) => {
     if (!isOpen || !el.isConnected) return;
+    // Do not move a dodged leaf back while the pointer is pressing a control inside it or focus moves into it.
+    if (pointerInLeaf || el.contains(e?.relatedTarget) || el.contains(document.activeElement)) return;
     cancelAnimationFrame(focusRaf);
     focusRaf = requestAnimationFrame(() => {
       focusRaf = 0;
-      if (!isOpen || !el.isConnected) return;
+      if (!isOpen || !el.isConnected || pointerInLeaf || el.contains(document.activeElement)) return;
       const cur = focusedMarginItem();
       watchFocus(cur);
       if (!cur && dodgedForFocus) {
@@ -983,6 +1007,8 @@ export function openLeaf(o = {}) {
     focusRO?.disconnect();
     cancelAnimationFrame(focusRaf);
     cancelAnimationFrame(railRaf);
+    clearTimeout(releaseTimer);
+    el.removeEventListener('pointerdown', onLeafPointerDown, true);
     document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();
     headElRef?.removeEventListener('transitionend', onHeadTransition);
