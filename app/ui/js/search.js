@@ -1721,5 +1721,5 @@ function refreshResults() {
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
-on('route', () => { if (searching()) searchFor(false, true); });
+on('route', (detail) => { if (searching() && !detail?.redraw) searchFor(false, true); });
 on('place:focus', () => { if (searching()) searchFor(false, true); });
