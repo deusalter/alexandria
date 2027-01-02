@@ -221,5 +221,18 @@ try {
     assert.equal(now(urdu), urdu); assert.equal(now(kurdish), kurdish);
     const long = 'كتب الرجل إلى أخيه في المدينة البعيدة '.repeat(12); assert.equal(now(long + 'عن گوته وكتابھ'), long + 'عن گوته وكتابه', 'one foreign name does not make it Persian');
   });
+  await check('a short Arabic opening line does not flip an English PDF to right-to-left', async () => {
+    const page1 = [
+      ...line(pieces('بسم الله الرحمن الرحيم'), 420, 80),
+      { x: 80, y: 120, str: 'NOTES ON HARBOUR LAW', size: 12 },
+      { x: 80, y: 160, str: 'Chapter One', size: 18 },
+      { x: 80, y: 190, str: 'The keeper of the bridge wrote down every cart that crossed before dusk.', size: 12 },
+      { x: 80, y: 210, str: 'The river ran fast under the stone arches all autumn and through winter.', size: 12 },
+      { x: 80, y: 250, str: 'Chapter Two', size: 18 },
+      { x: 80, y: 280, str: 'In the spring the ferrymen repaired the wooden piers along the lower bend.', size: 12 },
+    ];
+    const { work } = await importPdfBuffer(dir, pdf([page1]), `ltr-with-rtl-header-${++n}.pdf`);
+    assert.equal(work.dir, 'ltr');
+  });
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(finish() ? 1 : 0);

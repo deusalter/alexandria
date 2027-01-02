@@ -150,6 +150,20 @@ const checks = [
     await p.evaluate(() => { location.hash = '#bring-in'; }); await p.waitForSelector('.bring-row'); equal(await p.locator('.bring-row.on input').inputValue(), 'Part of it 30', 'and the place is kept when you leave while it still scrolls');
     const ms = await p.evaluate(() => { const t = performance.now(); [...document.querySelectorAll('.bring-row.on button')].find((b) => b.textContent === 'Join above').click(); document.body.offsetHeight; return performance.now() - t; }); equal((await names()).length, 59, 'joined'); ok(ms < 10_000, `joined in ${Math.round(ms)} ms`);
   }),
+  () => check('the preview renders inline italics and bold without raw Markdown asterisks', async () => {
+    const { p, give } = await open();
+    await give('italics.md', '# Salt Assize\n\n## One\n\nThe harbourmaster laid his *brass divider* and **iron tally** beside the ledger.\n');
+    await p.waitForSelector('.bring-piece p em');
+    const preview = await p.evaluate(() => {
+      const pEl = document.querySelector('.bring-piece p');
+      return {
+        text: pEl.textContent,
+        em: pEl.querySelector('em')?.textContent,
+        strong: pEl.querySelector('strong')?.textContent,
+      };
+    });
+    equal(preview, { text: 'The harbourmaster laid his brass divider and iron tally beside the ledger.', em: 'brass divider', strong: 'iron tally' }, 'italics and bold rendered cleanly without asterisks');
+  }),
 ];
 try { for (const run of checks) await run(); await check('no errors on the page', () => equal(errors, [], 'errors')); }
 finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }
