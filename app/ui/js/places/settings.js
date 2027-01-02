@@ -13,7 +13,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt } from '../no-agent.js';
-import { fetchAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
+import { fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { navMode, setNavMode } from '../rail.js';
@@ -402,12 +402,13 @@ function agents(host) {
     const ctrl = h('span', { class: 'ag-ctrl' }), said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id, hidden: true }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, ctrl, said)));
     list.append(at); return { id, ctrl, said, at };
   });
-  let found = null, fresh = [], external = [], showAll = false, ownLoaded = false;
+  let found = lastKnownAgents(), probed = false, fresh = [], external = [], showAll = false, ownRefresh = null;
+  if (!found || !found.some(a => a.installed)) own.hidden = true;
   const touched = new Set(); // rows changed on this visit stay in sight so you can press back
   const moreBtn = word('Add another', async () => {
     showAll = true;
     drawRows();
-    try { found = await fetchAgents({ force: true }); } catch {}
+    try { found = await fetchAgents({ force: true }); probed = true; } catch {}
     if (list.isConnected) drawRows();
   });
   const addRow = h('div', { class: 'set-line set-agent-add', hidden: true }, h('span', { class: 'set-name' }), h('div', { class: 'set-what' }, moreBtn));
@@ -431,50 +432,95 @@ function agents(host) {
       const a = found.find(x => x.id === id) || { id, installed: false, signedIn: false };
       const onNow = taken.has(id), isNew = fresh.includes(id) && !onNow;
       if (a.installed) {
-        const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0];
+        const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed ? 'Installed' : ''])[0];
         const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
         const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
         said.classList.toggle('has-usage', Boolean(todayText));
-        said.textContent = todayText ? `${notes} · ${ver}` : notes ? `${ver}. ${notes}` : ver;
-        const toggle = h('button', {
-          type: 'button',
-          class: 'ag-use',
-          'data-agent': id,
-          'aria-pressed': String(onNow),
-          onclick: () => {
-            touched.add(id);
-            setAgentTaken(id, !onNow, found);
-            drawRows();
-            ctrl.querySelector('.ag-use')?.focus({ preventScroll: true });
-          },
-        }, h('span', { class: 'ag-mark', 'aria-hidden': 'true' }), onNow ? 'Using' : isNew ? 'Add' : 'Use');
-        const modelBtn = onNow ? h('button', {
-          type: 'button',
-          class: 'word ag-model',
-          'data-agent': id,
-          'aria-haspopup': 'menu',
-          'aria-expanded': 'false',
-          onclick: e => {
-            openModelPicker({
-              anchor: e.currentTarget,
-              agentId: id,
-              place: null,
-              agentList: found,
-              onPick: () => {
-                drawRows();
-                ctrl.querySelector('.ag-model')?.focus({ preventScroll: true });
-              },
-            });
-          },
-        }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
-        ctrl.after(said);
-        ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
+        said.textContent = todayText ? (ver ? `${notes} · ${ver}` : notes) : notes ? (ver ? `${ver}. ${notes}` : notes) : ver;
+        const label = onNow ? 'Using' : isNew ? 'Add' : 'Use';
+        let toggle = ctrl.querySelector('.ag-use');
+        if (toggle) {
+          toggle.setAttribute('aria-pressed', String(onNow));
+          if (toggle.lastChild?.nodeType === 3) {
+            if (toggle.lastChild.data !== label) toggle.lastChild.data = label;
+          } else {
+            toggle.replaceChildren(h('span', { class: 'ag-mark', 'aria-hidden': 'true' }), label);
+          }
+          let modelBtn = ctrl.querySelector('.ag-model');
+          if (onNow) {
+            const mLabel = chosenModelLabel(id, chosenModel(id, null), found);
+            if (modelBtn) {
+              if (modelBtn.textContent !== mLabel) modelBtn.textContent = mLabel;
+            } else {
+              modelBtn = h('button', {
+                type: 'button',
+                class: 'word ag-model',
+                'data-agent': id,
+                'aria-haspopup': 'menu',
+                'aria-expanded': 'false',
+                onclick: e => {
+                  openModelPicker({
+                    anchor: e.currentTarget,
+                    agentId: id,
+                    place: null,
+                    agentList: found,
+                    onPick: () => {
+                      drawRows();
+                      ctrl.querySelector('.ag-model')?.focus({ preventScroll: true });
+                    },
+                  });
+                },
+              }, mLabel);
+              ctrl.append(modelBtn);
+            }
+          } else if (modelBtn) {
+            modelBtn.remove();
+          }
+          if (ctrl.nextSibling !== said) ctrl.after(said);
+        } else {
+          toggle = h('button', {
+            type: 'button',
+            class: 'ag-use',
+            'data-agent': id,
+            'aria-pressed': String(onNow),
+            onclick: () => {
+              const now = takenIds(found).includes(id);
+              if (!now && !usableAgents(found).length) showAll = true;
+              touched.add(id);
+              setAgentTaken(id, !now, found);
+              drawRows();
+              ctrl.querySelector('.ag-use')?.focus({ preventScroll: true });
+            },
+          }, h('span', { class: 'ag-mark', 'aria-hidden': 'true' }), label);
+          const modelBtn = onNow ? h('button', {
+            type: 'button',
+            class: 'word ag-model',
+            'data-agent': id,
+            'aria-haspopup': 'menu',
+            'aria-expanded': 'false',
+            onclick: e => {
+              openModelPicker({
+                anchor: e.currentTarget,
+                agentId: id,
+                place: null,
+                agentList: found,
+                onPick: () => {
+                  drawRows();
+                  ctrl.querySelector('.ag-model')?.focus({ preventScroll: true });
+                },
+              });
+            },
+          }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
+          ctrl.after(said);
+          ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
+        }
       } else {
         said.classList.remove('has-usage');
         said.textContent = 'Not installed';
+        if (ctrl.contains(said) && Boolean(ctrl.querySelector('.ag-remove')) === onNow) return;
         const remove = onNow ? h('button', {
           type: 'button',
-          class: 'word',
+          class: 'word ag-remove',
           onclick: () => {
             touched.add(id);
             setAgentTaken(id, false, found);
@@ -487,9 +533,9 @@ function agents(host) {
     addRow.hidden = showAll || visible.length >= AGENTS.length;
     // Nobody is asked about who is not taken and here, and what you allowed before can still be taken back.
     list.dataset.here = usable.join(' ') || 'none';
-    if (!ownLoaded) {
-      ownLoaded = true;
-      ownWindows(own, rows, active => {
+    list.dataset.probed = String(probed);
+    if (!ownRefresh) {
+      ownRefresh = ownWindows(own, rows, active => {
         if (!active.length || !list.isConnected) return;
         external = active;
         drawRows();
@@ -497,13 +543,35 @@ function agents(host) {
     }
   }
 
+  if (found) drawRows();
+
+  away = comingBack(async () => {
+    if (found && found.filter(x => x.installed).length >= AGENTS.length) return;
+    try {
+      const now = await fetchAgents({ force: true });
+      if (!list.isConnected) return;
+      const prev = (found || []).filter(x => x.installed).map(x => x.id).join();
+      const next = now.filter(x => x.installed).map(x => x.id).join();
+      if (prev !== next) redraw();
+    } catch {}
+  });
   fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
+    const prevInstalled = (found || []).filter(x => x.installed).map(x => x.id).join();
+    const nextInstalled = got.filter(x => x.installed).map(x => x.id).join();
     found = got;
+    probed = true;
     fresh = newlyInstalled(got);
     if (fresh.length) markInstalledSeen(got); // offered here once, never in the way
     drawRows();
-  }).catch(e => rows.forEach(r => { r.at.hidden = false; r.ctrl.replaceChildren(); r.said.textContent = e.message; }));
+    if (prevInstalled !== nextInstalled) ownRefresh?.();
+  }).catch(e => {
+    if (!list.isConnected) return;
+    if (!found) {
+      own.hidden = true;
+      rows.forEach(r => { r.at.hidden = false; r.ctrl.replaceChildren(); r.said.textContent = e.message; });
+    }
+  });
   return () => { closeModelPicker(false); closed.stop(); went.stop(); away?.(); };
 }
 
