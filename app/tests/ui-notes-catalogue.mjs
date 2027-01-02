@@ -205,6 +205,93 @@ try {
 
     // Folders sorted by Name initially
     assert.deepEqual(check.folderNames, ['Alpha', 'Beta', 'Gamma', 'Zebra']);
+
+    // Every dated element carries a machine-readable ISO calendar date
+    const badDatetime = await page.evaluate(() => [...document.querySelectorAll('.fp-when')]
+      .map(el => el.getAttribute('datetime') || '')
+      .filter(v => !/^\d{4}-\d{2}-\d{2}$/.test(v)));
+    assert.deepEqual(badDatetime, [], 'every .fp-when should have a YYYY-MM-DD datetime attribute');
+  });
+
+  // 3b. Sub-folder overflow (+N more), newly made empty folders, and expanded loose notes surviving external arrival with focus
+  await runner.check('sub-folder overflow says more, empty folders are findable, and expanded loose list keeps rows and focus when a note arrives', async () => {
+    const now = Date.now();
+    const DAY = 86400_000;
+    // Give Alpha 8 direct sub-folders (Coast and Weather already exist; add 6 more)
+    for (let i = 1; i <= 6; i++) {
+      writeNote(root, `Alpha/Sub-${String(i).padStart(2, '0')}/Item.md`, `# Sub ${i}\n\nBody.\n`, now - (300 + i) * DAY);
+    }
+    // Create 35 loose notes older than top 4 so loose section has > 21 rows
+    for (let i = 1; i <= 35; i++) {
+      writeNote(root, `Loose-${String(i).padStart(2, '0')}.md`, `# Loose ${i}\n\nLoose body ${i}.\n`, now - (620 + i) * DAY);
+    }
+    await getJson('/api/notes/tree?sync=1');
+    await openNotes('proof', 'night');
+    await page.waitForSelector('.cat-leaf[data-folder="Alpha"] .cat-sub-more');
+
+    // Sub-folder overflow: 5 named sub-folders + "+3 more" link to Alpha
+    const subInfo = await page.evaluate(() => {
+      const leaf = document.querySelector('.cat-leaf[data-folder="Alpha"]');
+      const subs = [...leaf.querySelectorAll('.cat-sub:not(.cat-sub-more)')].map(a => a.textContent.trim());
+      const more = leaf.querySelector('.cat-sub-more');
+      return { subs, moreText: more?.textContent?.trim(), moreHref: more?.getAttribute('href') };
+    });
+    assert.equal(subInfo.subs.length, 5, 'should display 5 sub-folders: ' + JSON.stringify(subInfo));
+    assert.equal(subInfo.moreText, '+3 more', 'should report remaining sub-folders');
+    assert.equal(subInfo.moreHref, '#human-memory/f/Alpha', '+3 more should link to the folder');
+
+    // Create a brand-new empty folder from the left bar while on the catalogue: it appears live without reload
+    await page.locator('button.nc-make', { hasText: 'New folder' }).click();
+    const nameInput = page.locator('input.nc-name');
+    await nameInput.waitFor();
+    await nameInput.fill('Empty New');
+    await nameInput.press('Enter');
+    await page.waitForSelector('.cat-leaf[data-folder="Empty New"]');
+    const emptyInfo = await page.evaluate(() => {
+      const leaf = document.querySelector('.cat-leaf[data-folder="Empty New"]');
+      return {
+        name: leaf?.querySelector('.cat-dir-name')?.textContent?.trim(),
+        count: leaf?.querySelector('.cat-dir-count')?.textContent?.trim(),
+        href: leaf?.querySelector('.cat-dir-head')?.getAttribute('href'),
+      };
+    });
+    assert.deepEqual(emptyInfo, { name: 'Empty New', count: '0', href: '#human-memory/f/Empty%20New' });
+
+    // Expand loose notes beyond 21 rows, focus row #25, then write a new note externally on disk
+    const initialLoose = await page.locator('.cat-loose .cat-item').count();
+    assert.equal(initialLoose, 21, 'initial loose rows should be 21');
+    const looseMore = page.locator('.cat-loose button.cat-more');
+    await looseMore.waitFor();
+    await looseMore.click();
+    await page.waitForFunction(() => document.querySelectorAll('.cat-loose .cat-item').length >= 35);
+
+    // Focus the 25th loose note (beyond the initial 21)
+    const targetRow = page.locator('.cat-loose .cat-item').nth(24);
+    const targetHref = await targetRow.getAttribute('href');
+    await targetRow.focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('href')), targetHref, 'focus should be on row 25');
+
+    // Write a new note directly on disk so the server watcher fires `elsewhere` and redraws the catalogue
+    writeNote(root, 'Arrived Outside.md', '# Arrived Outside\n\nWritten by another program.\n', Date.now() + 5000);
+    await waitForCondition(async () => {
+      return page.evaluate(() => [...document.querySelectorAll('.cat-lead b')].some(b => b.textContent.trim() === 'Arrived Outside'));
+    }, { timeout: 15000, label: 'catalogue redraws when external note arrives' });
+
+    const after = await page.evaluate(() => ({
+      looseCount: document.querySelectorAll('.cat-loose .cat-item').length,
+      focusedHref: document.activeElement?.getAttribute?.('href') || null,
+    }));
+    must(after.looseCount >= 35, `loose list folded back after external arrival: ${after.looseCount}`);
+    assert.equal(after.focusedHref, targetHref, 'focus should remain on the expanded row after redraw');
+
+    // Clean up extra fixtures so subsequent tests (#4, #5, #6) see the original 4-folder set
+    fs.rmSync(path.join(root, 'Empty New'), { recursive: true, force: true });
+    for (let i = 1; i <= 6; i++) fs.rmSync(path.join(root, `Alpha/Sub-${String(i).padStart(2, '0')}`), { recursive: true, force: true });
+    for (let i = 1; i <= 35; i++) fs.rmSync(path.join(root, `Loose-${String(i).padStart(2, '0')}.md`), { force: true });
+    fs.rmSync(path.join(root, 'Arrived Outside.md'), { force: true });
+    await getJson('/api/notes/tree?sync=1');
+    await openNotes('proof', 'night');
+    await page.waitForSelector('.fp-cat .cat-leaf[data-folder="Alpha"]');
   });
 
   // 4. Folder order follows left bar (Name <-> Last change)

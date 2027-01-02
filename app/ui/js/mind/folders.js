@@ -2436,7 +2436,7 @@ const newFolder = (P, targetFolder = viewFolder) => {
     await api('POST', '/api/notes/folder', { path: created });
     made = created;
     forget(dir);
-    await P.redrawColumn(true);
+    await Promise.all([P.redrawColumn(true), P.redrawFolder?.()]);
   }, anchor, !dir || dir === viewFolder, () => made);
 };
 async function noteRowMenu(P, button, notePath) {
@@ -3191,6 +3191,8 @@ function when(ms) {
   const cutoff = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()).getTime();
   return dt.getFullYear() === now.getFullYear() || (ms > cutoff && ms <= now.getTime() + 86400_000) ? `${d} ${m}` : `${m} ${y}`;
 }
+const whenEl = (ms, say = ms ? when(ms) : '') =>
+  h('time', { class: 'fp-when', ...(ms ? { datetime: iso(new Date(ms)) } : {}) }, say);
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
@@ -3253,7 +3255,7 @@ export async function contents(P) {
               ondragstart: e => P.beginDrag?.(e, n.path, false),
               ondragend: () => P.endDrag?.(),
             },
-            h('span', { class: 'fp-when' }, say),
+            whenEl(n.mtimeMs, say),
             h(
               'span',
               null,
@@ -3357,9 +3359,10 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       return;
     }
   }
-  const got = await ask('/api/notes/catalogue', { sort: getSort() }).catch(() => null);
+  const looseLimit = Math.max(21, come.get('') || 21);
+  const got = await ask('/api/notes/catalogue', { sort: getSort(), looseLimit }).catch(() => null);
   if (!P.page.isConnected) return;
-  const any = (got?.total || 0) > 0;
+  const any = (got?.total || 0) > 0 || (got?.folders?.length || 0) > 0;
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
   if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
@@ -3370,28 +3373,44 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
 export async function newestNotes(P, first = null) {
   P.newest = true;
   P.col.querySelector('.nc-recent')?.remove();
-  const PER_FOLDER = 7;
+  const PER_FOLDER = 7, LOOSE_INIT = 21;
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
     if (!old || old.matches('.pa') || !getSelection().isCollapsed) return;
     const top = old.scrollTop, at = top ? spot(old, inSight(old)) : null;
     await newestNotes(P, null);
     if (P.leaf.lastElementChild === old) return;
-    const held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    const active = old.contains(document.activeElement) ? document.activeElement : null;
+    const heldHref = active?.getAttribute?.('href') || null;
+    const heldLooseMore = Boolean(active?.matches?.('.cat-loose .cat-more'));
+    const heldLooseIdx = active?.matches?.('.cat-loose .cat-item')
+      ? [...old.querySelectorAll('.cat-loose .cat-item')].indexOf(active)
+      : -1;
     old.remove();
     const now = P.leaf.firstElementChild;
     if (!putBack(now, at)) now.scrollTop = top;
-    if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
+    if (heldHref) {
+      const same = [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === heldHref);
+      if (same) same.focus({ preventScroll: true });
+      else if (heldLooseIdx >= 0) {
+        const items = now.querySelectorAll('.cat-loose .cat-item');
+        (items[Math.min(heldLooseIdx, items.length - 1)] || now.querySelector('.cat-loose .cat-more'))?.focus({ preventScroll: true });
+      }
+    } else if (heldLooseMore) {
+      (now.querySelector('.cat-loose .cat-more') || [...now.querySelectorAll('.cat-loose .cat-item')].at(-1))?.focus({ preventScroll: true });
+    }
   };
   const sortMode = getSort();
-  const cat = first || await ask('/api/notes/catalogue', { sort: sortMode, perFolder: PER_FOLDER }).catch(() => ({ total: 0, recent: [], folders: [], loose: { count: 0, remaining: 0, notes: [] } }));
+  const looseLimit = Math.max(LOOSE_INIT, come.get('') || LOOSE_INIT);
+  const cat = first || await ask('/api/notes/catalogue', { sort: sortMode, perFolder: PER_FOLDER, looseLimit }).catch(() => ({ total: 0, recent: [], folders: [], loose: { count: 0, remaining: 0, notes: [] } }));
   if (!P.page.isConnected) return;
 
   const totalNotes = cat?.total || 0;
   const leadNotes = (cat?.recent || []).filter(n => isNote(n.path));
   const leadPaths = new Set(leadNotes.map(n => n.path));
+  const foldersData = cat?.folders || [];
 
-  if (!totalNotes && !leadNotes.length) {
+  if (!totalNotes && !leadNotes.length && !foldersData.length) {
     const empty = h(
       'div',
       { class: 'fp fp-newest scroller', 'data-held': 'recent-notes' },
@@ -3412,7 +3431,7 @@ export async function newestNotes(P, first = null) {
         'span',
         { class: 'cat-meta' },
         trail ? h('span', { class: 'fp-in' }, trail) : h('span', { class: 'fp-in is-root' }),
-        say ? h('span', { class: 'fp-when' }, say) : null,
+        say ? whenEl(n.mtimeMs, say) : null,
       ),
       h('b', null, n.title || stem(n.path)),
       begins ? h('span', { class: 'fp-opening' }, begins) : null,
@@ -3426,19 +3445,21 @@ export async function newestNotes(P, first = null) {
       { class: 'fp-row cat-item', href: toNote(n.path), 'data-id': n.path },
       h('b', null, n.title || stem(n.path)),
       say ? h('i', { class: 'cat-dot', 'aria-hidden': 'true' }) : null,
-      say ? h('span', { class: 'fp-when' }, say) : null,
+      say ? whenEl(n.mtimeMs, say) : null,
     );
   };
 
-  const foldersData = (cat?.folders || []).filter(f => (f.count || 0) > 0);
-  const hasBelow = foldersData.some(f => (f.notes || []).length > 0) || (cat?.loose?.notes || []).length > 0;
+  const hasEmptyFolder = foldersData.some(f => (f.count || 0) === 0);
+  const hasBelow = foldersData.some(f => (f.notes || []).length > 0) || (cat?.loose?.notes || []).length > 0 || hasEmptyFolder;
 
   const leaves = hasBelow
     ? foldersData.map(f => {
         const shown = (f.notes || []).filter(n => isNote(n.path));
         const totalIn = f.count || shown.length;
         const more = Math.max(0, totalIn - shown.length);
-        const subs = (f.subs || []).slice(0, 5);
+        const subsAll = f.subs || [];
+        const subs = subsAll.slice(0, 5);
+        const extraSubs = Math.max(0, subsAll.length - subs.length);
         return h(
           'section',
           { class: 'cat-leaf', 'data-folder': f.path },
@@ -3456,6 +3477,8 @@ export async function newestNotes(P, first = null) {
                   i > 0 ? h('span', { class: 'cat-sep', 'aria-hidden': 'true' }, '·') : null,
                   h('a', { class: 'cat-sub', href: toFolder(s.path) }, s.name),
                 ]),
+                extraSubs > 0 ? h('span', { class: 'cat-sep', 'aria-hidden': 'true' }, '·') : null,
+                extraSubs > 0 ? h('a', { class: 'cat-sub cat-sub-more', href: toFolder(f.path) }, `+${extraSubs.toLocaleString()} more`) : null,
               )
             : null,
           shown.length ? h('div', { class: 'cat-list' }, shown.map(quietRow)) : null,
@@ -3471,6 +3494,7 @@ export async function newestNotes(P, first = null) {
   let looseSection = null;
   if (looseShown.length) {
     const flatGrid = h('div', { class: 'cat-flat' }, looseShown.map(quietRow));
+    const seenLoose = new Set([...leadPaths, ...looseShown.map(n => n.path)]);
     let shownCount = looseShown.length;
     const totalLooseRem = Math.max(looseData.remaining || 0, looseShown.length);
     let moreBtn = null;
@@ -3478,12 +3502,20 @@ export async function newestNotes(P, first = null) {
       let offset = looseData.count - (totalLooseRem - shownCount);
       moreBtn = b(`${(totalLooseRem - shownCount).toLocaleString()} more`, async e => {
         const btn = e.currentTarget;
+        const stood = flatGrid.querySelectorAll('.cat-item').length;
+        const want = Math.max(come.get('') || LOOSE_INIT, shownCount + 120);
+        come.set('', want);
         try {
           const next = await ask('/api/notes/list', { folder: '', recursive: false, kind: 'note', sort: 'updated', limit: 120, offset });
-          if (!btn.isConnected) return;
-          const added = (next?.notes || []).filter(n => isNote(n.path) && !leadPaths.has(n.path));
+          if (!btn.isConnected) {
+            if (document.activeElement === document.body) P.leaf.querySelectorAll('.cat-loose .cat-item')[stood]?.focus({ preventScroll: true });
+            return;
+          }
+          const added = (next?.notes || []).filter(n => isNote(n.path) && !seenLoose.has(n.path));
+          for (const n of added) seenLoose.add(n.path);
           offset += (next?.notes || []).length;
           shownCount += added.length;
+          come.set('', Math.max(come.get('') || LOOSE_INIT, shownCount));
           const els = added.map(quietRow);
           flatGrid.append(...els);
           const left = Math.max(0, totalLooseRem - shownCount);
@@ -3514,6 +3546,7 @@ export async function newestNotes(P, first = null) {
       : null,
     leaves.length ? h('div', { class: 'cat-grid', 'data-folders': String(leaves.length), 'aria-label': 'Folders' }, leaves) : null,
     looseSection,
+    !totalNotes && foldersData.length ? b('New note', () => newNote(P), 'main big') : null,
   );
 
   const sheet = h(
@@ -3559,7 +3592,7 @@ export async function trash(P) {
         return h(
           'div',
           { class: 'fp-row tr-row', 'data-id': t.id },
-          h('span', { class: 'fp-when' }, say),
+          whenEl(t.at, say),
           h(
             'span',
             null,

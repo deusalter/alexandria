@@ -881,11 +881,12 @@ export async function getNotesTree(
  */
 export async function getNotesCatalogue(
   archiveDir,
-  { recent = 4, perFolder = 7, sort = 'name', sync = false } = {}
+  { recent = 4, perFolder = 7, looseLimit = 21, sort = 'name', sync = false } = {}
 ) {
   const { db, folders: allFolders } = await forDisplay(archiveDir, Boolean(sync), true);
   const recentLimit = Math.max(0, Math.min(12, Number(recent) || 4));
   const folderLimit = Math.max(1, Math.min(24, Number(perFolder) || 7));
+  const looseCap = Math.max(folderLimit, Math.min(5000, Number(looseLimit) || 21));
 
   const recentRows = recentLimit
     ? db.prepare(`
@@ -936,7 +937,11 @@ export async function getNotesCatalogue(
   };
 
   for (const f of allFolders || []) {
-    if (typeof f === 'string' && f.includes('/')) noteSub(f);
+    if (typeof f !== 'string' || !f) continue;
+    const slash = f.indexOf('/');
+    const top = slash < 0 ? f : f.slice(0, slash);
+    ensureTop(top);
+    if (slash >= 0) noteSub(f);
   }
   for (const r of aggRows) {
     const f = r.folder || '';
@@ -973,7 +978,7 @@ export async function getNotesCatalogue(
         FROM ranked
         WHERE rn <= CASE WHEN top_folder = '' THEN ? ELSE ? END
         ORDER BY top_folder ASC, rn ASC
-      `).all(...recentPaths, Math.max(folderLimit, 21), folderLimit)
+      `).all(...recentPaths, looseCap, folderLimit)
     : [];
 
   const looseNotes = [];
@@ -989,8 +994,17 @@ export async function getNotesCatalogue(
     rec.subs = subs ? [...subs].sort(cmpName).map((name) => ({ path: `${top}/${name}`, name })) : [];
   }
 
-  const folders = [...byTop.values()].filter((f) => f.count > 0);
+  const folders = [...byTop.values()];
   if (sort === 'updated') {
+    const root = notesRootDir(archiveDir);
+    await Promise.all(
+      folders
+        .filter((f) => f.count === 0 && f.maxMtime === 0)
+        .map(async (f) => {
+          const st = await pathStat(path.join(root, f.path)).catch(() => null);
+          if (st?.mtimeMs) f.maxMtime = st.mtimeMs;
+        })
+    );
     folders.sort((a, b) => (b.maxMtime - a.maxMtime) || cmpName(a.name, b.name));
   } else {
     folders.sort((a, b) => cmpName(a.name, b.name));

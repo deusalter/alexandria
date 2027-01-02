@@ -34,11 +34,11 @@ try {
     equal(all.length, 7, 'notes'); ok(all.every((r) => r.stem === 2 && r.leaf !== r.bud), 'a stem and a leaf or a bud: ' + JSON.stringify(all)); equal(all.filter((r) => r.bud).map((r) => r.name), ['Names'], 'in bud');
     const much = ['Hedges', 'Clay', 'Pear', 'Compost', 'First plan'].map((name) => of(name).much); ok(much[0] === 1 && much[1] === 1 && much[2] < 1 && much[3] < much[2] && much[4] < much[3] && much[4] > 0, 'colour by age: ' + much);
     equal(of('Clay').dye, of('Compost').dye, 'one folder, one dye'); equal(new Set(['Hedges', 'Clay', 'Pear'].map((name) => of(name).dye)).size, 3, 'three folders, three dyes'); equal(of('First plan').dye, of('Hedges').dye, 'the folder itself'); await p.close();
-    // Of an earlier year the list says the month and no day: then the middle of that month is meant.
+    // Across a new year the row keeps its exact calendar date even when the printed words omit the year or the day.
     const q = await open('#human-memory/f/Garden', 'mordant', null, new Date(2028, 0, 1, 12).getTime()); await q.waitForSelector('.m-foot', { state: 'attached' });
-    equal(await q.locator('a.fp-row [data-days]').first().getAttribute('data-days'), '200', 'since the middle of June');
+    equal(await q.locator('a.fp-row [data-days]').first().getAttribute('data-days'), '195', 'exact days since 20 June of the year before');
     await q.locator('.fp-dir', { hasText: 'Trees' }).click();
-    equal(await q.locator('.fp[data-held="folder Garden/Trees"] [data-days]').first().getAttribute('data-days'), '231', 'since the middle of May'); await q.close();
+    equal(await q.locator('.fp[data-held="folder Garden/Trees"] [data-days]').first().getAttribute('data-days'), '235', 'exact days since 11 May of the year before'); await q.close();
   });
   await runner.check('nothing of it lies on a word, in three windows, and the stem goes on from row to row', async () => {
     for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 900, height: 800 }]) {

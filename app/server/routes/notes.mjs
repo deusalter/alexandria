@@ -139,8 +139,9 @@ export const routes = [
       const sort = query.get('sort') === 'updated' ? 'updated' : 'name';
       const recent = query.get('recent') ? Number(query.get('recent')) : 4;
       const perFolder = query.get('perFolder') ? Number(query.get('perFolder')) : 7;
+      const looseLimit = query.get('looseLimit') ? Number(query.get('looseLimit')) : 21;
       const sync = parseBoolParam(query.get('sync'), false);
-      const result = await getNotesCatalogue(archiveDir, { recent, perFolder, sort, sync });
+      const result = await getNotesCatalogue(archiveDir, { recent, perFolder, looseLimit, sort, sync });
       sendJson(res, 200, result);
     },
   },
