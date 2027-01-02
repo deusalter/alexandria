@@ -50,7 +50,13 @@ export function makeNotes(o) {
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, 'data-placeholder': 'Your note', spellcheck: 'true' }, m.note);
     const syncEmpty = () => words.toggleAttribute('data-empty', !words.textContent.replace(/\u200B/g, '').length);
     syncEmpty();
-    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
+    const quoteMark = () => {
+      const parts = (ranges({ ...m, textId: page.id }) || []).map((p) => ({ ...p, el: page.blocks.get(p.block)?.el })).filter((p) => p.el);
+      if (!parts.length) return;
+      if (it.leaf) it.leaf.close({ leaving: true });
+      quote({ parts, quote: m.quote });
+    };
+    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), ctx.quote ? h('button', { type: 'button', onclick: quoteMark }, 'Quote') : null, h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
     const noteRise = (top) => {
       if (!it.open || flow().type.turned || el.classList.contains('under')) return top;
       const s = o.scroller.getBoundingClientRect();

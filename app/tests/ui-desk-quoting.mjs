@@ -118,12 +118,22 @@ const checks = [
   () => check('a book that opens with the manuscript leaves the keyboard in the writing', async () => {
     const { p } = await open('Next.'); await beside(p); await p.reload(); await p.waitForSelector('.desk-beside .book .blk'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await p.waitForTimeout(400); ok(await p.evaluate(() => !!document.activeElement.closest('.cm-content')), 'in the writing, and not in the book');
   }),
-  () => check('a mark with a note, pressed in the book beside the page, shows the note, also where it stood below what you see', async () => {
-    const { a, p } = await open('A line of mine.'); await beside(p); const quote = await p.evaluate((b) => { const e = document.querySelector('.desk-beside [data-block="' + b + '"]'); return e._text.slice(0, 30); }, FIRST).catch(() => ''); ok(quote, 'the book is open at its beginning');
+  () => check('a mark with a note, pressed in the book beside the page, shows the note, also where it stood below what you see, and offers to quote it', async () => {
+    const { a, p, file } = await open('A line of mine.'); await put(p, 'of mine.'); await beside(p); const quote = await p.evaluate((b) => { const e = document.querySelector('.desk-beside [data-block="' + b + '"]'); return e._text.slice(0, 30); }, FIRST).catch(() => ''); ok(quote, 'the book is open at its beginning');
     await a.api('POST', '/api/annotations', { textId: 't-phaedrus-1', block: FIRST, start: 0, end: 30, quote, kind: 'note', note: 'Ask him about the plane tree.' }); const mark = `.desk-beside [data-block="${FIRST}"] mark.hl`, note = '.desk-beside .note.under', shownNote = '.desk-beside :is(.reference-leaf .note, .note.under)'; await p.waitForSelector(mark, { state: 'attached' }); await p.waitForSelector(note, { state: 'attached' });
     await p.evaluate((m) => { const s = document.querySelector('.desk-beside .page-run'), box = s.getBoundingClientRect(); s.scrollTop += document.querySelector(m).getClientRects()[0].top - box.bottom + 60; }, mark); await p.waitForTimeout(100); await p.evaluate((m) => document.querySelector(m).click(), mark);
     await p.waitForFunction((n) => { const el = document.querySelector(n), run = document.querySelector('.desk-beside .page-run'); if (!el || !run) return false; const r = el.getBoundingClientRect(), b = run.getBoundingClientRect(); return r.height > 0 && r.top >= b.top && r.bottom <= b.bottom && r.left >= b.left && r.right <= b.right; }, shownNote); equal((await p.textContent(shownNote + ' .nt')).trim(), 'Ask him about the plane tree.', 'your note');
+    const quoteBtn = p.locator(shownNote + ' .note-acts button', { hasText: 'Quote' });
+    ok(await quoteBtn.isVisible(), 'pressed mark with a note offers Quote');
     if (await p.locator('.desk-beside .reference-leaf').count()) { await p.keyboard.press('Escape'); await p.waitForSelector('.desk-beside .reference-leaf', { state: 'detached' }); await p.waitForSelector(note, { state: 'attached' }); await p.keyboard.press('Escape'); await p.waitForFunction(() => !!document.activeElement?.closest('.cm-content')); }
+    // Pressing the mark again and clicking Quote inserts the marked passage into the manuscript with its citation.
+    await p.evaluate((m) => document.querySelector(m).click(), mark);
+    await p.waitForSelector(shownNote + ' .note-acts button:has-text("Quote")');
+    await p.locator(shownNote + ' .note-acts button', { hasText: 'Quote' }).click();
+    await within(() => file().includes(`block="${FIRST}"`), 'quoted passage from marked note into manuscript');
+    ok(file().includes(quote.trim().slice(1, 20)), 'quoted words stand in the manuscript: ' + file());
+    await p.waitForSelector('.desk-beside .reference-leaf', { state: 'detached' });
+    await p.waitForSelector(note, { state: 'attached' });
   }),
   () => check('a bookmark in the book beside the manuscript is the book’s, and is kept', async () => {
     const { a, p } = await open('Next.'); await beside(p); await p.locator('.desk-beside .book .blk').first().click(); await p.keyboard.press('b'); await p.waitForSelector('.desk-beside .ribbon:not([hidden])');
