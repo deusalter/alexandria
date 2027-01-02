@@ -1,4 +1,5 @@
 import { pageRange } from '../js/page-range.js';
+import { headingAt, headingIndexAt, headingsOf } from '../js/found-headings.js';
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
 import { figureWords, ranges, span } from './annotation-ranges.js';
 import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
@@ -68,12 +69,30 @@ export function openBook(ctx, id) {
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', range: pageRange(t.title || t.short), label: label(t), partHeading: t.partHeading, depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     ...(t.page ? { page: t.page } : {}), ...(t.pageLabel ? { pageLabel: t.pageLabel } : {}),
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
+  const headings = headingsOf(work);
+  const textOrder = chapters.map((c) => c.id);
+  const headingIdsByText = new Map();
+  for (const hd of headings) {
+    let set = headingIdsByText.get(hd.textId);
+    if (!set) { set = new Set(); headingIdsByText.set(hd.textId, set); }
+    set.add(hd.blockId);
+  }
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
-  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q, { parted: true }); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')]));
+  const named = (q) => {
+    const re = pattern(q, { parted: true });
+    if (headings.length) {
+      return headings
+        .filter((hd) => !re || String(hd.title || '').search(re) >= 0)
+        .map((hd) => ({ id: hd.textId, textId: hd.textId, block: hd.blockId, blockId: hd.blockId, frac: hd.frac, title: hd.title, foundHeading: true }));
+    }
+    return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0);
+  };
 
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
+    const foundSet = headingIdsByText.get(textId) || null;
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
     const own = new Map();
     for (const f of notes) {
@@ -83,7 +102,13 @@ export function openBook(ctx, id) {
     }
     const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, range: pageRange(t.title || t.short), titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, range: pageRange(t.title || t.short), titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => {
+      const isFoundHead = Boolean(foundSet && foundSet.has(b.id));
+      const needsOwn = own.has(b.id);
+      const needsLang = Boolean(b.lang && written(b.lang) !== b.lang);
+      if (!isFoundHead && !needsOwn && !needsLang) return b;
+      return { ...b, ...(needsOwn && { own: own.get(b.id) }), ...(needsLang && { lang: written(b.lang) }), ...(isFoundHead && { kind: 'h', foundHeading: true }) };
+    }), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   async function load(textId, { fresh = false } = {}) {
@@ -261,7 +286,17 @@ export function openBook(ctx, id) {
     return false;
   }
 
-  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, blocksOf, blockFraction, blockPrintPage, hasPrintPages, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return {
+    work,
+    lang: written(work.lang || lang(work.language)),
+    chapters,
+    headings,
+    headingIndexAt: (place) => headingIndexAt(work, place, { textOrder, blocksOf }),
+    headingAt: (place) => headingAt(work, place, { textOrder, blocksOf }),
+    first: hit.workId ? hit.id : null,
+    load, marks, named, find, met, further, share, page, words, blocksOf, blockFraction, blockPrintPage, hasPrintPages,
+    chapter: (tid) => chapters.find((c) => c.id === tid),
+  };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).trim().replaceAll('_', '-'))[0]; } catch { return code; } };
