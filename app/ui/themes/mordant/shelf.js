@@ -27,6 +27,17 @@ export function clothOf(colour, night) {
   }
   const light = rgb(LIGHT), dark = rgb(DARK), isDark = contrast(c, dark) * 1.15 > contrast(c, light);
   for (let i = 0; i < 20 && contrast(c, isDark ? dark : light) < 5.6; i++) c = c.map((v) => (isDark ? v + (1 - v) * .06 : v * .94));
+  // Keep light day cloths visibly dyed against the #F3EDDD rag paper so no book vanishes into the ground.
+  if (isDark && lum(c) > .64) {
+    const paper = rgb(PALE);
+    const dist = Math.hypot(c[0] - paper[0], c[1] - paper[1], c[2] - paper[2]);
+    if (dist < .16 || lum(c) > .72) {
+      const target = lum(c) > .72 ? .58 : .62;
+      const scaleK = Math.max(.72, Math.sqrt(target / Math.max(.01, lum(c))));
+      c = [c[0] * scaleK, c[1] * scaleK * .97, c[2] * scaleK * .93];
+      for (let i = 0; i < 10 && contrast(c, dark) < 5.6; i++) c = c.map((v) => v + (1 - v) * .05);
+    }
+  }
   return { c, dark: isDark };
 }
 
@@ -63,21 +74,64 @@ function coverType(title, room, height, u) {
   return { px: px * u, lines };
 }
 
-/** What a binder stamps on a board: a frame, a double rule or a single one, and a sprig where the title leaves room. */
+/** What a binder stamps on a board: four antique copperplate bindings with a botanical vignette wherever the title leaves room. */
 function stamp(b, cover, colour, u) {
   const r = G.rng('board' + b.id), kind = G.hashStr(b.id) % 4, m = 22 * u, L = m, R = b.w - m * .7, T = m - b.h, B = -m, out = [];
-  const rule = (x0, y0, x1, y1, w = .9) => out.push({ ...G.line(x0, y0, x1, y1, w * u, w * .9 * u, colour), a: .55 });
+  const rule = (x0, y0, x1, y1, w = .9, a = .55) => out.push({ ...G.line(x0, y0, x1, y1, w * u, w * .9 * u, colour), a });
+  // Hinge groove beside the spine
   out.push({ ...G.line(11 * u, 3 * u - b.h, 11 * u, -3 * u, u, u, colour), a: .34 });
-  if (kind === 1) for (const [q, w] of [[0, 2.2], [6 * u, .8]]) { rule(L, T + q, R, T + q, w); rule(L, B - q, R, B - q, w); }
-  else { rule(L, T, R, T); rule(L, B, R, B); if (kind === 0) { rule(L, T, L, B); rule(R, T, R, B); } }
-  if (kind < 2 || cover.lines > 2) return out;
-  const cx = (L + R) / 2, foot = B - 58 * u, top = -b.h * .5, stem = [], sprig = [];
-  for (let i = 0; i <= 24; i++) stem.push(cx + Math.sin(i / 24 * 2.4) * 5 * u, foot - (foot - top) * i / 24, (1.8 - i / 24) * u);
-  sprig.push(G.S(new Float32Array(stem), colour));
-  const leaves = 5 + Math.floor(r() * 3);
-  for (let i = 0; i < leaves; i++) { const t = .15 + .75 * i / leaves, k = Math.floor(t * 24) * 3; for (const s of [1, -1]) sprig.push(...G.leaf(r, stem[k], stem[k + 1], -Math.PI / 2 + s * (.95 - t * .35), (24 - 12 * t) * u, { ink: colour, w: u, mis: 0 }).strokes); }
-  sprig.push(...G.leaf(r, stem[72], stem[73], -Math.PI / 2, 15 * u, { ink: colour, w: u }).strokes);
-  return [...out, ...sprig.map((s) => ({ ...s, a: .6 }))];
+  if (kind === 1) {
+    for (const [q, w] of [[0, 2.2], [6 * u, .8]]) { rule(L, T + q, R, T + q, w); rule(L, B - q, R, B - q, w); }
+  } else if (kind === 3) {
+    rule(L, T, R, T, 1.1); rule(L, B, R, B, 1.1);
+    rule(L + 4 * u, T + 5 * u, R - 4 * u, T + 5 * u, .65, .36);
+    rule(L + 4 * u, B - 5 * u, R - 4 * u, B - 5 * u, .65, .36);
+    rule(L + 4 * u, T + 5 * u, L + 4 * u, B - 5 * u, .65, .32);
+    rule(R - 4 * u, T + 5 * u, R - 4 * u, B - 5 * u, .65, .32);
+  } else {
+    rule(L, T, R, T); rule(L, B, R, B);
+    if (kind === 0) {
+      rule(L, T, L, B); rule(R, T, R, B);
+      const q = 9 * u;
+      for (const [cx, dx] of [[L, 1], [R, -1]]) for (const [cy, dy] of [[T, 1], [B, -1]]) {
+        rule(cx + dx * 4 * u, cy + dy * 4 * u, cx + dx * q, cy + dy * 4 * u, .75, .42);
+        rule(cx + dx * 4 * u, cy + dy * 4 * u, cx + dx * 4 * u, cy + dy * q, .75, .42);
+      }
+    }
+  }
+  // Open vertical band between title and author (in book coordinates where y runs from -b.h at top to 0 at foot)
+  const topY = -(b.h - (38 * u + cover.lines * cover.px * 1.14 + 14 * u));
+  const botY = -(60 * u);
+  const avail = botY - topY;
+  if (avail < 44 * u || R - L < 56 * u) return out;
+
+  const cx = (L + R) / 2, span = Math.min(avail * .84, (R - L) * .72);
+  const foot = (topY + botY) / 2 + span * .48, top = foot - span, sprig = [];
+  if (kind === 1) {
+    // Antique binder's botanical cartouche: curved double-arched leaves flanking a delicate vertical stem
+    const mid = (foot + top) / 2, rY = span * .42, leafL = Math.min(20 * u, (R - L) * .22);
+    sprig.push(G.line(cx, mid + rY, cx, mid - rY, 1.15 * u, .75 * u, colour));
+    for (const s of [-1, 1]) {
+      sprig.push(...G.leaf(r, cx + s * 2 * u, mid + rY * .32, -Math.PI / 2 + s * .72, leafL, { ink: colour, w: .9 * u, mis: 0 }).strokes);
+      sprig.push(...G.leaf(r, cx + s * 2 * u, mid - rY * .18, -Math.PI / 2 + s * .58, leafL * .82, { ink: colour, w: .85 * u, mis: 0 }).strokes);
+    }
+    sprig.push(...G.leaf(r, cx, mid - rY, -Math.PI / 2, leafL * .58, { ink: colour, w: .8 * u, mis: 0 }).strokes);
+  } else {
+    // Etched botanical sprig (paired leaves, alternating branch, or tall frond)
+    const steps = 20, stem = [];
+    const sway = (kind === 3 ? 8 : 5) * u;
+    for (let i = 0; i <= steps; i++) stem.push(cx + Math.sin(i / steps * 2.4 + kind) * sway, foot - (foot - top) * i / steps, (1.65 - i / steps * .95) * u);
+    sprig.push(G.S(new Float32Array(stem), colour));
+    const leaves = kind === 0 ? 4 : 5 + Math.floor(r() * 3);
+    const maxL = Math.min(24 * u, (R - L) * .28);
+    for (let i = 0; i < leaves; i++) {
+      const t = .18 + .68 * i / leaves, k = Math.floor(t * steps) * 3;
+      const sides = kind === 3 ? [i % 2 ? 1 : -1] : [1, -1];
+      for (const s of sides) sprig.push(...G.leaf(r, stem[k], stem[k + 1], -Math.PI / 2 + s * (.92 - t * .32), maxL * (1 - t * .45), { ink: colour, w: .95 * u, mis: 0 }).strokes);
+    }
+    sprig.push(...G.leaf(r, stem[steps * 3], stem[steps * 3 + 1], -Math.PI / 2, Math.min(14 * u, maxL * .65), { ink: colour, w: .9 * u }).strokes);
+  }
+  return [...out, ...sprig.map((s) => ({ ...s, a: .58 }))];
 }
 
 /** What you did to a book, as a plant on its top edge. Unmarked, it is a seedling; every reading is a blossom. */
@@ -130,6 +184,12 @@ function drawing(w, b, p, { u, night, small }) {
   edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
   const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : PALE;
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
+  // Subtle binder's head-and-tail raised spine bands on bound standing spines
+  if (!b.face && !b.flat && !mine && !bare && W >= 14 * u && H >= 64 * u) {
+    for (const y of [-H + 5 * u, -H + 8 * u, -8 * u, -5 * u]) {
+      strokes.push({ ...G.line(2.2 * u, y, W - 2.2 * u, y, .75 * u, .7 * u, lettering), a: .36 });
+    }
+  }
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
   if (!b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }

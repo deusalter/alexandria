@@ -179,7 +179,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (groupWideCache.size > 2000) groupWideCache.clear();
     groupWideCache.set(k, w); return w;
   }
-  let now = { ...ctx }, p = null, look = null, size = '', rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
+  let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
@@ -204,6 +204,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
 
   function layout() {
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
+    lastU = u;
     const books = now.all.map(w => {
       let leastVal = inside || hasPicture(w) ? 0 : -1;
       return {
@@ -354,8 +355,14 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); }, 90); });
+    let wait = 0, frame = 0;
+    const redraw = () => { wait = 0; frame = 0; if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    const measure = new ResizeObserver(() => {
+      if (!el.isConnected) { measure.disconnect(); return; }
+      clearTimeout(wait); cancelAnimationFrame(frame);
+      if (units() !== lastU) frame = requestAnimationFrame(redraw);
+      else wait = setTimeout(redraw, 90);
+    });
     measure.observe(el);
   });
 }

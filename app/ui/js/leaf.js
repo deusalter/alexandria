@@ -317,7 +317,9 @@ export function openLeaf(o = {}) {
         }
 
         // 2. Clear empty area on the spread with zero words underneath
-        const clearH = Math.min(naturalH, Math.max(Math.round(220 * sc), floorH));
+        const clearH = o.fullHeight
+          ? Math.min(fullCap, Math.max(naturalH, Math.round(220 * sc)))
+          : Math.min(naturalH, Math.max(Math.round(220 * sc), floorH));
         if (isSpread) {
           const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
           const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
@@ -385,24 +387,36 @@ export function openLeaf(o = {}) {
     const mid = isSpread ? hRect.left + hRect.width / 2 : 0;
     const ancOnLeft = isSpread ? (anc.left + anc.right) / 2 < mid : false;
 
-    if (o.preferMargin && isSpread) {
+    if (o.preferMargin) {
       const rects = (typeof o.marginRects === 'function' ? o.marginRects() : [])
         .filter((r) => r && r.width > 4 && r.height > 4);
-      const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
-      const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
-      const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
-      const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
-      const leftSpace = (edgeLeft - gap) - vp.left;
-      const rightSpace = vp.right - (edgeRight + gap);
       let mSide = null, mLeft = 0, mRight = 0;
-      if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
-        mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
-      } else if (!ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
-        mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-      } else if (ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
-        mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-      } else if (!ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
-        mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+      if (isSpread) {
+        const leftRects = rects.filter((r) => (r.left + r.right) / 2 < mid);
+        const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
+        const edgeLeft = leftRects.length ? Math.min(ancOnLeft ? anc.left : Infinity, ...leftRects.map((r) => r.left)) : anc.left;
+        const edgeRight = rightRects.length ? Math.max(!ancOnLeft ? anc.right : -Infinity, ...rightRects.map((r) => r.right)) : anc.right;
+        const leftSpace = (edgeLeft - gap) - vp.left;
+        const rightSpace = vp.right - (edgeRight + gap);
+        if (ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+        } else if (!ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+        } else if (ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+        } else if (!ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+        }
+      } else {
+        const edgeLeft = rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left;
+        const edgeRight = rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right;
+        const leftSpace = (edgeLeft - gap) - vp.left;
+        const rightSpace = vp.right - (edgeRight + gap);
+        if (leftSpace >= NARROW_MARGIN_W) {
+          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+        } else if (rightSpace >= NARROW_MARGIN_W) {
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+        }
       }
       if (mSide) {
         const mw = Math.round(clamp(prefW, NARROW_MARGIN_W, mRight - mLeft));
@@ -646,6 +660,7 @@ export function openLeaf(o = {}) {
   el.addEventListener('keydown', handleKey);
   const onDocKey = (e) => {
     if (!isOpen || e.defaultPrevented || el.contains(e.target)) return;
+    if (document.activeElement?.closest?.('#hand:not([hidden]), #finder:not([hidden])')) return;
     if (e.key === 'Escape') handleKey(e);
   };
 
@@ -664,9 +679,23 @@ export function openLeaf(o = {}) {
     for (const [name, fn] of waits) document.addEventListener(name, fn, true);
   };
   const onResize = () => place();
-  const railObserver = new MutationObserver(() => {
-    if (isOpen && el.isConnected) place({ refit: true });
-  });
+  let railRaf = 0;
+  const onRailChange = () => {
+    if (!isOpen || !el.isConnected) return;
+    place({ refit: true });
+    cancelAnimationFrame(railRaf);
+    railRaf = requestAnimationFrame(() => {
+      railRaf = 0;
+      if (isOpen && el.isConnected) place({ refit: true });
+    });
+  };
+  const headElRef = document.getElementById('head');
+  const onHeadTransition = (e) => {
+    if (e.target === headElRef && (e.propertyName === 'transform' || e.propertyName === 'width' || e.propertyName === 'opacity')) {
+      onRailChange();
+    }
+  };
+  const railObserver = new MutationObserver(onRailChange);
   railObserver.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-nav', 'data-rail', 'data-rail-folded', 'data-rail-peek'],
@@ -675,8 +704,9 @@ export function openLeaf(o = {}) {
   document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
-  const offRail = on('rail:layout', onResize);
-  const offNav = on('nav:changed', onResize);
+  headElRef?.addEventListener('transitionend', onHeadTransition);
+  const offRail = on('rail:layout', onRailChange);
+  const offNav = on('nav:changed', onRailChange);
 
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
@@ -685,8 +715,10 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    cancelAnimationFrame(railRaf);
     document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();
+    headElRef?.removeEventListener('transitionend', onHeadTransition);
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
     if (activeByHost.get(host) === api) activeByHost.delete(host);

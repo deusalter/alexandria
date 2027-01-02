@@ -299,7 +299,18 @@ export function hosted(g) {
     else g.zoom(times);
     wake();
   };
-  addEventListener('wheel', went, { capture: true, passive: true });
+  document.documentElement.style.overscrollBehavior = 'none';
+  if (document.body) document.body.style.overscrollBehavior = 'none';
+  addEventListener('wheel', e => {
+    if (e.ctrlKey || (e.deltaY !== 0 && Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15)) went();
+  }, { capture: true, passive: true });
+  addEventListener('wheel', e => {
+    if (!e.ctrlKey || e.defaultPrevented) return;
+    e.preventDefault();
+    if (!e.deltaY) return;
+    const step = Math.max(-0.35, Math.min(0.35, -e.deltaY * 0.009));
+    zoomNear(Math.exp(step), e.clientX, e.clientY);
+  }, { passive: false });
   addEventListener(
     'pointerdown',
     e => {

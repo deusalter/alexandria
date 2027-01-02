@@ -45,7 +45,6 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishAllRenames },
@@ -54,7 +53,6 @@ const [
   import('./archive.mjs'),
   import('./events.mjs'),
   import('./sync/engine.mjs'),
-  import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
   import('./manuscripts/draft.mjs'),
@@ -82,9 +80,16 @@ const DEFERRED_ROUTE_HINTS = [
   ['/api/notes', 'notes.mjs'],
   ['/api/templates', 'notes.mjs'],
   ['/api/manuscripts', 'manuscripts.mjs'],
+  ['/api/manuscripts', 'asked.mjs'],
   ['/api/studio', 'manuscripts.mjs'],
+  ['/api/studio/notes', 'asked.mjs'],
   ['/api/search', 'search.mjs'],
   ['/api/graph', 'graph.mjs'],
+  ['/api/errands', 'errands.mjs'],
+  ['/api/two', 'two.mjs'],
+  ['/api/agents', 'agents.mjs'],
+  ['/api/conversations', 'agents.mjs'],
+  ['/api/import', 'import.mjs'],
 ];
 
 async function hasPath(p) {
@@ -171,8 +176,10 @@ const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/r
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/graph/sight') return []; // a cached preview, never part of the index
+  if (pathname === '/api/reading/open') return []; // in-memory reader presence, writes nothing
   if (pathname.startsWith('/api/reading/sessions/')) return [];
   if (pathname === '/api/reading/keep') return ['state.json'];
+  if (pathname === '/api/privacy/preview' || pathname === '/api/export/citation') return [];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/nearby-note' || pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
@@ -323,6 +330,7 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/reading/open' &&
             parsedUrl.pathname !== '/api/book-pages' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
@@ -442,7 +450,6 @@ export async function startServer({
     recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
     finishAllRenames(resolvedArchiveDir).catch(() => {}),
     finishMove(resolvedArchiveDir).catch(() => {}),
-    noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes = null;
@@ -485,13 +492,13 @@ export async function startServer({
     clearTimeout(postListenTimer);
     postListenTimer = null;
   };
-  const releaseIndexOnce = () => {
+  const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
     releasedIndex = true;
     clearPostListen();
     mendScheduler?.stop();
     runShutdownHooks();
-    closeArchiveHooks(resolvedArchiveDir).catch(() => {});
+    if (closeHooks) closeArchiveHooks(resolvedArchiveDir).catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     if (stopBackupFn) stopBackupFn(resolvedArchiveDir);
     if (checkStarted && checkMod) checkMod.stopCheckScheduler(resolvedArchiveDir).catch(() => {});
@@ -527,7 +534,7 @@ export async function startServer({
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
     if (checkStarted && checkMod) await checkMod.stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
-    await releaseIndexOnce();
+    await releaseIndexOnce({ closeHooks: false });
     throw err;
   }
 
@@ -593,9 +600,10 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await Promise.all([closeAnswers(resolvedArchiveDir), closeArchiveHooks(resolvedArchiveDir)]).catch(() => {});
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
-      clearArchiveOpening(resolvedArchiveDir);
+          clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;
@@ -613,9 +621,9 @@ export async function startServer({
           await entryRules.stop();
           await noteRules.stop();
         } finally {
+          await releaseIndexOnce({ closeHooks: false });
           forgetAnswers(resolvedArchiveDir);
           forgetArchiveHooks(resolvedArchiveDir);
-          await releaseIndexOnce();
         }
         if (err) reject(err);
         else resolve();
