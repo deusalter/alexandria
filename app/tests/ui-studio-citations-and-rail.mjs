@@ -199,7 +199,7 @@ await check('all plain-text citation screens agree on all five authors (Desk, Al
   // 7. Live source edit without reload: editing who-2020 via API updates Studio Desk and Search immediately
   await p.evaluate(async () => {
     const { api } = await import('/ui/js/archive.js');
-    await api('PUT', '/api/scholar/sources/who-2020', {
+    await api('PATCH', '/api/scholar/sources/who-2020', {
       id: 'who-2020',
       type: 'report',
       title: 'Global Health',
