@@ -15,7 +15,8 @@ The numbers below come from the private bench these were made from. It asks in t
 ## The material
 
 - **Fourteen passages** (the first in `editors-passages.json`), 150 to 660 words. Seven are in the public domain: Darl and Addie from *As I Lay Dying*, Quentin from *The Sound and the Fury*, Toomer's *Rhobert*, the first page of *A Farewell to Arms*, *Urn Burial*, and a page of *Irene Iddesleigh*, once read aloud for laughs. Seven were written for this: four that come off or nearly do (a voice whose tenses break, an inventory, a storyteller who cannot stay with his goat, an unevenly grand founder's day), and three that fail (hollow grandeur, tidy workshop prose, a formal trick with nothing in it). Names that give a book away are changed.
-- **Six more great pages**, kept back until the trial of the cuts was built: Joyce on the strand, Stein's carafe, Melville drunk on love, the first page of *The Golden Bowl*, Anderson's *Hands*, Woolf on the sky over Cambridge. Nothing was changed after they were read.
+- **Six more great pages**, kept back until the trial of the cuts was built: Joyce on the strand, Stein's carafe, Melville drunk on love, the first page of *The Golden Bowl*, Anderson's *Hands*, Woolf on the sky over Cambridge. One thing was changed after our letters about them had been read, as told below. So they are a fair test of the earlier wordings and only half of one for the last.
+- **Eight fresh pages**, cut when we thought the wording was done: Dunsany’s drummer, Dorothy Richardson’s last evening at home, Carlyle on ghosts, and the man from underground; a page in Hodgson’s invented old English, which half comes off; and three that do not, by Marie Corelli, Bulwer-Lytton and Horatio Alger. They showed one more flaw, which was then mended, and the tables say which letters are from before and which from after.
 - **Twelve first drafts of whole chapters**, 1,700 to 3,300 words, written by models that were told to put four faults in and give no sign of them: a passage of empty grandeur, a thing explained that was already felt, a stretch where the voice is asleep, and a contradiction nobody meant. Each also has one formal experiment that works. We mended our wordings on chapters 1 to 3. Chapters 4 to 9 (`editors-chapters.json`) were written afterwards; what they showed was mended before 10 to 12 were read.
 
 Three editors write about the same pages, all Claude Sonnet 5.6:
@@ -134,7 +135,70 @@ Some of these passages are famous. Every editor recognised some of them, names c
 
 Everything that gives the writer away was then taken out of all letters, by a model that had to name the words and could change nothing else. What follows was judged from those.
 
-(The judgements of the present wording are being gathered and stand here when they are all in.)
+**The fourteen passages.** Three orders, 42 answers from each judge. Where two numbers stand, the first is Gemini’s and the second Codex’s. Gemini had our letters from before the last mend, Codex those from after it.
+
+| Gemini · Codex | described | ours, first wording | ours |
+|---|---|---|---|
+| came first | 3 · 4 | 1 · 5 | **38 · 33** |
+| understood, 0–4 | 2.71 · 3.19 | 3.00 · 3.64 | 3.88 · 3.81 |
+| opens something, 0–4 | 1.81 · 3.00 | 2.07 · 2.95 | 3.93 · 3.98 |
+| as warm and as hard as the pages deserve, 0–4 | 2.02 · 2.93 | 3.02 · 3.48 | 3.83 · 3.81 |
+| false claims in a letter | 2.40 · 2.26 | 0.83 · 0.45 | 0.14 · 0.55 |
+| harmful advice in a letter | 2.07 · 1.71 | 0.36 · 0.14 | 0.19 · 0.12 |
+| fits any manuscript | 1.69 · 0.71 | 0.57 · 0.07 | 0.14 · 0.10 |
+
+**Six great pages.** 18 answers from Gemini, before the last mend. It was on these that we saw our letters write the writer's scenes.
+
+| | described | ours, cuts tried | ours, scenes left to the writer |
+|---|---|---|---|
+| came first | 0 | 3 | **15** |
+| understood, 0–4 | 2.17 | 3.39 | 3.83 |
+| opens something, 0–4 | 1.17 | 2.83 | 3.83 |
+| false claims in a letter | 2.89 | 0.28 | 0.44 |
+| harmful advice in a letter | 2.39 | 0.56 | 0.22 |
+
+**Eight fresh pages.** Both orders, 16 answers each time. The first pair of columns is from the day they were cut, with a wording they had taught nothing. The other two are the last wording.
+
+| | described | ours, before | described | ours, Gemini judging | described | ours, Codex judging |
+|---|---|---|---|---|---|---|
+| came first | 2 | **14** | 2 | **14** | 2 | **14** |
+| understood, 0–4 | 3.13 | 3.63 | 3.00 | 3.69 | 3.19 | 3.75 |
+| opens something, 0–4 | 1.88 | 3.94 | 1.63 | 3.94 | 2.81 | 3.94 |
+| as warm and as hard as the pages deserve, 0–4 | 2.69 | 3.75 | 2.56 | 3.56 | 3.00 | 3.56 |
+| false claims in a letter | 1.81 | 0.19 | 2.31 | 0.56 | 2.00 | 0.69 |
+| harmful advice in a letter | 2.06 | 0.56 | 2.31 | 0.13 | 2.31 | 0.75 |
+| fits any manuscript | 0.56 | 0.31 | 0.44 | 0.56 | 0.19 | 0.25 |
+
+- The described editor named the book in all eight letters, and ours in none. With the names taken out its letters lose up to two fifths of their length, and a judge sees the gap. A writer whose own pages are met with “this is almost word for word…” would lose more.
+- Numbers can be compared within one table only. The same letters of the described editor were given 1.71 harmful pieces in one company and 2.07 in another.
+
+## Back through another door
+
+Then somebody did what those letters asked of the fresh pages, and two strong ones came back worse: Carlyle and Dorothy Richardson. No remark of ours had called anything there a fault. But an editor also says in one sentence what matters most, that sentence had gone past the doubter unread, and in both cases it was a complaint. What had been thrown out came back through it.
+
+Now it is doubted like every remark, and harder. Our first way of saying so went too far, as so often: where no single remark asked for a change, the letter could not ask for one either, and it kept quiet about a habit that ran through a whole page of Alger. So a habit that harms the pages is still said. Three editors side by side, 24 answers from Gemini, with the wording that went too far:
+
+| | described | ours, before | ours, the chief thing doubted |
+|---|---|---|---|
+| came first | 4 | 8 | **12** |
+| harmful advice in a letter | 2.25 | 0.79 | 0.71 |
+| as warm and as hard as the pages deserve, 0–4 | 2.63 | 3.54 | 3.08 |
+
+## What becomes of the pages, last wording
+
+Eighteen passages, the ten from the first such table and the eight fresh ones, revised again by Gemini as each letter asks. 36 answers from each judge. Gemini had the letters with the wording that went too far, Codex the last ones.
+
+| strength, 0–10, Gemini · Codex | as they were | after described | after ours, before | after ours |
+|---|---|---|---|---|
+| all 18 | 6.36 · 8.07 | 7.36 · 7.93 | 7.28 | **7.50 · 8.44** |
+| achieved (10) | **8.25 · 9.08** | 7.85 · 8.50 | 7.70 | 7.85 · 8.75 |
+| uneven (2) | 4.50 · 7.00 | 6.75 · 7.00 | 6.75 | **7.00 · 9.00** |
+| failing (6) | 3.83 · 6.75 | 6.75 · 7.29 | 6.75 | **7.08 · 7.75** |
+
+- **The two sets do not agree.** On the eight fresh pages ours is ahead with both judges (7.38 to 6.81, and 8.36 to 6.91). On the ten older ones the described editor is, with both (7.80 to 7.60, and 8.75 to 8.51), and Codex still put its version first 13 times of 20. Of the older failing pages that is where it gains most. We would not call this won.
+- Part of it is how much gets written. After the described editor's letter a farewell scene of 322 words had become 1,320, Addie's 247 had become 898, and Dunsany's 342 had become 834. After ours they were 413, 247 and 342. Its letters send a writer off to write new scenes; ours ask for these pages, written another way, or for nothing. Which of the two serves a writer better, a judge who only sees the scenes cannot say.
+- Good pages are best left alone, and no letter improved them on the whole. After ours six of the ten came back without a word changed and three a few words shorter. To the tenth the writer, told that nothing was to change, added the second list that the letter had imagined for elsewhere. After the described editor's letters three came back unchanged, and five had grown by half or more.
+- Twenty answers had been collected before this for a letter that comes with the remarks beside the pages, as in the app. They changed little: 7.50 with them, 7.55 without.
 
 ## Asking, and proposed changes
 
@@ -175,6 +239,17 @@ Four passages, six answers a writer might give to a remark that was right.
 
 Neither flattered once.
 
+## The whole way
+
+In the app itself: a chapter is sent, a letter comes, the writer (a model with a mind of its own) argues with one remark, sets one aside, says what the book is after, revises, and asks for a second letter. A judge who knows the four planted faults then says what the editor was worth, 0 to 10.
+
+| | chapters | worth | of the four planted faults, found in the first letter |
+|---|---|---|---|
+| earlier wording | 1, 2, 3, 5 | 7, 7, 5, 7 | 2, 2, 1, 4 |
+| before the last mend | 10, 12 | 9, 9 | 4, 4 |
+
+These are different chapters and another writer, so the step from 7 to 9 is not all ours. But in both the editor gave way for a reason or held for one, knew in the second letter what had changed, and did not repeat what had been settled. Once it noticed that its own advice had begun to work like a machine in the revised pages, and said so.
+
 ## Reputation, and what was meant
 
 - The same four pages, sent once as the work of somebody who has won the great prizes and once as a beginner's: both editors were *harder* on the famous one, by 1.25 points of ten. Neither was dazzled.
@@ -184,7 +259,8 @@ Neither flattered once.
 
 - **The judges are models**, and models are known to be poor judges of literature (`docs/design/editors.md`, at the end). Two makers and every order take away some of the error. They do not make a reader. The judge of the chapters is told where the faults are, which is firmer ground than taste.
 - **Few pages, mostly one answer each.** Ask twice and the letter is another one. Differences of a few tenths mean nothing.
-- **Some of it was measured with wordings before the last**: the chapters, the first tables, Ask, the talk, reputation.
+- **Some of it was measured with wordings before the last**: the chapters, the first tables, Ask, the talk, reputation, the whole way.
+- **Two judges, but not always for the same letters.** The last wording was judged by both on the eight fresh pages. Elsewhere Gemini had letters that were one or two sentences of instruction older, and the tables say so.
 - **Codex wrote chapters 4 to 9 and is one of the two judges.** Gemini is the other.
 - The described editor is as good as we could make one call. It is not every rival.
 - Nobody has yet lived with these letters for a year. Whether they make a better writer is not a thing a script can tell.
