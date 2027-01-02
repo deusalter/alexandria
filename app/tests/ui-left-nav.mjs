@@ -355,7 +355,8 @@ try {
     // Reader foot controls stand clear of the open left bar
     const footClear = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
-      const btn = document.querySelector('.reading-host > .read-foot .acts button');
+      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')]
+        .find(b => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
       return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
     });
     assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
@@ -600,12 +601,13 @@ try {
     let releaseSlow = null;
     let slowHit = null;
     const hitPromise = new Promise((resolve) => { slowHit = resolve; });
-    const slowMs = '**/api/manuscripts/ms-sixty-chapters*';
+    const slowMs = '**/api/manuscripts/ms-sixty-chapters/draft';
     await page.route(slowMs, async (route) => {
       slowHit();
       await new Promise((resolve) => { releaseSlow = resolve; });
       await route.continue();
-    });
+    }, { times: 1 });
+    await page.locator('#to-settings').focus();
     await page.evaluate(h => window.AX.go(h), `#studio/ms-sixty-chapters/01`);
     await hitPromise;
     await page.locator('#ask').focus();
@@ -624,6 +626,7 @@ try {
     // Leaving #head folds the bar softly
     await page.locator('.writing-page .cm-content').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek && document.getElementById('head').inert, null, { timeout: 4000 });
+    await page.waitForTimeout(450);
   });
 
   await runner.check('Studio writing folds while you write, and when opened embeds Chapters/Notes drawer and stands beside Find, Ask, Contents, Versions and the page', async () => {
@@ -1102,6 +1105,84 @@ try {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+  });
+
+  await runner.check('At 2560x1440 and 1280x800 in Proof night, wordmark stands whole and Search / Ask / Settings stay on one line', async () => {
+    await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
+    for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
+      await page.setViewportSize({ width: vw, height: vh });
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      const geo = await page.evaluate(() => {
+        const wm = document.querySelector('#head .wordmark');
+        const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
+        return {
+          wmText: wm?.textContent?.trim() || '',
+          wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
+          wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
+          tops: tools.map(r => r ? Math.round(r.top) : -1),
+          bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
+        };
+      });
+      assert.equal(geo.wmText, 'Alexandria');
+      assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
+      assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+  });
+
+  await runner.check('Folded in Reader, a new mark changes nothing in #rail-here until the bar opens, then shows the new mark', async () => {
+    try {
+      await page.evaluate(id => window.AX.go('#reader/' + id), firstTextId);
+      await page.waitForSelector('.book .blk', { timeout: 15000 });
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek);
+      await page.evaluate(() => {
+        window.__railMuts = 0;
+        const host = document.getElementById('rail-here');
+        window.__railObs = new MutationObserver((list) => { window.__railMuts += list.length; });
+        window.__railObs.observe(host, { childList: true, subtree: true, attributes: true, characterData: true });
+      });
+      const wordPos = await page.evaluate(() => {
+        const p = [...document.querySelectorAll('.book .column p.blk, .book .column .blk')].find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 40 && r.height > 10 && r.top >= 40 && r.bottom <= window.innerHeight - 80;
+        });
+        if (!p) return null;
+        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (let n; (n = walker.nextNode());) {
+          const m = n.nodeValue?.match(/[A-Za-z]{4,}/);
+          if (!m) continue;
+          const rg = document.createRange();
+          rg.setStart(n, m.index);
+          rg.setEnd(n, m.index + m[0].length);
+          const r = rg.getBoundingClientRect();
+          if (r.width > 4 && r.height > 4) return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        }
+        return null;
+      });
+      assert.ok(wordPos, 'expected a visible word to mark in Reader');
+      await page.mouse.dblclick(wordPos.x, wordPos.y);
+      await page.waitForSelector('.reading-host .selbar:not([hidden])', { timeout: 8000 });
+      await page.locator('.reading-host .selbar button', { hasText: /^Mark$/i }).first().click();
+      await page.waitForSelector('.book .column mark.hl', { timeout: 8000 });
+      await page.waitForTimeout(200);
+      const whileFolded = await page.evaluate(() => {
+        window.__railObs?.disconnect();
+        return {
+          muts: window.__railMuts,
+          hasMarksTab: [...document.querySelectorAll('#rail-here [role="tab"]')].some(b => /Marks/i.test(b.textContent)),
+        };
+      });
+      assert.equal(whileFolded.muts, 0, `Folded Reader rail must do zero DOM work on new mark: ${JSON.stringify(whileFolded)}`);
+      assert.equal(whileFolded.hasMarksTab, false, 'Folded Reader rail must defer redraw until opened');
+
+      await page.locator('#rail-edge').click({ force: true });
+      await page.waitForFunction(() => [...document.querySelectorAll('#rail-here [role="tab"]')].some(b => /Marks/i.test(b.textContent)), null, { timeout: 3000 });
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek);
+    } finally {
+      await page.evaluate(() => window.AX.go('#library'));
+      await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    }
   });
 
   await runner.check('Switching back to Top restores top bar cleanly', async () => {

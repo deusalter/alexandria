@@ -142,12 +142,14 @@ function look(host) {
   let current, lineRaf = 0;
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); if (b.dataset.id === state.theme) current = s; for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
-    markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
+    markChoice(row, state.theme); markChoice(graphRow, shownGraph()); markChoice(light, followsComputer() ? 'computer' : state.light);
     if (lineRaf) cancelAnimationFrame(lineRaf);
     lineRaf = requestAnimationFrame(() => {
       lineRaf = 0;
       const target = row.querySelector('.look[aria-checked=true] i');
       if (target?.isConnected) handLine(target, 'look');
+      const graphTarget = graphRow.querySelector('.set-graph[aria-checked=true] i');
+      if (graphTarget?.isConnected) handLine(graphTarget, 'graph-look');
     });
     faces.forEach(say => say());
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
@@ -183,7 +185,7 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
+  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot)), together(line('Navigation', nav)), together(line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
   const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); list?.destroy(); stop(); };
@@ -628,7 +630,7 @@ export function mount(main, route, ctx) {
   const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
   const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
   const showKeys = route.arg === 'keys';
-  if (!showKeys && (!route.arg || route.arg === 'backup')) ctx.replace('#settings/' + id);
+  if (!showKeys && route.arg !== 'backup' && route.arg !== id) ctx.replace('#settings/' + id);
   const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
   if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,

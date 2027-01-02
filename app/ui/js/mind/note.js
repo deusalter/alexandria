@@ -23,6 +23,7 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
+import { restoreRemoval } from './choose.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -666,8 +667,9 @@ export async function note(P, at) {
       toast('Renamed.', 12000, { label: 'Step back', run: onStepBack });
     }
 
+    renamingTo = to;
     try {
-      done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true });
+      done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true, clientKey: draftKey });
       pendingRenameTo = null;
       dropPendingAlias = null;
       wasIn(to, fromPath);
@@ -727,6 +729,9 @@ export async function note(P, at) {
       fit();
       failed(e);
       placed(false);
+      refused = true;
+    } finally {
+      renamingTo = null;
     }
     return !refused;
   }

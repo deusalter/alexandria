@@ -459,10 +459,9 @@ try {
       page.waitForFunction(o => document.querySelector('#graph-host iframe:not([hidden])').contentWindow.graph?.legend() === o, open);
     await key('l');
     await legend(true);
-    for (const name of ['Planet', 'Uranographia']) {
+    for (const [name, id] of [['Planet', 'planet'], ['Uranographia', 'celestial']]) {
       await nav.graph(page, name);
-      await page.waitForFunction((n) => document.querySelector('.gfoot-which .gn')?.textContent?.trim() === n, name);
-      await ready();
+      await page.waitForSelector(`#graph-host[data-state=ready][data-graph=${id}]`, { state: 'attached' });
       await legend(false);
     }
     await stamp.locator('text=Step back').click();

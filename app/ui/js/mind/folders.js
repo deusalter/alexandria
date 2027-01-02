@@ -1394,10 +1394,9 @@ export function column(P) {
         tree,
         moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, ''), 'nc-make')),
         moving ? null : keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'Bring in a folder')),
-        P.folder || moving || P.newest ? null : keyedEl('recent', h('div', { class: 'nc-recent' })),
       ].filter(Boolean),
     );
-    if (!P.folder && !moving && !P.newest) recent(list.querySelector('.nc-recent'), root, mine);
+    if (!moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
     updateWindows({ force: true });
     // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
     if (!placed) {
@@ -2415,7 +2414,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
   return newestNotes(P, got);
 }
 

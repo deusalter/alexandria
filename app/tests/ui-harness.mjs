@@ -673,48 +673,63 @@ export const nav = {
     }
   },
 
-  /** Switch to one of the five graphs by name ("Uranographia", "Cloisonné", …) or id ("celestial", "cloisonne", …). */
+  /** Switch to one of the five graphs via Settings → Look ("Uranographia", "Cloisonné", … or id "celestial", …). */
   async graph(page, idOrName) {
     const label = GRAPH_NAMES[String(idOrName).toLowerCase()] || String(idOrName);
-    const footHidden = await page.evaluate(() => {
-      const b = document.querySelector('.page.graph .gfoot-which');
-      return !b || getComputedStyle(b).display === 'none';
-    });
-    if (footHidden && await nav.isLeft(page)) {
-      await nav.show(page);
-      const group = page.locator('#rail-here .rh-group').filter({ has: page.locator('.rh-label', { hasText: /^Drawing$/ }) });
-      await group.locator('button.rh-item', { hasText: label }).first().click();
-      return;
+    const prevHash = await page.evaluate(() => location.hash || '#graph');
+    const wasSettings = prevHash.startsWith('#settings');
+    const hideIfPeeking = async () => {
+      if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) await nav.hide(page);
+    };
+    if (!wasSettings || (prevHash !== '#settings' && prevHash !== '#settings/look')) {
+      await nav.clickHead(page, '#to-settings');
+      await page.waitForSelector('.page.settings');
+      if (!(await page.locator('.set-graphs [role="radio"]').count())) {
+        await nav.settingsSection(page, 'look');
+      }
+      await page.waitForSelector('.set-graphs [role="radio"]');
     }
-    await page.locator('.page.graph .gfoot-which').click();
-    await page.locator('.mind-menu button', { hasText: label }).first().click();
+    await hideIfPeeking();
+    await page.locator('.set-graphs [role="radio"]').filter({ hasText: exactRe(label) }).first().click();
+    if (!wasSettings) {
+      const target = prevHash.startsWith('#graph') ? prevHash : '#graph';
+      if (target === '#graph') {
+        await nav.place(page, '#graph');
+      } else {
+        await page.evaluate(h => { location.hash = h; }, target);
+      }
+      await page.waitForSelector('.page.graph');
+      await hideIfPeeking();
+    }
   },
 
-  /** Read the names of all graphs offered by the graph chooser (in #rail-here or .gfoot-which menu). */
+  /** Read the names of all graphs offered in Settings → Look. */
   async graphNames(page) {
-    const footHidden = await page.evaluate(() => {
-      const b = document.querySelector('.page.graph .gfoot-which');
-      return !b || getComputedStyle(b).display === 'none';
-    });
-    if (footHidden && await nav.isLeft(page)) {
-      await nav.show(page);
-      const group = page.locator('#rail-here .rh-group').filter({ has: page.locator('.rh-label', { hasText: /^Drawing$/ }) });
-      return group.locator('button.rh-item').allTextContents();
+    const prevHash = await page.evaluate(() => location.hash || '#graph');
+    const wasSettings = prevHash.startsWith('#settings');
+    if (!wasSettings || (prevHash !== '#settings' && prevHash !== '#settings/look')) {
+      await nav.clickHead(page, '#to-settings');
+      await page.waitForSelector('.page.settings');
+      if (!(await page.locator('.set-graphs [role="radio"]').count())) {
+        await nav.settingsSection(page, 'look');
+      }
+      await page.waitForSelector('.set-graphs [role="radio"]');
     }
-    await page.locator('.page.graph .gfoot-which').click();
-    await page.waitForSelector('.mind-menu button', { timeout: 4000 });
-    const names = await page.locator('.mind-menu button').allTextContents();
-    await page.keyboard.press('Escape');
+    const names = await page.locator('.set-graphs [role="radio"] .sg-name').allTextContents();
+    if (!wasSettings) {
+      await page.evaluate(h => { location.hash = h; }, prevHash);
+      if (prevHash.startsWith('#graph')) await page.waitForSelector('.page.graph');
+    }
     return names;
   },
 
   /** Open a Graph view or action ("Pictures", "Days", "Legend") from #rail-here or .gfoot. */
   async graphView(page, name) {
-    const footHidden = await page.evaluate(() => {
-      const b = document.querySelector('.page.graph .gfoot-which');
-      return !b || getComputedStyle(b).display === 'none';
+    const inRail = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.nav === 'left' && (d.railFolded !== 'true' || d.railPeek === 'true') && Boolean(document.querySelector('#rail-here .rh-item'));
     });
-    if (footHidden && await nav.isLeft(page)) {
+    if (inRail) {
       await nav.show(page);
       await page.locator('#rail-here .rh-item').filter({ hasText: exactRe(name) }).first().click();
       return;

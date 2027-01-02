@@ -5,16 +5,20 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #win-drag) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
 }
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
+  --bar-h: 52px;
+}
 @media (min-width: 1600px) {
   html[data-nav="left"] {
-    --rail-w: min(42vw, max(320px, 20rem));
+    --rail-w: min(42vw, max(calc(286 * var(--u)), 320px, 20rem));
   }
 }
 @media (max-width: 1366px) {
@@ -55,7 +59,7 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
 /* Keep the agents' hand aligned with #main when navigation is at the left. */
 html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -91,10 +95,6 @@ html[data-nav="left"][data-rail-peek="true"] .reading-host:not(.desk-host) .book
   pointer-events: none;
   transition: opacity var(--m-1, 120ms) var(--ease);
 }
-html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
-  left: var(--rail-w);
-  max-width: calc(100% - var(--rail-w));
-}
 
 /* The column itself (#head repurposed vertically) */
 html[data-nav="left"] #head {
@@ -121,8 +121,19 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"].rail-resizing #head,
-html[data-nav="left"].rail-resizing #main {
+html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+  position: relative;
+  z-index: 2;
+}
+html[data-nav="left"] #rail-face {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+}
+html[data-nav="left"]:is(.rail-resizing, .rail-instant) #head,
+html[data-nav="left"]:is(.rail-resizing, .rail-instant) #main {
   transition: none !important;
 }
 html[data-nav="left"] #rail-resize {
@@ -328,7 +339,7 @@ html[data-nav="left"] #head > #ways {
   align-self: center;
   margin: 0 0 0 calc(var(--rail-pad) - 6 * var(--u));
   gap: 0;
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
   margin-left: calc(var(--rail-pad) - 4 * var(--u));
@@ -352,7 +363,7 @@ html[data-nav="left"] #head > #back {
   margin-left: calc(var(--rail-pad) - 6 * var(--u));
   width: calc(30 * var(--u));
   height: calc(32 * var(--u));
-  z-index: 2;
+  z-index: 3;
 }
 html[data-nav="left"] #head > #back:disabled {
   visibility: visible;
@@ -367,8 +378,8 @@ html[data-nav="left"] #head .wordmark {
   align-self: center;
   text-align: center;
   margin: 0;
-  padding: 0 calc(var(--rail-pad) + 34 * var(--u)) 0 calc(var(--rail-pad) + 56 * var(--u));
-  font-size: var(--t-4);
+  padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
+  font-size: min(var(--t-4), 6.4cqi);
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -396,7 +407,7 @@ html[data-nav="left"] #rail-fold {
   display: grid;
   place-items: center;
   color: var(--soft);
-  z-index: 2;
+  z-index: 3;
   transition: background-color var(--m-1), color var(--m-1);
 }
 html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
@@ -593,8 +604,8 @@ html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .r
 /* Compact vertical rhythm on laptop heights (e.g. 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room */
 @media (max-height: 820px) {
   html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
-  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); }
-  html[data-nav="left"] #places .place { height: calc(30 * var(--u)); }
+  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
+  html[data-nav="left"] #places .place { height: 100%; }
   html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
   html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
   html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
@@ -1008,6 +1019,10 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     display: none;
   }
 }
+html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+}
 html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) > .nt-leaf {
   grid-column: 1 / -1;
 }
@@ -1098,8 +1113,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps only Find (and "Add a book" when bare) */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 
@@ -1129,8 +1144,33 @@ html[data-nav="left"] body > #stamp.stamp-floating {
   border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
   box-shadow: 0 calc(4 * var(--u)) calc(18 * var(--u)) color-mix(in srgb, #000 14%, transparent);
 }
+/* Keep the floating stamp clear of right-hand panes and top-right close buttons. */
+html[data-nav="left"] body:where(:has(.desk-days:not([hidden]), .people-page:not([hidden]), .type-sheet:not([hidden]))) > #stamp.stamp-floating {
+  right: calc(var(--s-4) + var(--control-h, 36px) + var(--s-2));
+}
+html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+  right: calc(clamp(330 * var(--u), 30vw, 520 * var(--u)) + var(--s-4));
+  max-width: min(calc(460 * var(--u)), calc(100vw - clamp(330 * var(--u), 30vw, 520 * var(--u)) - 2 * var(--s-4)));
+}
+@media (max-width: 53.6875em) {
+  html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+    right: var(--s-4);
+    max-width: min(calc(460 * var(--u)), calc(100vw - 2 * var(--s-4)));
+  }
+}
+html[data-nav="left"] body:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+  right: calc(44vw + var(--s-4));
+  max-width: min(calc(460 * var(--u)), calc(56vw - 2 * var(--s-4)));
+}
+html[data-nav="left"] body:where(:has(.desk-beside.whole:not([hidden]))) > #stamp.stamp-floating {
+  top: auto;
+  bottom: calc(48 * var(--u, 1px) + var(--s-3) + var(--path-h, 0px));
+}
 html[data-nav="left"] body.hand-open > #stamp.stamp-floating {
   right: calc(var(--hand-w) + var(--s-4));
+}
+html[data-nav="left"] body.hand-open:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+  right: calc(max(var(--hand-w), 44vw) + var(--s-4));
 }
 
 /* Row 5: Search, Ask, Settings at the foot of the column — aligned to the exact left/right lines of the column */
@@ -1369,7 +1409,7 @@ html[data-nav="left"][data-theme="selvedge"] #head {
   border-right: 1px solid var(--rule);
 }
 html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
-  font-size: max(26px, var(--t-4));
+  font-family: var(--f-text);
 }
 html[data-nav="left"][data-theme="selvedge"] #head::before {
   content: "";

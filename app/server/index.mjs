@@ -30,19 +30,33 @@ import { saidAtStart } from './vectors-fetch.mjs';
 // agents and background work in separate turns. The same dependencies
 // are ready before either a desktop or a command-line server can start.
 await nextTurn();
-// Importers are reachable through draft recovery. Let their parsers
-// finish loading before the archive's own modules start compiling.
-await Promise.all([import('htmlparser2'), import('fast-xml-parser'), import('adm-zip')]);
-await nextTurn();
-const {
-  ensureArchiveLayout,
-  retainArchiveIndex,
-  releaseArchiveIndex,
-  beginArchiveMutation,
-  flushArchiveWatchChanges,
-  endArchiveMutation,
-  tellOfFiles,
-} = await import('./archive.mjs');
+const [
+  {
+    ensureArchiveLayout,
+    retainArchiveIndex,
+    releaseArchiveIndex,
+    beginArchiveMutation,
+    flushArchiveWatchChanges,
+    endArchiveMutation,
+    tellOfFiles,
+  },
+  { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
+  { notePeerActivity, startSyncMonitor, stopSyncMonitor },
+  { clearArchiveOpening, noteArchiveOpening },
+  { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
+  { finishMove },
+  { finishAllRenames },
+  { noted },
+] = await Promise.all([
+  import('./archive.mjs'),
+  import('./events.mjs'),
+  import('./sync/engine.mjs'),
+  import('./sync/archive-meta.mjs'),
+  import('./history/engine.mjs'),
+  import('./notes/half-moved.mjs'),
+  import('./manuscripts/draft.mjs'),
+  import('./manuscripts/days.mjs'),
+]);
 
 await nextTurn();
 const { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } = await import('./events.mjs');
@@ -363,12 +377,14 @@ export async function startServer({
   const routesPromise = loadRoutes(routesDir);
   await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
-  await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
-  await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
-  await recoverPendingMends(resolvedArchiveDir).catch(() => {});
-  await finishAllRenames(resolvedArchiveDir).catch(() => {});
-  await finishMove(resolvedArchiveDir).catch(() => {});
-  await noteArchiveOpening(resolvedArchiveDir).catch(() => {});
+  await Promise.all([
+    recoverHistoryRestoreIfMarked(resolvedArchiveDir).catch(() => {}),
+    recoverReplacesIfStaged(resolvedArchiveDir).catch(() => {}),
+    recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
+    finishAllRenames(resolvedArchiveDir).catch(() => {}),
+    finishMove(resolvedArchiveDir).catch(() => {}),
+    noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
+  ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
