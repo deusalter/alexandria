@@ -66,6 +66,11 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .try-bar 
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
   max-width: min(calc(760 * var(--u)), calc(100vw - var(--rail-w) - 2 * var(--edge)));
 }
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="proof"] #toast {
+  left: var(--rail-w);
+  right: 0;
+  margin-inline: auto;
+}
 /* Book taken down from the shelf starts at the column's edge, never under it. */
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down {
   left: var(--rail-w);
@@ -117,7 +122,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -630,17 +635,17 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
@@ -1025,11 +1030,19 @@ html[data-nav="left"] .rh-foot .adding-url-in {
   font-size: var(--t-2);
 }
 
-/* Notes tree adopted cleanly into #rail-here */
+/* Notes one-folder-at-a-time list adopted cleanly into #rail-here */
 html[data-nav="left"] #rail-here.is-notes {
-  padding: 0 var(--rail-pad);
+  --rail-edge-r: 0px;
+  padding: 0 calc(var(--rail-pad) + var(--rail-edge-r)) 0 var(--rail-pad);
   color: var(--ground-ink);
   --soft: var(--ground-soft);
+}
+/* Themes with an ornament along the bar's right edge keep counts, arrows and long names clear of it. */
+html[data-nav="left"][data-theme="mordant"] #rail-here.is-notes {
+  --rail-edge-r: calc(28 * var(--u));
+}
+html[data-nav="left"]:is([data-theme="legenda"], [data-theme="proof"], [data-theme="glossa"], [data-theme="lucubration"]) #rail-here.is-notes {
+  --rail-edge-r: calc(6 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-notes > .nt-col {
   height: 100%;
@@ -1037,9 +1050,10 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   margin-top: var(--s-1);
+  height: calc(38 * var(--u));
 }
-html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
-  height: calc(40 * var(--u));
+html[data-nav="left"] #rail-here.is-notes .nc-top .mbt:last-child {
+  margin-right: 0;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
@@ -1055,66 +1069,11 @@ html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt.main {
   padding-inline: var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
-  margin-inline: calc(-1 * var(--s-3));
-  padding-right: var(--s-2);
+  margin: 0 0 0 calc(-1 * var(--s-3));
+  padding-right: 0;
 }
-/* Deep Notes folders: tighter indent from level 3+, never break inside a word, 1 line + ellipsis (2 lines on active row) */
-html[data-nav="left"] #rail-here.is-notes .nc-twisty {
-  width: calc(16 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids {
-  margin-left: calc(9 * var(--u));
-  padding-left: calc(4 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids {
-  margin-left: calc(6 * var(--u));
-  padding-left: calc(3 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids .nc-kids {
-  margin-left: calc(4 * var(--u));
-  padding-left: calc(2 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids > .nc-note {
-  padding-left: calc(8 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note,
-html[data-nav="left"] #rail-here.is-notes .nc-dir span,
-html[data-nav="left"] #rail-here.is-notes .nc-book span {
-  overflow-wrap: break-word;
-  word-break: normal;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note.on {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow: hidden;
-  padding-bottom: 0;
-  border-bottom: calc(5 * var(--u)) solid transparent;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir {
-  align-items: center;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir > span {
-  flex: 0 1 auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir.on > span {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow: hidden;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir > i {
-  min-width: calc(6 * var(--u));
+html[data-nav="left"] #rail-here.is-notes .nc-here {
+  font-size: var(--t-4);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-foot {
   display: flex;
@@ -1416,5 +1375,7 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"] #head,
+  html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
+  html[data-nav="left"][data-rail-peek="true"] #head,
   html[data-nav="left"] #rail-edge::after { transition: none; }
 }

@@ -28,6 +28,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -229,12 +230,13 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
-    onChange: () => {
+    onChange: (_text, opts) => {
       keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      timer = setTimeout(save, patience(pace));
+      if (opts?.immediate) void save();
+      else timer = setTimeout(save, patience(pace));
     },
     onRemove: rec => {
       let used = false;
@@ -887,7 +889,7 @@ export async function note(P, at) {
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
     if (!P.path) { await lies(null, folder); return; }
-    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    const from = P.path, to = folder ? folder + '/' + from.split('/').at(-1) : from.split('/').at(-1);
     try {
       markMovingAway(from);
       const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
@@ -899,7 +901,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside });
+  }, { beside: P.beside, fresh: !P.path });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
@@ -1404,8 +1406,12 @@ function file(P, n) {
     P.follow = async () => {
       await first;
       if (!pre.isConnected) return;
-      const now = await read().catch(() => null);
-      if (now === null || now === was) return;
+      const now = await read().catch(() => undefined);
+      if (now === undefined || now === was) return;
+      if (now === null) {
+        leaf.replaceWith(only(true));
+        return;
+      }
       code.textContent = was = now;
     };
   } else P.leaf.append(only());

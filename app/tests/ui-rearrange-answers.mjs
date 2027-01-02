@@ -13,7 +13,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
       { name: 'Went anyway', ids: [book('The Salt Road').id, book('Letters to a Tide').id] },
     ];
     await at('library');
-    await page.waitForSelector('.lib-title');
+    await page.waitForSelector('.shelf [role=option]');
     const [r] = await direct('library.group', { title: 'by what they do about it', groups });
     must(r.status === 'applied', r.why);
     await page.waitForFunction(() => /by what they do about it/.test(document.querySelector('.lib-lead h1').textContent));

@@ -192,6 +192,7 @@ try {
     await page.waitForSelector('.sheet', { timeout: 15000 });
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
     await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.locator('#rail-here .nc-crumb[data-dest=""]').click();
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
     assert.ok(recentTexts.includes('Pier Measurements'), `expected Pier Measurements in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);

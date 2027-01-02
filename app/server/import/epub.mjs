@@ -3,6 +3,7 @@ import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { XMLParser } from 'fast-xml-parser';
 import { parseDocument } from 'htmlparser2';
+import { cleanDescription, extractOpfDescriptionFromXml } from './description.mjs';
 import {
   httpError,
   collapseProseWhitespace,
@@ -1659,6 +1660,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const rawLang = extractXmlText(getMetadataField(metaNode, 'language'));
   const language = normalizeLanguage(rawLang);
   const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
+  const description = extractOpfDescriptionFromXml(opfXml) || cleanDescription(extractXmlTextList(getMetadataField(metaNode, 'description')));
   // A Kindle file is read as the EPUB it would be: what is kept and compared is the file itself.
   const source = options.source || { buffer: buf, format: 'epub' };
   const sourceHash = computeSourceHash(source.buffer);
@@ -2646,6 +2648,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     dir: workDir,
     kind,
     subjects,
+    ...(description ? { description } : {}),
+    descriptionChecked: true,
     tags: [],
     collections: Array.isArray(options.collections) ? [...options.collections] : [],
     motifs: [],

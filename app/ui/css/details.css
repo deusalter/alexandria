@@ -121,6 +121,25 @@
 .book-sheet[data-dir=rtl] .bs-under {
   padding: calc(14 * var(--u)) 0 0 calc(32 * var(--u));
 }
+.bs-desc-slot[hidden] { display: none; }
+.bs-desc {
+  font-family: var(--f-text);
+  font-size: var(--t-3);
+  line-height: 1.54;
+  color: var(--ground-ink);
+  text-wrap: pretty;
+  max-width: 58ch;
+}
+.bs-desc p { margin: 0; }
+.bs-desc p + p { margin-top: calc(8 * var(--u)); }
+.bs-desc .bk-desc-more {
+  margin-top: calc(6 * var(--u));
+  padding: 0;
+  height: auto;
+  font-size: var(--t-2);
+  color: var(--ground-soft);
+}
+.bs-desc .bk-desc-more:hover, .bs-desc .bk-desc-more:focus-visible { color: var(--ground-ink); }
 .bs-note-wrap {
   position: relative;
   display: grid;

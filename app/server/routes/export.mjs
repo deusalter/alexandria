@@ -664,8 +664,22 @@ export const routes = [
           ? manifest.includeHistory
           : Array.isArray(manifest.files) &&
             manifest.files.some((f) => f && typeof f.path === 'string' && f.path.startsWith('history/'));
+      const rawCounts = manifest.counts || {};
+      const notes =
+        typeof rawCounts.notes === 'number'
+          ? rawCounts.notes
+          : Array.isArray(manifest.files)
+            ? manifest.files.filter(
+                (f) =>
+                  f &&
+                  typeof f.path === 'string' &&
+                  f.path.startsWith('memory/notes/') &&
+                  !/(?:^|\/)\./.test(f.path.slice('memory/notes/'.length)) &&
+                  /\.(?:md|txt)$/i.test(f.path),
+              ).length
+            : 0;
       sendJson(res, 200, {
-        counts: manifest.counts,
+        counts: { ...rawCounts, notes },
         createdAt: manifest.createdAt,
         includeHistory,
       });

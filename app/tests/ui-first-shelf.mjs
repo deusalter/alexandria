@@ -23,15 +23,15 @@ try {
   });
   await runner.check('the blank sheet of the Studio opens without an error', async () => { await go('studio'); await page.waitForSelector('.blank-text:focus'); await page.waitForTimeout(200); ok(!errors.length, errors.join('; ')); });
   await runner.check('an untitled piece is named from the shelf, by keyboard, and one with a title is not asked', async () => {
-    const { id } = await make('Untitled'); await go('library'); await page.locator('.lib-hand').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
+    const { id } = await make('Untitled'); await go('library'); await page.locator(`#book-${id}`).click(); await page.locator('.lib-flap').getByRole('link', { name: 'Name it' }).click(); await page.waitForSelector('.pp-book:focus');
     ok(await hash() === '#studio/' + id || (await hash()).startsWith(`#studio/${id}/`), await hash()); await page.keyboard.type('The Fog Ferry'); await page.keyboard.press('Enter');
     await waitForCondition(async () => titled() === 'The Fog Ferry', 'it has no name'); await page.keyboard.press('Escape'); await nav.place(page, '#library');
     await page.locator('.lib-title', { hasText: 'The Fog Ferry' }).waitFor(); ok(!await page.getByText('Name it').count(), 'it is asked again'); ok((await from()).includes('Ten classics'), 'the ten cannot be found from your own shelf');
   });
   await runner.check('it goes there also when the Studio stood open on it, and Back leads to the shelf', async () => {
     const { id } = await make('Untitled'); await go('studio/' + id); await page.waitForSelector('.cm-content:focus'); await page.keyboard.type('The lamp was lit.'); await page.mouse.move(400, 300); await page.mouse.move(420, 330, { steps: 4 });
-    await page.keyboard.press('Alt+ArrowLeft').catch(() => {}); await go('library'); await page.getByText('Name it').click(); await page.waitForSelector('.pp-book:focus'); ok(await page.locator('.pp-book').inputValue() === '', 'Untitled stands in it as if you had written it');
-    await page.goBack(); await page.waitForSelector('.lib-title'); ok(await hash() === '#library', await hash());
+    await page.keyboard.press('Alt+ArrowLeft').catch(() => {}); await go('library'); await page.locator(`#book-${id}`).click(); await page.getByText('Name it').click(); await page.waitForSelector('.pp-book:focus'); ok(await page.locator('.pp-book').inputValue() === '', 'Untitled stands in it as if you had written it');
+    await page.goBack(); await page.waitForSelector('.shelf [role=option]'); ok(await hash() === '#library', await hash());
   });
   await runner.check('no errors', () => ok(!errors.length, errors.join('; ')));
 } finally { await browser.close(); await srv.stop(); }
