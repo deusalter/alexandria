@@ -192,6 +192,8 @@ try {
         await page.waitForSelector('.book.turned .blk', { timeout: 15000 });
         await page.waitForSelector('.read-foot .read-year, .read-foot .read-time', { timeout: 8000 }).catch(() => {});
         await page.waitForFunction(() => !/~\d/.test(document.querySelector('.read-foot .read-place')?.textContent || ''), null, { timeout: 6000 }).catch(() => {});
+        // Wait for facing-pages settleAway(1100) to settle before snapping the baseline screenshot
+        await page.waitForSelector('.reading-host.away', { timeout: 3000 }).catch(() => {});
       },
     },
     {

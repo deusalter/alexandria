@@ -113,6 +113,18 @@ function conflictRelName(rel, hostTag) {
   return dir === '.' ? name : `${dir}/${name}`;
 }
 
+function tagPeerBufForSide(rel, buf, side) {
+  if (!rel.startsWith('.alexandria/peers/')) return buf;
+  try {
+    const obj = JSON.parse(buf.toString('utf8'));
+    if (obj && typeof obj === 'object') {
+      obj.computer = side === 'pc' ? 'sim-pc-000001' : 'sim-mac-000002';
+      return Buffer.from(JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    }
+  } catch {}
+  return buf;
+}
+
 class SyncStandIn {
   constructor(dirs, rng) {
     this.dirs = dirs;
@@ -170,7 +182,9 @@ class SyncStandIn {
 
         if (localChanged && !cloudChanged) {
           if (loc) {
-            this.cloud.set(rel, { buf: loc.buf, hash: loc.hash });
+            const upBuf = tagPeerBufForSide(rel, loc.buf, side);
+            const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
+            this.cloud.set(rel, { buf: upBuf, hash: upHash });
             base.set(rel, loc.hash);
           } else {
             this.cloud.delete(rel);
@@ -202,7 +216,9 @@ class SyncStandIn {
         } else {
           if (rel.startsWith('.alexandria/peers/')) {
             if (loc) {
-              this.cloud.set(rel, { buf: loc.buf, hash: loc.hash });
+              const upBuf = tagPeerBufForSide(rel, loc.buf, side);
+              const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
+              this.cloud.set(rel, { buf: upBuf, hash: upHash });
               base.set(rel, loc.hash);
             }
             ops += 1;

@@ -1160,7 +1160,7 @@ html[data-nav="left"][data-theme=lucubration] #head {
   background: var(--ground);
   border-right: 1px solid color-mix(in srgb, var(--accent) 34%, var(--rule));
   box-shadow: inset -6px 0 0 color-mix(in srgb, var(--accent) 3%, transparent), inset -7px 0 0 color-mix(in srgb, var(--rule) 55%, transparent);
-  padding-right: calc(7 * var(--u));
+  padding-right: calc(11 * var(--u));
 }
 html[data-nav="left"][data-theme=lucubration][data-light=night] #head {
   background: #0D1026;

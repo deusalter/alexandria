@@ -1,3 +1,5 @@
+import { getWorkById } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { displayBook } from '../book-title.mjs';
 import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
@@ -194,6 +196,7 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId, quo
     const now = meta.moved[blockId], there = await loadSourceBlock(archiveDir, { workId, textId: now.split(':')[0], blockId: now, quote, endBlockId: meta.moved[endBlockId] || endBlockId });
     if (there.exists) return there;
   }
+  const indexedWork = await getWorkById(archiveDir, workId).catch(() => null);
   const textDir = safeResolve(bookDir, 'text');
   const files = (await safeReadDir(textDir))
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
@@ -218,12 +221,14 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId, quo
         if (!blockId || bId === blockId || String(bNum) === String(blockId)) {
           const { text, through } = sourceWords(blocks, bi, resolvedTextId, quote, endBlockId);
           if (endBlockId && !through) return { exists: false, reason: GONE };
+          const fallbackChap = ch.title || `Chapter ${chNum}`;
+          const resolvedChap = chapterNameAt(indexedWork, { textId: resolvedTextId, blockId: bId, blockIndex: bi }, fallbackChap) || fallbackChap;
           return {
             exists: true,
             workId,
             workTitle: meta.title || workId,
             textId: resolvedTextId,
-            chapterTitle: ch.title || `Chapter ${chNum}`,
+            chapterTitle: resolvedChap,
             blockId: bId,
             ...(through && { endBlockId: through }),
             targetType: 'block',
@@ -240,12 +245,14 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId, quo
           const text = Array.isArray(fn.paragraphs)
             ? fn.paragraphs.map(String).join('\n\n')
             : String(fn.text || '');
+          const fallbackChap = ch.title || `Chapter ${chNum}`;
+          const resolvedChap = chapterNameAt(indexedWork, { textId: resolvedTextId }, fallbackChap) || fallbackChap;
           return {
             exists: true,
             workId,
             workTitle: meta.title || workId,
             textId: resolvedTextId,
-            chapterTitle: ch.title || `Chapter ${chNum}`,
+            chapterTitle: resolvedChap,
             blockId: fnId,
             targetType: 'footnote',
             text,

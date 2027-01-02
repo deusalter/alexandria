@@ -831,3 +831,149 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
 
   return out;
 }
+
+function blockIdxFromId(blockId) {
+  if (!blockId) return -1;
+  const m = /:(\d+)$/.exec(String(blockId));
+  return m ? Math.max(0, Number(m[1]) - 1) : -1;
+}
+
+function fallbackTitleOf(fallbackText, targetTextId = null) {
+  if (fallbackText && typeof fallbackText === 'object' && targetTextId && fallbackText.id && fallbackText.id !== targetTextId) return '';
+  const raw = typeof fallbackText === 'string'
+    ? fallbackText
+    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
+  return String(raw || '').trim();
+}
+
+function tocTitleOf(work, textId) {
+  if (!textId || !Array.isArray(work?.toc)) return '';
+  const walk = (nodes) => {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (n.textId === textId) return String(n.title || n.short || n.label || '').trim();
+      if (Array.isArray(n.children) && n.children.length) {
+        const hit = walk(n.children);
+        if (hit) return hit;
+      }
+    }
+    return '';
+  };
+  return walk(work.toc);
+}
+
+function flattenTocIds(nodes, out, seen) {
+  for (const n of nodes || []) {
+    if (!n) continue;
+    if (n.textId && !seen.has(n.textId)) { seen.add(n.textId); out.push(n.textId); }
+    if (Array.isArray(n.children) && n.children.length) flattenTocIds(n.children, out, seen);
+  }
+}
+
+function textOrderOf(work) {
+  if (!work) return [];
+  const tocIds = [], tocSeen = new Set();
+  flattenTocIds(work.toc, tocIds, tocSeen);
+  const pageIds = [];
+  if (Array.isArray(work.pageChapters) && work.pageChapters.length) {
+    const seen = new Set();
+    for (const entry of work.pageChapters) {
+      const id = typeof entry === 'number' ? tocIds[entry] : Array.isArray(entry) ? entry[0] : null;
+      if (id && !seen.has(id)) { seen.add(id); pageIds.push(id); }
+    }
+  }
+  const anchorIds = Array.isArray(work.anchorTexts) ? work.anchorTexts.filter(Boolean) : [];
+  const textIds = Array.isArray(work.textIds) ? work.textIds.filter(Boolean) : [];
+  let best = [];
+  for (const cand of [textIds, anchorIds, pageIds, tocIds]) {
+    if (cand.length > best.length) best = cand;
+  }
+  return best;
+}
+
+/** A named back-matter text standing after the last discovered heading (e.g. "Notes", "Appendix") keeps its own title. */
+function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
+  if (!textId || !list.length) return '';
+  const ti = orderMap.get(textId);
+  if (ti == null) return '';
+  let lastHti = -1;
+  for (const h of list) {
+    const hti = orderMap.get(h.textId);
+    if (hti != null && hti > lastHti) lastHti = hti;
+  }
+  if (lastHti < 0 || ti <= lastHti) return '';
+  const stored = fallbackTitleOf(fallbackText, textId) || tocTitleOf(work, textId);
+  if (!stored || isPageRangeTitle(stored)) return '';
+  return stored;
+}
+
+/**
+ * Turns a reading place (`{ textId, block, blockId, blockIndex, frac, bookFrac, book }`) into its chapter's name:
+ * the discovered heading covering that place when the book has cached `foundHeadings`, otherwise
+ * the stored chapter's own title/label. When `isExcluded(ref, meta)` is given, a heading whose
+ * text or block is excluded by privacy rules is never returned.
+ */
+export function chapterNameAt(work, place, fallbackText = null, {
+  display = true,
+  skipOpening = false,
+  textOrder = null,
+  isExcluded = null,
+} = {}) {
+  const list = Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : [];
+  if (list.length && place) {
+    const allowed = (hd) => {
+      if (!hd) return false;
+      if (typeof isExcluded !== 'function') return true;
+      if (hd.textId && isExcluded(hd.textId, { textId: hd.textId, kind: 'text' })) return false;
+      if (hd.blockId && isExcluded(hd.blockId, { textId: hd.textId, kind: 'block' })) return false;
+      return true;
+    };
+    const bid = place.block || place.blockId || null;
+    const order = textOrder || textOrderOf(work);
+    const orderMap = new Map(order.map((id, i) => [id, i]));
+    const trailing = trailingNamedTextTitle(work, place.textId, fallbackText, orderMap, list);
+    if (trailing) return trailing;
+    let hd = null;
+    if (place.textId && bid) {
+      hd = list.find((h) => h.textId === place.textId && h.blockId === bid) || null;
+    }
+    if (!hd && place.textId) {
+      const ti = orderMap.get(place.textId);
+      let bi = Number.isInteger(place.blockIndex) ? place.blockIndex : blockIdxFromId(bid);
+      if (bi < 0 && Number.isFinite(place.frac)) {
+        const targetFrac = Math.max(0, Math.min(1, place.frac));
+        for (const h of list) {
+          const hti = orderMap.get(h.textId);
+          const hFrac = Number.isFinite(h.frac) ? h.frac : 0;
+          if (ti != null && hti != null) {
+            if (hti < ti || (hti === ti && hFrac <= targetFrac + 1e-4)) hd = h;
+            else if (hti > ti) break;
+          } else if (h.textId === place.textId && hFrac <= targetFrac + 1e-4) {
+            hd = h;
+          }
+        }
+      } else {
+        const targetBi = bi >= 0 ? bi : 0;
+        for (const h of list) {
+          const hti = orderMap.get(h.textId);
+          const hbi = Number.isInteger(h.blockIndex) ? h.blockIndex : Math.max(0, blockIdxFromId(h.blockId));
+          if (ti != null && hti != null) {
+            if (hti < ti || (hti === ti && hbi <= targetBi)) hd = h;
+            else if (hti > ti) break;
+          } else if (h.textId === place.textId && hbi <= targetBi) {
+            hd = h;
+          }
+        }
+      }
+    } else if (!hd && Number.isFinite(place.bookFrac ?? place.book)) {
+      const f = Math.max(0, Math.min(1, place.bookFrac ?? place.book));
+      hd = list.findLast((x) => (x.bookFrac ?? 0) <= f + 1e-4) || list[0];
+    }
+    if (hd && allowed(hd)) {
+      if (skipOpening && hd.opening) return '';
+      return display ? displayHeadingTitle(hd.title) : String(hd.title || '').trim();
+    }
+    return fallbackTitleOf(fallbackText, place.textId) || tocTitleOf(work, place.textId);
+  }
+  return fallbackTitleOf(fallbackText, place?.textId) || tocTitleOf(work, place?.textId);
+}

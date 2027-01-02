@@ -73,7 +73,7 @@ export function goOn(archiveDir, res, { name = null, threadId = null, morning = 
 /** Stops an answer by its name or its conversation, wherever it was asked. */
 export function stopAnswer(archiveDir, name) {
   const room = at(archiveDir), run = named(room, name);
-  if (run) { run.stopped = true; run.controller.abort(); return { stopped: true }; }
+  if (run) { run.stopped = true; run.controller.abort(); return { stopped: true, ...(run.threadId ? { threadId: run.threadId } : {}) }; }
   if (NAME.test(name) && !room.stops.has(name)) room.stops.set(name, setTimeout(() => room.stops.delete(name), STOP_KEPT).unref());
   return { stopped: false };
 }

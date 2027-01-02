@@ -145,16 +145,17 @@ export async function words(P, ctx) {
     return el;
   }
 
+  const heading = h('h1', { class: 'sr-only' }, 'Words');
   function draw() {
     if (!all.length) A.meta.words = false;
-    if (!all.length) { page.remove(); if (!none) P.page.append(none = nothing('No words yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'))); return; }
-    none?.remove(); none = null; let was = '';
+    if (!all.length) { heading.remove(); page.remove(); if (!none) P.page.append(none = nothing('No words yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'))); return; }
+    none?.remove(); none = null; if (!heading.isConnected) P.leaf.prepend(heading); let was = '';
     run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(localDate(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
     if (!page.isConnected) P.leaf.append(page);
     again();
   }
 
-  P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
+  draw();
   // The keyboard goes from word to word, and the leaf it comes to is turned to.
   run.addEventListener('focusin', e => { const n = leafOf(e.target); if (n !== at || run.scrollLeft % wide()) to(n); });
   const pageWheel = makePageWheel({ threshold: 60, cooldown: 180 });

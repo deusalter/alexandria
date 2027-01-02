@@ -30,6 +30,10 @@ export const wordsOf = (b) => textOf(b).trim() ? textOf(b) : [b.headers, b.rows,
 // readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
 // Of the spans, those that hold (a dash with its letter) are never cut: what else begins or ends in them stands inside.
 function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
+  if (!spans.length && !points.length && !readings.length) {
+    if (to > from) parent.append(document.createTextNode(soften(text.slice(from, to))));   // an empty line holds nothing: a place in it is after it
+    return;
+  }
   readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans.filter((q) => !q.holds || q.e <= s || q.s >= e || (q.s >= s && q.e <= e)), { s, e }];
   const cuts = new Set([from, to]);
   for (const x of spans) { if (x.s > from && x.s < to) cuts.add(x.s); if (x.e > from && x.e < to) cuts.add(x.e); }

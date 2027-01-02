@@ -4,6 +4,7 @@ import { enc } from '../address.js';
 import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { chapterNameAt } from '../found-headings.js';
 import { inSight, putBack } from '../in-sight.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
@@ -691,7 +692,8 @@ function inBook(a, alone, source = 'under') {
     t = A.get(a.textId) || {},
     href = hrefFor(a.id) || '#reader/' + (a.textId || a.workId),
     quote = a.quote || a.text || '';
-  const where = [alone ? null : w.short || w.title, t.title && t.title !== w.short && t.title !== w.title ? t.title : null]
+  const chName = chapterNameAt(w, { textId: a.textId, block: a.target || a.block }, t);
+  const where = [alone ? null : w.short || w.title, chName && chName !== w.short && chName !== w.title ? chName : null]
     .filter(Boolean)
     .join(' · ');
   const row = h(

@@ -168,7 +168,7 @@ await check('Reader conversation drops turns from a chapter left out later and r
     prompt: 'FIRST_Q_MARIGOLD What is the keeper doing?',
     anchor: { workId: book.workId, textId: ch1, ref: `${ch1}:0` },
   });
-  const threadId = t1.threadId;
+  const threadId = t1.thread.id;
 
   await runConversationTurn(dir, {
     agent: 'claude',
@@ -233,7 +233,7 @@ await check('Studio Ask drops turns from a manuscript chapter left out later and
     prompt: 'STUDIO_Q1_PIER How does the pier opening read?',
     anchor: { workId: msId, ref: `${msId}/01` },
   });
-  const threadId = t1.threadId;
+  const threadId = t1.thread.id;
 
   await runConversationTurn(dir, {
     agent: 'claude',
