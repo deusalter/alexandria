@@ -23,7 +23,7 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
@@ -1348,6 +1348,9 @@ export class ArchiveIndex extends EventEmitter {
   open() {
     if (this.db && !this.closed) return this;
     this.closed = false;
+    if (!this.inMemory && this.archiveDir) {
+      noteArchiveOpeningSync(this.archiveDir);
+    }
 
     const initDb = (dbPath) => {
       const db = new DatabaseSync(dbPath);
