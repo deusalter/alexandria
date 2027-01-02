@@ -131,6 +131,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-move-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .nc-move-acts .mbt { padding: 0 var(--s-2); }
 .nc-move-acts .mbt.main { padding: 0 var(--s-3); }
+.nc-move-acts .mbt.is-quiet { color: var(--ground-soft); opacity: .62; }
+.nc-move-acts .mbt.is-quiet:hover, .nc-move-acts .mbt.is-quiet:focus-visible { opacity: 1; }
 .nc-top.nc-top-move .mbt:last-child { margin-right: 0; }
 .nc-head { position: relative; min-width: 0; }
 .nc-picked { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); font: var(--t-2)/1 var(--f-label); }

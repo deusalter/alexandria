@@ -387,21 +387,13 @@ try {
     // Floating bar on small window (1024x720)
     await page.setViewportSize({ width: 1024, height: 720 });
     await go('/n/' + encodeURIComponent('Novel/Characters/Principals/Guild/Clara.md'), true);
-    // While the bar is folded the list stands on the page, and a bar that floats over it takes nothing away from it.
-    const onPage = '#main .nt-col .nc-way .nc-here';
-    await page.waitForSelector(onPage);
-    await page.locator('#main .nt-col .nc-crumb[data-dest="Novel/Characters/Principals"]').click();
-    await page.waitForFunction((at) => document.querySelector(at)?.textContent.trim() === 'Principals', onPage);
-    const listAt = () => page.locator('#main .nt-col').boundingBox();
-    const stood = await listAt();
     await page.keyboard.press('Control+\\');
-    await page.waitForSelector('html[data-rail-peek="true"] #rail-here .rh-item[href="#human-memory/marks"]');
-    must(await page.locator('#rail-here .nc-tree').count() === 0 && await page.locator('#main .nt-col').count() === 1, 'the list is there twice, or went into the floating bar');
-    must(JSON.stringify(await listAt()) === JSON.stringify(stood), 'the page moved under the floating bar');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+    await page.waitForSelector('html[data-rail-peek="true"] #rail-here.is-notes .nc-way .nc-here');
+    await page.locator('#rail-here .nc-crumb[data-dest="Novel/Characters/Principals"]').click();
+    await page.waitForFunction(() => document.querySelector('#rail-here .nc-way .nc-here')?.textContent.trim() === 'Principals');
+    must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'floating bar closed while stepping back in folders');
 
-    // Folded bar with mouse: hover -> press one of its places -> it goes there, and the bar closes softly when you leave
+    // Folded bar with mouse: hover -> enter folder -> press way back -> stays open; press note & leave -> closes softly
     await page.setViewportSize({ width: 1280, height: 800 });
     await go('/n/' + encodeURIComponent('Morning Sketch.md'), true);
     await page.waitForSelector('.nc-tree a.nc-dir[data-id="Novel"]');
@@ -411,10 +403,19 @@ try {
     await page.waitForTimeout(120);
     await page.mouse.move(3, 360, { steps: 8 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
-    const marks = await page.locator('#rail-here .rh-item[href="#human-memory/marks"]').boundingBox();
-    await page.mouse.move(marks.x + 30, marks.y + marks.height / 2, { steps: 6 });
-    await page.mouse.click(marks.x + 30, marks.y + marks.height / 2);
-    await page.waitForFunction(() => location.hash === '#human-memory/marks');
+    const dirBox = await page.locator('.nc-tree a.nc-dir[data-id="Novel"]').boundingBox();
+    await page.mouse.move(dirBox.x + 30, dirBox.y + dirBox.height / 2, { steps: 6 });
+    await page.mouse.click(dirBox.x + 30, dirBox.y + dirBox.height / 2);
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Novel');
+    await page.waitForTimeout(300);
+    must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'hover bar vanished after entering folder');
+    const crBox = await page.locator('.nc-crumb[data-dest=""]').boundingBox();
+    await page.mouse.click(crBox.x + 30, crBox.y + crBox.height / 2);
+    await page.waitForFunction(() => document.querySelector('.nc-way')?.hidden === true);
+    await page.waitForTimeout(300);
+    must(await page.evaluate(() => document.documentElement.dataset.railPeek === 'true'), 'hover bar closed when pressing the way back');
+    const noteBox = await page.locator('.nc-tree a.nc-note[data-id="Morning Sketch.md"]').boundingBox();
+    await page.mouse.click(noteBox.x + 30, noteBox.y + noteBox.height / 2);
     await page.mouse.move(700, 360, { steps: 8 });
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
   });

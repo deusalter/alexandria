@@ -53,6 +53,7 @@ import {
   queryUnresolvedLinks,
   filesTagged,
   queryListSearch,
+  queryNameMatches,
   queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
@@ -868,6 +869,7 @@ export async function listNotes(
     among = [],
     near = false,
     finder = null,
+    namesOnly = false,
     partial = false,
   } = {}
 ) {
@@ -877,6 +879,35 @@ export async function listNotes(
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
+  if (namesOnly && typeof q === 'string' && q.trim()) {
+    const { total, rows } = queryNameMatches(db, q, { limit: cap });
+    return {
+      total,
+      limit: cap,
+      offset: 0,
+      q: q.trim(),
+      notes: rows.map((r) => ({
+        id: `note:${r.path}`,
+        path: r.path,
+        folder: r.folder,
+        name: r.name,
+        ext: r.ext,
+        kind: r.kind,
+        title: r.title,
+        opening: r.opening || '',
+        words: r.words,
+        updated: r.mtime_ms ? new Date(r.mtime_ms).toISOString() : null,
+        mtimeMs: r.mtime_ms,
+        size: r.size,
+        hasFrontMatter: Boolean(r.has_frontmatter),
+        tags: JSON.parse(r.tags_json || '[]'),
+        aliases: JSON.parse(r.aliases_json || '[]'),
+        allowAgents: access(r.path).allowed,
+        ...(r.shared ? { shared: true } : {}),
+        ...(r.folderOnly ? { folderOnly: true } : {}),
+      })),
+    };
+  }
   // #book is the tag, not the word: those that have it, and that say what else is typed.
   const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
   if (tagged && !asked.rest) sort = 'updated';
