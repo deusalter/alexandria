@@ -1,6 +1,7 @@
 /* Progressive Proof — theme manifest and slots. Ported from design/directions/01-dither,
    with a paginated press-galley library and night-aware Pixelfield registration. */
 import * as kit from '../../js/theme-kit.js';
+import { runs } from '../../js/script.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
 export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
@@ -178,7 +179,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
@@ -281,7 +282,8 @@ kit.registerTheme({
               },
             });
           }
-          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const authorText = (w.authorSort || w.author || '').split(',')[0];
+          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

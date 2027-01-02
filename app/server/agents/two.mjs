@@ -10,6 +10,7 @@ import os from 'node:os';
 
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
@@ -423,6 +424,7 @@ export async function closeTwo(archiveDir) {
   await Promise.all(mine.map((r) => r.done));
 }
 export const forgetTwo = (archiveDir) => closing.delete(archiveDir);
+registerArchiveHook('two', { close: closeTwo, forget: forgetTwo });
 
 // ---------- what the interface asks for ----------
 

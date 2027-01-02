@@ -145,6 +145,7 @@ export function mountTable(host, route, ctx) {
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
+  let askedLoaded = false, sugFull = null;
   let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
@@ -492,6 +493,12 @@ export function mountTable(host, route, ctx) {
     let entry = liveEditors.get(numN);
     if (entry) {
       entry.onDone = onDone;
+      if (!planKeeper.isDirty(msId, numN) && document.activeElement !== entry.ta) {
+        const freshText = planToCardText(planNow(numN));
+        entry.ta.value = freshText;
+        entry.initial = freshText;
+        entry.dirty = false;
+      }
       entry.setConflict(conflict);
       if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (entry.ta.isConnected) entry.ta.focus({ preventScroll: true }); }); }
       return entry.wrap;
@@ -500,7 +507,7 @@ export function mountTable(host, route, ctx) {
     const curPlan = planNow(numN);
     const initial = planToCardText(curPlan);
     const conflictHost = h('div', { class: 'tb-plan-conflict-host', hidden: true });
-    entry = { dirty: false, onDone, wrap: null, ta: null, setConflict: null };
+    entry = { dirty: false, initial, onDone, wrap: null, ta: null, setConflict: null };
 
     const ta = h('textarea', {
       class: 'tb-slip-editor',
@@ -508,7 +515,7 @@ export function mountTable(host, route, ctx) {
       placeholder: 'Write what happens in this chapter…',
       'aria-label': 'Chapter plan',
       oninput: () => {
-        if (!entry.dirty && ta.value === initial) return;
+        if (!entry.dirty && ta.value === entry.initial) return;
         entry.dirty = true;
         planKeeper.edit(msId, numN, (cur) => cardTextToPlanPatch(cur, ta.value), sendPlan);
       },
@@ -543,7 +550,9 @@ export function mountTable(host, route, ctx) {
             class: 'tb-conflict-btn',
             onclick: () => {
               const adopted = planKeeper.useOther(msId, numN);
-              ta.value = planToCardText(adopted || planNow(numN));
+              const nextText = planToCardText(adopted || planNow(numN));
+              ta.value = nextText;
+              entry.initial = nextText;
               entry.dirty = false;
             },
           }, 'Use theirs')
@@ -923,8 +932,8 @@ export function mountTable(host, route, ctx) {
       projectsFooter.before(notebook);
       draft = warmDraft;
       if (cached?.daysData) daysData = cached.daysData;
-      if (cached?.askedList) askedList = cached.askedList;
-      if (cached?.suggestionsList) suggestionsList = cached.suggestionsList;
+      if (cached?.askedList) { askedList = cached.askedList; askedLoaded = true; }
+      if (cached?.suggestionsList) { suggestionsList = cached.suggestionsList; sugFull = cached.sugFull || null; }
       if (cached?.projectsList) { projectsList = cached.projectsList; switcher.syncProjects(); }
       if (cached?.notesRes) applyNotesResult(cached.notesRes);
       stoppedN = resolveStoppedChapter();
@@ -960,8 +969,8 @@ export function mountTable(host, route, ctx) {
         if (dead || reads.signal.aborted) return;
         if (draftRes) { draft = draftRes; keepTableCache(msId, { draft: draftRes }); }
         if (daysRes) { daysData = daysRes; keepTableCache(msId, { daysData: daysRes }); }
-        if (askedRes) { askedList = askedRes.asked || []; keepTableCache(msId, { askedList }); }
-        if (sugRes) { suggestionsList = sugRes.suggestions || []; keepTableCache(msId, { suggestionsList }); }
+        if (askedRes) { askedList = askedRes.asked || []; askedLoaded = true; keepTableCache(msId, { askedList }); }
+        if (sugRes) { suggestionsList = sugRes.suggestions || []; sugFull = sugRes; keepTableCache(msId, { suggestionsList, sugFull }); }
         if (plansRes) applyPlansRead(plansRes);
         if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
         renderHeader();
@@ -996,8 +1005,10 @@ export function mountTable(host, route, ctx) {
     draft = draftRes;
     daysData = daysRes;
     askedList = askedRes?.asked || [];
+    if (askedRes) askedLoaded = true;
     suggestionsList = sugRes?.suggestions || [];
-    keepTableCache(msId, { draft: draftRes, daysData: daysRes, askedList, suggestionsList });
+    if (sugRes) sugFull = sugRes;
+    keepTableCache(msId, { draft: draftRes, daysData: daysRes, askedList, suggestionsList, sugFull });
     stoppedN = resolveStoppedChapter();
     applyPlansRead(plansRes);
     renderHeader();
@@ -1039,8 +1050,8 @@ export function mountTable(host, route, ctx) {
     const prevPlans = JSON.stringify([...plansByN.entries()]);
     draft = d;
     if (days) daysData = days;
-    if (asked) askedList = asked.asked || [];
-    if (sug) suggestionsList = sug.suggestions || [];
+    if (asked) { askedList = asked.asked || []; askedLoaded = true; }
+    if (sug) { suggestionsList = sug.suggestions || []; sugFull = sug; }
     if (proj?.projects) { projectsList = proj.projects; switcher.syncProjects(); }
     if ((!litQuestion && editingPlanN == null) || !chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
     const activeTa = document.activeElement?.classList?.contains?.('tb-slip-editor') ? document.activeElement : null;
@@ -1140,6 +1151,7 @@ export function mountTable(host, route, ctx) {
   return {
     table: true, id: msId, ready,
     snapshotDraft: () => (draft && !draft.provisional ? draft : null),
+    snapshotDesk: () => ({ asked: askedLoaded ? askedList : null, suggestions: sugFull }),
     again() { if (draft) { renderManuscript(); renderLedger(); } },
     follow() {
       if (dead || reads.signal.aborted) return;

@@ -9,7 +9,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { behind, go } from '../router.js';
+import { behind, go, studioTarget } from '../router.js';
 import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -152,15 +152,11 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  const id = String(store.get('last.studio', '')).split('/')[0];
-  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  const id = studioTarget()?.ms?.id || '';
+  return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
-const homeManuscriptId = () => {
-  const ids = (A.manuscripts || []).map(m => m.id);
-  const lastId = String(store.get('last.studio', '') || '').split('/')[0];
-  return (lastId && ids.includes(lastId) && lastId) || ids[0] || '';
-};
+const homeManuscriptId = () => studioTarget()?.ms?.id || '';
 
 const targetMsId = (route) => {
   const arg = String(route.arg || '');
@@ -249,17 +245,17 @@ export function mount(main, route, shell) {
   else if (!wantOther && parked && !parked.mutated && !hasTableTyping() && parked.id === wantId && parked.studio.view) {
     // Returning from Dashboard to Write for the same manuscript: unpark the living editor immediately.
     const coming = parked;
+    const deskSeed = now?.studio?.snapshotDesk?.() || null;
     parked = null;
     if (now) close({ keepParked: true });
     now = { host: coming.host, arg: route.arg, studio: coming.studio, page: coming.page, leaving: 0 };
     deskNow = coming.desk;
     main.append(now.host);
-    now.studio.park(false);
+    now.studio.park(false, deskSeed);
     now.studio.show(route, { fromTable: true });
     now.studio.again();
     if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
     now.studio.draft?.check?.(true);
-    now.studio.reloadPlans?.();
     const from = shell.from || document.activeElement;
     const gone = (e) => e && e !== from && !e.contains(now.host);
     if (!searching() && !askOpen() && !gone(document.activeElement)) now.studio.focus();
