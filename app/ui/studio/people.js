@@ -218,7 +218,7 @@ export function makePeople(o) {
   // Open at whom you ask for: the name chosen in the text, or the one you went from to a place in it.
   let left = null, wanted = null; const picked = () => { const { from, to } = st().selection.main; return to > from && to - from < 80 ? bare(st().sliceDoc(from, to).trim()) : ''; };
   function meetAgain() { if (!wanted || !data) return; if (on || small) { wanted = null; return; } const l = wanted.map((w) => w && data.lines.find((x) => [x.name, ...x.also].some((n) => same(bare(n), w)))).find(Boolean); if (l) { wanted = null; openOne(l.name); } }
-  function leave(p) { left = on; close(true); o.go(p.pos, { to: p.pos + p.long }); }
+  function leave(p) { left = on; close(true, { stay: true }); o.go(p.pos, { to: p.pos + p.long }); }
   // The same in words: “Ahab, from chapter 28 to the end, most in 36 to 48”.
   function inWords(r) {
     const all = geo.chapters.length, word = o.essay ? 'section' : 'chapter', a = no(r.hits[0].n), b = no(r.hits.at(-1).n), n = r.hits.length, times = n === 1 ? 'once' : o.num(n) + ' times', odds = r.pairs.length ? `, ${r.pairs.length === 1 ? 'one contradiction' : r.pairs.length + ' contradictions'}` : ''; if (all < 2) return `${r.l.name}, ${times}${odds}`; if (a === b) return `${r.l.name}, ${times}, in ${word} ${a}${odds}`;
@@ -248,11 +248,12 @@ export function makePeople(o) {
     const it = e.target.closest('.pl-small')?._it; if (it) return draws(it); const r = e.target.closest('.pl-line')?._r; if (r && r.l.name === on && noteOf(r.l) && e.target.closest('.pl-name')) return more.querySelector('.pl-face')?.click(); if (!r) { const box = o.page.getBoundingClientRect(), k = on && e.clientY - box.top < 70 * geo.u ? geo.chapters.findLastIndex((c) => X(geo.start.get(c.n).from) - 3 * geo.u <= e.clientX - box.left) + 1 : 0; if (k) { if (!chapter(k)) absent(k); return; } /* on the scale of chapters the open one goes to that chapter */ if (!e.target.closest('.pl-run')) { point(null); if (on) { on = null; settle(); } } return; }
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); const p = r.pairs.find((q) => Math.min(Math.abs(q.x - x), Math.abs(q.far - x)) < 7 * geo.u), to = p || (x < r.x[0] - 4 ? null : near); if (typeof to === 'number') into(r, r.hits[to].n); point(null); openOne(r.l.name, to === null ? null : r.stops.indexOf(to)); list.focus({ preventScroll: true });
   });
-  function shut(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
-  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: ({ restoreFocus }) => shut(restoreFocus === false) });
+  let closeOpts = null;
+  function shut(quiet, opts) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from, opts); }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: ({ restoreFocus }) => { const opts = closeOpts; closeOpts = null; shut(restoreFocus === false, opts); } });
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; reg.open({ from }); o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
-  function close(quiet) { if (!open) return; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) shut(quiet); }
+  function close(quiet, opts) { if (!open) return; closeOpts = opts || null; if (!reg.close({ reason: 'program', restoreFocus: !quiet })) { const o2 = closeOpts; closeOpts = null; shut(quiet, o2); } }
   // Keep unfinished names/aliases as local drafts on hide or unload; never commit them until Enter.
   function saveDraftFields() {
     if (!open) return;

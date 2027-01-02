@@ -227,11 +227,13 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 .gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 #graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition: opacity .2s ease .25s; }
 .easel { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
+.gv-name:has(~ .gv-sketch) { visibility: hidden; }
 .gv-sketch { position: absolute; inset: 0; width: 100%; height: 100%; color: color-mix(in srgb, var(--ground-ink, var(--ink)) 62%, transparent); font-family: var(--f-display); }
 .gv-sketch .gv-hit { cursor: pointer; pointer-events: all; }
 .gv-sketch .gv-hit:hover, .gv-sketch .gv-hit.picked { color: var(--ground-ink, var(--ink)); }
-.gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
+.gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); font-variant-numeric: tabular-nums; color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
 #graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
+#graph-host[data-graph=atlas] .gv-name { opacity: .6; animation: none !important; } /* the count, which moves by itself */
 @keyframes gv-breathe { 50% { opacity: .14; } }
 @media (prefers-reduced-motion: reduce) { #graph-host.on[data-state=loading] .gv-name { animation: none; } #graph-host .graph-frame, #graph-host .graph-veil { transition: none !important; } }
 

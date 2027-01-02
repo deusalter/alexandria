@@ -142,6 +142,48 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await runner.check('title, each property, text, and back form one plain keyboard path, and changing a value then clicking Source keeps it', async () => {
+    // Down from the title enters the first property (role), never skipping properties
+    const title = page.locator('textarea.ns-title');
+    await title.click();
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('.md-prop[data-prop-key="role"] input.md-prop-edit:focus');
+
+    // Walk forward through every property via ArrowDown / Tab, then from the last property straight into the body text (never losing focus)
+    const keys = ['status', 'age', 'tags', 'first_appearance'];
+    for (let i = 0; i < keys.length; i++) {
+      await page.keyboard.press(i % 2 === 0 ? 'ArrowDown' : 'Tab');
+      await page.waitForSelector(`.md-prop[data-prop-key="${keys[i]}"] input.md-prop-edit:focus`);
+    }
+    await page.keyboard.press('Tab');
+    await page.waitForSelector('.md-edit:not(.is-front):focus');
+    must((await page.locator('.md-edit:not(.is-front)').inputValue()).includes('Grinds crown-glass prisms.'), 'Tab after last property must enter the note text');
+
+    // Up from the text opens the last property inline — never dumping raw YAML
+    await page.keyboard.press('ArrowUp');
+    await page.waitForSelector('.md-prop[data-prop-key="first_appearance"] input.md-prop-edit:focus');
+    must((await page.locator('.md-edit.is-front').count()) === 0, 'ArrowUp from text must not open raw YAML');
+
+    // Walk backward through every property via ArrowUp / Shift+Tab and back into the title
+    for (const k of ['tags', 'age', 'status', 'role']) {
+      await page.keyboard.press(k === 'age' ? 'Shift+Tab' : 'ArrowUp');
+      await page.waitForSelector(`.md-prop[data-prop-key="${k}"] input.md-prop-edit:focus`);
+    }
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => document.activeElement?.matches?.('textarea.ns-title'));
+
+    // Changing a property value and clicking "Source" keeps the edit and opens raw YAML with focus on the first click
+    await page.locator('.md-prop[data-prop-key="status"] .md-prop-val').click();
+    await page.waitForSelector('.md-prop[data-prop-key="status"] input.md-prop-edit:focus');
+    await page.keyboard.type('revised');
+    await page.locator('.md-props-raw').click();
+    await page.waitForSelector('.md-edit.is-front:focus');
+    const rawVal = await page.locator('.md-edit.is-front').inputValue();
+    must(rawVal.includes('status: revised'), 'clicking Source after editing a property lost the new value: ' + rawVal);
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => readNote().includes('status: revised'), 'revised status was not saved');
+  });
+
   await runner.check('at 1280x800, rename, move and properties work by keyboard only forth and back without losing focus', async () => {
     const focusInfo = () => page.evaluate(() => {
       const el = document.activeElement;

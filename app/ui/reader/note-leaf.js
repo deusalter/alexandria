@@ -6,6 +6,14 @@ import { fold } from './margin.js';
 export function noteLeaf(flow) {
   let current = null;
   const close = () => current?.leaf?.close({ leaving: true });
+  const paneBounds = () => {
+    const sc = flow().scroller;
+    if (!sc?.closest?.('.desk-beside')) return null;
+    const r = sc.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const pad = 8;
+    return { left: r.left + pad, right: r.right - pad, top: r.top + pad, bottom: r.bottom - pad };
+  };
   function spreadSpot(rects, fallback, foot) {
     const first = rects[0] || fallback;
     if (!first) return null;
@@ -70,7 +78,7 @@ export function noteLeaf(flow) {
       snapLines: true,
       bounds: () => {
         const at = spot(), middle = innerWidth / 2;
-        if (!flow().geo.spread || !at) return null;
+        if (!flow().geo.spread || !at) return paneBounds();
         return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
       },
       className: 'reference-leaf', label: note, body: el,
@@ -157,7 +165,7 @@ export function noteLeaf(flow) {
       snapLines: true,
       bounds: () => {
         const at = spot(), middle = innerWidth / 2;
-        if (!flow().geo.spread || !at) return null;
+        if (!flow().geo.spread || !at) return paneBounds();
         return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
       },
       className: 'reference-leaf margin-card-leaf',

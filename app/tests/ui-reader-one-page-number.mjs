@@ -178,6 +178,69 @@ fs.writeFileSync(path.join(longDir, '01-chapter.json'), JSON.stringify({
   id: longTid, workId: longId, seq: 1, title: 'Section 1', label: 'Section 1', blocks: longBlocks, footnotes: [],
 }));
 
+// Seed a page-range book with uneven paragraphs (Pages 1-40 with ALPHA + 4 long ~1,600-char paragraphs & BETA,
+// Pages 41-80 with 30 short ~180-char paragraphs continuing Beta & starting GAMMA, plus Epilogue)
+const rangeId = 'w-range-one';
+const rangeDir = path.join(tmp, 'books', rangeId, 'text');
+fs.mkdirSync(rangeDir, { recursive: true });
+const r1Id = 't-range-one-1', r2Id = 't-range-one-2', r3Id = 't-range-one-3';
+const mkPara = (tid, n, extra = '') => ({
+  id: `${tid}:b${n}`, n, kind: 'p',
+  text: `${extra ? extra + ' ' : ''}[${tid}.${n}] ${SENT[n % SENT.length]} ${SENT[(n + 2) % SENT.length]}`,
+});
+const mkLongPara = (tid, n, lead = '', tail = '') => {
+  const filler = Array.from({ length: 18 }, (_, k) => SENT[(n + k) % SENT.length]).join(' ');
+  return {
+    id: `${tid}:b${n}`, n, kind: 'p',
+    text: `${lead ? lead + ' ' : ''}${filler}${tail ? ' ' + tail : ''}`,
+  };
+};
+const longEndLead = 'The quartzhead barometer opened the long fourth paragraph of Alpha.';
+const longEndTail = 'At the far end stood the cobalt lantern and silver compass on the shelf.';
+const r1b5 = mkLongPara(r1Id, 5, longEndLead, longEndTail);
+const longEndOffset = r1b5.text.indexOf('cobalt lantern');
+const r1Blocks = [
+  { id: `${r1Id}:b1`, n: 1, kind: 'h', level: 2, text: 'ALPHA' },
+  mkLongPara(r1Id, 2),
+  mkLongPara(r1Id, 3),
+  mkLongPara(r1Id, 4),
+  r1b5,
+  { id: `${r1Id}:b6`, n: 6, kind: 'h', level: 2, text: 'BETA' },
+  mkPara(r1Id, 7),
+  mkPara(r1Id, 8),
+];
+const r2Blocks = [
+  mkPara(r2Id, 1),
+  mkPara(r2Id, 2, 'The cobalt astrolabe and amber barometer rested beside the brass compass on the chart table.'),
+  ...Array.from({ length: 13 }, (_, i) => mkPara(r2Id, i + 3)),
+  { id: `${r2Id}:b16`, n: 16, kind: 'h', level: 2, text: 'GAMMA' },
+  ...Array.from({ length: 14 }, (_, i) => mkPara(r2Id, i + 17)),
+];
+const r3Blocks = [
+  { id: `${r3Id}:b1`, n: 1, kind: 'h', level: 1, text: 'Epilogue' },
+  mkPara(r3Id, 2, 'A vermilion sextant and pewter chronometer hung above the harbour logbook by the south window.'),
+  ...Array.from({ length: 6 }, (_, i) => mkPara(r3Id, i + 3)),
+];
+fs.writeFileSync(path.join(tmp, 'books', rangeId, 'meta.json'), JSON.stringify({
+  id: rangeId, title: 'Soundings by Range', short: 'Soundings by Range',
+  author: 'H. Marlowe', authorSort: 'Marlowe, H.', year: 1902, kind: 'history',
+  status: 'reading', progress: 0, acquired: '2026-01-14', spineColor: '#3B6E5C',
+  chapters: [
+    { id: r1Id, file: '01-pages-1-40.json', title: 'Pages 1-40', seq: 1 },
+    { id: r2Id, file: '02-pages-41-80.json', title: 'Pages 41-80', seq: 2 },
+    { id: r3Id, file: '03-epilogue.json', title: 'Epilogue', seq: 3 },
+  ],
+}, null, 2));
+fs.writeFileSync(path.join(rangeDir, '01-pages-1-40.json'), JSON.stringify({
+  id: r1Id, workId: rangeId, seq: 1, title: 'Pages 1-40', label: 'Pages 1-40', blocks: r1Blocks, footnotes: [],
+}));
+fs.writeFileSync(path.join(rangeDir, '02-pages-41-80.json'), JSON.stringify({
+  id: r2Id, workId: rangeId, seq: 2, title: 'Pages 41-80', label: 'Pages 41-80', blocks: r2Blocks, footnotes: [],
+}));
+fs.writeFileSync(path.join(rangeDir, '03-epilogue.json'), JSON.stringify({
+  id: r3Id, workId: rangeId, seq: 3, title: 'Epilogue', label: 'Epilogue', blocks: r3Blocks, footnotes: [],
+}));
+
 // Seed reading sessions so Your reading shows remaining pages for whichever book was read last.
 const sessionsDir = path.join(tmp, 'reading', 'sessions');
 fs.mkdirSync(sessionsDir, { recursive: true });
@@ -578,6 +641,151 @@ try {
     const newLayoutTotal = await p2.evaluate(() => window.AX.state.page.bookPages.total);
     must(newLayoutTotal > atB90.total, `expected more pages at 1366x800 (${newLayoutTotal}) than 1920x1080 (${atB90.total})`);
     await ctx2.close();
+  });
+
+  // ---- 4. Page-range book with uneven paragraphs: Search (Marked + In books) agrees with Book's page and Reader foot ----
+  await runner.check('page-range book with uneven paragraphs shows the same page in Search as on the book page and Reader foot, cold and after reading', async () => {
+    const postAnn = (body) => fetch(`${srv.baseUrl}/api/annotations`, {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then((r) => r.json());
+    await postAnn({
+      workId: rangeId, textId: r1Id, block: `${r1Id}:b5`, start: longEndOffset, end: longEndOffset + 'cobalt lantern'.length,
+      quote: 'cobalt lantern', note: 'End of fourth long Alpha paragraph', kind: 'note',
+    });
+    await postAnn({
+      workId: rangeId, textId: r2Id, block: `${r2Id}:b2`, start: 4, end: 20,
+      quote: 'cobalt astrolabe', note: 'Beta after range break', kind: 'note',
+    });
+    await postAnn({
+      workId: rangeId, textId: r3Id, block: `${r3Id}:b2`, start: 2, end: 19,
+      quote: 'vermilion sextant', note: 'Epilogue trailing text', kind: 'note',
+    });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    const readSearchPage = async (query, wantGroup, chapterWord) => {
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder .fi-field input', { timeout: 10000 });
+      const inp = page.locator('#finder .fi-field input').first();
+      await inp.fill(query);
+      let lastRows = [];
+      const readRows = () => page.evaluate(() => {
+        const out = [];
+        let group = '';
+        for (const el of document.querySelectorAll('#finder .fi-group, #finder .fi-hit')) {
+          if (el.classList.contains('fi-group')) { group = el.textContent.trim(); continue; }
+          const under = el.querySelector('.fi-under')?.textContent?.trim() || '';
+          const m = /p\.\s*([\d,]+)/.exec(under);
+          out.push({ group, under, page: m ? Number(m[1].replace(/,/g, '')) : 0 });
+        }
+        return out;
+      });
+      await waitForCondition(async () => {
+        lastRows = await readRows();
+        return lastRows.some((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
+      }, `Search ${wantGroup} result for "${query}" with ${chapterWord} page`, 10000);
+      // Allow any async cold chapter measurement triggered by visible rows to settle.
+      await page.waitForTimeout(350);
+      lastRows = await readRows();
+      const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#finder .fi-sheet'), null, { timeout: 5000 }).catch(() => {});
+      return hit;
+    };
+
+    const readBookPageMarkPages = async () => {
+      await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, rangeId);
+      await page.waitForSelector('.bs-tab', { timeout: 10000 });
+      await page.click('.bs-tab:has-text("Marks")');
+      await page.waitForSelector('.bs-item .bs-pg', { timeout: 10000 });
+      await page.waitForTimeout(450);
+      return page.evaluate(() => {
+        const out = {};
+        for (const row of document.querySelectorAll('.bs-item')) {
+          const txt = row.innerText || '';
+          const m = /p\.\s*([\d,]+)/.exec(row.querySelector('.bs-pg')?.textContent || '');
+          const pg = m ? Number(m[1].replace(/,/g, '')) : 0;
+          if (txt.includes('cobalt lantern') || txt.includes('End of fourth long Alpha paragraph')) out.alphaEnd = pg;
+          if (txt.includes('cobalt astrolabe') || txt.includes('Beta after range break')) out.beta = pg;
+          if (txt.includes('vermilion sextant') || txt.includes('Epilogue trailing text')) out.epilogue = pg;
+        }
+        return out;
+      });
+    };
+
+    // Cold (before opening book in Reader): Search (Marked + In books) and Book's page agree even across uneven paragraphs!
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector(`#book-${rangeId}`, { timeout: 15000 });
+    const coldAlphaEndMarked = await readSearchPage('cobalt lantern', 'Marked', 'Alpha');
+    const coldAlphaEndWords = await readSearchPage('silver compass', 'In books', 'Alpha');
+    const coldAlphaStartWords = await readSearchPage('quartzhead barometer', 'In books', 'Alpha');
+    const coldBetaMarked = await readSearchPage('cobalt astrolabe', 'Marked', 'Beta');
+    const coldBetaWords = await readSearchPage('amber barometer', 'In books', 'Beta');
+    const coldEpiMarked = await readSearchPage('vermilion sextant', 'Marked', 'Epilogue');
+    const coldEpiWords = await readSearchPage('pewter chronometer', 'In books', 'Epilogue');
+    const coldBook = await readBookPageMarkPages();
+    must(coldBook.alphaEnd > 1 && coldBook.beta > coldBook.alphaEnd && coldBook.epilogue > coldBook.beta,
+      `expected distinct ordered cold Book page numbers, got ${JSON.stringify(coldBook)}`);
+    eq(coldAlphaEndMarked.page, coldBook.alphaEnd, `cold Search (Marked) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndMarked, coldBook })})`);
+    eq(coldAlphaEndWords.page, coldBook.alphaEnd, `cold Search (In books) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndWords, coldBook })})`);
+    must(coldAlphaEndWords.page > coldAlphaStartWords.page,
+      `cold Search (In books) word at end of long paragraph must land on a later page than start of same paragraph (${JSON.stringify({ coldAlphaStartWords, coldAlphaEndWords })})`);
+    eq(coldBetaMarked.page, coldBook.beta, `cold Search (Marked) Beta disagrees with Book page (${JSON.stringify({ coldBetaMarked, coldBook })})`);
+    eq(coldBetaWords.page, coldBook.beta, `cold Search (In books) Beta disagrees with Book page (${JSON.stringify({ coldBetaWords, coldBook })})`);
+    eq(coldEpiMarked.page, coldBook.epilogue, `cold Search (Marked) Epilogue disagrees with Book page (${JSON.stringify({ coldEpiMarked, coldBook })})`);
+    eq(coldEpiWords.page, coldBook.epilogue, `cold Search (In books) Epilogue disagrees with Book page (${JSON.stringify({ coldEpiWords, coldBook })})`);
+
+    // Warm (after opening and counting in Reader): Book page, Search (Marked + In books), and Reader foot all agree!
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, r1Id);
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
+    await page.waitForFunction(() => window.AX?.state?.page?.bookPages?.complete, null, { timeout: 20000 });
+
+    const footAt = async (tid, bid, at = 0) => {
+      await page.evaluate(async ({ t, b, o }) => { await window.AX.state.page.flow.go(t, { block: b, at: o }); }, { t: tid, b: bid, o: at });
+      await page.waitForFunction((t) => window.AX?.state?.page?.id === t, tid, { timeout: 10000 });
+      await page.waitForTimeout(80);
+      return page.evaluate(({ t, b, o }) => {
+        const bp = window.AX.state.page.bookPages;
+        const pos = bp.position(window.AX.state.page);
+        const exact = Number(String(bp.placeLabel({ textId: t, block: b, at: o }) || '').replace(/,/g, ''));
+        const spread = pos.second ? [pos.first, pos.second] : [pos.first];
+        return { exact, spread, page: pos.page };
+      }, { t: tid, b: bid, o: at });
+    };
+    const readerAlphaStart = await footAt(r1Id, `${r1Id}:b5`, 4);
+    const readerAlphaEnd = await footAt(r1Id, `${r1Id}:b5`, longEndOffset);
+    const readerBeta = await footAt(r2Id, `${r2Id}:b2`, 4);
+    const readerEpi = await footAt(r3Id, `${r3Id}:b2`, 2);
+    for (const [label, r] of [['Alpha start', readerAlphaStart], ['Alpha end', readerAlphaEnd], ['Beta', readerBeta], ['Epilogue', readerEpi]]) {
+      must(r.spread.includes(r.exact), `Reader exact page for ${label} not on open spread: ${JSON.stringify(r)}`);
+    }
+    const warmBook = await readBookPageMarkPages();
+    const warmAlphaStartWords = await readSearchPage('quartzhead barometer', 'In books', 'Alpha');
+    const warmAlphaEndMarked = await readSearchPage('cobalt lantern', 'Marked', 'Alpha');
+    const warmAlphaEndWords = await readSearchPage('silver compass', 'In books', 'Alpha');
+    const warmBetaMarked = await readSearchPage('cobalt astrolabe', 'Marked', 'Beta');
+    const warmBetaWords = await readSearchPage('amber barometer', 'In books', 'Beta');
+    const warmEpiMarked = await readSearchPage('vermilion sextant', 'Marked', 'Epilogue');
+    const warmEpiWords = await readSearchPage('pewter chronometer', 'In books', 'Epilogue');
+
+    must(readerAlphaEnd.exact > readerAlphaStart.exact, `expected long paragraph to span multiple pages (${JSON.stringify({ readerAlphaStart, readerAlphaEnd })})`);
+    eq(warmBook.alphaEnd, readerAlphaEnd.exact, `warm Book page Alpha long-para end disagrees with Reader (${JSON.stringify({ warmBook, readerAlphaEnd })})`);
+    eq(warmAlphaStartWords.page, readerAlphaStart.exact, `warm Search (In books) Alpha long-para start disagrees with Reader (${JSON.stringify({ warmAlphaStartWords, readerAlphaStart })})`);
+    eq(warmAlphaEndMarked.page, readerAlphaEnd.exact, `warm Search (Marked) Alpha long-para end disagrees with Reader (${JSON.stringify({ warmAlphaEndMarked, readerAlphaEnd })})`);
+    eq(warmAlphaEndWords.page, readerAlphaEnd.exact, `warm Search (In books) Alpha long-para end disagrees with Reader (${JSON.stringify({ warmAlphaEndWords, readerAlphaEnd })})`);
+    eq(warmBook.beta, readerBeta.exact, `warm Book page Beta disagrees with Reader (${JSON.stringify({ warmBook, readerBeta })})`);
+    eq(warmBook.epilogue, readerEpi.exact, `warm Book page Epilogue disagrees with Reader (${JSON.stringify({ warmBook, readerEpi })})`);
+    eq(warmBetaMarked.page, readerBeta.exact, `warm Search (Marked) Beta disagrees with Reader (${JSON.stringify({ warmBetaMarked, readerBeta })})`);
+    eq(warmBetaWords.page, readerBeta.exact, `warm Search (In books) Beta disagrees with Reader (${JSON.stringify({ warmBetaWords, readerBeta })})`);
+    eq(warmEpiMarked.page, readerEpi.exact, `warm Search (Marked) Epilogue disagrees with Reader (${JSON.stringify({ warmEpiMarked, readerEpi })})`);
+    eq(warmEpiWords.page, readerEpi.exact, `warm Search (In books) Epilogue disagrees with Reader (${JSON.stringify({ warmEpiWords, readerEpi })})`);
+
+    await ctx.close();
   });
 
   must(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);

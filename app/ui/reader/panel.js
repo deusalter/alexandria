@@ -32,7 +32,7 @@ export function makePanel(o) {
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
   const chapterRow = c => {
     if (c.foundHeading) {
-      const place = { textId: c.textId, block: c.blockId, at: 0 };
+      const place = c.blockId ? { textId: c.textId, block: c.blockId, at: 0 } : { textId: c.textId };
       const text = c.title || '';
       return row(place, 'chapter',
         h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text) }, printed(text, o.book.lang)),
@@ -57,7 +57,7 @@ export function makePanel(o) {
           const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
             h('span', { class: 'pp-t' + (capitals(title) ? ' capitals' : ''), ...runs(title) }, printed(title, o.book.lang)),
             p);
-          r._place = { textId: hd.textId, block: hd.blockId, at: 0 };
+          r._place = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
           r._badge = p; namePage(r);
           r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
           return r;

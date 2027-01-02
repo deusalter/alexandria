@@ -85,6 +85,9 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .desk-dock .note.word-reply { position: static; margin-top: var(--s-2); }
 :is(.writing-page, .desk-dock) .note.word-reply { padding-inline-start: .9em; border-inline-start: 1px solid var(--rule); }
 .writing-page .ed-mark.lit, .writing-page .ed-ref.lit { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+.writing-page.second { position: relative; }
+.writing-page.second .second-tip { position: absolute; z-index: 6; max-width: min(320px, calc(100% - 16px)); padding: var(--s-2) var(--s-3); background: var(--leaf); color: var(--ink); border: 1px solid var(--rule); font-family: var(--f-you); font-size: var(--t-2); line-height: 1.45; box-shadow: 0 4px 16px color-mix(in srgb, #000 18%, transparent); }
+.writing-page.second .second-tip[hidden] { display: none; }
 .writing-page .ed-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); } .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 46%, transparent); } [data-light=night] .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 34%, transparent); box-shadow: 0 2px 0 var(--accent); }
 /* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
 .desk-host.tight .read-foot { padding-inline: var(--foot-start, var(--s-4)) var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts { margin-inline: calc(-6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)) 0; }
@@ -168,6 +171,11 @@ html body.only-page .page.writing-page::before, html body.only-page .page.writin
 .pp-more.pp-book-more { pointer-events: auto; }
 .pp-row[aria-selected=true] .pp-more, .pp-row .pp-more:focus-visible { opacity: 1; pointer-events: auto; } .pp-more:hover { color: var(--ink); background: var(--wash-1); }
 .pp-edit { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 46px); background: color-mix(in srgb, var(--wash-1) 55%, transparent); } .pp-edit[hidden] { display: none; }
+.pp-card-slot { position: absolute; left: 0; right: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+.pp-card-slot[hidden] { display: none; }
+.pp-card-slot > .pp-edit { position: absolute; left: 0; right: 0; pointer-events: auto; background: color-mix(in srgb, var(--wash-1) 55%, var(--leaf)); }
+.pp-card-slot.in-scroll { overflow: visible; }
+.pp-card-slot.in-scroll > .pp-edit { position: static; }
 .pp-end { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4) var(--s-2) calc(var(--edge, 46px) - var(--s-2)); font-family: var(--f-label); font-size: var(--t-2); } .pp-end[hidden] { display: none; } .pp-end button { font: inherit; font-size-adjust: inherit; color: var(--ink-soft); min-height: var(--control-h, 36px); padding: 0 var(--s-2); display: inline-flex; align-items: center; white-space: nowrap; } .pp-end button:hover { color: var(--ink); background: var(--wash-1); }
 .pp-out a:hover { background: var(--wash-1); }
 
@@ -350,6 +358,8 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .pp-toc .pp-list.fade-top { --m: linear-gradient(transparent, #000 var(--s-3)); -webkit-mask-image: var(--m); mask-image: var(--m); }
 .pp-toc .pp-list.fade-end { --m: linear-gradient(#000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
 .pp-toc .pp-list.fade-top.fade-end { --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc.scroll-end { overflow-y: auto; scrollbar-width: thin; }
+.pp-toc.scroll-end > .pp-list { flex: none; overflow: visible; padding-bottom: 0; }
 
 /* Notes pane inside left drawer */
 .pp-notes-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -416,8 +426,7 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .writing-page .cm-content .ed-part + .ch-plan-slot { padding-top: calc(var(--line) * .5); }
 .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); }
 .desk-host.only .ch-plan-slot:not(.is-open) { visibility: hidden; pointer-events: none; }
-.desk-host.away .ch-plan-slot:not(.is-open) { pointer-events: none; }
-.desk-host.away .ch-plan-slot:not(.is-open) > * { opacity: 0; }
+.desk-host.away .ch-plan-slot:not(.is-open) { opacity: 0; pointer-events: none; }
 .writing-page .ch-tail { display: flex; justify-content: flex-end; padding: calc(var(--line) * 1.1) 6px 0; text-indent: 0; }
 .writing-page .ch-tail-next { display: inline-flex; align-items: baseline; gap: .35em; max-width: 100%; padding: calc(3 * var(--u, 1px)) calc(6 * var(--u, 1px)); margin-inline-end: calc(-6 * var(--u, 1px)); border: 0; background: none; color: var(--ink-soft); font-family: var(--f-display); font-style: italic; font-size: var(--t-3); line-height: 1.4; text-align: end; cursor: pointer; opacity: .78; transition: color var(--m-1, 140ms) var(--ease, ease), opacity var(--m-1, 140ms) var(--ease, ease); }
 .writing-page .ch-tail-next:hover, .writing-page .ch-tail-next:focus-visible { color: var(--ink); opacity: 1; }

@@ -232,7 +232,10 @@ try {
     assert.ok(readingIdx >= 0, 'Reading land must exist');
     const colourSave = page.waitForResponse((r) => r.url().includes('/api/state') && r.request().method() === 'PUT' && r.ok(), { timeout: 10000 });
     await f.evaluate((k) => { window.graph.atlas.openLandMenu(k, 260, 220); }, readingIdx);
-    await f.locator('#land-menu .lm-sw:not(.lm-own)').nth(2).click();
+    const sw2 = f.locator('#land-menu .lm-sw:not(.lm-own)').nth(2);
+    const pickedFamily = await sw2.getAttribute('data-family');
+    assert.ok(pickedFamily, 'picked swatch must carry a colour family');
+    await sw2.click();
     await colourSave;
 
     // Release the fresh graph and wait for in-place reconciliation (same frame, no veil).
@@ -247,18 +250,16 @@ try {
       sameFrame: window.__axSameFrame,
       updates: window.graph.atlas.updates,
       colours: window.graph.atlas.userAtlas().colours,
+      colourFamilies: window.graph.atlas.userAtlas().colourFamilies,
+      chosenFamily: window.graph.atlas.arranged.chosenFamilyOfLand(window.graph.atlas.lands.findIndex((l) => l.id === 'Reading')),
     }));
     assert.equal(afterReconcile.sameFrame, 1, 'stale reconciliation must update in place without reloading the iframe');
     assert.ok(afterReconcile.updates >= 1, `expected applyLiveUpdate to run (updates=${afterReconcile.updates})`);
-    assert.equal(afterReconcile.colours?.Reading, 2, 'colour chosen during stale phase must survive reconciliation');
+    assert.equal(afterReconcile.colourFamilies?.Reading, pickedFamily, 'colour family chosen during stale phase must survive reconciliation');
+    assert.equal(afterReconcile.chosenFamily, pickedFamily, 'rendered Reading land must keep chosen colour family after reconciliation');
+    assert.ok(Number.isInteger(afterReconcile.colours?.Reading), 'legacy numeric colour must stay recorded after reconciliation');
 
     // Move another land ('Ideas') afterwards via pointer drag and verify BOTH edits persist in state.json.
-    // The new note has just come in and pushes the lands about: take hold of the name once it stands.
-    await f.waitForFunction(() => {
-      const a = window.graph.atlas, k = a.lands.findIndex((l) => l.id === 'Ideas'), b = a.names.boxes.find((x) => x[0] === k), at = b && [b[1], b[2]].map(Math.round).join();
-      if (at !== window.__ideasAt) { window.__ideasAt = at; window.__ideasSince = performance.now(); }
-      return at && performance.now() - window.__ideasSince > 400;
-    }, null, { timeout: 20000 });
     const ideasPos = await f.evaluate(() => {
       const a = window.graph.atlas;
       const k = a.lands.findIndex((l) => l.id === 'Ideas');
@@ -276,7 +277,8 @@ try {
     await moveSave;
 
     const saved = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers }).then((r) => r.json());
-    assert.equal(saved.state?.atlas?.colours?.Reading, 2, 'state.json must retain stale-phase colour after a later move');
+    assert.equal(saved.state?.atlas?.colourFamilies?.Reading, pickedFamily, 'state.json must retain stale-phase colour family after a later move');
+    assert.ok(Number.isInteger(saved.state?.atlas?.colours?.Reading), 'state.json must retain legacy numeric colour after a later move');
     assert.ok(Array.isArray(saved.state?.atlas?.moved?.Ideas), 'state.json must also save the moved Ideas land');
 
     // Step back undoes the move and then the stale-phase colour cleanly.
@@ -285,6 +287,7 @@ try {
     const undo2 = await f.evaluate(() => window.graph.stepBack());
     assert.ok(undo2, 'second stepBack should undo the stale-phase colour');
     const afterUndo = await f.evaluate(() => window.graph.atlas.userAtlas());
+    assert.equal(afterUndo.colourFamilies?.Reading, undefined, 'colour family should be undone by stepBack');
     assert.equal(afterUndo.colours?.Reading, undefined, 'colour should be undone by stepBack');
     await ctx.close();
   });
