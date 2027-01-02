@@ -6,7 +6,7 @@ import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, strokeWeight } 
 
 const BESIDE = 12; // room at the left for a remark's mark beside the first chapter
 const PLANNED = 1200; // how many words a chapter not yet written takes up
-const MOST_PER_WORD = 0.05; // short works do not spread over the whole page
+const FILLS = 12000; // from this many words on, the longest work fills the width; shorter ones do not spread over the page
 const AT_ONCE = 4;
 
 const kept = new Map(); // work id -> { stamp, sentences: Map<n, [[at, words]]>, marks }
@@ -26,7 +26,7 @@ export function bookRows({ api, rows, scroller }) {
 
   /** Pixels to a word: the longest work fills the width, and every other one is measured against it. */
   function scale(width) {
-    let k = MOST_PER_WORD;
+    let k = width / FILLS;
     for (const { work } of rows) {
       const chs = work.gatherings || [];
       if (!chs.length) continue;
@@ -84,7 +84,7 @@ export function bookRows({ api, rows, scroller }) {
     row.el.dataset.drawn = data ? 'strokes' : 'lengths';
   }
 
-  let scaleNow = MOST_PER_WORD;
+  let scaleNow = 0;
   function draw() {
     if (dead) return;
     const width = Math.max(0, ...rows.map((r) => Math.floor(r.canvas.parentElement.clientWidth)));

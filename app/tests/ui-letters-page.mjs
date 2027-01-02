@@ -95,7 +95,7 @@ try {
     equal(await p.locator('.lt-knot').count(), 3, 'the stranger’s way can be followed already');
     ok(/#studio\/ms-asking\/letters\/l-/.test(p.url()), 'the letter has an address: ' + p.url());
     go(); await p.waitForSelector('.lt-letter', { timeout: 30000 });
-    equal([await text(p, '.lt-who'), await text(p, '.lt-you')], ['Claude read “The pour”\u00a0· today', 'Is the moon mine?']);
+    equal([await text(p, '.lt-who'), await text(p, '.lt-you')], ['Claude read “The pour” · today', 'Is the moon mine?']);
     equal(await p.locator('.lt-letter p').count(), 3); unchanged(id); await p.context().close();
   });
 

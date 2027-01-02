@@ -85,8 +85,9 @@ try {
     assert.deepEqual(railA.chapters, ['Low Water', 'Breakwater']);
     assert.equal(railA.questionsHref, `#questions/${MS_A}`);
 
-    // Switch to Manuscript B via left bar Projects list
-    await page.locator('#rail-here .rh-proj-list a', { hasText: 'Winter Harbour' }).click();
+    // Switch to Manuscript B by the title’s switcher: the bar holds the book’s own words only
+    await page.locator('.sf-switch').click();
+    await page.locator('.sh-works-item', { hasText: 'Winter Harbour' }).click();
     await page.waitForFunction((id) => document.querySelector('.page.studio-front')?.dataset?.ms === id, MS_B);
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
 

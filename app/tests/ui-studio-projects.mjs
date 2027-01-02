@@ -133,7 +133,7 @@ await check('several projects are a line each with the last words you wrote, res
 
 await check('strokes stand to one scale under a title where the front page has its own, and lead to their chapter', async () => {
   const text = (n) => Array.from({ length: n }, (_, i) => `The tide came ${'in and '.repeat(i % 4)}in.`).join(' ');
-  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: text(200) }, { n: 2, title: 'White Ground', text: text(200) }, { n: 3, title: 'Later', text: '' }] });
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: text(1100) }, { n: 2, title: 'White Ground', text: text(1100) }, { n: 3, title: 'Later', text: '' }] });
   const id = (await a.api('POST', '/api/manuscripts', { title: 'Short Essay', kind: 'essay' })).manuscript.id;
   const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
   await a.api('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])), orderRev: d0.orderRev, order: [{ n: 1, title: 'One' }], texts: { '01': text(20) } });

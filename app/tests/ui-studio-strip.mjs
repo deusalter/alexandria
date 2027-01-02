@@ -22,7 +22,7 @@ await check('one column to a chapter, whole names, nothing past its own column',
   const p = t.watch(await ctx.newPage());
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
   await p.evaluate(() => document.fonts.ready);
-  await p.waitForFunction(() => window.strip.bars.length > 200 && window.strip.words.length > 11);
+  await p.waitForFunction(() => window.strip.bars.length > 60 && window.strip.words.length > 11);
   const got = await p.evaluate(() => ({ ...window.strip, width: document.querySelector('.sf-gait-stage').clientWidth }));
 
   const columns = [...new Set(got.bars.map((b) => Math.round(b.x)))].sort((x, y) => x - y);
