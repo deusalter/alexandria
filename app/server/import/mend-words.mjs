@@ -126,7 +126,8 @@ function remapParallelRanges(container, idx, mapOffset, newLength) {
   }
 }
 
-function createVocabBuilder() {
+/** Build book-wide intact vocabulary and mid-line hyphenated compound counts, plus language fallback. */
+export function buildBookVocabulary(chapters) {
   const words = new Map();
   const hyphenated = new Map();
   let total = 0;
@@ -162,45 +163,26 @@ function createVocabBuilder() {
     }
   };
 
-  return {
-    scanChapter(ch) {
-      for (const b of ch.blocks || []) {
-        if (b.kind === 'image' || b.kind === 'break' || b.kind === 'code') continue;
-        scan(b.text);
-        if (Array.isArray(b.paragraphs)) for (const p of b.paragraphs) scan(p);
-      }
-      for (const f of ch.footnotes || []) {
-        for (const p of f.paragraphs || []) scan(p);
-      }
-    },
-    finish() {
-      const enStop = [...ENGLISH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
-      const frStop = [...FRENCH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
-      const detectedLang = total >= 12
-        ? (frStop > enStop * 1.5 && frStop >= Math.max(3, total * 0.08) ? 'fr' : enStop > frStop * 1.5 && enStop >= Math.max(3, total * 0.08) ? 'en' : null)
-        : null;
-      const enCoreStop = ['the', 'of', 'and', 'to', 'in'].reduce((s, w) => s + (words.get(w) || 0), 0);
-      const detectedEn = total >= 40 && enCoreStop > total * 0.08;
-      return { words, hyphenated, detectedLang, detectedEn };
-    },
-  };
-}
-
-/** Build book-wide intact vocabulary and mid-line hyphenated compound counts, plus language fallback. */
-export function buildBookVocabulary(chapters) {
-  const b = createVocabBuilder();
-  for (const ch of chapters) b.scanChapter(ch);
-  return b.finish();
-}
-
-/** Yielding version of `buildBookVocabulary` for background mending of large books. */
-export async function buildBookVocabularyAsync(chapters, yieldTurn = () => new Promise((r) => setImmediate(r))) {
-  const b = createVocabBuilder();
-  for (let i = 0; i < chapters.length; i++) {
-    b.scanChapter(chapters[i]);
-    if (i + 1 < chapters.length) await yieldTurn();
+  for (const ch of chapters) {
+    for (const b of ch.blocks || []) {
+      if (b.kind === 'image' || b.kind === 'break' || b.kind === 'code') continue;
+      scan(b.text);
+      if (Array.isArray(b.paragraphs)) for (const p of b.paragraphs) scan(p);
+    }
+    for (const f of ch.footnotes || []) {
+      for (const p of f.paragraphs || []) scan(p);
+    }
   }
-  return b.finish();
+
+  const enStop = [...ENGLISH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
+  const frStop = [...FRENCH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
+  const detectedLang = total >= 12
+    ? (frStop > enStop * 1.5 && frStop >= Math.max(3, total * 0.08) ? 'fr' : enStop > frStop * 1.5 && enStop >= Math.max(3, total * 0.08) ? 'en' : null)
+    : null;
+  const enCoreStop = ['the', 'of', 'and', 'to', 'in'].reduce((s, w) => s + (words.get(w) || 0), 0);
+  const detectedEn = total >= 40 && enCoreStop > total * 0.08;
+
+  return { words, hyphenated, detectedLang, detectedEn };
 }
 
 function looksFrenchText(raw) {
@@ -738,8 +720,20 @@ function updateTocChars(nodes, charsById) {
   }
 }
 
-function makeBrokenWordsRunner(workMeta, builtTexts, vocab, options = {}) {
+/**
+ * Mend broken words and stray spaces across all chapters of a newly imported work (mutating `builtTexts`
+ * and `workMeta.toc` char counts in place). Never touches poetry, plays, verse, tables, or code.
+ */
+export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
   const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null } = options || {};
+  if (!Array.isArray(builtTexts) || !builtTexts.length) return { changed: false, count: 0 };
+  if (shouldSkipBook(workMeta) || !hasAnyCandidate(builtTexts)) {
+    stripTempFlags(builtTexts);
+    return { changed: false, count: 0 };
+  }
+
+  const chapters = builtTexts.map((t) => t.data);
+  const vocab = options.vocab || (typeof options.getVocab === 'function' ? options.getVocab() : buildBookVocabulary(chapters));
   const dict = makeDictionaryCache();
 
   const bookExplicitEn = isEnglishLanguage(workMeta.language);
@@ -757,8 +751,8 @@ function makeBrokenWordsRunner(workMeta, builtTexts, vocab, options = {}) {
     report.extraBrokenWords.set(chId, (report.extraBrokenWords.get(chId) || 0) + n);
   };
 
-  function runChapter(ch) {
-    if (ch.form === 'verse') return;
+  for (const ch of chapters) {
+    if (ch.form === 'verse') continue;
     const chapLang = ch.lang || '';
     const chapExplicitEn = chapLang ? isEnglishLanguage(chapLang) : null;
     const chapIsFrench = chapLang ? isFrenchLanguage(chapLang) : bookIsFrench;
@@ -1065,27 +1059,5 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
     stripTempFlags(builtTexts);
     return { changed: false, count: 0 };
   }
-  const chapters = builtTexts.map((t) => t.data);
-  const vocab = options.vocab || (typeof options.getVocab === 'function' ? options.getVocab() : buildBookVocabulary(chapters));
-  const runner = makeBrokenWordsRunner(workMeta, builtTexts, vocab, options);
-  for (const ch of chapters) runner.runChapter(ch);
-  return runner.finish();
-}
-
-/** Yielding version of `mendBrokenWordsInBook` for background mending so the event loop stays responsive. */
-export async function mendBrokenWordsInBookAsync(workMeta, builtTexts, options = {}) {
-  if (!Array.isArray(builtTexts) || !builtTexts.length) return { changed: false, count: 0 };
-  if (shouldSkipBook(workMeta) || !hasAnyCandidate(builtTexts)) {
-    stripTempFlags(builtTexts);
-    return { changed: false, count: 0 };
-  }
-  const yieldTurn = options.yieldTurn || (() => new Promise((r) => setImmediate(r)));
-  const chapters = builtTexts.map((t) => t.data);
-  const vocab = options.vocab || (typeof options.getVocab === 'function' ? options.getVocab() : await buildBookVocabularyAsync(chapters, yieldTurn));
-  const runner = makeBrokenWordsRunner(workMeta, builtTexts, vocab, options);
-  for (let i = 0; i < chapters.length; i++) {
-    runner.runChapter(chapters[i]);
-    if (i + 1 < chapters.length) await yieldTurn();
-  }
-  return runner.finish();
+  return { changed: totalMends > 0, count: totalMends };
 }
