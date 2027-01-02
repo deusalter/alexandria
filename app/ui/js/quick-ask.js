@@ -3,7 +3,7 @@
 import { A, agentName, api } from './archive.js';
 import { h } from './dom.js';
 import { openLeaf } from './leaf.js';
-import { paragraphs } from './mind/dialogue.js';
+import { renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, signatureParts } from './models.js';
 import { announce, whyNow } from './pieces.js';
 import { askServer, newRun, stopRun } from './stream.js';
@@ -283,7 +283,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
         retryRow.hidden = true;
         retryRow.replaceChildren();
         answerEl.hidden = false;
-        answerEl.replaceChildren(...paragraphs(lastAnswer));
+        renderAnswerInto(answerEl, lastAnswer);
         drawFoot();
         announce(`${agentName(agent)} answered earlier.`);
         return;
@@ -438,7 +438,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
             lastAnswer += chunk;
-            answerEl.replaceChildren(...paragraphs(lastAnswer));
+            renderAnswerInto(answerEl, lastAnswer);
             leaf.place();
           }
           return false;
@@ -452,7 +452,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
           if (lastAnswer) {
             rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
           }
-          answerEl.replaceChildren(...paragraphs(lastAnswer));
+          renderAnswerInto(answerEl, lastAnswer);
           drawFoot();
           announce(`${agentName(agent)} answered.`);
           return true;

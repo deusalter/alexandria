@@ -826,6 +826,23 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   }
 }
 
+function compactTurnAnchor(anchor) {
+  if (!anchor || typeof anchor !== 'object') return null;
+  const out = {};
+  if (typeof anchor.ref === 'string' && anchor.ref.trim()) out.ref = anchor.ref.trim();
+  if (typeof anchor.workId === 'string' && anchor.workId.trim()) out.workId = anchor.workId.trim();
+  if (typeof anchor.textId === 'string' && anchor.textId.trim()) out.textId = anchor.textId.trim();
+  if (Array.isArray(anchor.refs) && anchor.refs.length > 0) {
+    const refs = anchor.refs.filter((r) => typeof r === 'string' && r.trim());
+    if (refs.length > 0) out.refs = refs;
+  }
+  if (Array.isArray(anchor.blockRefs) && anchor.blockRefs.length > 0) {
+    const blockRefs = anchor.blockRefs.filter((r) => typeof r === 'string' && r.trim());
+    if (blockRefs.length > 0) out.blockRefs = blockRefs;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /**
  * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
  * and crux comparisons never re-send material that was marked private after those turns ran.
@@ -844,6 +861,60 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     listOutbound(archiveDir, { limit: 1000 }),
   ]);
   const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
+
+  const checkTurnAnchor = (anchor, at) => {
+    if (!anchor || typeof anchor !== 'object') return null;
+    const baseMeta = { workId: anchor.workId, textId: anchor.textId, at };
+    const refs = new Set();
+    if (typeof anchor.ref === 'string' && anchor.ref.trim()) refs.add(anchor.ref.trim());
+    if (typeof anchor.textId === 'string' && anchor.textId.trim()) refs.add(anchor.textId.trim());
+    if (Array.isArray(anchor.refs)) {
+      for (const r of anchor.refs) if (typeof r === 'string' && r.trim()) refs.add(r.trim());
+    }
+    if (Array.isArray(anchor.blockRefs)) {
+      for (const r of anchor.blockRefs) if (typeof r === 'string' && r.trim()) refs.add(r.trim());
+    }
+    for (const ref of refs) {
+      const hit = matchKept(exclusions, ref, baseMeta, archiveMap);
+      if (hit) return { ref, hit };
+    }
+    if (typeof anchor.workId === 'string' && anchor.workId.trim()) {
+      const hit = matchKept(exclusions, anchor.workId.trim(), { workId: anchor.workId.trim(), kind: 'work', at }, archiveMap);
+      if (hit) return { ref: anchor.workId.trim(), hit };
+    }
+    return null;
+  };
+
+  const checkOutboundAnchor = (rec) => {
+    if (!rec || !Array.isArray(rec.items) || rec.items.length === 0) return null;
+    // Check direct anchor item(s) recorded at the head of an agent turn's outbound record
+    // (covers saved threads whose human turns predate turn.anchor without tripping on later context/MCP reads).
+    let anchorWorkId = null;
+    for (let i = 0; i < rec.items.length; i++) {
+      const it = rec.items[i];
+      if (!it) continue;
+      if (
+        it.kind === 'conversation-turn' ||
+        it.kind === 'conversation-question' ||
+        it.kind === 'archive-context' ||
+        it.kind === 'project-rule' ||
+        it.kind === 'skill' ||
+        String(it.kind || '').startsWith('agent-memory')
+      ) {
+        if (i === 0) continue;
+        break;
+      }
+      const isDirectAnchor = i === 0 || it.kind === 'anchor' || (anchorWorkId && it.workId === anchorWorkId && it.text === '');
+      if (!isDirectAnchor) break;
+      if (i === 0 && it.workId) anchorWorkId = it.workId;
+      if (it.ref || it.workId) {
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
+        if (hit) return { ref: it.ref || it.workId, hit };
+      }
+      if (it.kind !== 'anchor' && !anchorWorkId) break;
+    }
+    return null;
+  };
 
   const checkOutboundRecord = (rec, excludedTurnRefs) => {
     if (!rec || !Array.isArray(rec.items)) return null;
@@ -880,10 +951,32 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     const turnRef = thread?.id && pt.id ? `${thread.id}:${pt.id}` : (pt.id || 'turn');
     let match = null;
 
-    // 1. Check items recorded in this turn's own outbound ledger entry.
+    // 0. Check anchor saved on the turn itself.
+    if (pt.anchor) {
+      match = checkTurnAnchor(pt.anchor, pt.at);
+    }
+
+    // 1. Check items recorded in this turn's own outbound ledger entry (or, for a saved human turn
+    //    without turn.anchor in a regular conversation, the direct anchor of its following answer).
     const ownRec = pt.outboundId ? outboundById.get(pt.outboundId) : null;
-    if (ownRec) {
+    if (!match && ownRec) {
       match = checkOutboundRecord(ownRec, excludedTurnRefs);
+    }
+    if (!match && pt.by === 'you' && !pt.anchor && !Array.isArray(thread?.two)) {
+      const next = list[idx + 1];
+      const nextRec = next && next.by !== 'you' && next.outboundId ? outboundById.get(next.outboundId) : null;
+      if (nextRec) match = checkOutboundAnchor(nextRec);
+    }
+    if (!match && pt.by === 'you' && Array.isArray(pt.passages) && pt.passages.length > 0) {
+      let firstHit = null;
+      let anyOpen = false;
+      for (const p of pt.passages) {
+        if (!p?.ref) continue;
+        const hit = matchKept(exclusions, p.ref, { at: pt.at }, archiveMap);
+        if (hit) firstHit ||= { ref: p.ref, hit };
+        else anyOpen = true;
+      }
+      if (firstHit && !anyOpen) match = firstHit;
     }
 
     // 2. Check any MCP tool reads made by this turn's agent while the turn was running.
@@ -945,7 +1038,29 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     await scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMap, outboundRecords, textScanCandidates, matchesByIdx);
   }
 
-  // 6. Propagate transitive exclusions (e.g. a later turn whose outbound record included a turn caught in step 5).
+  // 6. Propagate transitive exclusions (e.g. a later turn whose outbound record included a turn caught in step 5,
+  //    or an earlier multi-agent round whose answers all drew on now-excluded material).
+  if (Array.isArray(thread?.two)) {
+    for (let idx = 0; idx < list.length; idx++) {
+      const pt = list[idx];
+      if (!pt || pt.by !== 'you' || matchesByIdx.has(idx)) continue;
+      let firstAnswerHit = null;
+      let answerCount = 0;
+      let allExcluded = true;
+      for (let j = idx + 1; j < list.length && list[j]?.by !== 'you'; j++) {
+        const ans = list[j];
+        if (!ans) continue;
+        answerCount += 1;
+        const hit = matchesByIdx.get(j) || null;
+        if (hit) firstAnswerHit ||= hit;
+        else allExcluded = false;
+      }
+      if (answerCount > 0 && allExcluded && firstAnswerHit) {
+        matchesByIdx.set(idx, firstAnswerHit);
+      }
+    }
+  }
+
   const allowed = [];
   const excluded = [];
   const excludedIds = new Set();
@@ -1747,20 +1862,21 @@ export async function runConversationTurn(
     place: resolvedPlace,
     priorTurns: priorForIntent,
   });
-  const readerBookPlainQuestion = Boolean(
-    !explainSpec && !isQuick && resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
-  );
-  const effectiveAllowRearrange = (explainSpec || isQuick || readerBookPlainQuestion) ? false : allowRearrange;
+  const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const rearrangeDetail = wantsFullRearrange ? 'full' : 'short';
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
+  // For plain literary Reader book questions on the compact verb list, defer archiveContext until an invalid-action retry needs it.
   let archiveContext = '';
   const archiveLines = [];
+  const skipReaderArchiveOnShort = Boolean(
+    resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
+  );
   const clientAdvertisesArchiveVerbs = effectiveAllowRearrange &&
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
   const needsGraphLastOpenContext = effectiveAllowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
-  if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
+  if ((!skipReaderArchiveOnShort && clientAdvertisesArchiveVerbs) || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
       state: safeState,
@@ -1856,6 +1972,8 @@ export async function runConversationTurn(
   let priorRetryText = '';
   let askForCrux = false;
 
+  const turnAnchor = compactTurnAnchor(anchorForPreview || resolvedAnchor);
+
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     if (!existingThread) {
       const id = await nextThreadId(resolvedArchiveDir);
@@ -1863,6 +1981,7 @@ export async function runConversationTurn(
         id: 'turn-1',
         by: 'you',
         text: effectivePrompt,
+        ...(turnAnchor ? { anchor: turnAnchor } : {}),
         ...named,
         ...(explainSpec ? { depth: explainSpec.depth } : {}),
         at: nowIso,
@@ -1977,6 +2096,7 @@ export async function runConversationTurn(
           id: `turn-${turns.length + 1}`,
           by: 'you',
           text: effectivePrompt,
+          ...(turnAnchor ? { anchor: turnAnchor } : {}),
           ...named,
           ...(explainSpec ? { depth: explainSpec.depth } : {}),
           at: nowIso,
@@ -2121,6 +2241,7 @@ export async function runConversationTurn(
       onDelta: onChunk,
       onModel: (m) => { reportedModel = m; },
       useMcp: effectiveUseMcp,
+      leftOutWorkId: safeKnowsCtx?.workId || anchorForPreview?.workId || null,
       model: effectiveModel,
       effort: effectiveEffort,
       quick: quickFlag,
@@ -2477,7 +2598,7 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
       prompt,
       response: paras,
       turns: [
-        { id: 'turn-1', by: 'you', text: prompt, at: nowIso, status: 'done' },
+        { id: 'turn-1', by: 'you', text: prompt, ...(compactTurnAnchor(resolvedAnchor) ? { anchor: compactTurnAnchor(resolvedAnchor) } : {}), at: nowIso, status: 'done' },
         { id: 'turn-2', by: agent, text: response, ...(model ? { model } : {}), at: nowIso, status: 'done' },
       ],
       crux: null,
