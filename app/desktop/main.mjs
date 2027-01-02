@@ -242,6 +242,9 @@ let started = null;
 let closingPromise = null;
 let serverClosedForQuit = false;
 let mainWindow = null;
+const mainWindows = new Set();
+const winStates = new WeakMap();
+let reopeningMainWindow = null;
 let setupWindow = null;
 let quickNoteWindow = null;
 let quickNoteHeight = QUICK_NOTE_MIN_HEIGHT; // as the slip last asked
@@ -257,19 +260,12 @@ let desktopConfig = null;
 let recoveryStore = null;
 let spellState = { enabled: true, languages: [], available: [] };
 let focusMode = false;
-let desiredFullScreen = null;
-let fullScreenTransition = false;
 let currentLight = 'day';
 let currentTheme = 'mordant';
 let currentGround = '#F3EDDD';
 let keptLook = ''; // what was last written down of how the window looked
 let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
-let flushingClose = false;
-let closeFlushed = false;
-let reloadingWindow = false;
-let bypassUnloadPrompt = false;
-let lastCloseSaveFailed = false;
 let quitRequested = false;
 let crashReloadCount = 0;
 let pendingRecoveryConflicts = [];
@@ -299,9 +295,96 @@ function getUserDataDir() {
   return app.getPath('userData');
 }
 
-function sendMenuAction(payload) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('desktop:menu-action', payload);
+function liveMainWindows() {
+  for (const w of mainWindows) {
+    if (!w || w.isDestroyed()) mainWindows.delete(w);
+  }
+  return [...mainWindows];
+}
+
+function activeMainWindow() {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed() && mainWindows.has(focused)) return focused;
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  const list = liveMainWindows();
+  return list.length ? list[list.length - 1] : null;
+}
+
+function senderWindow(event) {
+  if (!event || !event.sender) return null;
+  for (const w of liveMainWindows()) {
+    if (w.webContents === event.sender) return w;
+  }
+  return null;
+}
+
+function getWinState(win) {
+  if (!win) return null;
+  let st = winStates.get(win);
+  if (!st) {
+    st = {
+      flushingClose: false,
+      closeFlushed: false,
+      reloadingWindow: false,
+      bypassUnloadPrompt: false,
+      lastCloseSaveFailed: false,
+      desiredFullScreen: null,
+      fullScreenTransition: false,
+      tracker: null,
+    };
+    winStates.set(win, st);
+  }
+  return st;
+}
+
+async function reopenMainWindow() {
+  const existing = activeMainWindow();
+  if (existing) {
+    focusMainWindow(existing);
+    return existing;
+  }
+  if (!started) return null;
+  if (!reopeningMainWindow) {
+    reopeningMainWindow = createMainWindow(started).finally(() => {
+      reopeningMainWindow = null;
+    });
+  }
+  return reopeningMainWindow;
+}
+
+async function openNewWindow() {
+  if (!started) {
+    if (desktopConfig && (!setupWindow || setupWindow.isDestroyed())) {
+      await openSetupWindow({ canCancel: false });
+    }
+    return null;
+  }
+  const base = activeMainWindow();
+  return createMainWindow(started, { offsetFrom: base || undefined });
+}
+
+function whenLoaded(win, fn) {
+  if (!win || win.isDestroyed()) return;
+  if (!win.webContents.isLoadingMainFrame()) {
+    fn(win);
+  } else {
+    win.webContents.once('did-finish-load', () => {
+      if (!win.isDestroyed()) fn(win);
+    });
+  }
+}
+
+function sendMenuAction(payload, targetWin = null) {
+  const win = targetWin && !targetWin.isDestroyed() ? targetWin : activeMainWindow();
+  if (win) {
+    win.webContents.send('desktop:menu-action', payload);
+    return;
+  }
+  if (started && !quitRequested && !smokeTest && payload && payload.action !== 'fullscreen-changed' && payload.action !== 'focus-mode-changed') {
+    void reopenMainWindow().then((w) => {
+      whenLoaded(w, (ready) => ready.webContents.send('desktop:menu-action', payload));
+    });
+  }
 }
 
 function waitForInFlightWrites(timeoutMs = 4000) {
@@ -399,11 +482,13 @@ function question(win, options, { sync = false } = {}) {
     win.show();
     win.focus();
   };
-  return asker.ask(OWN_EDGE && win === mainWindow ? win : null, options, system, { bring });
+  return asker.ask(OWN_EDGE && mainWindows.has(win) ? win : null, options, system, { bring });
 }
 
-function focusMainWindow() {
-  const target = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : (setupWindow && !setupWindow.isDestroyed() ? setupWindow : null);
+function focusMainWindow(preferred = null) {
+  const target = (preferred && !preferred.isDestroyed())
+    ? preferred
+    : (activeMainWindow() || (setupWindow && !setupWindow.isDestroyed() ? setupWindow : null));
   if (!target) return;
   if (target.isMinimized()) {
     target.restore();
@@ -742,14 +827,23 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       if (!quickNoteWindow.isDestroyed()) quickNoteWindow.hide();
     }
 
-    if (mainWindow && !mainWindow.isDestroyed() && started) {
+    const openForSwitch = liveMainWindows();
+    if (openForSwitch.length && started) {
       editorFrozen = true;
-      const flushResult = await flushRendererSaves(mainWindow, { freeze: true });
+      let dirtyResult = null;
+      let dirtyWin = null;
+      for (const w of openForSwitch) {
+        const flushResult = await flushRendererSaves(w, { freeze: true });
+        if (flushResult && flushResult.saved === false && flushResult.dirty === true && !dirtyResult) {
+          dirtyResult = flushResult;
+          dirtyWin = w;
+        }
+      }
       await new Promise((r) => setTimeout(r, 30));
       await waitForInFlightWrites(4000);
-      if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
-        const isOpenComposer = flushResult.reason === 'open-composer' && !flushResult.unsaved;
-        const res = await question(mainWindow, {
+      if (dirtyResult && !smokeTest) {
+        const isOpenComposer = dirtyResult.reason === 'open-composer' && !dirtyResult.unsaved;
+        const res = await question(dirtyWin || activeMainWindow(), {
           type: 'warning',
           title: 'Unsaved writing',
           message: isOpenComposer
@@ -763,10 +857,10 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
           cancelId: 1,
         }, { sync: true });
         if (res !== 0) {
-          mainWindow.webContents.send('desktop:unfreeze-editor');
+          for (const w of liveMainWindows()) w.webContents.send('desktop:unfreeze-editor');
           unfreezeQuickNote();
           editorFrozen = false;
-          focusMainWindow();
+          focusMainWindow(dirtyWin);
           return { canceled: true };
         }
       }
@@ -793,18 +887,21 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
 
     const title = formatWindowTitle(started.archiveDir);
 
-    if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!liveMainWindows().length) {
       await createMainWindow(started);
     } else {
       const nextUrl = started.token
         ? `http://${started.host}:${started.port}/ui/index.html?nohint&token=${encodeURIComponent(started.token)}`
         : `http://${started.host}:${started.port}/ui/index.html?nohint`;
-      mainWindow.setTitle(title);
-      bypassUnloadPrompt = true;
-      try {
-        await mainWindow.loadURL(nextUrl);
-      } finally {
-        bypassUnloadPrompt = false;
+      for (const w of liveMainWindows()) {
+        w.setTitle(title);
+        const st = getWinState(w);
+        st.bypassUnloadPrompt = true;
+        try {
+          await w.loadURL(nextUrl);
+        } finally {
+          st.bypassUnloadPrompt = false;
+        }
       }
       editorFrozen = false;
       focusMainWindow();
@@ -819,8 +916,8 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
     rebuildMenu();
     return { ok: true, archiveDir: started.archiveDir };
   } catch (err) {
-    if (editorFrozen && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('desktop:unfreeze-editor');
+    if (editorFrozen) {
+      for (const w of liveMainWindows()) w.webContents.send('desktop:unfreeze-editor');
     }
     return { error: (err && err.message) || 'Could not open that archive.' };
   } finally {
@@ -887,9 +984,9 @@ function syncThemeToChrome({ light, ground } = {}) {
   const bgHex = cssColorToHex(ground) || (nextLight === 'night' ? '#171614' : '#efece4');
   currentGround = bgHex;
 
-  if (mainWindow && !mainWindow.isDestroyed()) {
+  for (const w of liveMainWindows()) {
     try {
-      mainWindow.setBackgroundColor(bgHex);
+      w.setBackgroundColor(bgHex);
     } catch {
       // Ignore invalid color strings.
     }
@@ -903,53 +1000,66 @@ function syncThemeToChrome({ light, ground } = {}) {
   }
 }
 
-function setFocusMode(next) {
+function setFocusMode(next, targetWin = null) {
   const active = Boolean(next);
   focusMode = active;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    desiredFullScreen = null;
-    if (active && !mainWindow.isFullScreen()) {
-      fullScreenTransition = true;
-      mainWindow.setFullScreen(true);
-    } else if (!active && mainWindow.isFullScreen()) {
-      fullScreenTransition = true;
-      mainWindow.setFullScreen(false);
+  const win = targetWin && !targetWin.isDestroyed() ? targetWin : activeMainWindow();
+  if (win && !win.isDestroyed()) {
+    const st = getWinState(win);
+    st.desiredFullScreen = null;
+    if (active && !win.isFullScreen()) {
+      st.fullScreenTransition = true;
+      win.setFullScreen(true);
+    } else if (!active && win.isFullScreen()) {
+      st.fullScreenTransition = true;
+      win.setFullScreen(false);
     }
-    sendMenuAction({ action: 'focus-mode-changed', active });
+    sendMenuAction({ action: 'focus-mode-changed', active }, win);
   }
   rebuildMenu();
 }
 
 function runPageCommand(commandId, fallbackAction) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  void mainWindow.webContents
-    .executeJavaScript(
-      `((id) => {
-        try {
-          if (window.AX && window.AX.commands && typeof window.AX.commands.run === 'function') {
-            return Boolean(window.AX.commands.run(id));
-          }
-          if (window.alexandriaCommands && typeof window.alexandriaCommands.run === 'function') {
-            return Boolean(window.alexandriaCommands.run(id));
-          }
-        } catch {}
-        return false;
-      })(${JSON.stringify(commandId)})`,
-      true
-    )
-    .then((handled) => {
-      if (!handled && fallbackAction) {
-        sendMenuAction(fallbackAction);
-      }
-    })
-    .catch(() => {
-      if (fallbackAction) sendMenuAction(fallbackAction);
-    });
+  const runIn = (win) => {
+    if (!win || win.isDestroyed()) return;
+    void win.webContents
+      .executeJavaScript(
+        `((id) => {
+          try {
+            if (window.AX && window.AX.commands && typeof window.AX.commands.run === 'function') {
+              return Boolean(window.AX.commands.run(id));
+            }
+            if (window.alexandriaCommands && typeof window.alexandriaCommands.run === 'function') {
+              return Boolean(window.alexandriaCommands.run(id));
+            }
+          } catch {}
+          return false;
+        })(${JSON.stringify(commandId)})`,
+        true
+      )
+      .then((handled) => {
+        if (!handled && fallbackAction) {
+          sendMenuAction(fallbackAction, win);
+        }
+      })
+      .catch(() => {
+        if (fallbackAction) sendMenuAction(fallbackAction, win);
+      });
+  };
+  const win = activeMainWindow();
+  if (win) {
+    runIn(win);
+    return;
+  }
+  if (started && !quitRequested && !smokeTest) {
+    void reopenMainWindow().then((w) => whenLoaded(w, runIn));
+  }
 }
 
 function toggleLightInRenderer() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  void mainWindow.webContents
+  const win = activeMainWindow();
+  if (!win) return;
+  void win.webContents
     .executeJavaScript(
       `(() => {
         if (window.AX && window.AX.commands && typeof window.AX.commands.run === 'function') {
@@ -1059,8 +1169,12 @@ async function flushPendingOpenFiles() {
 }
 
 async function openBookPickerDialog() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const result = await dialog.showOpenDialog(mainWindow, {
+  let win = activeMainWindow();
+  if (!win && started && !quitRequested && !smokeTest) {
+    win = await reopenMainWindow();
+  }
+  if (!win || win.isDestroyed()) return;
+  const result = await dialog.showOpenDialog(win, {
     title: 'Open Book',
     properties: ['openFile', 'multiSelections'],
     filters: [
@@ -1169,6 +1283,7 @@ function rebuildMenu() {
         await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
         rebuildMenu();
       },
+      newWindow: () => void openNewWindow(),
       newManuscript: () => sendMenuAction({ action: 'new-manuscript' }),
       revealArchiveFolder: () => {
         if (started && started.archiveDir) {
@@ -1211,8 +1326,9 @@ function rebuildMenu() {
       toggleFocusMode: () => setFocusMode(!focusMode),
       toggleLight: () => toggleLightInRenderer(),
       reload: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        const win = mainWindow;
+        const win = activeMainWindow();
+        if (!win || win.isDestroyed()) return;
+        const st = getWinState(win);
         void (async () => {
           const flushResult = await flushRendererSaves(win);
           if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
@@ -1226,13 +1342,13 @@ function rebuildMenu() {
               cancelId: 1,
             }, { sync: true });
             if (res !== 0 || win.isDestroyed()) return;
-            bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
-            win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
+            st.bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
+            win.webContents.once('did-finish-load', () => { st.bypassUnloadPrompt = false; });
           }
-          lastCloseSaveFailed = closeSaveFailed(flushResult);
+          st.lastCloseSaveFailed = closeSaveFailed(flushResult);
           await waitForInFlightWrites(4000);
           if (!win.isDestroyed()) {
-            reloadingWindow = true;
+            st.reloadingWindow = true;
             win.webContents.reload();
           }
         })();
@@ -1390,7 +1506,7 @@ function flushRendererSaves(win, opts = {}) {
 }
 
 function isMainSender(event) {
-  return Boolean(mainWindow && !mainWindow.isDestroyed() && event && event.sender === mainWindow.webContents);
+  return Boolean(senderWindow(event));
 }
 
 function isSetupSender(event) {
@@ -1413,7 +1529,7 @@ function getUpdater() {
     openPath: (file) => shell.openPath(file),
     showItem: (file) => shell.showItemInFolder(file),
     onState: (state) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:update-state', state);
+      for (const w of liveMainWindows()) w.webContents.send('desktop:update-state', state);
     },
   });
   return updater;
@@ -1440,9 +1556,10 @@ function registerIpcHandlers() {
     return readJsonIfExists(path.join(ownFaces, id + '.json'));
   });
   ipcMain.handle('desktop:get-state', (event) => {
-    if (!isMainSender(event)) return null;
+    const win = senderWindow(event);
+    if (!win) return null;
     return {
-      fullScreen: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()),
+      fullScreen: Boolean(win.isFullScreen()),
       focusMode,
       light: currentLight,
       surface: currentSurface,
@@ -1452,24 +1569,27 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('desktop:toggle-focus-mode', (event) => {
-    if (!isMainSender(event)) return { focusMode: false };
-    setFocusMode(!focusMode);
+    const win = senderWindow(event);
+    if (!win) return { focusMode: false };
+    setFocusMode(!focusMode, win);
     return { focusMode };
   });
 
   ipcMain.handle('desktop:set-fullscreen', (event, active) => {
-    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false, settled: true };
+    const win = senderWindow(event);
+    if (!win || win.isDestroyed()) return { fullScreen: false, settled: true };
+    const st = getWinState(win);
     const want = Boolean(active);
-    if (mainWindow.isFullScreen() !== want) {
-      desiredFullScreen = want;
-      fullScreenTransition = true;
-      mainWindow.setFullScreen(want);
-    } else if (fullScreenTransition) {
-      desiredFullScreen = want;
+    if (win.isFullScreen() !== want) {
+      st.desiredFullScreen = want;
+      st.fullScreenTransition = true;
+      win.setFullScreen(want);
+    } else if (st.fullScreenTransition) {
+      st.desiredFullScreen = want;
     } else {
-      desiredFullScreen = null;
+      st.desiredFullScreen = null;
     }
-    return { fullScreen: mainWindow.isFullScreen(), settled: !fullScreenTransition };
+    return { fullScreen: win.isFullScreen(), settled: !st.fullScreenTransition };
   });
 
   ipcMain.handle('desktop:open-book-dialog', async (event) => {
@@ -1479,8 +1599,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('desktop:choose-folder', async (event, from) => {
-    if (!isMainSender(event)) return null;
-    const res = await dialog.showOpenDialog(mainWindow, {
+    const win = senderWindow(event);
+    if (!win) return null;
+    const res = await dialog.showOpenDialog(win, {
       title: 'Choose a Folder',
       ...(typeof from === 'string' && path.isAbsolute(from) ? { defaultPath: from } : {}),
       properties: ['openDirectory', 'createDirectory'],
@@ -1578,8 +1699,8 @@ function registerIpcHandlers() {
 
   ipcMain.on('quick-note:saved', (event, entryId) => {
     if (!isQuickNoteSender(event)) return;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('desktop:memory-added', { id: typeof entryId === 'string' ? entryId : '' });
+    for (const w of liveMainWindows()) {
+      w.webContents.send('desktop:memory-added', { id: typeof entryId === 'string' ? entryId : '' });
     }
   });
 
@@ -1703,7 +1824,9 @@ function registerIpcHandlers() {
       currentTheme = payload.theme;
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
-    drawButtons(mainWindow, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
+    for (const w of liveMainWindows()) {
+      drawButtons(w, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
+    }
     const look = { night: currentLight === 'night', ground: currentGround, ink: payload.barInk || '', height: Number(payload.barHeight) || 0 };
     if (!smokeTest && JSON.stringify(look) !== keptLook) {
       keptLook = JSON.stringify(look);
@@ -1788,7 +1911,7 @@ function registerIpcHandlers() {
   });
 }
 
-async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}) {
+async function createMainWindow(serverInfo, { preloadedBounds = undefined, offsetFrom = undefined } = {}) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
   const startUrl = serverInfo.token
@@ -1804,13 +1927,34 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     screen.getPrimaryDisplay()
   );
 
+  // Offset a second window cleanly from the current window so both stay visible and within the work area.
+  let winX = resolvedBounds.x;
+  let winY = resolvedBounds.y;
+  let winW = resolvedBounds.width;
+  let winH = resolvedBounds.height;
+  let openMax = Boolean(resolvedBounds.isMaximized);
+  let openFs = Boolean(resolvedBounds.isFullScreen);
+  if (offsetFrom && !offsetFrom.isDestroyed()) {
+    openMax = false;
+    openFs = false;
+    const src = offsetFrom.getBounds();
+    const disp = screen.getDisplayMatching(src) || screen.getPrimaryDisplay();
+    const wa = disp.workArea || disp.bounds;
+    winW = Math.min(src.width, wa.width);
+    winH = Math.min(src.height, wa.height);
+    winX = src.x + 28;
+    winY = src.y + 28;
+    if (winX + winW > wa.x + wa.width) winX = wa.x + Math.max(0, wa.width - winW);
+    if (winY + winH > wa.y + wa.height) winY = wa.y + Math.max(0, wa.height - winH);
+  }
+
   const appIcon = resolveAppIconPath({ appDir: APP_DIR });
   const look = await loadLook(getUserDataDir());
   const win = new BrowserWindow({
-    x: resolvedBounds.x,
-    y: resolvedBounds.y,
-    width: resolvedBounds.width,
-    height: resolvedBounds.height,
+    x: winX,
+    y: winY,
+    width: winW,
+    height: winH,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     title: formatWindowTitle(serverInfo.archiveDir),
@@ -1819,6 +1963,13 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     backgroundColor: look?.ground || (nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4'),
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
+  });
+  const st = getWinState(win);
+  mainWindows.add(win);
+  mainWindow = win;
+
+  win.on('focus', () => {
+    if (!win.isDestroyed()) mainWindow = win;
   });
 
   // Never allow trackpad pinch to visually magnify the Electron window (graphs, plates and canvases zoom themselves).
@@ -1831,14 +1982,14 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
-      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
     if (OWN_EDGE) {
       void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
-      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
-    if (focusMode) {
-      sendMenuAction({ action: 'focus-mode-changed', active: true });
+    if (focusMode && win === activeMainWindow()) {
+      sendMenuAction({ action: 'focus-mode-changed', active: true }, win);
     }
     if (!smokeTest) {
       void flushPendingOpenFiles();
@@ -1860,12 +2011,12 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   // If Studio blocks unload (save failed or unexpected reload while dirty), give the person an accurate choice.
   let askingToLeave = false;
   win.webContents.on('will-prevent-unload', (event) => {
-    if (smokeTest || bypassUnloadPrompt) {
+    if (smokeTest || st.bypassUnloadPrompt) {
       event.preventDefault();
       return;
     }
     if (askingToLeave) return; // it is being asked already, and the page stays
-    const saveFailed = lastCloseSaveFailed;
+    const saveFailed = st.lastCloseSaveFailed;
     const options = {
       type: 'warning',
       title: 'Unsaved writing',
@@ -1880,27 +2031,27 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       cancelId: 1,
     };
     const stay = () => {
-      closeFlushed = false;
-      lastCloseSaveFailed = false;
+      st.closeFlushed = false;
+      st.lastCloseSaveFailed = false;
       quitRequested = false;
       unfreezeQuickNote();
     };
     // The page can ask when we know what to do again after a yes: close, or reload. Anything else is asked as before.
-    const closing = closeFlushed;
-    if (OWN_EDGE && asker.drawsFor(win.webContents) && (closing || reloadingWindow)) {
+    const closing = st.closeFlushed;
+    if (OWN_EDGE && asker.drawsFor(win.webContents) && (closing || st.reloadingWindow)) {
       askingToLeave = true; // the leaving is not allowed now: the page stays, and nothing of it is lost while you read
-      closeFlushed = false;
-      reloadingWindow = false;
+      st.closeFlushed = false;
+      st.reloadingWindow = false;
       void question(win, options, { sync: true }).then((response) => {
         askingToLeave = false;
         if (response !== 0 || win.isDestroyed()) { stay(); return; }
-        bypassUnloadPrompt = true;
+        st.bypassUnloadPrompt = true;
         if (closing) {
-          closeFlushed = true;
+          st.closeFlushed = true;
           if (quitRequested) app.quit();
           else win.close();
         } else {
-          win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
+          win.webContents.once('did-finish-load', () => { st.bypassUnloadPrompt = false; });
           win.webContents.reload();
         }
       });
@@ -1915,7 +2066,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   contents.on('did-navigate', () => { rightMenu.page = null; asker.left(contents); });
   contents.on('render-process-gone', () => asker.left(contents));
   contents.on('destroyed', () => asker.left(contents));
-  contents.on('did-finish-load', () => { reloadingWindow = false; });
+  contents.on('did-finish-load', () => { st.reloadingWindow = false; });
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
       spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
@@ -1932,13 +2083,13 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   // Mouse side buttons / hardware navigation keys (Windows/Linux) and trackpad swipes (macOS).
   win.on('app-command', (_event, cmd) => {
     if (asker.standing) return;
-    if (cmd === 'browser-backward') sendMenuAction({ action: 'go-back', via: 'app-command' });
-    else if (cmd === 'browser-forward') sendMenuAction({ action: 'go-forward', via: 'app-command' });
+    if (cmd === 'browser-backward') sendMenuAction({ action: 'go-back', via: 'app-command' }, win);
+    else if (cmd === 'browser-forward') sendMenuAction({ action: 'go-forward', via: 'app-command' }, win);
   });
   win.on('swipe', (_event, direction) => {
     if (asker.standing) return;
-    if (direction === 'left') sendMenuAction({ action: 'go-back', via: 'swipe' });
-    else if (direction === 'right') sendMenuAction({ action: 'go-forward', via: 'swipe' });
+    if (direction === 'left') sendMenuAction({ action: 'go-back', via: 'swipe' }, win);
+    else if (direction === 'right') sendMenuAction({ action: 'go-forward', via: 'swipe' }, win);
   });
 
   // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.
@@ -1951,28 +2102,28 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
   win.on('enter-full-screen', () => {
-    if (desiredFullScreen === false) {
-      fullScreenTransition = true;
+    if (st.desiredFullScreen === false) {
+      st.fullScreenTransition = true;
       win.setFullScreen(false);
       return;
     }
-    desiredFullScreen = null;
-    fullScreenTransition = false;
-    sendMenuAction({ action: 'fullscreen-changed', active: true });
+    st.desiredFullScreen = null;
+    st.fullScreenTransition = false;
+    sendMenuAction({ action: 'fullscreen-changed', active: true }, win);
   });
 
   win.on('leave-full-screen', () => {
-    if (desiredFullScreen === true) {
-      fullScreenTransition = true;
+    if (st.desiredFullScreen === true) {
+      st.fullScreenTransition = true;
       win.setFullScreen(true);
       return;
     }
-    desiredFullScreen = null;
-    fullScreenTransition = false;
-    sendMenuAction({ action: 'fullscreen-changed', active: false });
-    if (focusMode) {
+    st.desiredFullScreen = null;
+    st.fullScreenTransition = false;
+    sendMenuAction({ action: 'fullscreen-changed', active: false }, win);
+    if (focusMode && win === activeMainWindow()) {
       focusMode = false;
-      sendMenuAction({ action: 'focus-mode-changed', active: false });
+      sendMenuAction({ action: 'focus-mode-changed', active: false }, win);
       rebuildMenu();
     }
   });
@@ -2015,30 +2166,32 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   if (!smokeTest) {
-    windowStateTracker = trackWindowState(win, getUserDataDir(), resolvedBounds);
+    st.tracker = trackWindowState(win, getUserDataDir(), { x: winX, y: winY, width: winW, height: winH, isMaximized: openMax, isFullScreen: openFs });
+    windowStateTracker = st.tracker;
 
     win.once('ready-to-show', () => {
       if (win.isDestroyed() || hideWindow) return;
-      if (resolvedBounds.isMaximized) {
+      if (openMax) {
         win.maximize();
       }
-      if (resolvedBounds.isFullScreen) {
+      if (openFs) {
         win.setFullScreen(true);
       }
       win.show();
     });
 
     win.on('close', (event) => {
-      if (closeFlushed) return;
+      if (st.closeFlushed) return;
       event.preventDefault();
-      if (flushingClose || askingToLeave) return;
-      flushingClose = true;
+      if (st.flushingClose || askingToLeave) return;
+      st.flushingClose = true;
       void (async () => {
-        if (quickNoteWindow && !quickNoteWindow.isDestroyed() && (quitRequested || process.platform !== 'darwin')) {
+        const isLastMain = liveMainWindows().filter((w) => w !== win).length === 0;
+        if (quickNoteWindow && !quickNoteWindow.isDestroyed() && (quitRequested || (isLastMain && process.platform !== 'darwin'))) {
           const qnFlush = await flushQuickNoteSaves(4000);
           if (!qnFlush.saved && !smokeTest) {
             returnQuickNote();
-            flushingClose = false;
+            st.flushingClose = false;
             quitRequested = false;
             return;
           }
@@ -2055,21 +2208,21 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
             cancelId: 1,
           }, { sync: true });
           if (res !== 0 || win.isDestroyed()) {
-            flushingClose = false;
+            st.flushingClose = false;
             quitRequested = false;
             unfreezeQuickNote();
             return;
           }
-          bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
+          st.bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
         }
-        lastCloseSaveFailed = closeSaveFailed(flushResult);
+        st.lastCloseSaveFailed = closeSaveFailed(flushResult);
         await new Promise((r) => setTimeout(r, 30));
         await waitForInFlightWrites(4000);
-        if (windowStateTracker) {
-          await windowStateTracker.flush();
+        if (st.tracker) {
+          await st.tracker.flush();
         }
-        closeFlushed = true;
-        flushingClose = false;
+        st.closeFlushed = true;
+        st.flushingClose = false;
         if (!win.isDestroyed()) {
           win.close();
         }
@@ -2078,13 +2231,17 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   }
 
   win.on('closed', () => {
+    mainWindows.delete(win);
+    const remaining = liveMainWindows();
     if (mainWindow === win) {
-      mainWindow = null;
-      windowStateTracker = null;
-      closeFlushed = false;
-      bypassUnloadPrompt = false;
-      lastCloseSaveFailed = false;
-      flushingClose = false;
+      mainWindow = remaining.length ? remaining[remaining.length - 1] : null;
+      windowStateTracker = mainWindow ? getWinState(mainWindow).tracker : null;
+    }
+    if (remaining.length === 0) {
+      if (focusMode) {
+        focusMode = false;
+        rebuildMenu();
+      }
       if (quitRequested || process.platform !== 'darwin') {
         void closeSetupWindow();
         destroyQuickNoteWindow();
@@ -2335,11 +2492,15 @@ function runSmokeTest(win, serverInfo, startUrl) {
 app.on('open-file', (event, filePath) => {
   event.preventDefault();
   if (!isSupportedDocumentPath(filePath)) return;
-  if (started && mainWindow && !mainWindow.isDestroyed()) {
-    focusMainWindow();
+  const win = activeMainWindow();
+  if (started && win) {
+    focusMainWindow(win);
     void importFilesAndReveal([filePath]);
   } else {
     pendingOpenFiles.push(path.resolve(filePath));
+    if (started && !quitRequested && !smokeTest) {
+      void reopenMainWindow();
+    }
   }
 });
 
@@ -2366,10 +2527,11 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', (event) => {
     if (serverClosedForQuit) return;
     // Close open windows FIRST while the local server is still running so unsaved writing flushes cleanly.
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    const openWins = liveMainWindows();
+    if (openWins.length) {
       quitRequested = true;
       event.preventDefault();
-      mainWindow.close();
+      for (const w of openWins) w.close();
       return;
     }
     if (!started && !welcomeServer && !recoveryStore && !quickNoteWindow) return;
@@ -2419,9 +2581,9 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('activate', () => {
-    if ((!mainWindow || mainWindow.isDestroyed()) && (!setupWindow || setupWindow.isDestroyed())) {
+    if (!liveMainWindows().length && (!setupWindow || setupWindow.isDestroyed())) {
       if (started) {
-        void createMainWindow(started);
+        void reopenMainWindow();
       } else if (desktopConfig) {
         void openSetupWindow({ canCancel: false });
       }
@@ -2536,9 +2698,15 @@ function registerInProcessPdfPrinter() {
 
       hardenSession(session.defaultSession, {
         getAllowedOrigins,
-        isReader: contents => Boolean(contents && mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents),
+        isReader: contents => Boolean(contents && liveMainWindows().some((w) => w.webContents === contents)),
         allowDevTools: !app.isPackaged,
       });
+
+      if (process.platform === 'darwin' && app.dock && typeof app.dock.setMenu === 'function' && !smokeTest) {
+        app.dock.setMenu(Menu.buildFromTemplate([
+          { label: 'New Window', click: () => void openNewWindow() },
+        ]));
+      }
 
       registerInProcessPdfPrinter();
       registerIpcHandlers();

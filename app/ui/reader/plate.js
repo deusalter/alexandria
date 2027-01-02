@@ -2,6 +2,7 @@
 // larger still, and follows the hand. What brought it takes it back: Escape, a press beside it, or Close.
 // The pictures of a manuscript come nearer in the same way (desk/pictures.js).
 import { h } from './set.js';
+import { makeWheelKind } from '../js/wheel.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28;
 /** The picture at this place on the page, when there is more of it to see than the page shows (set.js says which). */
@@ -53,7 +54,19 @@ export function makePlate(o) {
   stage.addEventListener('pointermove', (e) => { if (!hand) return; const dx = e.clientX - hand.x, dy = e.clientY - hand.y; hand.x = e.clientX; hand.y = e.clientY; hand.far += Math.abs(dx) + Math.abs(dy); if (k > 1.01 && hand.far > 5) { stage.classList.add('held'); x += dx; y += dy; put(true); } });
   const drop = () => { hand = null; stage.classList.remove('held'); }; stage.addEventListener('pointercancel', drop);
   stage.addEventListener('pointerup', (e) => { if (!hand) return; const { far } = hand; drop(); if (far > 5) return; const px = e.clientX - room.left, py = e.clientY - room.top; if (px >= x && px <= x + w * k && py >= y && py <= y + tall * k) look(px, py); else close(); });
-  stage.addEventListener('wheel', (e) => { if (!own) return; e.preventDefault(); if (e.ctrlKey) return to(k * Math.exp(-e.deltaY * .01), e.clientX - room.left, e.clientY - room.top, true); if (k > 1.01) { x -= e.deltaX; y -= e.deltaY; put(true); } }, { passive: false });
+  const wheelKind = makeWheelKind();
+  el.addEventListener('wheel', (e) => {
+    if (!own) return;
+    e.preventDefault();
+    const unit = [1, 16, 120][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const kind = wheelKind(e);
+    const px = clamp(e.clientX - room.left, 0, room.w);
+    const py = clamp(e.clientY - room.top, 0, room.h);
+    if (kind === 'pinch') return to(k * Math.exp(-dy * .01), px, py, true);
+    if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), px, py, true);
+    if (k > 1.01) { x -= dx; y -= dy; put(true); }
+  }, { passive: false });
   const ro = new ResizeObserver(() => { if (own && el.classList.contains('here')) { measure(); put(true); } }); ro.observe(stage);
 
   const STEP = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };

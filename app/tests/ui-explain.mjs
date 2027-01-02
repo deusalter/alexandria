@@ -983,6 +983,9 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
     await nav.clickHead(page, '#back');
     await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });
+    // The bar waits under the pointer after Back: the pointer goes to the page, and the bar goes away
+    await page.mouse.move(700, 420);
+    await waitForCondition(async () => page.evaluate(() => !document.documentElement.dataset.railPeek && document.getElementById('head').getBoundingClientRect().right <= 0), 'The bar went away once the pointer was on the page', 6000);
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived Library and Back');

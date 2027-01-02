@@ -178,8 +178,8 @@ html[data-light=night] .page.studio-table {
 .tb-sheet-excerpt { margin-top: 1px; font-family: var(--f-text); font-size: max(12px, var(--t-1)); line-height: 1.42; max-height: 2.84em; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
 .tb-sheet-excerpt.is-plan { font-family: var(--f-you); font-style: italic; color: var(--ink); }
 
-.tb-slot.form-add { align-items: flex-start; justify-content: flex-start; }
-.tb-add-chapter { margin-top: 32px; width: auto; height: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--f-label); font-size: 14px; color: var(--ink-soft); border: 1px solid transparent; }
+.tb-slot.form-add { align-items: flex-start; justify-content: flex-start; align-self: center; }
+.tb-add-chapter { margin-top: 0; width: auto; height: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--f-label); font-size: 14px; color: var(--ink-soft); border: 1px solid transparent; }
 .tb-add-chapter:hover, .tb-add-chapter:focus-visible { color: var(--ink); border-color: var(--rule); }
 
 /* 3, 4, 5. Right Studio Ledger */
@@ -258,6 +258,11 @@ html[data-theme=proof] .tb-sheet.form-draft.is-here .tb-sheet-no { color: var(--
 html[data-theme=proof] :is(.tb-plan-card, .tb-sheet.form-plan, .tb-proj-pile.is-slip) { border-left: 2px solid var(--p-you); }
 html[data-theme=proof] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 html[data-theme=proof] .tb-proj-pile.is-paper { border-left: 3px solid var(--p-you); }
+html[data-theme=proof] .tb-notebook { border-top-color: color-mix(in srgb, var(--p-you) 44%, var(--rule)); }
+html[data-theme=proof] .tb-folio { border-left: 2px solid color-mix(in srgb, var(--p-you) 52%, transparent); padding-left: 14px; }
+html[data-theme=proof] .tb-folio h3 a { color: var(--ink); }
+html[data-theme=proof] .tb-folio small { color: var(--ink-soft); }
+html[data-theme=proof] .tb-folio > a:hover { color: var(--p-screen); }
 
 html[data-theme=mordant] .page.studio-table {
   --tb-paper: #F7F2E4; --tb-paper-edge: color-mix(in srgb, #3B2416 24%, var(--rule));
@@ -304,15 +309,16 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 .tb-notebook:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(235px,1fr)); gap:20px 32px; border-top:1px solid var(--rule); padding-top:18px; }
 .tb-notebook.is-band:not([hidden]) { display:flex; overflow-x:auto; }
 .tb-folio { min-width:0; flex:1 0 195px; }
-.tb-folio h3 { margin:0 0 5px; font: 400 16px/1.3 var(--f-display); overflow-wrap:anywhere; }
-.tb-folio small { margin-left:10px; color:var(--dim); font:14px var(--f-text); }
-.tb-folio > a { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink); font:14px/1.5 var(--f-text); text-decoration:none; }
+.tb-folio h3 { margin:0 0 6px; font: 400 16px/1.3 var(--f-display); overflow-wrap:anywhere; }
+.tb-folio small { margin-left:10px; color:var(--ink-soft); font:14px var(--f-text); }
+.tb-folio > a { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink); font:14px/1.55 var(--f-text); text-decoration:none; }
 .tb-folio a:hover { text-decoration:underline; }
 .page.studio-table .tb-open-sheet.form-empty { height:auto; max-width:340px; }
-.page.studio-table.is-few-chapters .tb-open-sheet.form-draft { max-height:40vh; }
+.page.studio-table.is-few-chapters .tb-open-sheet.form-draft { max-height:54vh; }
+.page.studio-table.is-single-chapter .tb-open-sheet.form-draft { max-height:58vh; }
 
 .page.studio-table .tb-open-sheet .tb-open-hit { padding: 20px min(44px, 6vw); }
-.page.studio-table .tb-open-sheet { height:auto; max-height:31vh; }
+.page.studio-table .tb-open-sheet { height:auto; max-height:36vh; }
 .page.studio-table .tb-open-sheet.form-empty { max-height:none; }
 .tb-focal { align-items:start; }
 .tb-folio h3 a:hover { text-decoration:underline; }
@@ -322,10 +328,40 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 .tb-slot.form-plan .tb-sheet-open { min-height:0; }
 .tb-open-sheet.is-drop-before { outline:2px solid var(--tb-here-ink); }
 @media (min-width:1000px) {
-  .is-few-chapters .tb-manuscript { display:grid; grid-template-columns:minmax(0, 875px) minmax(205px,1fr); align-items:start; gap:28px; }
-  .is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); }
+  .is-few-chapters .tb-manuscript { display:grid; grid-template-columns:minmax(0, 875px) minmax(240px,1fr); align-items:start; gap:28px; }
+  .is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); }
   .is-few-chapters .tb-focal:not(.no-card) { grid-template-columns:minmax(0,1fr) minmax(160px,25%); }
   .is-few-chapters .tb-focal:has(.tb-plan-card.is-editing) { grid-template-columns:minmax(0,1fr) clamp(280px,38%,420px); }
+}
+@media (min-width:1500px) and (min-height:900px) {
+  .page.studio-table { gap: calc(16 * var(--u, 1px)); }
+  .tb-manuscript { gap: clamp(18px, 2vh, 26px); }
+  .page.studio-table:not(:has(.tb-notebook:not([hidden]))) .tb-open-sheet.form-draft { max-height: 43vh; }
+  .page.studio-table.is-few-chapters:not(:has(.tb-notebook:not([hidden]))) .tb-open-sheet.form-draft { max-height: 62vh; }
+  .page.studio-table.is-single-chapter:not(:has(.tb-notebook:not([hidden]))) .tb-open-sheet.form-draft { max-height: 64vh; }
+  .page.studio-table:has(.tb-notebook:not([hidden])) .tb-open-sheet.form-draft { max-height: 32vh; }
+  .page.studio-table.is-few-chapters:has(.tb-notebook:not([hidden])) .tb-open-sheet.form-draft { max-height: 42vh; }
+  .tb-sheets { grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 10px 20px; }
+  .tb-sheet.form-draft { min-height: 136px; }
+  .tb-sheet-excerpt { font-size: max(13px, var(--t-1)); line-height: 1.48; max-height: 4.44em; -webkit-line-clamp: 3; }
+  .tb-spread.is-roomy .tb-sheets { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 12px 20px; }
+  .tb-spread.is-roomy .tb-sheet.form-draft,
+  .is-few-chapters .tb-sheet.form-draft { min-height: 196px; }
+  .tb-spread.is-roomy .tb-sheet-open,
+  .is-few-chapters .tb-sheet-open { padding: 18px 18px; gap: 6px; }
+  .tb-spread.is-roomy .tb-sheet-title,
+  .is-few-chapters .tb-sheet-title { font-size: max(15.5px, var(--t-2)); }
+  .tb-spread.is-roomy .tb-sheet-excerpt,
+  .is-few-chapters .tb-sheet-excerpt { font-size: max(13.5px, var(--t-1)); line-height: 1.5; max-height: 7.5em; -webkit-line-clamp: 5; }
+  .page.studio-table:has(.tb-notebook:not([hidden])) .tb-spread.is-roomy .tb-sheet.form-draft { min-height: 152px; }
+  .page.studio-table:has(.tb-notebook:not([hidden])) .tb-spread.is-roomy .tb-sheet-excerpt { max-height: 4.5em; -webkit-line-clamp: 3; }
+}
+@media (min-width:2200px) and (min-height:1200px) {
+  .tb-spread.is-roomy .tb-sheets { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 16px 26px; }
+  .tb-spread.is-roomy .tb-sheet.form-draft,
+  .is-few-chapters .tb-sheet.form-draft { min-height: 224px; }
+  .tb-spread.is-roomy .tb-sheet-excerpt,
+  .is-few-chapters .tb-sheet-excerpt { max-height: 9em; -webkit-line-clamp: 6; }
 }
 @media (min-width:1650px) and (min-height:950px) {
   .page.studio-table.has-other-projects:has(.tb-notebook.is-band) .tb-open-sheet { max-height:22vh; }
@@ -337,14 +373,15 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 }
 
 .tb-notebook:not(.three) .tb-folio > a:nth-child(n+4),
-.tb-notebook:not(.four) .tb-folio > a:nth-child(n+5) { display:none; }
+.tb-notebook:not(.four) .tb-folio > a:nth-child(n+5),
+.tb-notebook:not(.five) .tb-folio > a:nth-child(n+6) { display:none; }
 .tb-add-chapter { font-size:max(12px,var(--t-1)); }
-.is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:minmax(0, 300px); }
+.is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:minmax(0, 340px); }
 .is-few-chapters .tb-add-chapter { margin-top:4px; }
 @media (min-width:1550px) {
   .tb-way { font:18px/1.45 var(--f-text); padding:5px 0; }
-  .tb-folio h3 { font-size:22px; }
-  .tb-folio > a { font-size:18px; }
+  .tb-folio h3 { font-size:20px; }
+  .tb-folio > a { font-size:16.5px; }
   .tb-notebook.is-band .tb-folio h3 { font-size:18px; }
   .tb-notebook.is-band .tb-folio > a { font-size:15px; }
 }
