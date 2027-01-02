@@ -2184,7 +2184,7 @@ canvas.addEventListener('wheel', (e) => {
   if (typeof choreo !== 'undefined') choreo.clearBaseline();
   cam.brought = false;
   const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-  const step = clamp(-raw * (e.ctrlKey ? 0.009 : 0.0011), e.ctrlKey ? -0.35 : -0.26, e.ctrlKey ? 0.35 : 0.26);
+  const step = clamp(-raw * (e.ctrlKey ? 0.009 : 0.0011), e.ctrlKey ? -0.12 : -0.26, e.ctrlKey ? 0.12 : 0.26);
   zoomAt(Math.exp(step), e.clientX, e.clientY, true, e.ctrlKey);
 }, { passive: false });
 

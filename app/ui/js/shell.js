@@ -82,12 +82,14 @@ function drawHead({ light = false } = {}) {
     h('a', {
       href: '#morning',
       class: 'rail-morning',
+      'aria-label': 'Morning',
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
     }, 'Morning'),
     ...PLACES.map(p => h('a', {
       href: '#' + p.id,
       class: 'place' + (p.id === FOUND ? ' apart' : ''),
       ...keyed(p.key, p.name),
+      'aria-label': p.name,
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
     }, p.name)),
   );

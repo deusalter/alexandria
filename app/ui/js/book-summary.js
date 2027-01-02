@@ -4,6 +4,7 @@
 import { A, api } from './archive.js';
 import { on } from './bus.js';
 import { h } from './dom.js';
+import { displayHeadingTitle, headingIndexAt, headingsOf } from './found-headings.js';
 import { localDate } from './mind/dates.js';
 import { count } from './pieces.js';
 import { through } from './read.js';
@@ -223,10 +224,35 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   const noteCount = marks.filter(a => a.note && a.note.trim()).length;
   const bestMark = marks.findLast(a => a.note && a.note.trim()) || marks.findLast(a => a.quote && a.quote.trim()) || null;
 
-  const chapters = model
-    ? model.chapters.filter(c => c.label).map(c => ({ ...c, cleanLabel: cleanChapterLabel(c.label) }))
-    : [];
+  const foundHds = !isManuscript ? headingsOf(w) : [];
   const currentChapterId = store.get('last.' + w.id, null) || place?.textId || null;
+  const currentHeadingIdx = foundHds.length
+    ? headingIndexAt(w, place || (currentChapterId ? { textId: currentChapterId } : null))
+    : -1;
+  const chapters = foundHds.length
+    ? foundHds.map((hd, idx) => {
+      const ch = model?.byId?.get(hd.textId);
+      const frac = Number.isFinite(hd.frac) ? Math.max(0, Math.min(0.9999, hd.frac)) : 0;
+      const startPage = ch
+        ? ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages))
+        : (model ? model.pageForFraction(Number.isFinite(hd.bookFrac) ? hd.bookFrac : 0) : 1);
+      return {
+        id: hd.textId,
+        blockId: hd.blockId,
+        headingIdx: idx,
+        opening: Boolean(hd.opening),
+        label: hd.title,
+        cleanLabel: displayHeadingTitle(hd.title),
+        startPage,
+        found: true,
+      };
+    })
+    : (model
+      ? model.chapters.filter(c => c.label).map(c => ({ ...c, cleanLabel: cleanChapterLabel(c.label) }))
+      : []);
+  const chapterTotal = foundHds.length
+    ? (chapters.filter(c => !c.opening).length || chapters.length)
+    : chapters.length;
 
   let openWord;
   if (isManuscript) {
@@ -256,7 +282,9 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     noteCount,
     bestMark,
     chapters,
+    chapterTotal,
     currentChapterId,
+    currentHeadingIdx,
     collections: (w.collections || []).map(c => (c == null ? '' : String(c).trim())).filter(c => c && !/^(?:null|undefined)$/i.test(c)),
     openWord,
     sessions: bookRows,

@@ -125,6 +125,9 @@ export function cancel() {
 }
 
 const isField = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+const isInteractive = t => Boolean(
+  t?.closest?.('button, a[href], summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"]'),
+);
 
 export function handleTrialKey(e) {
   if (!active || e.defaultPrevented || e.isComposing) return false;
@@ -151,6 +154,7 @@ export function handleTrialKey(e) {
   if (e.key === 'Enter') {
     const t = e.target;
     if (t === active.prevBtn || t === active.nextBtn || t === active.backBtn) return false;
+    if (t !== active.keepBtn && isInteractive(t)) return false;
     e.preventDefault();
     e.stopImmediatePropagation();
     keep();

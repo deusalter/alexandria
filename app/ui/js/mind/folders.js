@@ -1062,12 +1062,13 @@ export function column(P) {
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
   const VIRT_MIN = 40, OVERSCAN = 12;
   let windows = [], flatIndex = [], winRaf = 0;
+  list.style.overflowAnchor = 'none';
   const estRowH = isDir => Math.max(24, Math.round((isDir ? 32 : 34) * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1)));
   function renderWindow(w, { force = false } = {}) {
     if (!w.el.isConnected) return;
     if (w.el.querySelector('.nc-name')) return;
     const total = w.items.length;
-    if (!total) { w.el.replaceChildren(); w.lo = 0; w.hi = -1; return; }
+    if (!total) { w.el.replaceChildren(); w.lo = 0; w.hi = -1; w.outFocusIdx = -1; return; }
     const lr = list.getBoundingClientRect();
     const viewH = list.clientHeight || lr.height || 800;
     const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
@@ -1086,45 +1087,83 @@ export function column(P) {
       if (hi < lo) { lo = Math.max(0, w.keepIdx - OVERSCAN); hi = Math.min(total - 1, w.keepIdx + OVERSCAN); }
       else { lo = Math.min(lo, w.keepIdx); hi = Math.max(hi, w.keepIdx); }
     }
-    if (!force && w.lo === lo && w.hi === hi) return;
-    const hadFocus = w.el.contains(document.activeElement) ? document.activeElement.dataset?.id || null : null;
+    const activeEl = w.el.contains(document.activeElement) ? document.activeElement : null;
+    const activeLink = activeEl ? (activeEl.closest('.nc-note-row, .nc-row')?.querySelector(':scope > a[data-id]') || activeEl) : null;
+    const hadFocus = activeLink?.dataset?.id || null;
+    const hadActFocus = Boolean(activeEl?.classList?.contains('nc-row-act'));
+    const focusIdx = hadFocus != null ? w.items.findIndex(item => w.idOf(item) === hadFocus) : -1;
+    const outFocusIdx = focusIdx >= 0 && (hi < lo || focusIdx < lo || focusIdx > hi) ? focusIdx : -1;
+    if (!force && w.lo === lo && w.hi === hi && w.outFocusIdx === outFocusIdx) return;
     const liveHeads = w.el.querySelector(':scope > .nc-heads');
     if (liveHeads) w.el._heads = liveHeads;
     const heads = w.activeIdx >= 0 ? w.el._heads : null;
-    const padTop = w.el._padTop || (w.el._padTop = h('div', { class: 'nc-pad-top', 'aria-hidden': 'true' }));
-    const padBot = w.el._padBot || (w.el._padBot = h('div', { class: 'nc-pad-bot', 'aria-hidden': 'true' }));
+    const makePad = (cls, px) => {
+      const d = h('div', { class: cls, 'aria-hidden': 'true' });
+      d.style.height = Math.max(0, px) + 'px';
+      return d;
+    };
+    const renderOne = i => {
+      const el = w.render(w.items[i]);
+      // Virtualized windows already cap mounted rows; disabling content-visibility: auto inside them
+      // keeps overscan rows at their real rendered height so padTop/rowH never drift.
+      el.style.contentVisibility = 'visible';
+      return { el, withHeads: Boolean(heads && (el.classList.contains('on') || el.querySelector?.(':scope > .nc-note.on'))) };
+    };
     const frag = document.createDocumentFragment();
+    const spacers = [];
+    const addPad = (cls, count) => {
+      const d = makePad(cls, count * rowH);
+      spacers.push([d, count]);
+      frag.append(d);
+    };
+    const appendIdx = i => {
+      const { el, withHeads } = renderOne(i);
+      frag.append(el);
+      if (withHeads) frag.append(heads);
+    };
     if (hi >= lo) {
-      padTop.style.height = lo * rowH + 'px';
-      padBot.style.height = (total - 1 - hi) * rowH + 'px';
-      frag.append(padTop);
-      for (let i = lo; i <= hi; i++) {
-        const el = w.render(w.items[i]);
-        frag.append(el);
-        if (heads && (el.classList.contains('on') || el.querySelector?.(':scope > .nc-note.on'))) frag.append(heads);
+      if (outFocusIdx >= 0 && outFocusIdx < lo) {
+        // Keep a wheel-scrolled-away focused row mounted at its virtual offset so focus never drops to body.
+        addPad('nc-pad-top', outFocusIdx);
+        appendIdx(outFocusIdx);
+        addPad('nc-pad-top', lo - outFocusIdx - 1);
+      } else {
+        addPad('nc-pad-top', lo);
       }
-      frag.append(padBot);
+      for (let i = lo; i <= hi; i++) appendIdx(i);
+      if (outFocusIdx > hi && outFocusIdx < total) {
+        addPad('nc-pad-bot', outFocusIdx - hi - 1);
+        appendIdx(outFocusIdx);
+        addPad('nc-pad-bot', total - 1 - outFocusIdx);
+      } else {
+        addPad('nc-pad-bot', total - 1 - hi);
+      }
+    } else if (outFocusIdx >= 0 && outFocusIdx < total) {
+      addPad('nc-pad-top', outFocusIdx);
+      appendIdx(outFocusIdx);
+      addPad('nc-pad-bot', total - 1 - outFocusIdx);
     } else {
-      padTop.style.height = estH + 'px';
-      padBot.style.height = '0px';
-      frag.append(padTop, padBot);
+      addPad('nc-pad-top', total);
+      addPad('nc-pad-bot', 0);
     }
+    const prevTop = list.scrollTop;
     w.el.replaceChildren(frag);
-    w.lo = lo; w.hi = hi;
-    if (!w.rowH && hi >= lo) {
+    w.lo = lo; w.hi = hi; w.outFocusIdx = outFocusIdx;
+    if (!w.rowH && (hi >= lo || outFocusIdx >= 0)) {
       const mounted = [...w.el.querySelectorAll(':scope > .nc-note-row, :scope > .nc-row')];
       if (mounted.length) {
         const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
         if (avg >= 18 && avg <= 96) {
           w.rowH = Math.round(avg * 2) / 2;
           w.el._rowH = w.rowH;
-          padTop.style.height = lo * w.rowH + 'px';
-          padBot.style.height = (total - 1 - hi) * w.rowH + 'px';
+          for (const [d, count] of spacers) d.style.height = Math.max(0, count * w.rowH) + 'px';
         }
       }
     }
+    if (list.scrollTop !== prevTop) list.scrollTop = prevTop;
     if (hadFocus) {
-      const same = w.el.querySelector(`a[data-id="${CSS.escape(hadFocus)}"]`);
+      const sameLink = w.el.querySelector(`a[data-id="${CSS.escape(hadFocus)}"]`);
+      const same = hadActFocus ? (sameLink?.parentElement?.querySelector(':scope > .nc-row-act') || sameLink) : sameLink;
       if (same && document.activeElement !== same) same.focus({ preventScroll: true });
     }
   }
@@ -1137,33 +1176,58 @@ export function column(P) {
     winRaf = requestAnimationFrame(() => { winRaf = 0; updateWindows(); });
   };
   list.addEventListener('scroll', scheduleWindows, { passive: true });
-  const scrollToWinItem = (w, idx, offsetTop = null) => {
-    if (!w || !w.el.isConnected || idx < 0 || idx >= w.items.length) return;
-    const id = w.idOf(w.items[idx]);
-    const rowH = w.rowH || estRowH(w.isDir);
-    const lr = list.getBoundingClientRect();
-    const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
-    const viewH = list.clientHeight || lr.height || 800;
-    const itemTop = winTop + idx * rowH;
+  const bringElIntoSight = (el, { offsetTop = null, align = 'center' } = {}) => {
+    if (!el || !el.isConnected || !list.contains(el)) return false;
+    const lr = list.getBoundingClientRect(), er = el.getBoundingClientRect();
+    const margin = offsetTop != null ? 0 : (align === 'nearest' ? 4 : 24);
+    let delta = 0;
     if (offsetTop != null) {
-      list.scrollTop = Math.max(0, Math.round(itemTop - offsetTop));
-    } else if (itemTop < list.scrollTop + 24 || itemTop + rowH > list.scrollTop + viewH - 24) {
-      list.scrollTop = Math.max(0, Math.round(itemTop - viewH / 2 + rowH / 2));
+      const diff = (er.top - lr.top) - offsetTop;
+      if (Math.abs(diff) > 1) delta = diff;
+    } else if (er.top < lr.top + margin) {
+      delta = align === 'nearest'
+        ? er.top - (lr.top + margin)
+        : (er.top + er.height / 2) - (lr.top + lr.height / 2);
+    } else if (er.bottom > lr.bottom - margin) {
+      delta = align === 'nearest'
+        ? er.bottom - (lr.bottom - margin)
+        : (er.top + er.height / 2) - (lr.top + lr.height / 2);
     }
+    if (Math.abs(delta) <= 0.5) return false;
+    const before = list.scrollTop;
+    list.scrollTop = Math.max(0, Math.round(before + delta));
+    return list.scrollTop !== before;
+  };
+  const scrollToWinItem = (w, idx, offsetTop = null, { align = 'center' } = {}) => {
+    if (!w || !w.el.isConnected || idx < 0 || idx >= w.items.length) return null;
+    const id = w.idOf(w.items[idx]);
+    let el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
     w.keepIdx = idx;
-    updateWindows({ force: true });
-    const el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
-    if (el) {
-      const lr2 = list.getBoundingClientRect(), er = el.getBoundingClientRect();
+    if (!el) {
+      const rowH = w.rowH || estRowH(w.isDir);
+      const lr = list.getBoundingClientRect();
+      const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
+      const viewH = list.clientHeight || lr.height || 800;
+      const itemTop = winTop + idx * rowH;
+      const margin = offsetTop != null ? 0 : (align === 'nearest' ? 4 : 24);
       if (offsetTop != null) {
-        const diff = (er.top - lr2.top) - offsetTop;
-        if (Math.abs(diff) > 1) list.scrollTop = Math.max(0, Math.round(list.scrollTop + diff));
-      } else if (er.top < lr2.top + 24 || er.bottom > lr2.bottom - 24) {
-        el.scrollIntoView({ block: 'center' });
+        list.scrollTop = Math.max(0, Math.round(itemTop - offsetTop));
+      } else if (itemTop < list.scrollTop + margin) {
+        list.scrollTop = Math.max(0, Math.round(align === 'nearest' ? itemTop - margin : itemTop - viewH / 2 + rowH / 2));
+      } else if (itemTop + rowH > list.scrollTop + viewH - margin) {
+        list.scrollTop = Math.max(0, Math.round(align === 'nearest' ? itemTop + rowH - viewH + margin : itemTop - viewH / 2 + rowH / 2));
       }
+      updateWindows({ force: true });
+      el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+    }
+    for (let pass = 0; pass < 4 && el; pass++) {
+      const moved = bringElIntoSight(el, { offsetTop, align });
+      if (moved) updateWindows();
+      el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+      if (!moved) break;
     }
     w.keepIdx = -1;
-    updateWindows();
+    return el;
   };
   list._bring = id => {
     const existing = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -1175,14 +1239,17 @@ export function column(P) {
     item.win.keepIdx = -1;
     return item.win.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || null;
   };
-  const focusLogical = item => {
+  const focusLogical = (item, { align = 'nearest' } = {}) => {
     if (!item) return;
-    if (item.win && item.win.el.isConnected) scrollToWinItem(item.win, item.winIdx);
-    const el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
-    if (el) {
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: 'nearest' });
+    let el = null;
+    if (item.win && item.win.el.isConnected) {
+      el = scrollToWinItem(item.win, item.winIdx, null, { align });
+    } else {
+      el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
+      if (el && bringElIntoSight(el, { align })) updateWindows();
     }
+    if (!el) el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
+    if (el) el.focus({ preventScroll: true });
   };
   P.stepNote = by => {
     if (!P.path) return null;
@@ -1248,11 +1315,13 @@ export function column(P) {
     }
     const backItem = cameFrom ? flatIndex.find(x => x.id === cameFrom) : null;
     if (backItem) {
-      if (backItem.win) scrollToWinItem(backItem.win, backItem.winIdx);
-      const backEl = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(cameFrom)}"]`);
-      if (backEl) {
-        backEl.scrollIntoView({ block: 'nearest' });
-        if (focusReturned) backEl.focus({ preventScroll: true });
+      if (focusReturned) {
+        focusLogical(backItem, { align: 'nearest' });
+      } else if (backItem.win) {
+        scrollToWinItem(backItem.win, backItem.winIdx, null, { align: 'nearest' });
+      } else {
+        const backEl = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(cameFrom)}"]`);
+        if (backEl && bringElIntoSight(backEl, { align: 'nearest' })) updateWindows();
       }
     } else if (focusReturned) {
       (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
@@ -1380,6 +1449,25 @@ export function column(P) {
     );
   }
 
+  const rootNav = day => [
+    keyedEl(
+      'day:home',
+      h('a', {
+        class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
+        href: HOME + '/daybook',
+        'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
+        onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+      }, 'Daybook'),
+    ),
+    A.annotations.some(a => a.date && (a.quote || a.note))
+      ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
+      : null,
+    ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
+    A.meta.words
+      ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
+      : null,
+  ].filter(Boolean);
+
   async function draw() {
     const mine = ++turn;
     P.narrow?.(moving ? '' : P.find.value.trim());
@@ -1391,6 +1479,10 @@ export function column(P) {
     clearTimeout(telling);
     told = shownFor = '';
     const cur = normFolder(viewFolder);
+    if (!cur && !moving && !levels.has('') && !list.querySelector('.nc-pane')) {
+      paintWay('');
+      settle(list, [keyedEl('pane:', h('div', { class: 'nc-pane', 'data-folder': '' }, ...rootNav(state.route.arg || '')))]);
+    }
     let data;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -1430,7 +1522,7 @@ export function column(P) {
     const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
       const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
       if (activeIdx < 0) el._heads = null;
-      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, outFocusIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
       nextWindows.push(w);
       return w;
     };
@@ -1536,24 +1628,7 @@ export function column(P) {
       : null;
     const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
     const paneChildren = [
-      isRoot && !moving
-        ? keyedEl(
-            'day:home',
-            h('a', {
-              class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
-              href: HOME + '/daybook',
-              'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
-              onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
-            }, 'Daybook'),
-          )
-        : null,
-      isRoot && !moving && A.annotations.some(a => a.date && (a.quote || a.note))
-        ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
-        : null,
-      ...(isRoot && !moving && inMarks() ? booksOf(allMarks()).map(bookRow) : []),
-      isRoot && !moving && A.meta.words
-        ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
-        : null,
+      ...(isRoot && !moving ? rootNav(day) : []),
       isRoot && !moving ? keyedEl('hr:root', h('hr')) : null,
       isRoot && !moving && !P.newest ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
       orderBar,
@@ -1668,7 +1743,6 @@ export function column(P) {
         const delta = vis.getBoundingClientRect().top - beforeTop;
         if (Math.abs(delta) > 0.5) list.scrollTop = Math.max(0, list.scrollTop + delta);
       }
-      if (list) list.style.overflowAnchor = '';
     };
     if (recentCache) paint(recentCache);
     const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 6 }).catch(() => null);
@@ -1900,7 +1974,32 @@ export function column(P) {
       const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
       if (items.length) {
         e.preventDefault();
-        (e.key === 'Home' ? items[0] : items.at(-1)).focus();
+        const target = e.key === 'Home' ? items[0] : items.at(-1);
+        if (bringElIntoSight(target, { align: 'nearest' })) updateWindows();
+        target.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if ((e.key === 'PageDown' || e.key === 'PageUp') && isTreeItem && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const rowH = Math.max(20, at.getBoundingClientRect().height || estRowH(isDir));
+      const pageStep = Math.max(1, Math.floor((list.clientHeight || 400) / rowH) - 1);
+      const dir = e.key === 'PageDown' ? 1 : -1;
+      if (flatIndex.length) {
+        const idx = flatIndex.findIndex(x => x.id === at.dataset.id);
+        if (idx >= 0) {
+          e.preventDefault();
+          const nextIdx = Math.max(0, Math.min(flatIndex.length - 1, idx + dir * pageStep));
+          focusLogical(flatIndex[nextIdx]);
+          return;
+        }
+      }
+      const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
+      const idx = items.indexOf(at);
+      if (idx >= 0) {
+        e.preventDefault();
+        const target = items[Math.max(0, Math.min(items.length - 1, idx + dir * pageStep))];
+        if (bringElIntoSight(target, { align: 'nearest' })) updateWindows();
+        target.focus({ preventScroll: true });
       }
       return;
     }
@@ -1938,13 +2037,24 @@ export function column(P) {
           focusLogical(flatIndex[nextIdx]);
           return;
         }
+        if (nextIdx >= flatIndex.length) {
+          e.preventDefault();
+          focusLogical(flatIndex.at(-1));
+          return;
+        }
       }
     }
     const all = [P.find, ...focusableRows()],
       i = all.indexOf(at);
     if (i < 0) return;
     e.preventDefault();
-    (all[i + s] || all[i]).focus();
+    const nextEl = all[i + s] || all[i];
+    if (s > 0 && !isTreeItem && nextEl?.matches?.('.nc-tree a[role="treeitem"]') && flatIndex.length) {
+      focusLogical(flatIndex[0]);
+      return;
+    }
+    if (nextEl && nextEl !== P.find && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+    nextEl.focus({ preventScroll: true });
   });
   P.redrawColumn = again => {
     if (again) forget();
