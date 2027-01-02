@@ -301,7 +301,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m.day(tintRgb))),
-    opening: kit.later(() => import('./opening.js').then(m => m.opening)),
+    opening: kit.later(() => Promise.all([import('./opening.js'), document.fonts.load('700 40px "Vollkorn"', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')]).then(([m]) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Calm natural-dye linen bindings (indigo, madder, weld, walnut, undyed), stitched linen tapes on a few,

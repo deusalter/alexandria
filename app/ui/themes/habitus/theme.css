@@ -213,12 +213,12 @@ html[data-theme=habitus] .hb-cover-rule {
   position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
   border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
 }
-html[data-theme=habitus] .hb-plate {
+html[data-theme=habitus] .st-book .hb-plate {
   position: relative; flex: 1 1 0; min-height: 0; margin: calc(10 * var(--u)) 0;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
   pointer-events: none; opacity: .72;
 }
-html[data-theme=habitus] .hb-plate svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
+html[data-theme=habitus] .st-book .hb-plate svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
 html[data-theme=habitus] .st-book.face:has(.hb-plate) .st-author { margin-top: 0; flex: none; }
 html[data-theme=habitus] .st-book.face:has(.lib-ink) .hb-plate,
 html[data-theme=habitus] .lib-pocket .hb-plate { display: none; }
@@ -1112,7 +1112,7 @@ html[data-theme=habitus] .book :is(.text-title, .book-title), html[data-theme=ha
 html[data-theme=habitus] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2); }
 html[data-theme=habitus] .book p.drop { --initial: 5; }
 html[data-theme=habitus] .book p.drop::first-letter { color: var(--accent); }
-.hb-plate { position: absolute; color: var(--ink); --hb-occlude: var(--leaf); } .hb-plate.pale { opacity: .24; } .hb-plate svg { width: 100%; height: 100%; }
+.opens .hb-plate { position: absolute; color: var(--ink); --hb-occlude: var(--leaf); overflow: hidden; pointer-events: none; } .opens .hb-plate svg { width: 100%; height: 100%; display: block; }
 /* the tree under your sources (stem.js) */
 .hb-stem .hb-sp { width: auto; height: auto; } .hb-stem .hb-p, .hb-stem .hb-sp :is(.hb-p, .hb-o) { fill: var(--ground); } .hb-stem .is-at { color: var(--accent); }
 .hb-stem .hb-bark { fill: none; stroke: currentColor; stroke-width: calc(.8 * var(--u)); stroke-linecap: round; opacity: .8; } .hb-stem .hb-open { fill: none; stroke: currentColor; stroke-width: calc(1.2 * var(--u)); stroke-dasharray: .01 calc(2.6 * var(--u)); stroke-linecap: round; }
