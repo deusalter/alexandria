@@ -110,7 +110,7 @@ try {
     // Going to Sources from Winter Harbour keeps the left bar on Winter Harbour
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_B);
     await page.waitForFunction((id) => document.querySelector('.page.studio-front')?.dataset?.ms === id, MS_B);
-    await page.locator('#rail-here .rh-tools-grid a', { hasText: 'Sources' }).click();
+    await page.evaluate(() => window.AX.go('#sources')); // the bar has the word only for a book with sources
     await page.waitForFunction(() => location.hash === '#sources');
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
 
