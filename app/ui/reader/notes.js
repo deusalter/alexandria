@@ -69,7 +69,7 @@ export function makeNotes(o) {
       const baseRev = m.baseRev || m.rev;
       if (now().trim() || m.conflict) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now(), ...(baseRev ? { rev: baseRev } : {}), ...(m.conflict ? { conflict: true } : {}) }, m._keepKey);
       else { safe.drop(m.id, m._keepKey, spotOf(page, m)); m._keepKey = null; }
-      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) { flow().settle(page); bring(el, { caret: true }); }   // it has a line more, or fewer: the others make room
+      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) { flow().settle(page); if (el.parentElement?.classList.contains('brim')) bring(el, { caret: true }); else if (!it.leaf) toSight(page, el, { caret: true }); }   // it has a line more, or fewer: the others make room
     });
     words.addEventListener('pointerdown', () => { pointerFocus = true; it._fromMouse = true; });
     words.addEventListener('focus', () => {
@@ -87,7 +87,7 @@ export function makeNotes(o) {
         window.addEventListener('pointerup', afterPointer, { once: true });
         window.addEventListener('pointercancel', cancelPointer, { once: true });
       } else {
-        bring(el, { caret: true });
+        if (el.parentElement?.classList.contains('brim')) bring(el, { caret: true });
       }
     });
     words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
@@ -414,15 +414,21 @@ export function makeNotes(o) {
     it._fromMouse = !byKey; it._opening = true;
     if (m.further || flow().type.turned) showStart(page, it);
     const inLeaf = leaf.show(page, it, it.find());
-    if (!inLeaf) it.open = true;
+    if (!inLeaf) {
+      it.open = true;
+      it.el.hidden = false;
+    }
     m._words.focus({ preventScroll: true });
     if (!inLeaf && document.activeElement !== m._words) {
       flow().settle(page);
+      it.el.hidden = false;
       m._words.focus({ preventScroll: true });
     }
     m._syncEmpty?.();
-    if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
-    else bring(it.el, { caret: true });
+    if (!inLeaf) {
+      if (it.el.parentElement?.classList.contains('brim')) bring(it.el, { caret: true });
+      else toSight(page, it.el);
+    }
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
@@ -676,14 +682,46 @@ export function makeNotes(o) {
   }
   on(document, 'selectionchange', () => { if (!dragging && !settling) over(); });
 
-  // Under its paragraph a note may stand below what you see.
-  function toSight(page, el) { if (flow().type.turned) { const r = el.getBoundingClientRect(), c = page.col.getBoundingClientRect(); if (r.left < c.left || r.left >= c.right) flow().reveal(page, el); } else el.scrollIntoView({ block: 'nearest' }); }
+  function caretRect(el) {
+    const sel = getSelection();
+    if (!sel?.rangeCount || !el.contains(sel.focusNode)) return null;
+    const range = sel.getRangeAt(0).cloneRange();
+    range.collapse(false);
+    const rects = range.getClientRects();
+    const cr = rects[rects.length - 1] || range.getBoundingClientRect();
+    const words = el.querySelector('.nt') || el;
+    const lh = parseFloat(getComputedStyle(words).lineHeight) || 20;
+    if (cr && (cr.height > 0 || cr.bottom > 0)) return { top: cr.top, bottom: cr.height > 0 ? cr.bottom : cr.top + lh, height: cr.height || lh };
+    const wr = words.getBoundingClientRect();
+    return wr.height ? { top: wr.bottom - lh, bottom: wr.bottom, height: lh } : null;
+  }
+
+  // In scrolled reading a note (in the margin or under its paragraph) may stand below what you see or behind the foot.
+  function toSight(page, el, { caret = false } = {}) {
+    if (flow().type.turned) {
+      if (!el.classList.contains('under')) return;
+      const r = el.getBoundingClientRect(), c = page.col.getBoundingClientRect();
+      if (r.left < c.left || r.left >= c.right) flow().reveal(page, el);
+      return;
+    }
+    const s = o.scroller.getBoundingClientRect();
+    const r = (caret && caretRect(el)) || el.getBoundingClientRect();
+    if (!r.height) return;
+    const foot = host.querySelector('.read-foot');
+    const fr = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
+    const top = Math.max(s.top, headSpace().top) + 12;
+    const bottom = Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16;
+    let by = 0;
+    if (r.top < top) by = r.top - top;
+    else if (r.bottom > bottom) by = caret ? r.bottom - bottom : Math.min(r.bottom - bottom, Math.max(0, r.top - top));
+    if (Math.abs(by) > 1) o.scroller.scrollBy({ top: by, behavior: 'auto' });
+  }
   // Pressing a mark: its note, or what can be done with it.
   on(host, 'click', (e) => {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a], .mark-sign[data-sign]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = (el.dataset.a || el.dataset.sign || '').split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true, { allowUnder: true })) return; it._opening = false; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true, { allowUnder: true })) return; it._opening = false; it.open = true; it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m; shownKey = null;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
