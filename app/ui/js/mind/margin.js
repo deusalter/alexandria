@@ -13,16 +13,50 @@ import { failed, sayUndo } from './undo.js';
     written: as in sheet.js, for the line you are writing in. */
 export function margin(P, n, scroll, body, written = () => null) {
   const box = h('div', { class: 'mg' }),
+    intoBox = h('div', { class: 'mg-into' }),
     lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   let out = [],
     into = [],
+    allBack = [],
+    moreBackBtn = null,
     incomingOnly = false,
     frame = 0,
     held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
     waits = false,
     own = 0, // how far it has been turned beyond the end of the page
+    intoBaseY = 30,
+    lastTaken = [],
+    lastGap = 24,
+    lastU = 1,
     redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
+  const independent = () => incomingOnly || !out.length;
+  const backRow = l =>
+    h(
+      'a',
+      { class: 'mg-from', href: toNote(l.path) },
+      h('span', { class: 'mg-by' }, l.title || stem(l.path)),
+      onlyLeads(l) ? null : h('span', { class: 'mg-say' }, l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end)),
+    );
+  const sliceOf = (list, limit) => (list.length > limit + 1 ? list.slice(0, limit) : list);
+  /** Appends the next batch of backlinks in place without rebuilding the margin or moving scroll. */
+  function appendMoreBack() {
+    if (!moreBackBtn || !moreBackBtn.isConnected || shownBack >= allBack.length) return false;
+    const prev = shownBack;
+    shownBack = allBack.length - (shownBack + PAGE) <= 5 ? allBack.length : Math.min(allBack.length, shownBack + PAGE);
+    const frag = document.createDocumentFragment();
+    for (let i = prev; i < shownBack; i++) frag.append(backRow(allBack[i]));
+    moreBackBtn.before(frag);
+    if (shownBack >= allBack.length) {
+      moreBackBtn.remove();
+      moreBackBtn = null;
+    } else {
+      moreBackBtn.textContent = `${allBack.length - shownBack} more`;
+    }
+    if (!independent()) place();
+    else updateFades();
+    return true;
+  }
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
     last = now;
@@ -57,38 +91,40 @@ export function margin(P, n, scroll, body, written = () => null) {
       out.push({ href, el, ways });
     }
     pages.forEach((p, i) => out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, apart: p.apart, nth: pages.slice(0, i).filter(x => x.begins === p.begins && x.apart === p.apart).length, book: p.textId }));
-    const all = now.backlinks || [];
-    into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
-      el: h(
-        'a',
-        { class: 'mg-from', href: toNote(l.path) },
-        h('span', { class: 'mg-by' }, l.title || stem(l.path)),
-        onlyLeads(l) ? null : h('span', { class: 'mg-say' }, l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end)),
-      ),
-    }));
+    allBack = distinctFirst(now.backlinks || []);
+    const shownList = sliceOf(allBack, shownBack);
+    into = shownList.map(l => ({ el: backRow(l) }));
+    moreBackBtn = null;
     if (into.length) into.unshift({ el: h('h3', null, 'Linked from') });
-    if (into.length - 1 < all.length && all.length)
-      into.push({
-        el: b(`${all.length - FEW} more`, () => {
-          more = true;
+    if (shownList.length < allBack.length && allBack.length) {
+      moreBackBtn = b(`${allBack.length - shownList.length} more`, () => {
+        const focusAt = shownList.length;
+        if (shownBack === FEW) {
+          shownBack = allBack.length - (FEW + PAGE) <= 5 ? allBack.length : Math.min(allBack.length, FEW + PAGE);
           say(now);
-          box.querySelectorAll('.mg-from')[FEW]?.focus();
-        }, 'mg-more'),
-      });
+        } else {
+          appendMoreBack();
+        }
+        box.querySelectorAll('.mg-from')[focusAt]?.focus();
+      }, 'mg-more');
+      into.push({ el: moreBackBtn });
+    }
     // And the days that do: the daybook stands beside your notes, not among them.
-    const near = days.length > FEW + 1 && !allDays ? days.slice(0, FEW) : days;
+    const near = sliceOf(days, shownDays);
     if (near.length) into.push({ el: h('h3', null, 'Days') });
     for (const d of near)
       into.push({ el: h('a', { class: 'mg-from mg-day', href: `${HOME}/${d.id}` }, h('span', { class: 'mg-by' }, longDate(d.date)), h('span', { class: 'mg-say' }, quoted(d.text, d.start, d.end))) });
     if (near.length < days.length)
       into.push({
-        el: b(`${days.length - FEW} more`, () => {
-          allDays = true;
+        el: b(`${days.length - near.length} more`, () => {
+          const focusAt = near.length;
+          shownDays = days.length - (shownDays + PAGE) <= 5 ? days.length : Math.min(days.length, shownDays + PAGE);
           say(last);
-          box.querySelectorAll('.mg-day')[FEW]?.focus();
+          box.querySelectorAll('.mg-day')[focusAt]?.focus();
         }, 'mg-more'),
       });
-    const some = named.length > FEW + 1 && !allNamed ? named.slice(0, FEW) : named;
+    const orderedNamed = distinctFirst(named);
+    const some = sliceOf(orderedNamed, shownNamed);
     if (some.length) into.push({ el: h('h3', null, 'Mentioned in') });
     for (const m of some)
       into.push({
@@ -100,26 +136,28 @@ export function margin(P, n, scroll, body, written = () => null) {
           b('Link', e => e.detail > 1 || link(m), 'mg-link', { 'aria-label': 'Link “' + m.words + '” in ' + (m.title || stem(m.path)) }),
         ),
       });
-    if (some.length < named.length)
+    if (some.length < orderedNamed.length)
       into.push({
-        el: b(`${named.length - FEW} more`, () => {
-          allNamed = true;
+        el: b(`${orderedNamed.length - some.length} more`, () => {
+          const focusAt = some.length;
+          shownNamed = orderedNamed.length - (shownNamed + PAGE) <= 5 ? orderedNamed.length : Math.min(orderedNamed.length, shownNamed + PAGE);
           say(last);
-          box.querySelectorAll('.mg-at')[FEW]?.focus();
+          box.querySelectorAll('.mg-at')[focusAt]?.focus();
         }, 'mg-more'),
       });
     into.unshift(...drafts);
-    const incomingCount = all.length + days.length;
+    const incomingCount = allBack.length + days.length;
     if (!into.length) incomingOnly = false;
     const shownInto = incomingOnly && out.length
-      ? [{ el: b('← Links out', () => { incomingOnly = false; own = 0; say(last); }, 'mg-switch') }, ...into]
+      ? [{ el: b('← Links out', () => { incomingOnly = false; own = 0; P.side.scrollTop = 0; say(last); }, 'mg-switch') }, ...into]
       : into;
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
     const had = document.activeElement,
       at = [...box.querySelectorAll('a, button')].indexOf(had),
       was = at < 0 ? null : [whatIs(had), had.textContent];
-    box.replaceChildren(lines, ...shownInto.map(x => x.el), ...(incomingOnly ? [] : out.map(x => x.el))); // Tab goes to what leads here first
-    P.onBacklinks?.({ count: incomingCount, backlinks: all, days, incomingOnly });
+    intoBox.replaceChildren(...shownInto.map(x => x.el));
+    box.replaceChildren(lines, ...(shownInto.length ? [intoBox] : []), ...(incomingOnly ? [] : out.map(x => x.el))); // Tab goes to what leads here first
+    P.onBacklinks?.({ count: incomingCount, backlinks: allBack, days, incomingOnly });
     // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
     if (box.isConnected) place();
     else later();
@@ -136,9 +174,9 @@ export function margin(P, n, scroll, body, written = () => null) {
   let pages = [], // where in your books its quotations stand
     drafts = [], // the chapters of your drafts in which the one it is about comes
     askedBooks = 0,
-    more = false,
-    allNamed = false,
-    allDays = false,
+    shownBack = FEW,
+    shownNamed = FEW,
+    shownDays = FEW,
     days = [], // your days that lead here
     askedDays = 0,
     named = [], // where its name is written in other notes without a link
@@ -258,17 +296,26 @@ export function margin(P, n, scroll, body, written = () => null) {
         threads.push([line, y + 14 * u, x.book]);
       }
     }
-    // What leads here stands together, in the first room that holds all of it (or right at the top when toggled).
-    const activeInto = incomingOnly && out.length ? [...box.querySelectorAll(':scope > .mg-switch')].map(el => ({ el })).concat(into) : into;
-    const after = x => (x.el.tagName === 'H3' || x.el.classList.contains('mg-switch') ? 8 * u : gap),
-      high = activeInto.reduce((n, x) => n + x.el.offsetHeight + after(x), 0);
-    let y = 30 * u;
-    if (!incomingOnly) for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
-    for (const x of activeInto) {
-      x.el.style.top = y + 'px';
-      y += x.el.offsetHeight + after(x);
+    // What leads here stands together in a single normal-flow block, avoiding per-row layout loops.
+    lastTaken = taken;
+    lastGap = gap;
+    lastU = u;
+    const ind = independent();
+    P.side.classList.toggle('mg-scroll', ind);
+    box.classList.toggle('is-flow', ind);
+    if (ind) {
+      intoBox.style.top = '';
+      box.style.height = '';
+      lines.replaceChildren();
+      follow();
+      return;
     }
-    box.style.height = Math.max(y, incomingOnly ? 0 : end) + 'px';
+    const high = intoBox.isConnected ? intoBox.offsetHeight : 0;
+    let y = 30 * u;
+    for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
+    intoBaseY = y;
+    if (intoBox.isConnected) intoBox.style.top = y + 'px';
+    box.style.height = Math.max(intoBox.isConnected ? y + high : 0, end) + 'px';
     const w = P.side.getBoundingClientRect().left - P.leaf.getBoundingClientRect().right;
     lines.replaceChildren(
       ...threads.map(([from, to, book]) => {
@@ -280,20 +327,71 @@ export function margin(P, n, scroll, body, written = () => null) {
     );
     follow();
   }
-  /* The page moves the margin. Where the margin is longer than the page, it goes on by itself from the page's end. */
+  function updateFades() {
+    if (independent()) {
+      const top = P.side.scrollTop > 4,
+        bot = P.side.scrollTop + P.side.clientHeight < P.side.scrollHeight - 4;
+      P.side.classList.toggle('mg-fade-top', top);
+      P.side.classList.toggle('mg-fade-bot', bot);
+    } else {
+      const top = scroll.scrollTop + own > 4,
+        bot = scroll.scrollTop + own + P.side.clientHeight < box.offsetHeight - 4;
+      P.side.classList.toggle('mg-fade-top', top);
+      P.side.classList.toggle('mg-fade-bot', bot);
+    }
+  }
+  function maybeLoadMore() {
+    if (shownBack <= FEW || shownBack >= allBack.length || !moreBackBtn?.isConnected) return;
+    if (independent()) {
+      if (P.side.scrollTop + P.side.clientHeight >= P.side.scrollHeight - 280) appendMoreBack();
+    } else if (scroll.scrollTop + own + P.side.clientHeight >= box.offsetHeight - 280) {
+      appendMoreBack();
+    }
+  }
+  /* The page moves the margin. When no outgoing links anchor to lines, the margin scrolls on its own and stays in sight. */
   const left = () => Math.max(0, scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop);
   function follow() {
+    if (independent()) {
+      own = 0;
+      box.style.transform = 'translateY(0px)';
+      updateFades();
+      maybeLoadMore();
+      return;
+    }
     const page = scroll.scrollHeight - scroll.clientHeight,
       over = box.offsetHeight + 24 - P.side.clientHeight - page;
     own = Math.max(0, Math.min(own, page > 0 ? (over * scroll.scrollTop) / page : over)); // back at the top with the page
     box.style.transform = `translateY(${-scroll.scrollTop - own}px)`;
+    // Coming back to the middle of a long note: keep incoming links in sight when no outgoing card uses that space.
+    if (intoBox.isConnected) {
+      const visTop = scroll.scrollTop + own,
+        intoH = intoBox.offsetHeight;
+      let targetY = intoBaseY;
+      if (scroll.scrollTop > 0 && intoBaseY + intoH < visTop + 48) {
+        const cand = Math.max(intoBaseY, visTop + 30 * lastU);
+        if (!lastTaken.some(([a, z]) => cand + intoH > a - lastGap && cand < z + lastGap)) targetY = cand;
+      }
+      intoBox.style.top = targetY + 'px';
+    }
+    updateFades();
+    maybeLoadMore();
   }
   const turn = by => {
+    if (independent()) {
+      P.side.scrollTop += by;
+      follow();
+      return;
+    }
     own += by;
     follow();
   };
   /** Moves the page first, then the margin alone. */
   const move = by => {
+    if (independent()) {
+      P.side.scrollTop += by;
+      follow();
+      return;
+    }
     const page = by > 0 ? Math.min(by, left()) : Math.max(by + Math.min(own, -by), -scroll.scrollTop);
     if (page) scroll.scrollTop += page;
     turn(by - page);
@@ -331,15 +429,21 @@ export function margin(P, n, scroll, body, written = () => null) {
     for (const over of LET_GO) addEventListener(over, free);
   });
   scroll.addEventListener('scroll', follow, { passive: true });
-  P.side.addEventListener('wheel', e => !e.target.closest('.nearby-open') && move(e.deltaY), { passive: true });
+  const onSideScroll = () => independent() && follow();
+  P.side.addEventListener('scroll', onSideScroll, { passive: true });
+  P.side.addEventListener('wheel', e => !independent() && !e.target.closest('.nearby-open') && move(e.deltaY), { passive: true });
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
+  P.stop.push(() => {
+    P.side.removeEventListener('scroll', onSideScroll);
+    P.side.classList.remove('mg-scroll', 'mg-fade-top', 'mg-fade-bot');
+  });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {
     if (redrawn) return;
     const at = e.target.getBoundingClientRect(),
       room = P.side.getBoundingClientRect();
-    if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
-    else if (at.top < room.top + 24) move(at.top - room.top - 24);
+    if (at.bottom > room.bottom - 32) move(at.bottom - room.bottom + 32);
+    else if (at.top < room.top + 32) move(at.top - room.top - 32);
   });
   return {
     refresh: again,
@@ -352,6 +456,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       if (out.length) {
         incomingOnly = !incomingOnly;
         own = 0;
+        P.side.scrollTop = 0;
         say(last);
         if (incomingOnly) {
           scroll.scrollTop = 0;
@@ -359,6 +464,8 @@ export function margin(P, n, scroll, body, written = () => null) {
           box.querySelector('.mg-from, .mg-day, .mg-at')?.focus({ preventScroll: true });
         }
       } else {
+        P.side.scrollTop = 0;
+        follow();
         const first = box.querySelector('.mg-from, .mg-day, .mg-at');
         first?.focus();
       }
@@ -368,9 +475,10 @@ export function margin(P, n, scroll, body, written = () => null) {
 /** Renders inline backlinks for narrow viewports and Studio Beside. */
 export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
   const rows = [];
-  if (backlinks.length) {
+  const ordered = distinctFirst(backlinks);
+  if (ordered.length) {
     rows.push(h('h3', null, 'Linked from'));
-    for (const l of backlinks) {
+    for (const l of ordered) {
       rows.push(
         h(
           'a',
@@ -459,12 +567,29 @@ function standing(body, x) {
 /** A note that opens with its own name as a heading says it once. */
 export function sameName(body, P) {
   const first = body.querySelector('.md-block:not(.md-front)'),
-    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim() === stem(P.path);
+    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim().normalize('NFC') === stem(P.path).normalize('NFC');
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }
 const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
+const PAGE = 40; // how many more backlinks are drawn at a time so hundreds never freeze the page
+
+/** Puts the first link from each distinct note first, keeping original relative order and all extra occurrences. */
+function distinctFirst(list) {
+  if (!list || list.length <= 1) return list || [];
+  const seen = new Set(),
+    first = [],
+    rest = [];
+  for (const item of list) {
+    const key = item.path || '';
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      first.push(item);
+    } else rest.push(item);
+  }
+  return first.concat(rest);
+}
 
 /** The sign a line begins with is no part of its sentence: of a list, a box to tick, a heading. */
 const unmarked = s => s.replace(/^\s*(?:(?:[-*+]|\d+[.)]|>)\s+(?:\[[^\]]\]\s+)?|#{1,6}\s+)+/, '');

@@ -2346,7 +2346,7 @@ li.cont-li {
   list-style: none;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 span.lead-in,
 span.sc {
   font-variant-caps: small-caps;

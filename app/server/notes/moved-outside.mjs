@@ -14,6 +14,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
+import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
@@ -317,7 +318,7 @@ function folderNow(folder, from, to) {
  * `come` are the notes that are new or not as they were: `{ rel, print, isNew, isPrivate, was }`: whether it is a private one by
  * its file, and what an open one was called that only got another name.
  */
-function followed(rules, come, { names, folders }, prints) {
+function followed(rules, come, { names, folders }, prints, { keepOld = false } = {}) {
   let next = rules;
   const here = new Set(names.map(low));
   const dirs = new Set(folders.map(low));
@@ -358,7 +359,7 @@ function followed(rules, come, { names, folders }, prints) {
         if (moves.has(`${folder}\n${to}`)) continue;
         moves.set(`${folder}\n${to}`, [folder, to]);
         // One that went along with the folder around it has its new name already.
-        const moved = movedRules(next, folder, to, true, stays(FOLDER, folder, folders));
+        const moved = movedRules(next, folder, to, true, stays(FOLDER, folder, folders), { keepOld });
         if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
       }
     }
@@ -678,7 +679,8 @@ export async function learnNoteRules(archiveDir) {
         const was = known.get(rel);
         return print && !(was?.hash && same(was, print)) && { rel, print, isNew, isPrivate: places.has(rel) || awayFiles.has(fileOf(print.stamp)), was: isNew ? wasCalled(print) : '' };
       })).filter(Boolean);
-      ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }));
+      const keepOld = foldersIn(rules).length > 0 && (await isSharedArchive(archiveDir));
+      ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }, { keepOld }));
     }
     if (unread.size || ![...held.values()].every(Boolean)) return false;
     next = withoutHidden(next);

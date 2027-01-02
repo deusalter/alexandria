@@ -8,7 +8,7 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 const t = await openStudio(), { check } = t.runner, TEXT = 'The lorries came down very slowly before light.\n\nNobody spoke.';
 const WORDS = 'came down very slowly', at = TEXT.indexOf(WORDS);
 const SUGGESTION = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten this', chapter: 1, kind: 'wordy', why: '', state: 'open', ...anchor(TEXT, at, at + WORDS.length), instead: 'crept down' };
-const ALT = 1, CTRL = 2, META = 4;
+const ALT = 1, CTRL = 2, META = 4, SHIFT = 8;
 
 async function open(platform) {
   const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }] }), file = path.join(a.at, 'suggestions.json');
@@ -75,6 +75,44 @@ for (const run of [
     if (process.platform === 'win32') await within(() => chapter().includes('came down ł@śvery slowly'), 'typed: ' + chapter());
     equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was');
     await caret('Nobody', 0); await press(ALT, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
+    await p.close();
+  }),
+  () => check('on a Mac Option+I dead key, ⌃⌘I Plan card, ⌃⌘⇧A Quick Ask, ⌘[/⌘] history, and ⌃⌘P switcher all work', async () => {
+    const { p, press, caret } = await open('MacIntel');
+    await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] }));
+    await caret('very', 0);
+    // Option+I on a Mac keyboard sends a Dead key (ˆ): must NOT open the Plan card.
+    await press(ALT, 'Dead', 'KeyI');
+    await new Promise((r) => setTimeout(r, 150));
+    equal(await p.locator('.ch-plan-slot.is-open:visible').count(), 0, 'Option+I dead key does not open Plan card');
+    // ⌃⌘I opens the Plan card.
+    await press(CTRL | META, 'i', 'KeyI');
+    await p.waitForSelector('.ch-plan-slot.is-open:visible');
+    await p.keyboard.press('Escape');
+    await within(async () => (await p.locator('.ch-plan-slot.is-open:visible').count()) === 0, 'Plan card closed');
+    // ⌃⌘⇧A opens Quick Ask (not full Ask) even while focused in Studio.
+    await caret('very', 0);
+    await press(CTRL | META | SHIFT, 'A', 'KeyA');
+    await p.waitForSelector('.qk-leaf:visible');
+    equal(await p.locator('.dl-dock:visible').count(), 0, '⌃⌘⇧A opens Quick Ask, not full Ask');
+    await p.keyboard.press('Escape');
+    await within(async () => (await p.locator('.qk-leaf:visible').count()) === 0, 'Quick Ask closed');
+    // ⌘[ and ⌘] step Back and Forward on Mac.
+    await p.evaluate(() => AX.go('#library'));
+    await p.waitForSelector('.page.library');
+    await press(META, '[', 'BracketLeft');
+    await p.waitForFunction(() => AX.state.route.surface === 'studio');
+    await press(META, ']', 'BracketRight');
+    await p.waitForFunction(() => AX.state.route.surface === 'library');
+    // On Studio Home, Option+P (π) does not open switcher, while ⌃⌘P does.
+    await p.evaluate((ms) => AX.go(`#studio/${ms}/home`), t.MS);
+    await p.waitForSelector('.page.studio-table .tb-head');
+    await press(ALT, 'π', 'KeyP', 'π');
+    await new Promise((r) => setTimeout(r, 150));
+    equal(await p.locator('.tb-switcher-menu:visible').count(), 0, 'Option+P does not open switcher');
+    await press(CTRL | META, 'p', 'KeyP');
+    await p.waitForSelector('.tb-switcher-menu:visible');
+    await p.keyboard.press('Escape');
     await p.close();
   }),
 ]) await run();
