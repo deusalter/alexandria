@@ -193,7 +193,7 @@ await check('with thirty projects the menu ends inside the window, the projects 
   const at = () => p.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 30));
   await p.focus('.sf-switch');
   await p.keyboard.press('ArrowDown');
-  ok(await p.evaluate(() => Boolean(document.activeElement.closest('.sh-works-list'))), 'arrow down goes into the menu');
+  ok(await p.evaluate(() => Boolean(document.activeElement.closest('.sh-works-list'))), 'arrow down goes into the menu: ' + await p.evaluate(() => [document.activeElement.className, document.querySelector('.tb-switcher-menu').hidden, document.querySelector('.sf-switch').getAttribute('aria-expanded')].join(' | ')));
   await p.keyboard.press('End');
   equal(await at(), 'Bring in');
   await p.keyboard.press('ArrowUp');
