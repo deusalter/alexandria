@@ -95,6 +95,57 @@ try {
   await moveNoteOrFolder(dir, 'Study/Epsilon.md', 'Study/Zeta.md');
   assert.equal(await read('memory/notes/Study/Zeta.md'), afterProse, 'a heading after prose must be left alone');
   console.log('PASS headings that say something else or are not the first H1 are left alone');
+
+  // Links to the renamed leading heading (`[[Winter#Winter]]`, `[[#Winter]]`, embeds, markdown links, aliases, days)
+  // follow the new name, and one Step back takes heading, links and name back together.
+  const winterStart = '---\naliases: [Frost]\n---\n\n# Winter\n\nBack to [[#Winter]], [[#Winter|top]], ![[#Winter]], [self](#Winter), and [[#Other]].\n';
+  const refStart = 'See [[Winter#Winter]], [[Study/Winter#Winter|alias]], ![[Winter#Winter]], [[Frost#Winter]], [[Winter#Winter#Sub]], [[Winter#Other]], [md](Winter.md#Winter), and [slug](Winter.md#winter).\n';
+  const dayHeadingStart = '---\nid: h-2026-12-21\ndate: 2026-12-21\n---\n\nRead [[Winter#Winter]] and [[#Winter]].\n';
+  await put('memory/notes/Study/Winter.md', winterStart);
+  await put('memory/notes/Study/Ref.md', refStart);
+  await put('memory/yours/2026-12-21-winter.md', dayHeadingStart);
+
+  const headRen = await moveNoteOrFolder(dir, 'Study/Winter.md', 'Study/Spring.md');
+  assert.equal(headRen.headingUpdated, true);
+  assert.equal(
+    await read('memory/notes/Study/Spring.md'),
+    '---\naliases: [Frost]\n---\n\n# Spring\n\nBack to [[#Spring]], [[#Spring|top]], ![[#Spring]], [self](#Spring), and [[#Other]].\n',
+    'self heading links should follow the renamed leading heading while leaving other headings untouched',
+  );
+  assert.equal(
+    await read('memory/notes/Study/Ref.md'),
+    'See [[Spring#Spring]], [[Study/Spring#Spring|alias]], ![[Spring#Spring]], [[Frost#Spring]], [[Spring#Spring#Sub]], [[Spring#Other]], [md](Spring.md#Spring), and [slug](Spring.md#spring).\n',
+    'incoming heading links (wiki, embed, alias, nested, markdown, slug) should follow the new heading name',
+  );
+  assert.equal(
+    await read('memory/yours/2026-12-21-winter.md'),
+    '---\nid: h-2026-12-21\ndate: 2026-12-21\n---\n\nRead [[Spring#Spring]] and [[#Winter]].\n',
+    'daybook link to renamed heading should follow while self-link in the day stays untouched',
+  );
+
+  // One Step back restores heading, links, and filename together.
+  await moveNoteOrFolder(dir, 'Study/Spring.md', 'Study/Winter.md', { undoId: headRen.undoId });
+  assert.equal(await read('memory/notes/Study/Winter.md'), winterStart, 'undo restores renamed note heading and self-links');
+  assert.equal(await read('memory/notes/Study/Ref.md'), refStart, 'undo restores incoming heading links');
+  assert.equal(await read('memory/yours/2026-12-21-winter.md'), dayHeadingStart, 'undo restores daybook heading links');
+
+  // If the user typed more words before pressing Step back, heading, links and name still go back while keeping the new words.
+  const headRen2 = await moveNoteOrFolder(dir, 'Study/Winter.md', 'Study/Autumn.md');
+  await put('memory/notes/Study/Autumn.md', (await read('memory/notes/Study/Autumn.md')) + 'Crisp air.\n');
+  await moveNoteOrFolder(dir, 'Study/Autumn.md', 'Study/Winter.md', { undoId: headRen2.undoId });
+  assert.equal(
+    await read('memory/notes/Study/Winter.md'),
+    winterStart + 'Crisp air.\n',
+    'undo after typing restores heading and self-links while preserving new words',
+  );
+  assert.equal(await read('memory/notes/Study/Ref.md'), refStart, 'undo after typing still restores incoming heading links');
+
+  // When a note has NO matching leading H1 (e.g. only an H2 with the same name), `#Heading` stays unchanged on rename.
+  await put('memory/notes/Study/NoH1.md', '# Seasons\n\n## NoH1\n\nBody.\n');
+  await put('memory/notes/Study/NoH1Ref.md', 'See [[NoH1#NoH1]].\n');
+  await moveNoteOrFolder(dir, 'Study/NoH1.md', 'Study/RenamedNoH1.md');
+  assert.equal(await read('memory/notes/Study/NoH1Ref.md'), 'See [[RenamedNoH1#NoH1]].\n', 'heading subpath must stay untouched when leading H1 was not renamed');
+  console.log('PASS links to renamed leading heading follow new name and one undo restores heading, links, and name together');
 } catch (e) {
   failed++;
   console.log('FAIL ' + (e.stack || e));

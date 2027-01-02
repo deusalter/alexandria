@@ -34,7 +34,7 @@ const IN = '.nt-leaf .sheet', inside = (n) => `#human-memory/n/${enc(`F/${n}/ins
 try {
   await each('a folder and what is in it, from the list, after a reload, with Back and forward', '/f/F', async ({ page, n, i, go, sees, press, is }) => {
     const folder = `#human-memory/f/${enc(`F/${n}`)}`;
-    await go('#human-memory/f/F'); await press(folder); await is(folder); await press(inside(n)); await sees(`Zebra${i} on`, IN);
+    await go('#human-memory/f/F'); await press(folder, '.fp'); await is(folder); await press(inside(n)); await sees(`Zebra${i} on`, IN);
     await page.reload(); await sees(`Zebra${i} on`, IN); await page.goBack(); await is(folder); await page.locator(`a[href=${JSON.stringify(inside(n))}]`).first().waitFor(); await page.goForward(); await sees(`Zebra${i} on`, IN);
   });
   // Returning restores the scroll position. Wait for the link itself, as the first paragraph may be off screen.

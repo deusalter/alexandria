@@ -5,7 +5,7 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill, .rail-morning) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-corner, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill, .rail-morning) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
@@ -66,6 +66,11 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .try-bar 
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
   max-width: min(calc(760 * var(--u)), calc(100vw - var(--rail-w) - 2 * var(--edge)));
 }
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="proof"] #toast {
+  left: var(--rail-w);
+  right: 0;
+  margin-inline: auto;
+}
 /* Book taken down from the shelf starts at the column's edge, never under it. */
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down {
   left: var(--rail-w);
@@ -80,17 +85,7 @@ html[data-nav="left"] .cd-page > .cd-head {
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader and Studio writing, begin the foot and reading thread beside any overlaid or peeking left bar so nothing overlaps. */
-html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > :is(.read-foot, .read-thread),
-html[data-nav="left"][data-rail-peek="true"] .reading-host > :is(.read-foot, .read-thread),
-html[data-nav="left"][data-rail-peek="true"] .desk-host > :is(.read-foot, .read-thread) {
-  left: var(--rail-peek-w, var(--rail-w));
-}
-html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
-html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
-html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
-  padding-left: var(--s-4);
-}
+/* While the bar only peeks over the page, .read-foot stays completely still (0px shift); only the pinned/docked bar shifts #main. */
 html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
   left: var(--rail-peek-w, var(--rail-w));
   max-width: calc(100% - var(--rail-peek-w, var(--rail-w)));
@@ -127,7 +122,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -203,13 +198,19 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #hea
   visibility: hidden;
   pointer-events: none !important;
   box-shadow: none;
-  transition: transform 280ms var(--ease), opacity 220ms var(--ease), box-shadow 220ms var(--ease);
+  transition: transform 260ms var(--ease), opacity 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 260ms;
 }
 html[data-nav="left"][data-rail-peek="true"] #head {
   transform: translateX(0);
   opacity: 1;
   visibility: visible;
-  transition: transform var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease), visibility 0s;
+  transition: transform 220ms var(--ease), opacity 180ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
+  html[data-nav="left"][data-rail-peek="true"] #head {
+    transition: none !important;
+  }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
 html[data-nav="left"].book-pages #head {
@@ -237,10 +238,10 @@ html[data-nav="left"] body.writing #head:not(:focus-within) {
   pointer-events: auto;
 }
 
-/* Edge handle: invisible rest sensor along the left edge; a quiet hair-line appears on hover/focus. */
+/* Edge handle: invisible rest sensor along the left edge (below #rail-corner); a quiet hair-line appears on hover/focus. */
 html[data-nav="left"] #rail-edge {
   position: fixed;
-  top: 0;
+  top: calc(var(--s-4) + 36 * var(--u));
   bottom: 0;
   left: 0;
   z-index: 33;
@@ -249,6 +250,16 @@ html[data-nav="left"] #rail-edge {
   border: 0;
   background: transparent;
   cursor: e-resize;
+}
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge {
+  top: 52px;
+  bottom: 24px;
+  left: 4px;
+  width: calc(10 * var(--u));
+}
+html.desktop-mac[data-nav="left"].desktop-fullscreen #rail-edge {
+  top: 28px;
+  bottom: 24px;
 }
 html[data-nav="left"] #rail-edge[hidden] { display: none; }
 /* In facing pages, keep the edge handle compact vertically so the outer left margin still turns the page back.
@@ -287,65 +298,96 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
   width: calc(4 * var(--u));
   opacity: .9;
 }
-/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides in facing pages and while reading/writing quietly. */
-html[data-nav="left"] #rail-edge svg {
+
+/* Unified fixed top-left corner: toggle sign (#rail-fold) + Back & Forward (#ways), always on the exact same pixels
+   whether folded, mid-glide, floating, or kept; the column (#head) slides in behind them (z-index 34 < 36). */
+html[data-nav="left"] #rail-corner {
   position: fixed;
-  top: calc(var(--s-4) + 1 * var(--u));
+  top: var(--s-4);
   left: calc(10 * var(--u));
-  box-sizing: border-box;
-  width: calc(30 * var(--u));
-  height: calc(30 * var(--u));
-  padding: calc(7 * var(--u));
-  color: var(--ground-ink, var(--ink));
-  opacity: .52;
-  cursor: pointer;
+  z-index: 36;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(2 * var(--u));
+  height: calc(32 * var(--u));
+  color: var(--head-ink, var(--ground-ink, var(--ink)));
   pointer-events: auto;
-  transition: opacity var(--m-2), background-color var(--m-1);
+  transition: opacity var(--m-1, 120ms) var(--ease);
 }
-html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge svg {
-  top: calc(var(--s-4) + 29 * var(--u));
+html[data-nav="left"] #rail-corner[hidden] { display: none; }
+/* On macOS (windowed), all three signs stand to the right of the window's three traffic lights (x: 20..80, y: 26..40). */
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-corner {
+  top: 17px;
+  left: 94px;
 }
-html[data-nav="left"] #rail-edge:is(:hover, :focus-visible) svg {
-  opacity: .92;
+html[data-nav="left"] #rail-corner #rail-fold {
+  width: calc(30 * var(--u));
+  min-width: 28px;
+  height: calc(32 * var(--u));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--m-1), color var(--m-1);
+}
+html[data-nav="left"] #rail-corner #rail-fold svg {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  display: block;
+}
+html[data-nav="left"] #rail-corner #ways {
+  margin: 0;
+  gap: 0;
+}
+html[data-nav="left"] #rail-corner #ways button {
+  width: calc(28 * var(--u));
+  min-width: 26px;
+  height: calc(32 * var(--u));
+  padding: 0;
+  color: inherit;
+}
+html[data-nav="left"] #rail-corner button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--wash-1);
 }
-html[data-nav="left"] #rail-edge:focus-visible {
-  outline: none;
-}
-html[data-nav="left"] #rail-edge:focus-visible svg {
+html[data-nav="left"] #rail-corner button:focus-visible {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
 }
-html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
-html[data-nav="left"].book-pages #rail-edge svg,
-html[data-nav="left"].reader-full #rail-edge svg,
-html[data-nav="left"] body.only-page #rail-edge svg,
-html[data-nav="left"]:has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden])) #rail-edge svg,
-html[data-nav="left"] body:has(.desk-beside.whole:not([hidden]), #main .nts > .nt-col) #rail-edge svg {   /* panels, beside-book, and folded Notes column occupy the top-left corner */
+/* Quiet while folded (exact same pixels), full strength while floating or kept. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-corner {
+  opacity: .56;
+}
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-corner:is(:hover, :focus-within) {
+  opacity: .96;
+}
+/* Hide folded corner when a side panel, folded Notes tree, full-page overlay, Full mode, or Only-the-page owns the corner. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.only-page #rail-corner,
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]).reader-full #rail-corner,
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(.page-panel:not([hidden]), .desk-panel:not(.embedded):not([hidden]), .desk-export:not([hidden]), .desk-days:not([hidden]), .desk-then:not([hidden]), .people-page:not([hidden]), .dl-out, #main .nts > .nt-col) #rail-corner,
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:has(.desk-beside.whole:not([hidden])) #rail-corner {
   display: none;
 }
-@media (max-width: 700px) {
-  html[data-nav="left"] #rail-edge svg {
-    display: none;
-  }
-}
-@media (min-width: 701px) and (max-width: 1199px) {
-  html[data-nav="left"][data-rail-folded="true"] #rail-edge svg {
-    left: calc(8 * var(--u));
-    width: calc(28 * var(--u));
-    height: calc(28 * var(--u));
-    padding: calc(6 * var(--u));
-  }
-  html[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page)) {
-    --edge: max(var(--s-5), calc(46 * var(--u)));
-  }
-}
-html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
+/* Pure paper while reading/writing quietly (folded & not peeking); wakes on hover, focus, or peek. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-corner:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }
+html[data-nav="left"] body.in-pharos #rail-corner,
+html.desktop-focus-mode #rail-corner {
+  display: none !important;
+}
+/* Give non-Mac folded non-Reader pages room at the top so headings clear the fixed top-left corner without moving #main.top. */
+html[data-nav="left"][data-rail-folded="true"]:not(.desktop-mac):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page,
+html.desktop-mac.desktop-fullscreen[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page {
+  padding-top: max(var(--s-5), calc(54 * var(--u)));
+}
 
-/* Row 1: History (#ways), wordmark, and fold toggle all on one calm line at the head of the column. */
+/* Row 1: Fixed corner signs (#rail-corner) stand at the far left; the wordmark sits beside them when there is room,
+   or moves cleanly onto its own line below them on narrow bars and on macOS (beside the traffic lights). */
 html[data-nav="left"] #head {
   --rail-pad: var(--s-4);
 }
@@ -356,86 +398,42 @@ html[data-nav="left"] #skip {
   left: var(--rail-pad);
   top: var(--s-2);
 }
-html[data-nav="left"] #head > #ways {
-  grid-row: 1;
-  grid-column: 1;
-  justify-self: start;
-  align-self: center;
-  margin: 0 0 0 calc(var(--rail-pad) - 6 * var(--u));
-  gap: 0;
-  z-index: 3;
-}
-html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
-  margin-left: calc(var(--rail-pad) - 4 * var(--u));
-}
-html[data-nav="left"] #head > #ways button {
-  width: calc(28 * var(--u));
-  min-width: 28px;
-  height: calc(32 * var(--u));
-}
-html[data-nav="left"][data-rail-narrow="true"] #head > #ways button {
-  width: calc(24 * var(--u));
-  min-width: 24px;
-}
-/* Fallback when single #back stands directly in #head (before #ways lands) */
-html[data-nav="left"] #head > #back {
-  position: static;
-  grid-row: 1;
-  grid-column: 1;
-  justify-self: start;
-  align-self: center;
-  margin-left: calc(var(--rail-pad) - 6 * var(--u));
-  width: calc(30 * var(--u));
-  height: calc(32 * var(--u));
-  z-index: 3;
-}
-html[data-nav="left"] #head > #back:disabled {
-  visibility: visible;
-  color: color-mix(in srgb, currentColor 35%, transparent);
-  cursor: default;
-  background: none;
-}
 html[data-nav="left"] #head .wordmark {
   grid-row: 1;
   grid-column: 1;
   justify-self: stretch;
   align-self: center;
-  text-align: center;
+  text-align: left;
   margin: 0;
-  padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
-  font-size: min(var(--t-4), 6.4cqi);
-  line-height: 1.42;
+  padding: 0 var(--rail-pad) 0 calc(108 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-size: min(var(--t-4), 6.2cqi);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
   max-width: 100%;
   display: block !important;
 }
+@container (max-width: 249px) {
+  html[data-nav="left"] #head .wordmark {
+    padding: calc(36 * var(--u)) var(--rail-pad) 0;
+    min-height: 0;
+    line-height: 1.3;
+    font-size: min(var(--t-4), 7.2cqi);
+  }
+}
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  font-size: min(var(--t-2), 5.8cqi);
-  letter-spacing: -.015em;
-  padding: 0 calc(var(--rail-pad) + 26 * var(--u)) 0 calc(var(--rail-pad) + 46 * var(--u));
+  padding: calc(36 * var(--u)) var(--rail-pad) 0;
+  min-height: 0;
+  line-height: 1.3;
+  font-size: min(var(--t-3), 7cqi);
 }
-html[data-nav="left"][data-rail-narrow="true"] #rail-fold {
-  margin-right: calc(var(--rail-pad) - 5 * var(--u));
-  width: calc(26 * var(--u));
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #head .wordmark {
+  padding: 0 var(--rail-pad);
+  min-height: 0;
+  line-height: 1.35;
 }
-html[data-nav="left"] #rail-fold {
-  grid-row: 1;
-  grid-column: 1;
-  justify-self: end;
-  align-self: center;
-  margin-right: calc(var(--rail-pad) - 7 * var(--u));
-  width: calc(30 * var(--u));
-  height: calc(32 * var(--u));
-  display: grid;
-  place-items: center;
-  color: var(--soft);
-  z-index: 3;
-  transition: background-color var(--m-1), color var(--m-1);
-}
-html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
-html[data-nav="left"] #rail-fold svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); display: block; }
 
 /* Row 2: The five places stacked cleanly with even spacing, plus quiet flush-right names to resume reading, writing, or a recent note in one press */
 html[data-nav="left"] #places {
@@ -529,8 +527,8 @@ html[data-nav="left"] #places .rail-fill {
   transition: background-color var(--m-1);
 }
 html[data-nav="left"] #places .rail-resume:not([hidden]) + .rail-fill { display: none; }
-html[data-nav="left"] #places .place.here + .rail-resume,
-html[data-nav="left"] #places .place.here + .rail-resume[hidden] + .rail-fill {
+html[data-nav="left"]:not([data-rail-face="true"]) #places .place.here + .rail-resume,
+html[data-nav="left"]:not([data-rail-face="true"]) #places .place.here + .rail-resume[hidden] + .rail-fill {
   background: var(--wash-1);
 }
 html[data-nav="left"] #places .place:hover + .rail-resume[hidden] + .rail-fill,
@@ -637,17 +635,17 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
@@ -688,8 +686,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-top.p
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home {
   font-size: var(--t-3);
-  line-height: 1.25;
-  padding: 0;
+  line-height: 1.3;
+  padding: 3px 0;
   margin: 0;
   background: transparent;
   overflow-wrap: anywhere;
@@ -1032,11 +1030,19 @@ html[data-nav="left"] .rh-foot .adding-url-in {
   font-size: var(--t-2);
 }
 
-/* Notes tree adopted cleanly into #rail-here */
+/* Notes one-folder-at-a-time list adopted cleanly into #rail-here */
 html[data-nav="left"] #rail-here.is-notes {
-  padding: 0 var(--rail-pad);
+  --rail-edge-r: 0px;
+  padding: 0 calc(var(--rail-pad) + var(--rail-edge-r)) 0 var(--rail-pad);
   color: var(--ground-ink);
   --soft: var(--ground-soft);
+}
+/* Themes with an ornament along the bar's right edge keep counts, arrows and long names clear of it. */
+html[data-nav="left"][data-theme="mordant"] #rail-here.is-notes {
+  --rail-edge-r: calc(28 * var(--u));
+}
+html[data-nav="left"]:is([data-theme="legenda"], [data-theme="proof"], [data-theme="glossa"], [data-theme="lucubration"]) #rail-here.is-notes {
+  --rail-edge-r: calc(6 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-notes > .nt-col {
   height: 100%;
@@ -1044,9 +1050,10 @@ html[data-nav="left"] #rail-here.is-notes > .nt-col {
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
   margin-top: var(--s-1);
+  height: calc(38 * var(--u));
 }
-html[data-nav="left"] #rail-here.is-notes .nc-top:not(.nc-top-move) {
-  height: calc(40 * var(--u));
+html[data-nav="left"] #rail-here.is-notes .nc-top .mbt:last-child {
+  margin-right: 0;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
@@ -1062,66 +1069,11 @@ html[data-nav="left"] #rail-here.is-notes .nc-move-acts .mbt.main {
   padding-inline: var(--s-3);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-list {
-  margin-inline: calc(-1 * var(--s-3));
-  padding-right: var(--s-2);
+  margin: 0 0 0 calc(-1 * var(--s-3));
+  padding-right: 0;
 }
-/* Deep Notes folders: tighter indent from level 3+, never break inside a word, 1 line + ellipsis (2 lines on active row) */
-html[data-nav="left"] #rail-here.is-notes .nc-twisty {
-  width: calc(16 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids {
-  margin-left: calc(9 * var(--u));
-  padding-left: calc(4 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids {
-  margin-left: calc(6 * var(--u));
-  padding-left: calc(3 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids .nc-kids {
-  margin-left: calc(4 * var(--u));
-  padding-left: calc(2 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-kids > .nc-note {
-  padding-left: calc(8 * var(--u));
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note,
-html[data-nav="left"] #rail-here.is-notes .nc-dir span,
-html[data-nav="left"] #rail-here.is-notes .nc-book span {
-  overflow-wrap: break-word;
-  word-break: normal;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-note.on {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow: hidden;
-  padding-bottom: 0;
-  border-bottom: calc(5 * var(--u)) solid transparent;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir {
-  align-items: center;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir > span {
-  flex: 0 1 auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir.on > span {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow: hidden;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-dir > i {
-  min-width: calc(6 * var(--u));
+html[data-nav="left"] #rail-here.is-notes .nc-here {
+  font-size: var(--t-4);
 }
 html[data-nav="left"] #rail-here.is-notes .nc-foot {
   display: flex;
@@ -1148,6 +1100,11 @@ html[data-nav="left"] #rail-here.is-notes .nc-name:focus-visible {
 html[data-nav="left"] .nts:not(:has(> .nt-col)) {
   grid-template-columns: minmax(0, calc(820 * var(--u))) calc(244 * var(--u));
   justify-content: center;
+}
+html[data-nav="left"] .nts.has-beside:not(:has(> .nt-col)) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 0;
 }
 @media (max-width: 74.9375em) {
   html[data-nav="left"] .nts:not(:has(> .nt-col)) {
@@ -1212,9 +1169,9 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   margin-left: auto;
 }
 
-/* Reader and Studio writing: the foot omits Controls already in the open left bar */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host:not(.desk-host) > .read-foot > .acts:first-child button[title^="Contents"],
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
+/* Reader and Studio writing: the foot omits Controls already in the pinned left bar (never while merely peeking) */
+html[data-nav="left"]:not([data-rail-folded="true"]) .reading-host:not(.desk-host) > .read-foot > .acts:first-child button[title^="Contents"],
+html[data-nav="left"]:not([data-rail-folded="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
   display: none;
 }
 
@@ -1418,5 +1375,7 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"] #head,
+  html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
+  html[data-nav="left"][data-rail-peek="true"] #head,
   html[data-nav="left"] #rail-edge::after { transition: none; }
 }
