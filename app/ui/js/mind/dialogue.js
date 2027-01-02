@@ -133,6 +133,7 @@ export function dialogue(act) {
   const selBarReg = registerOverlay({
     el: selBar,
     group: 'selbar',
+    lies: false,
     coexist: true,
     dismissOutside: true,
     restoreFocus: false,

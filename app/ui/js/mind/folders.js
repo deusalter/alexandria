@@ -330,7 +330,7 @@ export const clearSelection = () => {
   anchorPath = null;
   openPage?.syncSelection?.();
 };
-export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
+export const startMoving = (pathOrItems, isFolder = false) => {
   const raw = Array.isArray(pathOrItems)
     ? pathOrItems.map(x => (typeof x === 'string' ? { path: x, isFolder: false } : { path: x.path, isFolder: !!x.isFolder }))
     : [{ path: pathOrItems, isFolder: !!isFolder }];
@@ -864,7 +864,7 @@ export function column(P) {
     'div',
     { class: 'nc-picked', role: 'group', 'aria-label': 'Selected notes', hidden: true },
     pickedCount,
-    b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
+    b('Move', () => startMoving([...selected.values()]), 'main'),
     b('Clear', () => clearSelection()),
   );
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
@@ -1068,7 +1068,9 @@ export function column(P) {
     if (!q) {
       destMatches = [];
       destActive = 0;
+      movingFocusDest = document.activeElement === destInput; // emptied, and still where you type
       await draw();
+      movingFocusDest = false; // said for that drawing only: a later one must not take you back to the box
       return;
     }
     if (!allFolderList) {
@@ -2454,7 +2456,7 @@ async function noteRowMenu(P, button, notePath) {
     },
     {
       label: 'Move',
-      act: () => startMoving(notePath, false, { focusDest: true }),
+      act: () => startMoving(notePath),
     },
     null,
     { label: 'Private', on: !allowAgents, act: () => mayReadNote(P, notePath, false) },
