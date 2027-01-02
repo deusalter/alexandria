@@ -37,14 +37,15 @@ try {
         searchFor(true);
         const input = document.querySelector('#finder input');
         let draw;
-        window.setTimeout = fn => { draw = fn; return -1; };
+        window.setTimeout = (fn, ms) => (ms <= 50 ? (draw = fn, -1) : later(fn, ms));
         input.value = 't';
         input.dispatchEvent(new Event('input', { bubbles: true }));
         window.setTimeout = later;
         await read;
         await new Promise(requestAnimationFrame);
         const early = document.querySelectorAll('#hits .fi-hit mark').length;
-        draw();
+        draw(); // the list stands once the names of the notes are read too
+        for (const end = performance.now() + 8000; !document.querySelector('#hits').textContent && performance.now() < end;) await new Promise(requestAnimationFrame);
         return { early, text: document.querySelector('#hits').textContent };
       });
       assert.equal(reply.early, 0);
