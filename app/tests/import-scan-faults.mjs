@@ -276,6 +276,38 @@ try {
     );
   });
 
+  await check('Authorial breaks in a running thought and a short opening quotation stay put', async () => {
+    const thoughts = [
+      'I shut the door and tried to remember',
+      'whether I had ever seen the house in daylight',
+      'or only imagined the colour of the bricks',
+      'and then the sound of someone on the stairs',
+      'a little nearer with each passing minute',
+      'until I knew the steps were mine alone',
+      'and the street outside was empty.',
+    ];
+    const lines = ['Where the tide leaves a white thread', 'under the moon', ...thoughts];
+    const blocks = lines.map((text, i) => ({ id: 'p:' + i, kind: i < 2 ? 'quote' : 'p', text }));
+    const data = { id: 'p', blocks };
+    mendScanFaultsInBook({ language: 'English' }, [{ data }]);
+    assert.deepEqual(data.blocks.map(b => b.text), lines);
+    const epub = makeEpub('The Door', ['<h1>Chapter I</h1>' + thoughts.map(t => '<p>' + t + '</p>').join('')]);
+    const { chapters } = await importAndRead(epub, 'door.epub');
+    assert.deepEqual(chapters[0].blocks.filter(b => b.kind === 'p').map(b => b.text), thoughts);
+  });
+
+  await check('An unmarked cut needs substantial prose and must be rare throughout the book', () => {
+    const line = 'The water was low and the tide was turning when the lights appeared beyond the harbour';
+    const other = 'and every one of us put down our oars and listened to the sound coming from the shore.';
+    for (const count of [1, 3]) {
+      const chapters = Array.from({ length: count }, (_, i) => ({
+        data: { id: 'c' + i, blocks: [line, other, ...Array(210).fill('We waited.')].map((text, j) => ({ id: i + ':' + j, kind: 'p', text })) },
+      }));
+      mendScanFaultsInBook({ language: 'English' }, chapters);
+      for (const { data } of chapters) assert.equal(data.blocks[0].text, count === 1 ? line + ' ' + other : line);
+    }
+  });
+
   await check('Linear scaling on 8,000 consecutive broken-word and cut-paragraph chains', async () => {
     // 1. 8,000 consecutive broken-word joins into one paragraph (the reviewer's exact reproducer).
     const chainBlocks = Array.from({ length: 8000 }, (_, i) => ({
@@ -301,6 +333,7 @@ try {
       id: `t-cut-1:${i + 1}`,
       n: i + 1,
       kind: 'p',
+      page: i + 1,
       text: `continuing the long narrative across page ${i} without ending`,
       strong: [[0, 10]],
     }));

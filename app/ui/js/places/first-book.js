@@ -14,6 +14,7 @@ import { go, openTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
+import { applyPendingPharosMark } from '../pharos/mark.js';
 
 let last = null; // the one you had come to, when you are back
 const same = (a, b) => a.toLowerCase().replace(/^the /, '') === b.toLowerCase().replace(/^the /, '');
@@ -27,7 +28,7 @@ export function firstBook(host, otherwise) {
   async function read() {
     const b = books[at]; if (busy || !b) return; if (b.name === 'guide') return void openGuide(); // the guide is put there by itself
     busy = true; said.textContent = ''; act.textContent = 'Adding…'; act.setAttribute('aria-disabled', 'true'); announce(`Adding ${b.title}.`);
-    try { const { work } = await api('POST', '/api/starters/' + b.name); await refresh(); if (!dead) go(pages[b.name] ? `#reader/t-${work.id.slice(2)}-${pages[b.name][0].text}` : openTarget(work.id)); }
+    try { const { work } = await api('POST', '/api/starters/' + b.name); await refresh(); if (b.name === 'moby-dick') await applyPendingPharosMark(work.id).catch(() => {}); if (!dead) go(pages[b.name] ? `#reader/t-${work.id.slice(2)}-${pages[b.name][0].text}` : openTarget(work.id)); }
     catch (e) { said.textContent = e.message; busy = false; act.textContent = 'Read'; act.removeAttribute('aria-disabled'); }
   }
   /** Its first page, from the Reader's own hand. The one before it stays until this one is set. */

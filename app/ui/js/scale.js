@@ -30,8 +30,11 @@ export const fitLow = () => document.documentElement.classList.toggle('low-windo
 
 export function fitScale() {
   const s = Math.max(1, Math.min(1 + (innerWidth - 1600) / 1920, innerHeight / 900, 1.5));
-  scale = Math.round(s * 1000) / 1000;
-  document.documentElement.style.setProperty('--ax-scale', scale);
+  const next = Math.round(s * 1000) / 1000;
+  if (next !== scale || !document.documentElement.style.getPropertyValue('--ax-scale')) {
+    scale = next;
+    document.documentElement.style.setProperty('--ax-scale', scale);
+  }
   fitLow();
 }
 fitScale();

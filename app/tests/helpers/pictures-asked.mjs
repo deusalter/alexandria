@@ -1,6 +1,6 @@
 // What the three suites about agents and the pictures of your graph share: a page on a small archive, and an agent that is a
 // stand-in. What it is asked is kept in the page, and says() answers the last question.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from '../ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi, nav } from '../ui-harness.mjs';
 import { keepComposition } from '../../server/compositions.mjs';
 
 export const MADE = { graph: 'cloisonne', title: 'Embers Under Glass', colours: { ember: '#e01404' }, pane: { colour: 'ember' } };
@@ -58,14 +58,16 @@ export async function askedFor(checks, { kept = false } = {}) {
       });
     const asked = n => until(`question ${n}`, n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
     const says = data => page.evaluate(d => window.says(d), data);
+    const GRAPH_TITLES = new Set(['Uranographia', 'Cloisonné', 'Murmuration', 'Pixelfield', 'Planet']);
     const shows = async (title, graph) => {
+      const isPlain = GRAPH_TITLES.has(title);
       await until(
         `the graph as ${title}`,
-        ([t, g]) =>
+        ([t, g, plain]) =>
           location.hash === '#graph' &&
-          document.querySelector('.gfoot-which .gn')?.textContent === t &&
+          (plain ? !document.querySelector('.gfoot-which') : document.querySelector('.gfoot-which .gn')?.textContent === t) &&
           document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
-        [title, graph],
+        [title, graph, isPlain],
       );
       // all of what it says: at 900 pixels the bar may leave out what was done
       return page.locator('#stamp').evaluate(el => [...el.children].map(c => c.textContent).join('\n'));
@@ -86,7 +88,6 @@ export async function askedFor(checks, { kept = false } = {}) {
 /** The graph, as Murmuration: what an agent puts on it can be told from what was there. */
 export async function atMurmuration({ page, srv, shows }) {
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
-  await page.click('.gfoot-which');
-  await page.click('.mind-menu >> text=Murmuration');
+  await nav.graph(page, 'Murmuration');
   await shows('Murmuration', 'murmuration');
 }

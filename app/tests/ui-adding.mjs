@@ -2,7 +2,7 @@
 // Adding many files at once (docs/design/frame.md): they are counted down above the shelf, can be stopped, and what
 // could not be added stays in a list with what can be done about it.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, waitForCondition, importEpubApi } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, waitForCondition, importEpubApi, nav } from './ui-harness.mjs';
 import { inLanes } from './helpers/lanes.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -55,7 +55,11 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     put('Sea books/Harbour Article.html', '<!doctype html><html><head><title>Harbour Article</title></head><body><h1>Harbour Article</h1><p>A saved web page about tides and breakwaters.</p></body></html>');
     put('Sea books/Harbour Article_files/ad-frame.html', '<!doctype html><html><head><title>Ad Frame</title></head><body><p>Tracker subframe that must not become a book.</p></body></html>');
     await folder.setInputFiles(path.join(dir, 'Sea books')); await on(8); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 3 && !mine.some((w) => /Ad Frame/i.test(w.title)), mine.map((w) => w.title).join());
-    await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
+    if (await nav.isRailOpen(page)) {
+      ok(await page.locator('#rail-here .rh-item', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen');
+    } else {
+      await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
+    }
   });
   await check('marks from another reader come with the folder, after their book; another program’s own files stay out', async () => {
     const said = 'The tide went out past the last marker, and Zeal was read aloud on the sand until the light was gone.';
@@ -158,14 +162,18 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await page.locator('.adding > .word').first().click(); ok(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.lib-lead')).zIndex) > 20), 'a book can lie over it'); await rows.getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !await line.isVisible(), 'the row stays');
   });
   await check('a menu above the shelf stays open while books arrive, and they stand there once you have chosen', async () => {
-    const menu = page.locator('.menu-list[role=menu]'), shelf = () => page.locator('.shelf [role=option]').count(), n = await shelf();
-    const comes = async (name) => { const there = (await works()).length; await files.setInputFiles(put(name + '.md', words(name))); await waitForCondition(async () => (await works()).length === there + 1 && !await line.isVisible(), name + ' is not added', 20000); await page.waitForTimeout(700); };
-    await page.locator('.lib-lead .menu-word:last-of-type button').click(); await page.keyboard.press('ArrowDown'); const row = await page.evaluate(() => document.activeElement.textContent);
-    await comes('While a menu is open'); ok(await menu.isVisible() && await page.evaluate(() => document.activeElement.textContent) === row, 'the menu is gone, or the row you were on');
-    await page.keyboard.press('Enter'); await waitForCondition(async () => await shelf() === n + 1, 'it is not on the shelf after you chose');
-    ok((await page.locator('.lib-lead .menu-word:last-of-type button').textContent()).trim().endsWith(': ' + row.trim()), 'what you chose is not taken');
-    await page.locator('.lib-lead .menu-word:last-of-type button').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
-    await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead .menu-word:last-of-type button')), 'the keyboard has left the button');
+    const folded = await nav.isRailOpen(page);
+    if (folded) await nav.hide(page);
+    try {
+      const menu = page.locator('.menu-list[role=menu]'), shelf = () => page.locator('.shelf [role=option]').count(), n = await shelf();
+      const comes = async (name) => { const there = (await works()).length; await files.setInputFiles(put(name + '.md', words(name))); await waitForCondition(async () => (await works()).length === there + 1 && !await line.isVisible(), name + ' is not added', 20000); await page.waitForTimeout(700); };
+      await page.locator('.lib-lead .menu-word:last-of-type button').click(); await page.keyboard.press('ArrowDown'); const row = await page.evaluate(() => document.activeElement.textContent);
+      await comes('While a menu is open'); ok(await menu.isVisible() && await page.evaluate(() => document.activeElement.textContent) === row, 'the menu is gone, or the row you were on');
+      await page.keyboard.press('Enter'); await waitForCondition(async () => await shelf() === n + 1, 'it is not on the shelf after you chose');
+      ok((await page.locator('.lib-lead .menu-word:last-of-type button').textContent()).trim().endsWith(': ' + row.trim()), 'what you chose is not taken');
+      await page.locator('.lib-lead .menu-word:last-of-type button').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
+      await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead .menu-word:last-of-type button')), 'the keyboard has left the button');
+    } finally { if (folded) await nav.show(page); }
   });
   // Near the end: with so many books the shelf is a bookcase, and the strip under it shows no note.
   const shelf = path.join(srv.archiveDir, 'Sea shelf'); let before = 0;
