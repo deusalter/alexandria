@@ -78,6 +78,7 @@ await check('the words a statement is about are named only while they stand open
   const every = ['asked further', 'asked anew', 'worked on'], placed = async (b) => { const id = await mean(b, SAID, 1), g = path.join(b.at, 'poetics.json'), list = JSON.parse(fs.readFileSync(g, 'utf8')); (list.entries || list).find((e) => e.id === id).place = { words: 'I counted seven.', before: '', after: '', at: 0 }; fs.writeFileSync(g, JSON.stringify(list)); return id; };
   for (const [name, to, goes] of [['written over', 'I counted nine.', every], ['in a note to yourself', 'He did. <!-- I counted seven. -->', []], ['with one of them in a note to yourself', 'I <!-- counted --> seven.', []]]) {
     const b = await open(), it = await answered(b, { entry: await placed(b) }); write(b, 1, (t) => { ok(t.includes('I counted seven.')); return t.replace('I counted seven.', to); }); equal(await goesOn(b, it), goes, name); }
+  const b = await open(), it = await answered(b, { entry: await placed(b) }); const g = path.join(b.at, 'manuscript.json'), book = JSON.parse(fs.readFileSync(g, 'utf8')); book.chapters[0].title = 'The foundry'; fs.writeFileSync(g, JSON.stringify(book)); equal(await goesOn(b, it), every, 'the chapter has another name'); const p = answering(); await ask(b); ok(p[0].includes('Of chapter 1 (“The foundry”)'));
 });
 
 await end();
