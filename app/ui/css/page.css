@@ -410,7 +410,8 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 .reading-host.type-shifted > .ribbon { translate: var(--type-shift, 0px) 0; transition: translate var(--m-2, 240ms) var(--ease); }
 @media (prefers-reduced-motion: reduce) { .reading-host.type-shifted > :is(.page-run, .leaf-bed, .leaf-stage, .ribbon) { transition: none; } }
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
-.reading-host.telling > .page-run { --fade-end: calc(26 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
+.reading-host.telling > .page-run { --fade-end: calc(64 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
+.desk-host.away.telling > .page-run, .reading-host.telling:has(> .read-foot[hidden]) > .page-run { --fade-end: calc(26 * var(--u, 1px)); }
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }   /* SOFT in ui/studio/index.js keeps the line you write clear of it */
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; touch-action: none; }
 .book.turned .margin.brim { touch-action: pan-y; }

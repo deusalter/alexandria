@@ -1155,7 +1155,17 @@ export function mount(host, route, ctx) {
     }
     return true;
   };
-  const refocus = (from) => { if (inSightOnPage(from)) from.focus({ preventScroll: true }); else home(); };
+  const refocus = (from) => {
+    if (inSightOnPage(from)) {
+      if (from.matches?.('[data-block], .text-title') && flow.active?.col?.contains(from)) {
+        flow.active.land(from.dataset.block ?? null, { on: from });
+        return;
+      }
+      from.focus({ preventScroll: true });
+      if (document.activeElement === from) return;
+    }
+    home();
+  };
   let panelKind = null;
   function togglePanel(what, by) {
     if (what === 'contents' && !ctx.quote && isLeft() && isRailOpen()) {
@@ -1245,7 +1255,7 @@ export function mount(host, route, ctx) {
       }
     }
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
-      preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); line.fit(); },
+      preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
       done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(null, { save: false }); line.fit(); },
     };
   }

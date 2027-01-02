@@ -374,6 +374,7 @@ export function makePanel(o) {
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
+    if (!open && el.contains(document.activeElement)) document.activeElement.blur();
   }
   const reg = registerOverlay({
     el,
