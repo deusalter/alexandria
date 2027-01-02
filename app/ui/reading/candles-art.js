@@ -1187,23 +1187,32 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     ctx.beginPath(); ctx.arc(e.x, tableY - 2 * u, 1.4 * u, 0, TAU); ctx.fill();
   }
 
-  // 4. Photogram silhouette of the resting book & unburnt wax column (pure rim light, no heavy outline)
+  // 4. Photogram silhouette of the resting book & unburnt wax column (pure raking silver rim light, no frame)
   if (book) {
     const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
     if (book.waxH > 0) {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
-      ug.addColorStop(0, rgbStr(silver, 0.48));
-      ug.addColorStop(0.22, rgbStr(silver, 0.18));
-      ug.addColorStop(0.8, rgbStr(silver, 0.06));
-      ug.addColorStop(1, rgbStr(silver, 0.22));
+      ug.addColorStop(0, rgbStr(warmSilver, 0.72));
+      ug.addColorStop(0.14, rgbStr(silver, 0.42));
+      ug.addColorStop(0.55, rgbStr(silver, 0.12));
+      ug.addColorStop(1, rgbStr(silver, 0.03));
       ctx.fillStyle = ug;
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      ctx.strokeStyle = rgbStr(silver, 0.55);
+      // Soft vertical luminance fade toward the table and subtle latent exposure crown
+      const uv = ctx.createLinearGradient(0, uy0, 0, book.waxBaseY);
+      uv.addColorStop(0, rgbStr(warmSilver, 0.34));
+      uv.addColorStop(0.24, 'rgba(0,0,0,0)');
+      uv.addColorStop(1, 'rgba(0,0,0,0.42)');
+      ctx.fillStyle = uv;
+      ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
+      // Soft unlit wick filament catching raking light
+      ctx.strokeStyle = rgbStr(silver, 0.48);
       ctx.lineWidth = 0.9 * u;
-      ctx.beginPath();
-      ctx.moveTo(ux0, book.waxBaseY); ctx.lineTo(ux0, uy0); ctx.lineTo(ux0 + book.waxW, uy0);
-      ctx.stroke();
       ctx.beginPath(); ctx.moveTo(book.waxX, uy0); ctx.lineTo(book.waxX, uy0 - 8 * u); ctx.stroke();
+      // Single chinagraph exposure tick marking the latent height
+      ctx.strokeStyle = rgbStr(red, 0.84);
+      ctx.lineWidth = Math.max(1.2, 1.3 * u);
+      ctx.beginPath(); ctx.moveTo(ux0 - 3 * u, uy0); ctx.lineTo(ux0 + Math.min(7 * u, book.waxW * 0.4), uy0); ctx.stroke();
     }
     paintRestingBook(ctx, foreEdge, book, { themeId: 'zwischenraum', pal, bookColorStr: bookColorFn(table.currentBook.id), u });
   }
