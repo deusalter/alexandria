@@ -59,8 +59,11 @@ export function makeNotes(o) {
       const minTop = Math.max(s.top, headSpace().top) + 12;
       const maxBot = Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16;
       const hNow = Math.max(el.getBoundingClientRect().height || 0, 56);
+      if (hNow > maxBot - minTop) return top;
+      if (top < minTop && top + hNow > minTop) return top;
       if (top + hNow <= maxBot && top >= minTop) return top;
-      return Math.max(minTop, Math.min(top, Math.max(minTop, maxBot - hNow)));
+      if (top >= minTop && top <= maxBot) return Math.max(minTop, maxBot - hNow);
+      return top;
     };
     const it = { el, find, marks, anchor: find() || own() || page.blocks.get(m.block)?.el || null, last: () => sign() || lastMark(), block: m.block, kind: 'yours', id: m.id };
     const setOpen = (yes) => { it.open = yes; it.rise = yes ? noteRise : undefined; };
@@ -731,7 +734,7 @@ export function makeNotes(o) {
   }
 
   // In scrolled reading a note in the right margin rises into sight without moving the book's text;
-  // an inline note under its paragraph or a long note being typed into still keeps the caret visible.
+  // only when stacking pushes it below the foot, or for an inline note or caret typing, does the page scroll by the minimum needed.
   function toSight(page, el, { caret = false } = {}) {
     if (flow().type.turned) {
       if (!el.classList.contains('under')) return;
@@ -739,7 +742,6 @@ export function makeNotes(o) {
       if (r.left < c.left || r.left >= c.right) flow().reveal(page, el);
       return;
     }
-    if (!caret && !el.classList.contains('under')) return;
     const s = o.scroller.getBoundingClientRect();
     const r = (caret && caretRect(el)) || el.getBoundingClientRect();
     if (!r.height) return;

@@ -333,7 +333,8 @@ try {
     ok(rightCard.side !== 'margin' || rightCard.onOwnSide, 'right-half word opens in the right margin, not left: ' + JSON.stringify(rightCard));
     await p.close();
 
-    // 5c. In 1280x800 facing pages (no wide outer margin), an upper-page word with room beneath opens directly under it.
+    // 5c. In 1280x800 facing pages (outer margin < 340px), the card stands on the facing page off the word's own page;
+    // in single-page scrolled reading without a wide margin, an upper-page word with room beneath opens directly under it.
     const pf = await t.page('#reader/' + C + '1', { w: 1280, h: 800, query: '?theme=mordant&light=day' });
     if (!(await pf.locator('.book.turned.spread').count())) await pf.click('.read-foot button:text-is("Pages")');
     await pf.waitForSelector('.book.turned.spread');
@@ -357,9 +358,50 @@ try {
     await pf.waitForSelector('.selbar:not([hidden])');
     await pf.locator('.selbar button:text-is("Look up")').click();
     await pf.waitForSelector('.word-leaf:not([hidden]) .lw-entry');
-    const underInfo = await pf.evaluate(() => ({ side: document.querySelector('.word-leaf:not([hidden])')?.dataset.side }));
-    equal(underInfo.side, 'below', 'upper-page word with room beneath opens directly under the word: ' + JSON.stringify(underInfo));
+    const facingInfo = await pf.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const wordOnRight = (wr.left + wr.right) / 2 > mid;
+      const coversWordPage = wordOnRight ? lr.right > mid + 2 : lr.left < mid - 2;
+      return { side: el.dataset.side, width: Math.round(lr.width), coversWordPage };
+    }, highWord);
+    ok(['facing', 'clear'].includes(facingInfo.side), '1280x800 facing-page word opens on the facing page, off the prose being read: ' + JSON.stringify(facingInfo));
+    equal(facingInfo.coversWordPage, false, '1280x800 facing-page word card never covers the word page: ' + JSON.stringify(facingInfo));
     await pf.close();
+
+    // 5d. On a narrow single-column scrolled page (no wide margin and no facing page), an upper-page word opens directly beneath it.
+    const pn = await t.page('#reader/' + C + '1', { w: 960, h: 800, query: '?theme=mordant&light=day' });
+    await pn.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    await pn.waitForSelector('.book.scrolled [data-block]');
+    const narrowHigh = await pn.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book.scrolled .column').getBoundingClientRect();
+      for (const blk of document.querySelectorAll('.book.scrolled [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= 120 && r.bottom <= 360) {
+            return { block: blk.dataset.block, word: m[1] };
+          }
+        }
+      }
+      return null;
+    });
+    ok(narrowHigh, 'found an upper-page word in narrow scrolled reading');
+    await select(pn, narrowHigh.block, narrowHigh.word);
+    await pn.waitForSelector('.selbar:not([hidden])');
+    await pn.locator('.selbar button:text-is("Look up")').click();
+    await pn.waitForSelector('.word-leaf:not([hidden]) .lw-entry');
+    const underInfo = await pn.evaluate(() => ({ side: document.querySelector('.word-leaf:not([hidden])')?.dataset.side }));
+    equal(underInfo.side, 'below', 'narrow scrolled upper-page word with room beneath opens directly under the word: ' + JSON.stringify(underInfo));
+    await pn.close();
   });
 
   await check('6. First press on a mark, a note, or a drag over text works directly while Explain (scrolled) or Ask (wide margin) is open', async () => {
@@ -410,10 +452,22 @@ try {
       const markPt = await rectOf('[data-block="t-walk-small-1:5"] mark.hl');
       ok(markPt, `${name}: highlight has box`);
       await p.mouse.click(markPt.x, markPt.y);
-      await p.waitForFunction(() => {
-        const b = document.querySelector('.selbar');
-        return b && !b.hidden && b.textContent.includes('Remove');
-      });
+      try {
+        await p.waitForFunction(() => {
+          const b = document.querySelector('.selbar');
+          return b && !b.hidden && b.textContent.includes('Remove');
+        }, { timeout: 6000 });
+      } catch {
+        const diag = await p.evaluate((s) => ({
+          step: '6a',
+          selbar: { hidden: document.querySelector('.selbar')?.hidden, text: document.querySelector('.selbar')?.textContent },
+          openCount: document.querySelectorAll(s).length,
+          leaves: [...document.querySelectorAll('.at-leaf')].map((x) => ({ cls: x.className, side: x.dataset.side, hidden: x.hidden })),
+          active: document.activeElement?.tagName + '.' + document.activeElement?.className,
+          sel: getSelection().toString(),
+        }), sel);
+        throw new Error(`${name} 6a timeout: ${JSON.stringify(diag)}`);
+      }
       equal(await p.locator(sel).count(), 0, `${name}: closed by first press on highlight`);
       await p.keyboard.press('Escape');
 
@@ -439,7 +493,19 @@ try {
       await p.mouse.move((dragPts.x1 + dragPts.x2) / 2, dragPts.y, { steps: 3 });
       await p.mouse.move(dragPts.x2, dragPts.y, { steps: 3 });
       await p.mouse.up();
-      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
+      try {
+        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden, { timeout: 6000 });
+      } catch {
+        const diag = await p.evaluate((s) => ({
+          step: '6c',
+          selbar: { hidden: document.querySelector('.selbar')?.hidden, text: document.querySelector('.selbar')?.textContent },
+          openCount: document.querySelectorAll(s).length,
+          leaves: [...document.querySelectorAll('.at-leaf')].map((x) => ({ cls: x.className, side: x.dataset.side, hidden: x.hidden })),
+          active: document.activeElement?.tagName + '.' + document.activeElement?.className,
+          sel: getSelection().toString(),
+        }), sel);
+        throw new Error(`${name} 6c timeout: ${JSON.stringify(diag)}`);
+      }
       equal(await p.locator(sel).count(), 0, `${name}: closed by first drag over text`);
       await p.keyboard.press('Escape');
       await p.evaluate(() => getSelection().removeAllRanges());

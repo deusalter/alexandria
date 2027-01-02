@@ -587,9 +587,9 @@ export function openLeaf(o = {}) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         } else if (!ancOnLeft && rightSpace >= readableW) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-        } else if (ancOnLeft && rightSpace >= readableW) {
+        } else if (!o.nearAnchor && ancOnLeft && rightSpace >= readableW) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-        } else if (!ancOnLeft && leftSpace >= readableW) {
+        } else if (!o.nearAnchor && !ancOnLeft && leftSpace >= readableW) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         }
       } else {
@@ -598,7 +598,12 @@ export function openLeaf(o = {}) {
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
         if (Math.max(leftSpace, rightSpace) >= readableW) {
-          const preferRight = rightSpace >= leftSpace || (rightSpace >= prefW && leftSpace < prefW);
+          const colMid = (edgeLeft + edgeRight) / 2;
+          const ancMid = (anc.left + anc.right) / 2;
+          const ownRight = !unchosen && ancMid >= colMid;
+          const preferRight = !unchosen
+            ? (ownRight ? rightSpace >= readableW : leftSpace < readableW)
+            : (rightSpace >= leftSpace || (rightSpace >= prefW && leftSpace < prefW));
           if (preferRight && rightSpace >= readableW) {
             mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
           } else {
