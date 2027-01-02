@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -40,7 +40,7 @@ try {
     await page.waitForTimeout(300);
     const stopped = await page.evaluate(() => AX.state.page.flow.place());
 
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library .shelf [role=option]');
     assert.equal(await page.locator('.lib-hand .primary').count(), 0, 'No Read/Continue button 1,700px away');
     assert.equal(await page.locator('.lib-down').count(), 0, 'No takeDown modal exists');
@@ -52,7 +52,7 @@ try {
   });
 
   await runner.check('pointing at a book shows its name and quiet About link, which opens the book page', async () => {
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library .shelf [role=option]');
 
     // Point at Moby-Dick on the shelf without clicking.
@@ -75,7 +75,7 @@ try {
   });
 
   await runner.check('Ctrl+click and right-click choose a book without opening it; Enter reads and E opens About', async () => {
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library .shelf [role=option]');
 
     // Ctrl+click chooses Walden without leaving Library.

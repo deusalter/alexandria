@@ -3,7 +3,7 @@
 // while the page is still turning, and a question that stands beside its words.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub } from './ui-harness.mjs';
+import { createSampleEpub, nav } from './ui-harness.mjs';
 import { must, rearrangeSuite } from './helpers/rearrange.mjs';
 
 await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, tide, direct, is, quiet, start, signed, stepBack }) => {
@@ -25,8 +25,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
     await direct('library.order', { by: 'author' }); // the last to set the shelf sets it
     await page.waitForFunction(() => /by author/.test(document.querySelector('.lib-lead h1').textContent));
     await stepBack('#library', true);
-    await page.getByRole('button', { name: /^Order/ }).click();
-    await page.getByRole('menuitemradio', { name: 'by author' }).click();
+    await nav.libraryOrder(page, 'by author');
     await page.waitForFunction(
       () => document.querySelector('#stamp').hidden && /by author/.test(document.querySelector('.lib-lead h1').textContent),
     );

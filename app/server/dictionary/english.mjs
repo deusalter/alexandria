@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { unpack } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
-import { inferPos, isProgressiveBe } from './context.mjs';
+import { afterFrame, inferPos, isProgressiveBe } from './context.mjs';
 import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
@@ -144,8 +144,25 @@ const WB_POS_MATCH = {
   adverb: /^adv\./i,
 };
 
-/** Extracts the leading plain definition verbatim from a Webster 1913 text block, skipping POS/Etym headers. */
-function websterBriefFrom(text) {
+const OBS_MARK = /\[Obs\.?(?:\s|\]|,|;)/i;
+
+/** Parses one Webster 1913 paragraph into its cleaned definition line. */
+function cleanWebsterPart(part, nextPart = '') {
+  let first = part || '';
+  if (nextPart && (/^(?:\d+\.\s*)?(?:\([^)]{1,28}\)\s*\.?\s*)$/.test(first) || /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?)$/i.test(first))) {
+    first = `${first} ${nextPart}`;
+  }
+  const lines = first.split('\n').map((l) => l.trim()).filter(Boolean);
+  let defLine = (lines[0] || '').replace(/^\d+\.\s*/, '');
+  if (lines.length > 1 && defLine.length <= 16 && /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?|\([^)]+\))$/i.test(defLine)) {
+    defLine = `${defLine} ${lines[1]}`;
+  }
+  return defLine;
+}
+
+/** Extracts the leading plain definition verbatim from a Webster 1913 text block, skipping POS/Etym headers.
+ *  When `skipObsolete` is true, prefers the first living (non-[Obs.]) sense in the block when one exists. */
+function websterBriefFrom(text, { skipObsolete = false } = {}) {
   const rawParts = String(text || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   if (!rawParts.length) return null;
   // Detect Webster POS label from the header line.
@@ -165,40 +182,53 @@ function websterBriefFrom(text) {
   if (parts.length > 1 && (/Etym:|^(?:v|n|a|adv|prep|conj|interj|pron)\.\s*/i.test(parts[0]) || (/^imp\.$|^p\.\s*p\.$/i.test(parts[0]) && !/^of\b/i.test(parts[1])))) {
     parts = parts.slice(1);
   }
-  // Merge standalone short sense/domain/grammar headers like "1. (Anat.)" or "archaic" with the next paragraph.
-  let first = parts[0] || '';
-  if (parts.length > 1 && (/^(?:\d+\.\s*)?(?:\([^)]{1,28}\)\s*\.?\s*)$/.test(first) || /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?)$/i.test(first))) {
-    first = `${first} ${parts[1]}`;
-  }
   // If no double-newline split the etymology from the definition, strip the leading POS + Etym: [...] header cleanly.
   if (rawParts.length === 1) {
+    let first = parts[0] || '';
     const afterEtym = first.replace(/^(?:[a-z.,&\s]{1,40})?(?:\[[^\]]*\]\s*)?Etym:\s*\[[^\]]*\]\s*/i, '');
     if (afterEtym && afterEtym !== first) first = afterEtym;
     else first = first.replace(/^(?:v\.\s*t\.\s*&\s*i|v\.\s*t|v\.\s*i|n|a|adv|prep|conj|pron|interj)\.(?:\s*(?:&\s*(?:adv|conj|prep|n|v|a)\.))?\s+/i, '');
+    parts = [first];
   }
-  // Take the definition line (before Webster's quotation lines on subsequent \n lines); join if line 1 is just a short grammar stub.
-  const lines = first.split('\n').map((l) => l.trim()).filter(Boolean);
-  let defLine = (lines[0] || '').replace(/^\d+\.\s*/, '');
-  if (lines.length > 1 && defLine.length <= 16 && /^(?:archaic|imp\.?|p\.\s*p\.?|pl\.?|\([^)]+\))$/i.test(defLine)) {
-    defLine = `${defLine} ${lines[1]}`;
+
+  let firstDef = '';
+  let livingDef = '';
+  for (let i = 0; i < parts.length; i++) {
+    if (/^Syn\./i.test(parts[i])) break;
+    const defLine = cleanWebsterPart(parts[i], parts[i + 1] || '');
+    if (!defLine) continue;
+    if (!firstDef) firstDef = defLine;
+    if (!OBS_MARK.test(defLine)) {
+      livingDef = defLine;
+      break;
+    }
+    if (!skipObsolete) break;
   }
-  if (!defLine) return null;
-  const tag = senseTag(defLine) || senseTag(text.slice(0, 120));
-  return { definition: defLine, pos, tag };
+  const chosen = skipObsolete && livingDef ? livingDef : firstDef;
+  if (!chosen) return null;
+  const obsolete = OBS_MARK.test(chosen);
+  const tag = senseTag(chosen) || (!skipObsolete ? senseTag(text.slice(0, 120)) : null);
+  return { definition: chosen, pos, tag, obsolete, skippedObsolete: Boolean(skipObsolete && livingDef && firstDef && livingDef !== firstDef) };
 }
 
 /** Picks the best Webster 1913 brief for an entry. When `strictPos` is true, only considers texts matching `wantPos`. */
-function websterBrief(texts, wantPos = null, strictPos = false) {
+function websterBrief(texts, wantPos = null, strictPos = false, { skipObsolete = false } = {}) {
   if (!texts?.length) return null;
   const matcher = wantPos && WB_POS_MATCH[wantPos];
   const ordered = matcher
     ? (strictPos ? texts.filter((t) => matcher.test(t.trim())) : [...texts.filter((t) => matcher.test(t.trim())), ...texts.filter((t) => !matcher.test(t.trim()))])
     : texts;
+  let fallbackObs = null;
   for (const t of ordered) {
-    const b = websterBriefFrom(t);
-    if (b?.definition) return b;
+    const b = websterBriefFrom(t, { skipObsolete });
+    if (!b?.definition) continue;
+    if (skipObsolete && b.obsolete) {
+      if (!fallbackObs) fallbackObs = b;
+      continue;
+    }
+    return b;
   }
-  return null;
+  return fallbackObs;
 }
 
 const STOP = new Set('a an the of to in on at by for with from as is are was were be been being or and not that which who whose it its this these those one any some such having made used into over under about naturally'.split(' '));
@@ -236,9 +266,67 @@ const SENSE_DOMAINS = [
     new Set('word words grammar ungrammatical language speech'.split(' '))],
 ];
 
-/** Promotes a sense in `senses` when nearby words or their field clearly match it and sense 0 has no match. */
-function matchSense(senses, word, before, after) {
+const TO_VERB_DEF = /\b(?:have in mind as a purpose|intend or have as a purpose|propose or intend|reach a decision|forget to do something|make believe with the intent to deceive)\b/i;
+const TO_VERB_EX = /\b(?:not |never )?to [a-z]{2,}\b/i;
+const THAT_CLAUSE_EX = /\b[a-z]{3,}\s+that\s+[a-z]{2,}\b/i;
+
+/** Promotes a verb sense when the grammatical complement after the verb clearly selects it
+ *  (to + verb, to + person, person + to + verb, person + that, that + clause, person object). */
+function matchVerbComplement(senses, after, hasPos) {
+  const frame = afterFrame(after, hasPos);
+  if (!frame || frame === 'thing') return false;
+
+  const score = (s) => {
+    const def = s.definition || '';
+    const exs = s.examples || [];
+    if (frame === 'to-verb') {
+      if (TO_VERB_DEF.test(def)) return 4;
+      if (/\b(?:intend|purpose|decide|resolve|remember|forget|fail|pretend|feign)\b/i.test(def) && exs.some((x) => TO_VERB_EX.test(x))) return 3;
+      if (exs.some((x) => TO_VERB_EX.test(x)) && !/\bproposal\b/i.test(def)) return 2;
+      return 0;
+    }
+    if (frame === 'to-person') {
+      if (/\bask \(someone\) to marry\b/i.test(def)) return 4;
+      if (/\bmarry\b/i.test(def) && exs.some((x) => /\bto\s+(?:the\s+|a\s+)?(?:man|woman|me|him|us|them|you)\b/i.test(x))) return 3;
+      return 0;
+    }
+    if (frame === 'person-to-verb') {
+      if (/\b(?:consent to, give permission|permit)\b/i.test(def) && exs.some((x) => /\b(?:me|him|us|them|you|son|daughter|someone)\s+to\s+[a-z]{2,}\b/i.test(x))) return 4;
+      return 0;
+    }
+    if (frame === 'person-that') {
+      if (/\b(?:emotional or cognitive impact|impress|convince|assure|inform)\b/i.test(def)) return 4;
+      return 0;
+    }
+    if (frame === 'that-clause') {
+      if (/\b(?:logical consequence|make mention of|judge or regard)\b/i.test(def)) return 4;
+      if (exs.some((x) => THAT_CLAUSE_EX.test(x))) return 3;
+      return 0;
+    }
+    if (frame === 'person') {
+      if (/\bintend to refer to\b/i.test(def)) return 4;
+      return 0;
+    }
+    return 0;
+  };
+
+  const scores = senses.map(score);
+  let bestIdx = 0;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
+  if (bestIdx > 0 && scores[bestIdx] > scores[0] && scores[bestIdx] >= 3) {
+    const [picked] = senses.splice(bestIdx, 1);
+    senses.unshift(picked);
+    return true;
+  }
+  return scores[0] >= 3;
+}
+
+/** Promotes a sense in `senses` when verb complement grammar, nearby words, or their field clearly match it. */
+function matchSense(senses, word, before, after, pos = null, hasPos = null) {
   if (!senses || senses.length <= 1) return false;
+  if (pos === 'verb' && after && hasPos && matchVerbComplement(senses, after, hasPos)) {
+    return true;
+  }
   const self = fold(word).replace(/'s$|s'$/, '');
   const cleanBefore = String(before || '').split(/[.!?;:\u2014\u2013\n]/).pop() || '';
   const cleanAfter = String(after || '').split(/[.!?;:\u2014\u2013\n]/)[0] || '';
@@ -456,9 +544,10 @@ export function lookup(spelled, opts = null) {
     }
   }
 
-  // Match nearby sentence words or domain clues to senses inside the chosen POS group (e.g. "hull" + "oceans", "replete with").
+  // Match verb complement grammar (to + verb, that + clause, to + person, etc.) or nearby sentence words/domain clues
+  // to senses inside the chosen POS group (e.g. "propose to write", "hull" + "oceans", "replete with").
   if (hasContext && ordered[0]?.groups?.[0]?.senses?.length > 1 && !ordered[0].compound) {
-    if (matchSense(ordered[0].groups[0].senses, spelled, before, after)) {
+    if (matchSense(ordered[0].groups[0].senses, spelled, before, after, ordered[0].groups[0].pos, hasPos)) {
       ordered[0].matchedSense = true;
     }
   }
@@ -489,9 +578,16 @@ export function lookup(spelled, opts = null) {
       const wantPos = wbEntry.word.toLowerCase() === primary.word.toLowerCase()
         ? (primary.matchedPos || primary.groups[0]?.pos || null)
         : null;
-      const wb = websterBrief(wbEntry.texts, wantPos, Boolean(wantPos));
-      const wnDef = primary.groups[0]?.senses?.[0]?.definition || '';
-      if (wb?.definition && differsFrom(wb.definition, wnDef)) {
+      // For books after 1700, never pull an obsolete [Obs.] 1913 sense when the dictionary already has a living sense
+      // for the same part of speech (keep explicit spelling pointers like "See Leech, a physician. [Obs.]").
+      const skipObsolete = year > 1700;
+      const wb = websterBrief(wbEntry.texts, wantPos, Boolean(wantPos), { skipObsolete });
+      const groupSenses = primary.groups[0]?.senses || [];
+      const wnDef = groupSenses[0]?.definition || '';
+      const isSpellingRef = Boolean(wb?.definition && /^see\s+[A-Z][a-z']+,\s*(?:a|an|the)\s+[a-z]{3,}/i.test(wb.definition));
+      const alreadyCovered = Boolean(wb?.definition && !isSpellingRef && (wb.skippedObsolete || primary.matchedSense) && groupSenses.slice(0, 5).some((s) => !differsFrom(wb.definition, s.definition)));
+      const dropObs = Boolean(skipObsolete && wb?.obsolete && !isSpellingRef && groupSenses.length > 0);
+      if (wb?.definition && !alreadyCovered && !dropObs && differsFrom(wb.definition, wnDef)) {
         const histRefs = refsIn(dict, [wb.definition], fold(primary.word));
         primary.historical = {
           definition: wb.definition,

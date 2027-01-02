@@ -20,7 +20,7 @@ async function pictures(name) {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
   try {
-    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady && window.graph?.picture && window.graph.resting());
     await page.waitForTimeout(300); // names that fade in
     const taken = how =>
