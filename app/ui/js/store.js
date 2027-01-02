@@ -227,6 +227,31 @@ export const store = {
     const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
     return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
   },
+  /** Pulls server state changed in another window or synced from another computer, keeping local unsent writes intact. */
+  async refresh() {
+    const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
+    const res = await api('GET', '/api/state').catch(() => null);
+    const next = res?.state;
+    if (!next || typeof next !== 'object' || Array.isArray(next)) return false;
+    let changed = false;
+    // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
+    const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
+    for (const [k, v] of Object.entries(next)) {
+      if (FORBIDDEN.has(k) || localBusy(k)) continue;
+      if (JSON.stringify(memory[k]) !== JSON.stringify(v)) {
+        memory[k] = v;
+        keySeq[k] = nextSeq();
+        changed = true;
+      }
+    }
+    for (const k of Object.keys(memory)) {
+      if (FORBIDDEN.has(k) || localBusy(k) || (k in next)) continue;
+      delete memory[k];
+      delete keySeq[k];
+      changed = true;
+    }
+    return changed;
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
@@ -237,8 +262,8 @@ export const store = {
   },
 };
 
-// The window closes: whatever is still waiting or in flight goes now, and outlives the page.
-if (typeof addEventListener === 'function') addEventListener('pagehide', () => {
+// The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
+const flushAll = () => {
   closing();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
@@ -248,4 +273,10 @@ if (typeof addEventListener === 'function') addEventListener('pagehide', () => {
     const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
     send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
   }
-});
+};
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', flushAll);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll();
+  });
+}

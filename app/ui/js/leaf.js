@@ -427,19 +427,52 @@ export function openLeaf(o = {}) {
 
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
     // 1. beside the choice in the margin when there is one,
-    // 2. otherwise over the facing page of a two-page spread,
+    // 2. otherwise over the facing page of a two-page spread (or an uncovered band when the choice spans both pages),
     // 3. otherwise over the part of the choice farthest from its beginning (bottom of the page),
     // always giving at least floorH (up to vhCap / boxH) with internal scrolling for longer answers.
     const tryFallback = () => {
+      const fitFallbackHeight = (cap) => {
+        const snapped = applyMaxHeight(cap, sc);
+        return Math.min(el.offsetHeight || naturalH, snapped);
+      };
+
+      const finishFallback = (side, x, y, ox, oy, fromY) => {
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.dataset.side = side;
+        el.style.setProperty('--lf-ox', ox);
+        el.style.setProperty('--lf-oy', oy);
+        el.style.setProperty('--lf-from-y', fromY);
+        chosenSide = side;
+        if (populated) sideLocked = true;
+        syncScrollFade();
+        return true;
+      };
+
+      const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
+      const otherPage = rawAnc?.otherPage || null;
+      const spansBoth = Boolean(isSpread && (otherPage || (anc.left < mid - gap && anc.right > mid + gap)));
+      const leftChoice = spansBoth
+        ? (otherPage ? (ancOnLeft ? anc : otherPage) : { left: anc.left, top: anc.top, right: mid - gap, bottom: anc.bottom })
+        : (ancOnLeft ? anc : null);
+      const rightChoice = spansBoth
+        ? (otherPage ? (ancOnLeft ? otherPage : anc) : { left: mid + gap, top: anc.top, right: anc.right, bottom: anc.bottom })
+        : (!ancOnLeft ? anc : null);
       const minMarginW = NARROW_MARGIN_W;
 
-      // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
+      // 1. Margin beside the choice (outer margin on a spread — either side if choice spans both pages — or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
       if (isSpread) {
-        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = anc.left - gap;
-        const r0 = anc.right + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
-        if (ancOnLeft && l1 - l0 >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
-        else if (!ancOnLeft && r1 - r0 >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = (leftChoice ? leftChoice.left : anc.left) - gap;
+        const r0 = (rightChoice ? rightChoice.right : anc.right) + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
+        const lW = l1 - l0, rW = r1 - r0;
+        if (spansBoth) {
+          if (Math.max(lW, rW) >= minMarginW) {
+            if (rW >= lW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+            else { mLeft = l0; mRight = l1; mSide = 'left'; }
+          }
+        } else if (ancOnLeft && lW >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
+        else if (!ancOnLeft && rW >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
       } else {
         const lW = anc.left - gap - vp.left;
         const rW = vp.right - (anc.right + gap);
@@ -452,65 +485,70 @@ export function openLeaf(o = {}) {
         const mw = Math.round(clamp(prefW, minMarginW, mRight - mLeft));
         el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
         el.style.width = mw + 'px';
-        const snapped = applyMaxHeight(fullCap, sc);
-        const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+        const actualH = fitFallbackHeight(fullCap);
+        const anchorTop = mSide === 'right' && rightChoice ? rightChoice.top : (leftChoice ? leftChoice.top : anc.top);
         const x = mSide === 'left' ? Math.round(mRight - mw) : Math.round(mLeft);
-        const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-        el.style.left = x + 'px';
-        el.style.top = y + 'px';
-        el.dataset.side = 'margin';
-        el.style.setProperty('--lf-ox', mSide === 'left' ? '100%' : '0%');
-        el.style.setProperty('--lf-oy', '0%');
-        el.style.setProperty('--lf-from-y', '-6px');
-        chosenSide = 'margin';
-        if (populated) sideLocked = true;
-        syncScrollFade();
-        return true;
+        const y = Math.round(clamp(anchorTop, box.top, Math.max(box.top, box.bottom - actualH)));
+        return finishFallback('margin', x, y, mSide === 'left' ? '100%' : '0%', '0%', '-6px');
       }
 
-      // 2. Facing page of a two-page spread
-      if (isSpread) {
+      // 2. Facing page of a two-page spread — or, when the choice spans both pages, any uncovered band on either page
+      if (isSpread && spansBoth) {
+        el.classList.remove('is-narrow');
+        const rightPageL = mid + EDGE, rightPageR = Math.min(vp.right, hRect.right - EDGE);
+        const leftPageL = Math.max(vp.left, hRect.left + EDGE), leftPageR = mid - EDGE;
+        const bands = [];
+        if (rightPageR - rightPageL >= MIN_W && rightChoice) {
+          const rBelow = clamp(box.bottom - (rightChoice.bottom + gap), 0, boxH);
+          const rAbove = clamp((rightChoice.top - gap) - box.top, 0, boxH);
+          if (rBelow > 0) bands.push({ room: rBelow, pL: rightPageL, pR: rightPageR, top: rightChoice.bottom + gap, bottom: box.bottom, anchor: rightChoice, below: true });
+          if (rAbove > 0) bands.push({ room: rAbove, pL: rightPageL, pR: rightPageR, top: box.top, bottom: rightChoice.top - gap, anchor: rightChoice, below: false });
+        }
+        if (leftPageR - leftPageL >= MIN_W && leftChoice) {
+          const lAbove = clamp((leftChoice.top - gap) - box.top, 0, boxH);
+          const lBelow = clamp(box.bottom - (leftChoice.bottom + gap), 0, boxH);
+          if (lAbove > 0) bands.push({ room: lAbove, pL: leftPageL, pR: leftPageR, top: box.top, bottom: leftChoice.top - gap, anchor: leftChoice, below: false });
+          if (lBelow > 0) bands.push({ room: lBelow, pL: leftPageL, pR: leftPageR, top: leftChoice.bottom + gap, bottom: box.bottom, anchor: leftChoice, below: true });
+        }
+        bands.sort((a, b) => b.room - a.room);
+        const best = bands[0];
+        if (best && best.room >= Math.min(needH, Math.round(180 * sc))) {
+          const bw = Math.round(clamp(prefW, Math.min(MIN_W, best.pR - best.pL), best.pR - best.pL));
+          el.style.width = bw + 'px';
+          const cap = Math.max(MIN_H, Math.min(vhCap, Math.floor(best.room)));
+          const actualH = fitFallbackHeight(cap);
+          const x = Math.round(clamp(best.anchor.left - Math.round(16 * sc), best.pL, Math.max(best.pL, best.pR - bw)));
+          const rawY = best.below ? best.top : best.bottom - actualH;
+          const y = Math.round(clamp(rawY, best.top, Math.max(best.top, best.bottom - actualH)));
+          return finishFallback('facing', x, y, '50%', best.below ? '0%' : '100%', best.below ? '-6px' : '6px');
+        }
+      } else if (isSpread) {
         el.classList.remove('is-narrow');
         const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
         const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
         if (fRight - fLeft >= MIN_W) {
           const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
           el.style.width = fw + 'px';
-          const snapped = applyMaxHeight(fullCap, sc);
-          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+          const actualH = fitFallbackHeight(fullCap);
           const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
           const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
           const y = Math.round(clamp(anc.top, box.top, Math.max(box.top, box.bottom - actualH)));
-          el.style.left = x + 'px';
-          el.style.top = y + 'px';
-          el.dataset.side = 'facing';
-          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
-          el.style.setProperty('--lf-oy', '0%');
-          el.style.setProperty('--lf-from-y', '-6px');
-          chosenSide = 'facing';
-          if (populated) sideLocked = true;
-          syncScrollFade();
-          return true;
+          return finishFallback('facing', x, y, ancOnLeft ? '0%' : '100%', '0%', '-6px');
         }
       }
 
-      // 3. Over the part of the choice farthest from its beginning (anchored to bottom of page, leaving the beginning visible)
+      // 3. Over the part of the choice farthest from its beginning (anchored to bottom of page)
       el.classList.remove('is-narrow');
-      const overCap = Math.max(MIN_H, Math.min(fullCap, Math.max(floorH, Math.floor(box.bottom - (anc.top + Math.round(48 * sc))))));
-      const snapped = applyMaxHeight(overCap, sc);
-      const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-      const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
+      const endChoice = spansBoth && rightChoice ? rightChoice : anc;
+      const endL = spansBoth && isSpread ? mid + EDGE : box.left;
+      const endR = spansBoth && isSpread ? Math.min(vp.right, hRect.right - EDGE) : box.right;
+      const ew = Math.round(clamp(w, Math.min(MIN_W, endR - endL), Math.max(MIN_W, endR - endL)));
+      el.style.width = ew + 'px';
+      const overCap = spansBoth ? fullCap : Math.max(MIN_H, Math.min(fullCap, Math.max(floorH, Math.floor(box.bottom - (anc.top + Math.round(48 * sc))))));
+      const actualH = fitFallbackHeight(overCap);
+      const x = Math.round(clamp(endChoice.left - Math.round(16 * sc), endL, Math.max(endL, endR - ew)));
       const y = Math.round(clamp(box.bottom - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
-      el.style.left = x + 'px';
-      el.style.top = y + 'px';
-      el.dataset.side = 'over-end';
-      el.style.setProperty('--lf-ox', '50%');
-      el.style.setProperty('--lf-oy', '100%');
-      el.style.setProperty('--lf-from-y', '8px');
-      chosenSide = 'over-end';
-      if (populated) sideLocked = true;
-      syncScrollFade();
-      return true;
+      return finishFallback('over-end', x, y, '50%', '100%', '8px');
     };
 
     const alreadyFallback = chosenSide === 'margin' || chosenSide === 'facing' || chosenSide === 'over-end';
@@ -556,6 +594,14 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
     syncScrollFade();
   }
+
+  function syncFallbackFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+  bodyEl.addEventListener('scroll', syncFallbackFade, { passive: true });
 
   // ---- dragging by the head ----
   let drag = null;

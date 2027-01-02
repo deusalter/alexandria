@@ -4,7 +4,7 @@
 import { DAYBOOK, openDaybook } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { importEpubApi, nav, waitForCondition } from './ui-harness.mjs';
 import { book, equal, liveChanges } from './helpers/live-changes.mjs';
 
 await liveChanges(async (t) => {
@@ -23,7 +23,7 @@ await liveChanges(async (t) => {
   });
 
   await check('a menu you have open stays open, and the shelf is drawn again after it', async () => {
-    const order = page.getByRole('button', { name: /^Order/ });
+    const order = await nav.isRailOpen(page) ? page.getByRole('button', { name: 'Add from' }) : page.getByRole('button', { name: /^Order/ });
     await order.click();
     await elsewhere(() => importEpubApi(srv.baseUrl, book('Low Water'), 'low.epub'));
     equal(await order.getAttribute('aria-expanded'), 'true', 'The menu');

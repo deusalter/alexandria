@@ -28,7 +28,19 @@ export function begin(host, { ctx, all }) {
     clearTimeout(rest); if (!c) { rest = setTimeout(drop, 90); return; }
     rest = setTimeout(() => {
       const box = root.getBoundingClientRect(), high = Math.min(root.clientHeight - 32 * ctx.scale(), 820 * ctx.scale(), root.clientWidth * .43 * TALL); drop(); if (high < 380) return;
-      held = sheet(c, page, (name) => `/api/manuscripts/${encodeURIComponent(m.id)}/pictures/${encodeURIComponent(name)}`); held.style.setProperty('--high', Math.floor(high) + 'px'); held.classList.add(x < box.left + root.clientWidth / 2 ? 'right' : 'left'); root.append(held); level(); let wide = 1; for (const l of held.querySelectorAll('p:not(.held-head, .held-picture)')) if (l.scrollWidth > l.clientWidth) { const { paddingLeft: a, paddingRight: b } = getComputedStyle(l), side = parseFloat(a) + parseFloat(b), over = (l.scrollWidth - side) / (l.clientWidth - side); if (l.matches('.held-name')) l.style.setProperty('--name-fit', (1 / over).toFixed(3)); else wide = Math.max(wide, over); } held.style.setProperty('--fit', (1 / wide).toFixed(3));   // in every typeface the longest line has room, and a long word of the title
+      held = sheet(c, page, (name) => `/api/manuscripts/${encodeURIComponent(m.id)}/pictures/${encodeURIComponent(name)}`); held.style.setProperty('--high', Math.floor(high) + 'px'); held.classList.add(x < box.left + root.clientWidth / 2 ? 'right' : 'left'); root.append(held); level();
+      let fit = 1;
+      for (let pass = 0; pass < 3; pass++) {
+        let wide = 1;
+        for (const l of held.querySelectorAll('p:not(.held-head, .held-picture)')) if (l.scrollWidth > l.clientWidth) {
+          const { paddingLeft: a, paddingRight: b } = getComputedStyle(l), side = parseFloat(a) + parseFloat(b), over = (l.scrollWidth - side) / (l.clientWidth - side);
+          if (l.matches('.held-name')) { const nf = (parseFloat(l.style.getPropertyValue('--name-fit')) || 1) / over; l.style.setProperty('--name-fit', (Math.floor(nf * 1000) / 1000).toFixed(3)); }
+          else wide = Math.max(wide, over);
+        }
+        if (wide <= 1) break;
+        fit = Math.floor((fit / wide) * 1000) / 1000;
+        held.style.setProperty('--fit', fit.toFixed(3));
+      }   // in every typeface the longest line has room, and a long word of the title
     }, held || now ? 0 : 160);
   }
   const row = (m, i) => {

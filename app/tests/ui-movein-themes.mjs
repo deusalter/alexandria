@@ -52,6 +52,7 @@ try {
 
   for (const theme of THEMES) {
     await runner.check(`${theme}: the years of a folder lie on nothing`, async () => {
+      await page.route('**/api/import/found*', r => r.fulfill({ json: { obsidian: [] } }));
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/movein`);
       await page.fill('.mv-where', vault);
       await page.keyboard.press('Enter');

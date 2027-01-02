@@ -262,8 +262,9 @@ try {
     await p.waitForSelector('.desk-beside:not([hidden]) .book .blk');
     await select(p, 't-moby-dick-1:2', 'insular');
     await p.waitForSelector('.desk-beside .selbar:not([hidden])');
-    await p.click('.desk-beside .selbar .sel-more');
-    await p.click('.desk-beside .selbar button:text-is("Look up")');
+    const lookBtn = p.locator('.desk-beside .selbar button:text-is("Look up")');
+    if (!(await lookBtn.isVisible())) await p.click('.desk-beside .selbar .sel-more');
+    await lookBtn.click();
     await p.waitForSelector(`${leaf} .lw-entry`);
 
     const box = await checkLeafBox(p, '.desk-beside');

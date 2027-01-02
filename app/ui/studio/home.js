@@ -1,5 +1,6 @@
 // Notes-only projects retain their folder view until a manuscript is started.
 import { dec, enc } from '../js/address.js';
+import { altKey } from '../js/commands.js';
 import { h, shape } from '../js/dom.js';
 import { folderTier, isOldPaper } from './living.js';
 import { planKeeper } from './plan-keeper.js';
@@ -259,7 +260,7 @@ export function mountFolderHome(host, route, ctx) {
   const onDocClick = (e) => { if (switcherOpen && !e.target?.closest?.('.sh-works')) { switcherOpen = false; renderAll(); } };
   const onKey = (e) => {
     if (dead || ctx.over?.(e)) return;
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); switcherOpen = !switcherOpen; renderAll(); if (switcherOpen) headerEl.querySelector('.sh-works-item')?.focus(); }
+    if (altKey(e) === 'p' && !e.shiftKey) { e.preventDefault(); switcherOpen = !switcherOpen; renderAll(); if (switcherOpen) headerEl.querySelector('.sh-works-item')?.focus(); }
     else if (e.key === 'Escape' && switcherOpen) { e.preventDefault(); switcherOpen = false; renderAll(); headerEl.querySelector('.sh-works-toggle')?.focus(); }
   };
   document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey);

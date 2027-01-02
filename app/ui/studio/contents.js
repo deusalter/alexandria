@@ -79,7 +79,7 @@ export function makeContents(o) {
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
-  const commit = () => { const all = [...written]; written.clear(); for (const x of all) x.dispatchEvent(new Event('change')); };
+  const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;

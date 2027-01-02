@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const tmpArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-speed-guard-'));
@@ -214,6 +214,7 @@ try {
     const places = ['reader', 'studio', 'human-memory', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
+        await nav.show(page);
         const sBefore = await getScriptMs();
         await page.locator(`#places a[href="#${surface}"]`).click();
         await page.waitForFunction(
@@ -246,7 +247,7 @@ try {
 
   await runner.check('search debounces typed keystrokes and renders bounded initial hits', async () => {
     const beforeSearch = requests.length;
-    await page.click('#to-search');
+    await nav.clickHead(page, '#to-search');
     const input = page.locator('#finder input[role="combobox"]');
     await input.waitFor({ state: 'visible', timeout: 5000 });
     // Dispatch 5 progressive input events in one browser turn (zero IPC gap) so CPU load

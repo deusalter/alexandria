@@ -19,7 +19,7 @@ import os from 'node:os';
 import { atomicWriteFile, ensureDir, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
-import { wordsIn } from '../../ui/studio/count.js';
+import { plain, wordsIn } from '../../ui/studio/count.js';
 import { PHRASE, makePool, sum, tally } from '../../ui/studio/tally.js';
 import { assertManuscriptId, listDirSafe, manuscriptDir, manuscriptVersionsDir, manuscriptVersionsTextDir } from './paths.mjs';
 import { SITTING_GAP_MS } from './versions.mjs';
@@ -253,7 +253,7 @@ async function fromVersions(archiveDir, msId, { began, empty, current, from }) {
         const x = a.get(n), y = b?.get(n); if (!last && (x?.textFile === y?.textFile || (y && seen.has(n + ' ' + y.textFile)))) continue;    // the same, or an earlier text put back
         const was = x ? await read(x) : '', is = last ? current.get(n) ?? '' : y ? await read(y) : ''; if (was === null || is === null) { whole = false; continue; } if (was !== is) parts.push([n, was, is]);
       }
-      const t = tally(parts.map((p) => p[1]), parts.map((p) => p[2])); told = { added: t.added, out: t.out, began: t.began, n: t.began ? parts.find((p) => p[2].includes(t.began))?.[0] ?? null : null };
+      const t = tally(parts.map((p) => p[1]), parts.map((p) => p[2])); const probe = t.began?.replace(/…$/, ''); told = { added: t.added, out: t.out, began: t.began, n: probe ? parts.find((p) => p[2].includes(probe) || plain(p[2]).includes(probe))?.[0] ?? null : null };
       if (key && whole) { if (between.size >= KEPT) between.clear(); between.set(key, told); }
     }
     if (told.added || told.out) sittings.push({ at: list[i].at, until: list[i + 1]?.at ?? null, ...told });

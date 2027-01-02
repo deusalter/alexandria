@@ -87,6 +87,19 @@ export function dialogue(act) {
     get,
   );
 
+  const syncState = () => {
+    const hasSaid = said.childElementCount > 0;
+    const isBare = !hasSaid && title.hidden;
+    el.classList.toggle('is-bare', isBare);
+    el.classList.toggle('has-said', hasSaid);
+    const leaf = el.closest('.dl-leaf');
+    if (leaf) {
+      leaf.classList.toggle('is-bare', isBare);
+      leaf.classList.toggle('has-said', hasSaid);
+    }
+  };
+  syncState();
+
   const running = () => now.turns.some(t => t.status === 'streaming');
   const fit = () => {
     line.style.height = 'auto';
@@ -468,6 +481,7 @@ export function dialogue(act) {
     title.hidden = !now.title;
     title.textContent = now.title || '';
     said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
+    syncState();
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
     // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
     const talked = have.filter(id => talking.includes(id));
