@@ -1,6 +1,7 @@
 // Book notes pane for the Studio left drawer: folder tree with lazy loading, pagination,
 // single search field, and one-click folder connection when a book has no notes yet.
 import { h } from '../reader/set.js';
+import { on } from '../js/bus.js';
 import { shape } from '../js/dom.js';
 import { folderTier, isOldPaper } from './living.js';
 
@@ -201,6 +202,8 @@ export function makeDrawerNotes(o) {
     if (o.isOpen?.() && !dead) { loadSummary(); if (query.trim()) loadPool(); }
   }
 
+  const stopNotes = on('notes:changed', () => refresh());
+
   return {
     el, search,
     ensure() { if (!loaded && !loading) loadSummary(); },
@@ -208,6 +211,6 @@ export function makeDrawerNotes(o) {
     hide() { active = false; el.hidden = true; },
     clearQuery() { if (!query) return false; query = ''; search.value = ''; render(); search.focus({ preventScroll: true }); return true; },
     refresh,
-    destroy() { dead = true; },
+    destroy() { dead = true; stopNotes(); },
   };
 }

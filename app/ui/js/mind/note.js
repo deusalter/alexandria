@@ -972,7 +972,7 @@ export async function note(P, at) {
     if (!pendingInlineBacklinks) return;
     const { backlinks, days } = pendingInlineBacklinks;
     pendingInlineBacklinks = null;
-    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null, P.beside?.day ? d => P.beside.day(d) : null));
   }
   const backCount = h('button', {
     type: 'button',
