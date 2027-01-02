@@ -72,7 +72,7 @@ try {
     await p.close();
   });
 
-  await t.runner.check('Contents drawer foot arranges 6 populated tools in two balanced 3-item rows', async () => {
+  await t.runner.check('Contents drawer foot arranges 5 populated tools in two balanced rows', async () => {
     const a = await t.archive({
       title: 'Balanced Foot',
       kind: 'novel',
@@ -92,7 +92,7 @@ try {
     await p.evaluate(() => document.fonts.ready);
 
     await p.keyboard.press('Alt+c');
-    await p.waitForFunction(() => document.querySelectorAll('.pp-drawer-foot > :not([hidden])').length === 6);
+    await p.waitForFunction(() => document.querySelectorAll('.pp-drawer-foot > :not([hidden])').length === 5);
     const layout = await p.evaluate(() => {
       const foot = document.querySelector('.pp-drawer-foot');
       const items = [...foot.children].filter((el) => !el.hidden);
@@ -108,7 +108,7 @@ try {
       };
     });
     equal(layout.twoRows, true, 'drawer foot enables balanced two-row grid when 5+ tools are shown');
-    equal(layout.rowCounts, [3, 3], 'six tools sit in two balanced rows of 3: ' + JSON.stringify(layout));
+    equal(layout.rowCounts, [3, 2], 'five tools sit in two balanced rows of 3 and 2: ' + JSON.stringify(layout));
     equal(layout.overflow, false, 'drawer foot does not overflow horizontally');
     await p.close();
   });

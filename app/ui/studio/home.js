@@ -8,7 +8,7 @@ import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './basics.js';
-import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex, replaceCitationsInText } from './cite-plain.js';
 import { pieces, spoken } from './inline.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -27,9 +27,9 @@ function foldIcon(folded) {
   return s;
 }
 
-/** Strip light Markdown syntax for sheet excerpts without inventing words. */
+/** Strip light Markdown syntax for sheet excerpts without inventing words, keeping readable citations. */
 function stripMarkdownInline(text) {
-  return spoken(String(text || ''))
+  return spoken(replaceCitationsInText(String(text || '')))
     .replace(/`/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -324,6 +324,9 @@ export function mountFolderHome(host, route, ctx) {
     allArchiveNotes = (notesRes?.notes || []).filter((n) => n.kind === 'markdown');
     studioProjects = projRes?.projects || [];
     renderAll();
+    if (!getCachedSourcesIndex()?.size && folderNotes().some((n) => String(n.opening || '').includes('@'))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead) renderAll(); });
+    }
   }
 
   const ready = load().catch(() => { if (!dead) root.replaceChildren(h('p', { class: 'desk-gone' }, 'This project folder could not be opened.')); });

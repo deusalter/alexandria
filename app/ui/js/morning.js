@@ -50,7 +50,8 @@ export const finished = s => ENDED.test(s);
 const partOf = (part, ...whole) => (part && !whole.some(w => w && part.localeCompare(w, undefined, { sensitivity: 'base' }) === 0) ? part : '');
 
 // ---------- the sentence you stopped writing at ----------
-/** Your words as they are read: notes and sources taken out, *italics* marked. at is a place in raw, or null. */
+const CITE_HEAD = /^\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/;
+/** Your words as they are read: footnotes taken out, citations kept whole for plain formatting, *italics* marked. at is a place in raw, or null. */
 export function runs(raw, at = null) {
   const out = [];
   let em = false;
@@ -58,7 +59,14 @@ export function runs(raw, at = null) {
   for (let i = 0, from = 0; ; i++) {
     if (i === at) { put(raw.slice(from, i)); out.push({ caret: true }); from = i; }
     if (i >= raw.length) { put(raw.slice(from)); return out; }
-    const skip = /^\[[\^@][^\]\n]*\]/.exec(raw.slice(i));
+    const skip = /^\[\^[^\]\n]*\]/.exec(raw.slice(i));
+    const cite = !skip && raw[i] === '[' && CITE_HEAD.exec(raw.slice(i));
+    if (cite) {
+      const long = cite[0].length;
+      if (at > i && at < i + long) at = i + long;
+      i += long - 1;
+      continue;
+    }
     const star = !skip && /^\*{1,3}/.exec(raw.slice(i, i + 3));
     if (!skip && !star) continue;
     const long = (skip || star)[0].length;
@@ -92,7 +100,7 @@ export function brokenAt(text, at) {
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
-const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs() leaves it out
+const ASIDE = /\[\^[^\]\n]*\]|\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/g; // a footnote or citation among the words: never cut inside one
 export const lengthOf = s => count(s.replace(ASIDE, ''));
 /** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
 const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))

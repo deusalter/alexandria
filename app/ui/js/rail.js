@@ -1983,19 +1983,12 @@ function drawStudioRail(host, seq) {
   if (isProjects) {
     releaseStudioDrawer();
     host.classList.remove('is-studio');
-    const projGroup = h('div', { class: 'rh-group rh-projects' },
-      h('h2', { class: 'rh-label' }, 'Projects'),
-      ...all.map(m =>
-        h('a', { href: `#studio/${m.id}/home`, class: 'rh-item', title: m.title || 'Untitled' },
-          h('span', { class: 'rh-name' }, m.title || 'Untitled'))),
+    // The page itself names every project, starts one and brings one in: the bar says only where you are.
+    const group = h('div', { class: 'rh-group' },
       h('a', { href: '#studio/projects', class: 'rh-item on', 'aria-current': 'page' }, h('span', { class: 'rh-name' }, 'All projects')),
+      h('a', { href: '#sources', class: 'rh-item' }, h('span', { class: 'rh-name' }, 'Sources')),
     );
-    const actsGroup = h('div', { class: 'rh-group' },
-      h('a', { href: '#studio/new', class: 'rh-item rh-sub' }, 'New project'),
-      h('a', { href: '#bring-in', class: 'rh-item rh-sub' }, 'Bring in'),
-      h('a', { href: '#sources', class: 'rh-item rh-sub' }, 'Sources'),
-    );
-    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, projGroup, actsGroup)]);
+    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, group)]);
     return;
   }
 
@@ -2218,10 +2211,22 @@ function drawStudioRail(host, seq) {
   const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
   sourcesLink.hidden = r.surface !== 'sources';
   questionsLink.hidden = r.surface !== 'questions';
+  const historyHref = `#studio/${ms.id}/history` + (isHome ? '?from=home' : '');
+  const historyLink = link('History', historyHref, r.surface === 'studio' && arg.endsWith('/history'));
+  historyLink.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
+    go(historyHref);
+  });
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
     word('People', 'people'),
     notesLink,
-    link('History', `#studio/${ms.id}/history` + (isHome ? '?from=home' : ''), r.surface === 'studio' && arg.endsWith('/history')),
+    historyLink,
     link('Export', '#export/' + ms.id, r.surface === 'export'),
     sourcesLink,
     questionsLink,

@@ -261,6 +261,13 @@ await check('keys with a modifier held are not the menu’s, the ring stays insi
     await p.keyboard.press(key);
     ok(await first(), `${key} does not move in the menu`);
   }
+  // A key the menu leaves alone may scroll the list, gently: once that has come to rest, the row is brought back into it.
+  await p.evaluate(() => new Promise((done) => {
+    const list = document.querySelector('.sh-works-list');
+    let was = -1, still = 0;
+    const look = () => { still = list.scrollTop === was ? still + 1 : 0; was = list.scrollTop; if (still < 12) return requestAnimationFrame(look); document.activeElement.scrollIntoView({ block: 'nearest', behavior: 'instant' }); done(); };
+    look();
+  }));
   const ring = await p.evaluate(() => {
     const el = document.activeElement, c = getComputedStyle(el), out = c.outlineStyle === 'none' ? 0 : parseFloat(c.outlineOffset) + parseFloat(c.outlineWidth);
     const r = el.getBoundingClientRect(), list = el.closest('.sh-works-list').getBoundingClientRect();

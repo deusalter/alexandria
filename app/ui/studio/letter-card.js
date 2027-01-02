@@ -33,7 +33,7 @@ export async function mountLetterCard(el, { id, chapters, chapter = null, onMark
     el.dataset.agent = l.cold ? 'stranger' : l.agent;
     el.classList.add('lt-card');
     el.replaceChildren(
-      h('p', { class: 'lt-who' }, !l.seen && l.state === 'done' ? h('i', { class: 'lt-new', role: 'img', 'aria-label': 'New' }) : null, busy ? `${name} · ${about}` : `${name} read ${about} · ${whenOf(l.ended || l.date)}`),
+      h('p', { class: 'lt-who' }, !l.seen && l.state === 'done' ? h('i', { class: 'lt-new', role: 'img', 'aria-label': 'New' }) : null, busy ? `${name}\u00a0· ${about}` : `${name} read ${about}\u00a0· ${whenOf(l.ended || l.date)}`),
       h('div', { class: 'lt-begins' }, words),
       h('p', { class: 'lt-ways' },
         h('button', { type: 'button', class: 'lt-read', onclick: () => go(to) }, busy ? 'Look on' : l.state === 'stopped' ? 'Open it' : 'Read the letter'),
