@@ -56,16 +56,16 @@ html[data-theme=lucubration][data-light=night] {
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Archivo", sans-serif;
 
-  --label-size: 13px;
+  --label-size: calc(13 * 0.0625rem);
   --label-case: none;
   --label-track: .09em;
 
-  --text-size: 20px;
+  --text-size: calc(20 * 0.0625rem);
   --leading: 1.62;
   --measure: 70ch;
   --margin-w: 300px;
   --gutter: 54px;
-  --title-size: 56px;
+  --title-size: calc(56 * 0.0625rem);
   --title-weight: 500;
   --title-style: normal;
 
@@ -978,10 +978,10 @@ html[data-theme=lucubration] #toast {
   html[data-theme=lucubration],
   html[data-theme=lucubration][data-light=night],
   html[data-theme=lucubration][data-light=day] {
-    --text-size: 19px;
+    --text-size: calc(19 * 0.0625rem);
     --margin-w: 244px;
     --gutter: 34px;
-    --title-size: 46px;
+    --title-size: calc(46 * 0.0625rem);
   }
   html[data-theme=lucubration] .where { padding: 20px 36px 0; }
   html[data-theme=lucubration] .luc-wick { right: 8px; height: 220px; }
@@ -1027,13 +1027,13 @@ html[data-theme=lucubration] #toast {
 
 /* ---------- Large monitors: every place grows with --ax-scale (1.167 at 1920, 1.5 at 2560) ---------- */
 @media (min-width: 100.0625em) {
-  html[data-theme=lucubration] .page.library { --title-size: calc(56px * var(--ax-scale, 1)); --label-size: calc(13px * var(--ax-scale, 1)); }
+  html[data-theme=lucubration] .page.library { --title-size: calc(56 * var(--u)); --label-size: calc(13 * var(--u)); }
 
   /* Your memory scale cleanly instead of sitting as small islands */
   html[data-theme=lucubration] .page.memory {
-    --title-size: calc(54px * var(--ax-scale, 1));
-    --label-size: calc(13px * var(--ax-scale, 1));
-    --text-size: calc(20px * var(--ax-scale, 1));
+    --title-size: calc(54 * var(--u));
+    --label-size: calc(13 * var(--u));
+    --text-size: calc(20 * var(--u));
   }
   html[data-theme=lucubration] .page.memory .where {
     padding: calc(26px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) 0;

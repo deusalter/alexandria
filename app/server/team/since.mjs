@@ -79,7 +79,7 @@ function found(text, { three, short, parts }) {
 
 /** Whether agents may read all of these still. */
 const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
-const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took|the writer has written over) )/;       // a line about earlier work, for which that work answers
+const TOLD = /^- (?:(?:you|[^:\n]+) saw in \[|(?:your|[^:\n]+’s) page \[note:|[^\n]*: (?:(?:your|[^:\n]+’s) (?:change|proposal) (?:stands|waits)|[^:\n]+ (?:changed|proposed) this|the writer (?:took|has written over)) )/;       // a line about earlier work, for which that work answers
 /**
  * reach: the novel as it is today; texts: Map(reference -> text) of what agents may read of it; list: what they are told of it as a whole; read(id): a piece of work.
  * -> { chapter(e), note(path): whether that is open; textOf(ref); open(b): whether that piece of work may go out again }.
@@ -146,7 +146,7 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
     // Both sides can appear in a signed comparison, including the words since taken back.
     for (const c of b.changes) {
       const now = await textOf(c.ref);
-      for (const part of [c.words, c.instead]) if (part) mine.push({ ref: c.ref, text: c.before + part + c.after, now });
+      for (const part of [c.words, c.instead]) if (part) mine.push({ ref: c.ref, text: (c.before || '') + part + (c.after || ''), now });
     }
     for (const p of b.pages) if (p.wrote && p.state === 'made') mine.push({ ref: `note:${p.path}`, text: p.wrote, now: await textOf(`note:${p.path}`) });
     const today = new Map(texts); for (const i of mine) if (i.now !== null) today.set(i.ref, i.now); const cut = [...today].map(([ref, t]) => pieces(ref, t)), now = counted(cut.flat().map((p) => p.mark).filter(Boolean)), then = counted(within.held || []);

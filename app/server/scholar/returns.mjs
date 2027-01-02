@@ -10,7 +10,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
-import { chapterFilesOf } from '../manuscripts/paths.mjs';
+import { chapterFilesOf, formatChapterId } from '../manuscripts/paths.mjs';
 import { answersIn } from './answers.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
@@ -675,7 +675,7 @@ async function loadManuscriptChapterContext(archiveDir, manuscriptId, chapterRef
 
   const chapters = await chapterFilesOf(archiveDir, manuscriptId, meta);
   const raw = String(chapterRef ?? '').trim();
-  let chosen = raw && chapters.find((c) => c.id === raw || c.id === `${manuscriptId}/${raw.padStart(2, '0')}` || (/^\d+$/.test(raw) && c.n === Number(raw)));
+  let chosen = raw && chapters.find((c) => c.id === raw || c.id === formatChapterId(manuscriptId, raw) || (/^\d+$/.test(raw) && c.n === Number(raw)));
   if (!chosen) {
     const edited = (Array.isArray(meta.chapters) ? meta.chapters : []).filter((c) => c && typeof c === 'object')
       .sort((x, y) => String(y.lastEdited || '').localeCompare(String(x.lastEdited || '')))[0];

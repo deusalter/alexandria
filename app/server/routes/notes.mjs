@@ -153,8 +153,9 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), partial: true });
-      const result = await (q ? inTurn(res, list) : list());
+      const namesOnly = parseBoolParam(query.get('names'), false);
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), namesOnly, partial: true });
+      const result = await (q ? inTurn(res, list, 'notes') : list());
       if (result) sendJson(res, 200, result);
     },
   },
@@ -269,6 +270,7 @@ export const routes = [
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
+          startClosed: Boolean(body.startClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
@@ -304,7 +306,7 @@ export const routes = [
           }
         }
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
-          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true || body.startClosed === true }), beside: true });
           return;
         }
         if (err && err.statusCode === 409 && err.conflict) {

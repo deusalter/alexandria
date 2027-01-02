@@ -49,7 +49,7 @@ import { bookAllowance } from '../memory/book-left-out.mjs';
 import { novelOfNote } from '../team/novel.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
-import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
+import { loadArchiveRefIndex, buildArchivePromptContext, sanitizeArrangeStateForLeftOut } from '../vocab/archive-index.mjs';
 import { unreadIn } from '../morning.mjs';
 import {
   AGENT_IDS,
@@ -163,9 +163,15 @@ export function makeGloss(paragraphs) {
 }
 
 export async function loadAnchorContextBlocks(archiveDir, anchor) {
-  if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
+  if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, workTitle: null, anchorLeftOutItem: null, blocks: [] };
   const gathered = await gatherContext(archiveDir, { mode: 'ask', anchor, filterPriorTurns: filterPriorTurnsForPrivacy });
-  return { workId: gathered.workId || null, title: gathered.title || null, blocks: gathered.blocks || [] };
+  return {
+    workId: gathered.workId || null,
+    title: gathered.title || null,
+    workTitle: gathered.bookTitle || gathered.manuscriptTitle || null,
+    anchorLeftOutItem: gathered.anchorLeftOutItem || null,
+    blocks: gathered.blocks || [],
+  };
 }
 
 export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
@@ -955,6 +961,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     listOutbound(archiveDir, { limit: 1000 }),
   ]);
   const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
+  const outboundIndexById = new Map(outboundRecords.map((r, i) => [r.id, i]));
 
   const matchLeftOut = async (rawRef, meta = {}) => {
     const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
@@ -1134,11 +1141,17 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
 
     // 2. Check any MCP tool reads made by this turn's agent while the turn was running.
+    //    `ownRec` is recorded before the agent starts, so any MCP read made during the turn
+    //    comes strictly after `ownRec` in the outbound ledger (never an earlier read from
+    //    before the turn began).
     if (!match && pt.by && pt.by !== 'you') {
-      const startMs = ownRec?.at ? Date.parse(ownRec.at) - 50 : (prevAtMs ? prevAtMs - 50 : 0);
+      const ownIdx = ownRec?.id ? outboundIndexById.get(ownRec.id) : undefined;
+      const startMs = ownRec?.at ? Date.parse(ownRec.at) : (prevAtMs ? prevAtMs - 50 : 0);
       const endMs = pt.at ? Date.parse(pt.at) + 50 : 0;
       if (startMs && endMs && endMs >= startMs) {
-        for (const rec of outboundRecords) {
+        for (let rIdx = 0; rIdx < outboundRecords.length; rIdx++) {
+          if (ownIdx !== undefined && rIdx >= ownIdx) break;
+          const rec = outboundRecords[rIdx];
           if (!rec || rec.agent !== pt.by || !String(rec.purpose || '').startsWith('mcp:')) continue;
           const recMs = Date.parse(rec.at || '');
           if (Number.isFinite(recMs) && recMs >= startMs && recMs <= endMs) {
@@ -2410,13 +2423,16 @@ export async function runConversationTurn(
       !isQuick &&
       (explainSpec ? (explainSpec.depth === 'brief' || !safeKnowsCtx.storyMatchesHorizon) : !safeKnowsCtx.storyMatchesHorizon)
     );
+    const promptSafeState = effectiveAllowRearrange
+      ? await sanitizeArrangeStateForLeftOut(resolvedArchiveDir, safeState)
+      : safeState;
     const question = {
       agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPrompt,
       contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack,
       priorTurns: useQuickContext ? priorTurnsForPrompt.slice(-2) : priorTurnsForPrompt,
       replyToTurn, askForCrux: useQuickContext ? false : askForCrux, allowRearrange: effectiveAllowRearrange,
       rearrangeDetail,
-      state: safeState, archiveContext, useMcp: effectiveUseMcp, wantStory,
+      state: promptSafeState, archiveContext, useMcp: effectiveUseMcp, wantStory,
     };
     const basePrompt = explainSpec
       ? buildExplainPrompt({
