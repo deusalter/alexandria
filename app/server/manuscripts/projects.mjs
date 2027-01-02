@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import { readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
 import { sentences } from '../../ui/desk/sentences.js';
-import { buildSourceIndex, replaceCitationsInText } from '../../ui/studio/cite-plain.js';
+import { buildSourceIndex, replaceCitationsInText } from '../../ui/js/cite-plain.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
 import { projectNotes } from '../notes/store.mjs';
@@ -321,7 +321,14 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null,
     }
     if (prose.trim()) proseByN.set(n, prose);
     rawProseByN.set(n, { ch, n, plan, w, prose, i });
-    if (prose.includes('@') || String(plan?.plan || '').includes('@') || String(ch.summary || '').includes('@')) anyCite = true;
+    if (
+      prose.includes('@') ||
+      String(plan?.plan || '').includes('@') ||
+      String(ch.summary || '').includes('@') ||
+      (plan?.scenes || []).some((s) => String(s || '').includes('@')) ||
+      (plan?.questions || []).some((q) => String(q || '').includes('@')) ||
+      (plan?.lines || []).some((l) => String(l || '').includes('@'))
+    ) anyCite = true;
     totalWords += w;
     const chDate = String(ch.lastEdited || '');
     const chMs = momentOf(chDate, chMtimeMs);

@@ -12,7 +12,7 @@ import { bookAllowance } from '../memory/book-left-out.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
 import { closedNow } from '../team/last-look.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
-import { closed, given, struck } from '../../ui/desk/withheld.js';
+import { closed, given, NOTES, placesOf, struck } from '../../ui/desk/withheld.js';
 import { lookAgain, ofChapter, PLANNED, restsOf, sameNumbers, together } from './rests.mjs';
 import { getPoetics, listLetters, MEANT } from './store.mjs';
 
@@ -21,9 +21,19 @@ const plain = (t) => String(t || '').replace(/\r\n?/g, '\n'), line = (s) => Stri
 const cut = (s, most) => { if (s.length <= most) return s; const at = s.lastIndexOf(' ', most); return s.slice(0, at > most / 2 ? at : most).replace(/[\uD800-\uDBFF]$/, '') + ' …'; };
 const AROUND = 6000, EARLIER = 7000, BEFORE = 5000, TAIL = 1400, TURNED_DOWN = 8;
 
+/** A text with what stays with you struck out and everything else in its place, also where two halves of a mark come together when a note between them is gone. */
+function openIn(raw) {
+  const out = struck(raw).split('');
+  for (;;) {
+    const left = []; out.forEach((c, i) => { if (c !== '\0') left.push(i); });
+    const more = placesOf(left.map((i) => out[i]).join(''), NOTES);
+    if (!more.length) return out.join('');
+    for (const [from, to] of more) for (let i = from; i < to; i++) out[left[i]] = '\0';
+  }
+}
 /** The paragraphs of a chapter as they may go out: [{ from, to, text }], from and to in the text as it stands in the file. */
 export function paragraphsOf(raw) {
-  const open = struck(raw), out = [];
+  const open = openIn(raw), out = [];
   for (const m of open.matchAll(/[^\s\0][\s\S]*?(?=\n[ \t\0]*\n|$(?![\s\S]))/g)) {
     const text = closed(m[0]).trim();
     if (/[\p{L}\p{N}]/u.test(text)) out.push({ from: m.index, to: m.index + m[0].length, text });
@@ -36,7 +46,7 @@ export function paragraphsOf(raw) {
  * one piece. Looked for among what may be read: a place never holds a word of a note to yourself.
  */
 export function placeIn(raw, paragraph, quote) {
-  const part = struck(raw).slice(paragraph.from, paragraph.to);
+  const part = openIn(raw).slice(paragraph.from, paragraph.to);
   let i = part.indexOf(quote), n = quote.length;
   if (i < 0) { // a note to yourself stands inside it: as much as reads in one piece
     for (n = Math.min(quote.length - 1, 120); n > 12 && i < 0; n = Math.floor(n * 0.7)) { i = part.indexOf(quote.slice(0, n)); if (i >= 0) break; }
@@ -102,7 +112,7 @@ export async function gather(archiveDir, ms, about) {
   /** Only the editor and the doubter hear this. What rests on words that are closed by now is not in it. */
   async function told(letterId = null) {
     const [{ draft, allow, list, readable, text }, entries, letters, hits] = await Promise.all([look(archiveDir, ms), getPoetics(archiveDir, ms), listLetters(archiveDir, ms), closedNow(archiveDir, ms, [])]), ownLast = lookAgain(archiveDir, ms);
-    const today = list.filter(readable).map((c) => closed(struck(text(c)))), clean = (s) => !hits(s, today).size, plans = allow.mayGo('kind:plan', 'plan');
+    const today = list.filter(readable).map((c) => closed(openIn(text(c)))), clean = (s) => !hits(s, today).size, plans = allow.mayGo('kind:plan', 'plan');
     const used = new Set(); let planned = false;
     const mine = new Set(about.chapters), byN = new Map(list.map((c) => [c.n, { n: c.n, title: line(given(c.title)) }]));
     // One thing that a letter rests on closed since, and nothing of the letter goes out again (rests.mjs).
@@ -146,11 +156,22 @@ export async function gather(archiveDir, ms, about) {
       if (gone.length) since.push(...gone.map((t) => `Stood there then and is gone: ${t}`));
       if (diff.added) since.push(`${diff.added} paragraph${diff.added === 1 ? ' is' : 's are'} new.`);
     }
-    return { poetics: meant.join('\n'), around: placed, earlier: earlier.join('\n'), since: since.join('\n\n'),
+    return { poetics: meant.join('\n'), meantOf: together(entries.filter((e) => e.kind === MEANT && e.n && byN.has(e.n)).map((e) => ofChapter(ms, e.n)), planned ? [PLANNED] : []), around: placed, earlier: earlier.join('\n'), since: since.join('\n\n'),
       rests: together(list.filter(readable).map((c) => ofChapter(ms, c.n)), planned ? [PLANNED] : [], [...used].flatMap((l) => l.rests || [])) };
   }
-  /** Whether nothing in these words is closed to agents at this moment. */
-  const clean = async (s) => !(await closedNow(archiveDir, ms, []))(s).size;
+  /**
+   * Whether nothing in these words is closed to agents at this moment. pages: words of the chapters as they were when this was
+   * gathered, of which you may have put some into a note to yourself since. own: what you said yourself when it was closed already.
+   */
+  async function clean(said, { pages = '', own = [] } = {}) {
+    if ((await closedNow(archiveDir, ms, []))([said, pages].filter(Boolean).join('\n\n'), [], own).size) return false;
+    if (!pages) return true;
+    // A note of a single word is too little to be looked for everywhere. Here it counts when the word stands nowhere else any more.
+    const { list, readable, text } = await look(archiveDir, ms), words = (t) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], alone = list.flatMap((c) => placesOf(text(c)).map(([from, to]) => words(text(c).slice(from, to)))).filter((l) => l.length === 1).flat();
+    if (!alone.length) return true;
+    const sent = new Set(words(pages)), still = new Set(list.filter(readable).flatMap((c) => words(closed(openIn(text(c))))));
+    return !alone.some((w) => sent.has(w) && !still.has(w));
+  }
   return { title: line(given(draft.manuscript.title)), manuscript: draft.manuscript, chapters, paragraphs, told, clean };
 }
 

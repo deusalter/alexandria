@@ -175,6 +175,42 @@ try {
     await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]'); await p.click('.desk-dock >> text=Open again'); await p.waitForSelector('.desk-dock > .lt-near[data-state="open"]'); await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]');
     await p.keyboard.press('Escape'); await waitInPage(p, () => !document.querySelector('.desk-dock > .lt-near:not([hidden])') && document.querySelectorAll('.said-spot[data-sign]').length === 2, null, 'it is put away, and its sign with it'); unchanged(id); await p.context().close();
   });
+  await check('with less room every remark can be gone to, read and left by keys', async () => {
+    const { id, p, now } = await written('ms-keys', { width: 1280, height: 800 }), on = () => p.evaluate(() => { const e = document.activeElement; return e.dataset.of || e.closest('.lt-r')?.dataset.id || e.className; });
+    await p.focus('.lt-sheet'); const met = []; for (let i = 0; i < 14; i++) { await p.keyboard.press('Tab'); const at = await on(); if (/^r\d$/.test(at)) met.push(at); } equal(met, ['r1', 'r3', 'r2'], 'each has its stop, in the order of the page');
+    await p.focus('.lt-w[data-of="r1"]'); await p.keyboard.press('ArrowDown'); equal(await p.locator('.lt-r.is-open').evaluateAll((l) => l.map((e) => e.dataset.id)), ['r3'], 'on to the next from where you are'); await p.keyboard.press('Escape'); equal([await on(), await p.locator('.lt-r.is-open').count()], ['r3', 0], 'back at its words');
+    await p.keyboard.press('Enter'); await p.waitForSelector('.lt-r.is-open[data-id="r3"]'); await p.keyboard.press('Tab'); await p.keyboard.press('Tab'); await p.keyboard.press('Enter'); await p.waitForSelector('.lt-w[data-of="r3"][data-state="left"]'); equal((await now()).reading.remarks[2].state, 'left'); unchanged(id);
+    // Under the letter, in a narrow window, the pages can be gone to.
+    await p.setViewportSize({ width: 720, height: 800 }); await p.waitForSelector('.lt-body.is-single'); equal(await p.evaluate(() => { const b = document.querySelector('.lt-body'), s = document.querySelector('.lt-sheet'), l = document.querySelector('.lt-side'); b.scrollTop = b.scrollHeight; const r = [...document.querySelectorAll('.lt-text .sf-p')].at(-1).getBoundingClientRect(), box = b.getBoundingClientRect(); return [b.scrollTop > 200, r.top >= box.top && r.bottom <= box.bottom, l.getBoundingClientRect().bottom <= s.getBoundingClientRect().top + 1]; }), [true, true, true]); await p.context().close();
+  });
+  await check('with room the arrows go on from the remark you are at, and a moment of the stranger gives the place back', async () => {
+    const { id, letter, p } = await written('ms-arrows'); await p.focus('.lt-r[data-id="r1"] button'); await api('PATCH', `/api/manuscripts/${id}/letters/${letter}/remarks/r2`, { state: 'left' }); await p.waitForSelector('.lt-r[data-id="r2"][data-state="left"]'); ok(await p.evaluate(() => document.activeElement.closest('.lt-r')?.dataset.id === 'r1'), 'what another window did does not take your place away'); await p.focus('.lt-r[data-id="r3"] button'); await p.keyboard.press('ArrowDown'); equal(await p.locator('.lt-r.is-open').evaluateAll((l) => l.map((e) => e.dataset.id)), ['r2']); await p.keyboard.press('Escape');
+    await p.click('.lt-knot[data-felt="lost"]'); await p.waitForSelector('.lt-m.is-open'); await p.keyboard.press('Escape'); ok(await p.evaluate(() => document.activeElement.matches('.lt-knot[data-felt="lost"]')), 'at the knot again'); await p.context().close();
+  });
+  await check('what is done in another window is seen in this one', async () => {
+    const { id, letter, p, meant } = await written('ms-two'), at = `/api/manuscripts/${id}`; await p.click('.lt-tabs >> text=What it is after'); await p.waitForSelector('.lt-says.is-new'); await p.fill('.lt-says.is-new', 'Half a thought');
+    await api('POST', `${at}/poetics`, { says: 'Said over there.', n: 2 }); await p.waitForFunction(() => document.querySelector('.lt-says.is-new')?.matches(':focus')); await p.evaluate(() => document.activeElement.setSelectionRange(4, 4)); await p.waitForTimeout(0);
+    equal(await p.inputValue('.lt-says.is-new'), 'Half a thought'); await p.keyboard.press('End'); await p.keyboard.type(' whole'); await p.keyboard.press('Enter'); await p.focus('.lt-sheet'); await waitInPage(p, () => document.querySelectorAll('.lt-says[data-id]').length === 2, null, 'both are there');
+    equal((await meant()).map((e) => e.says), ['Said over there.', 'Half a thought whole'], 'each once'); await p.click('.lt-of >> text=The cart'); await waitInPage(p, () => /The cart/.test(document.querySelector('.lt-ch')?.textContent || ''), null, 'the chapter it was said of is shown');
+    // The card on the front page comes with the first letter and goes with the last.
+    const f = await open(`${id}/home`); await api('DELETE', `${at}/letters/${letter}`); await waitInPage(f, () => !document.querySelector('.sf-letter.lt-card') && document.querySelector('.sf-have-read'), null, 'no letter, no card', 20000);
+    await api('POST', `${at}/letters`, { agent: 'claude', about: { chapters: [1] } }); await waitInPage(f, () => document.querySelector('.sf-letter.lt-card')?.getClientRects().length && !document.querySelector('.sf-have-read'), null, 'the first one is there', 20000);
+    await waitInPage(f, () => { const c = document.querySelector('.page.studio-front canvas'), s = getComputedStyle(document.querySelector('.page.studio-front')), one = document.createElement('canvas').getContext('2d'); if (!c?.width) return false; one.fillStyle = s.getPropertyValue('--v-claude').trim() || s.getPropertyValue('--p-claude').trim(); one.fillRect(0, 0, 1, 1); const [r, g, b] = one.getImageData(0, 0, 1, 1).data, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === r && d[i + 1] === g && d[i + 2] === b && d[i + 3] === 255) n++; return n > 20; }, null, 'what was said has its place in the strip, in the colour of who said it', 20000); await f.context().close(); await p.context().close();
+  });
+  await check('everything can be read in every look, by day and by night', async () => {
+    const { id, letter, p } = await written('ms-looks'), few = [];
+    for (const theme of (await api('GET', '/api/themes').catch(() => null))?.themes?.map((t) => t.id) || ['mordant', 'zwischenraum', 'proof', 'habitus', 'engine', 'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration']) for (const light of ['day', 'night']) for (const [at, wait, what] of [[`letters/${letter}`, '.lt-letter', '.lt-sheet .sf-p, .lt-sheet .lt-r-says, .lt-letter p, .lt-letter .lt-q, .lt-who, .lt-tabs a, .lt-ways button, .lt-answer'], ['home', '.sf-letter.lt-card', '.lt-who, .lt-begins p, .lt-begins .lt-q, .lt-ways button'], ['01', '.lt-r.lt-near', '.lt-near .lt-r-says']]) {
+      await p.goto(`${srv.baseUrl}/?theme=${theme}&light=${light}&nohint#studio/${id}/${at}`); await p.reload(); await p.waitForSelector(wait);
+      few.push(...(await p.evaluate((sel) => {
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), rgb = (v, under) => { c.clearRect(0, 0, 1, 1); if (under) { c.fillStyle = `rgb(${under})`; c.fillRect(0, 0, 1, 1); } c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
+        const light = ([r, g, b]) => { const f = (x) => ((x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const ground = (e) => { for (let x = e; x; x = x.parentElement) { const v = rgb(getComputedStyle(x).backgroundColor); if (v[3] > 200) return v.slice(0, 3); } return [255, 255, 255]; }, seen = new Map();
+        for (const e of document.querySelectorAll(sel)) { const g = ground(e), a = light(rgb(getComputedStyle(e).color, g)), b = light(g), r = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), name = e.className || e.tagName + ' in ' + e.parentElement.className; if (r < 4.5 && !seen.has(name)) seen.set(name, r.toFixed(1)); }
+        return [...seen].map(([n, r]) => `${n} ${r}`);
+      }, what)).map((s) => `${theme} ${light} ${at.slice(0, 4)}: ${s}`));
+    }
+    equal(few, []); await p.context().close();
+  });
   await check('the pages raised no errors', () => equal(errors, []));
 } finally {
   await browser.close(); resetConversationRunner(); await raw.close(); fs.rmSync(dir, { recursive: true, force: true });

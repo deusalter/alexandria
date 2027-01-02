@@ -18,8 +18,8 @@ export const routes = [
   route('POST', `${at}/:letter/say`, async (dir, { id, letter }, body) => ({ letter: await sayTo(dir, id, letter, body) }), 202),
   route('PATCH', `${at}/:letter/remarks/:remark`, async (dir, { id, letter, remark }, body) => ({ letter: await settleRemark(dir, id, letter, remark, body) })),
   route('DELETE', `${at}/:letter`, async (dir, { id, letter }) => {
-    if (isReading(dir, id, letter) || isTalking(dir, id, letter)) throw httpError(409, 'It is being written. Stop it first.');
-    await putLetterAway(dir, id, letter); return { ok: true };
+    await putLetterAway(dir, id, letter, () => { if (isReading(dir, id, letter) || isTalking(dir, id, letter)) throw httpError(409, 'It is being written. Stop it first.'); });
+    return { ok: true };
   }),
   route('GET', meant, async (dir, { id }) => ({ entries: await getPoetics(dir, id) })),
   route('POST', meant, async (dir, { id }, { says, n }) => ({ entry: await addMeant(dir, id, { says, n }) }), 201),
