@@ -19,11 +19,11 @@ import { storeVersionText } from '../manuscripts/versions.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { bookAllowance } from '../memory/book-left-out.mjs';
-import { closedNow, runsOf } from '../team/last-look.mjs';
+import { closedNow } from '../team/last-look.mjs';
 import { settingsPending, SETTINGS_ARRIVING_MESSAGE } from '../sync/archive-meta.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
-import { gather, placeIn, standsNow, unquoted, versionsOf, yoursIn } from './material.mjs';
+import { gather, placeIn, standsNow, versionsOf, yoursIn } from './material.mjs';
 import { inWords, measure } from './measure.mjs';
 import { checkPrompt, doubterPrompt, editorPrompt, letterPrompt, strangerPrompt } from './prompts.mjs';
 import { accountFrom, corrected, notInPages, readingFrom, settled } from './reading.mjs';
@@ -165,24 +165,27 @@ export async function goOnWithLetter(archiveDir, ms, id) {
  * what was made earlier, all looked at again by the rules of this moment; derived: what was made earlier, of these pages and of
  * versions and of what you said (yours), in which no words may stand that have been closed since. The pages are looked at in the same way, for you may have
  * gone on writing in them (shutIn in material.mjs). own: see ownWords.
+ * gave: what the agent is told that no list names by its words, [{ n, raw }]. That and the rules are kept word for word before it hears
+ * of them, for what it writes can give away what it was given, and the plan, the rule or the chapter may read differently by then.
+ * A passage of a book is not among it: the passage stands in the book, and rests names it.
  */
-export async function callFor(archiveDir, ms, id, { agent, model, ask: said = '', signal, chapters, rests = [], items = [], derived = '', versions = [], yours = [], quoted = [], own = [], shutIn, prompt, purpose = 'letter', rules = false }) {
+export async function callFor(archiveDir, ms, id, { agent, model, ask: said = '', signal, chapters, rests = [], items = [], derived = '', gave = [], versions = [], yours = [], own = [], shutIn, prompt, purpose = 'letter', rules = false }) {
   if (signal?.aborted) throw new Error('Stopped.');
   if (!await lookAgain(archiveDir, ms)([...chapters.map((c) => ofChapter(ms, c.n)), ...rests])) throw shut();
-  if ([...await shutIn({ said, made: derived, versions, yours, quoted })].some((k) => !own.includes(k))) throw shut();
   const sent = [...chapters.map((c) => ({ ref: c.ref, manuscriptId: ms, kind: 'chapter', title: c.title || `Chapter ${c.n}`, text: c.sent })), ...items];
   const seen = await previewOutbound(archiveDir, { agent, prompt: said, place: 'studio', contextItems: sent });
   if (seen.excluded?.length || !seen.allowed) { const why = seen.excluded?.[0]?.reason || seen.blockedReason; throw why ? httpError(403, why) : shut(); }
   await assertAgentAllowedOnArchive(archiveDir, agent);
   // What you chose as rules for work on this book also holds for whoever edits it. A stranger has none.
   const its = rules ? await projectRules(archiveDir, agent, { ref: ms }, prompt, said).catch(() => null) : null;
-  if (its?.items.length) await changeLetter(archiveDir, ms, id, (x) => { x.rests = allOf(restsOf(ms, x), its.items.map((i) => ofNote(i.ref))); });
+  const told = [...gave, ...(its?.text ? [{ n: 0, raw: its.text }] : [])].filter((t) => t.raw), heard = await Promise.all(told.map(async (t) => ({ n: t.n, textFile: (await storeVersionText(archiveDir, ms, t.n, t.raw)).textFile }))), held = (its?.items || []).map((i) => ofNote(i.ref));
+  if (heard.length) await changeLetter(archiveDir, ms, id, (x) => { x.heard = versionsOf({ heard: [...(x.heard || []), ...heard] }); if (held.length) x.rests = allOf(restsOf(ms, x), held); });
+  // The last look: everything that goes along is gathered by now.
+  if ([...await shutIn({ said, made: derived, versions: [...versions, ...heard], yours, also: its?.text ? [its.text] : [] })].some((k) => !own.includes(k)) || !await lookAgain(archiveDir, ms)(held)) throw shut();
   const out = await recordOutbound(archiveDir, { agent, purpose, place: 'studio', threadId: `${ms}/${id}`, items: [...(its?.items || []), ...sent, ...(derived ? [{ ref: `${id}:work`, kind: 'work', manuscriptId: ms, title: 'What was said about these pages', text: derived }] : [])], promptChars: prompt.length });
   const got = await streamAgentReply({ agent, ...(model && { model }), prompt, ...(its?.text && { rules: its }), typed: said, archiveDir, outboundId: out.id, signal, useMcp: false, leftOutWorkId: ms, timeoutMs: PATIENCE, onDelta: () => {} });
   if (signal?.aborted) throw new Error('Stopped.');
-  const text = typeof got === 'string' ? got : got?.text || '', rule = its?.text && runsOf(its.text), taken = rule ? [...runsOf(unquoted(text))].filter((k) => rule.has(k)) : [];
-  if (taken.length) await changeLetter(archiveDir, ms, id, (x) => { x.quoted = [...new Set([...(x.quoted || []), ...taken])]; });
-  return text;
+  return typeof got === 'string' ? got : got?.text || '';
 }
 
 /** Asked again once when what came back cannot be read. */
@@ -200,17 +203,17 @@ async function run(archiveDir, ms, id, signal) {
   // Written on since it was stopped, or something closed that it rests on: then the pages are read from the beginning, and nothing
   // that was made of them is used again.
   const revs = Object.fromEntries(chapters.map((c) => [c.n, c.rev]));
-  if (it.ask && [...await material.shutIn({ said: it.ask, only: true })].some((k) => !it.own?.includes(k))) throw httpError(409, SHUT);
+  if (it.ask && [...await material.shutIn({ said: it.ask, made: it.ask, versions: versionsOf(it), only: true })].some((k) => !it.own?.includes(k))) throw httpError(409, SHUT);
   if (!it.read || it.shut || chapters.some((c) => it.read[c.n]?.rev !== c.rev) || !sameNumbers(material.manuscript, it) || !await lookAgain(archiveDir, ms)(restsOf(ms, it))) {
     const read = {};
     for (const c of chapters) read[c.n] = { ...(await storeVersionText(archiveDir, ms, c.n, c.raw)), rev: revs[c.n], words: sum(paragraphs.filter((p) => p.chapter === c.n).map((p) => count(p.text))) };
-    it = await changeLetter(archiveDir, ms, id, (x) => { delete x.numbering; for (const k of ['shut', 'heard', 'quoted']) delete x[k]; Object.assign(x, { read, step: 'cold', made: 0, ...numbersOf(material.manuscript), rests: chapters.map((c) => ofChapter(ms, c.n)) }); delete x.took; });
+    it = await changeLetter(archiveDir, ms, id, (x) => { delete x.numbering; delete x.shut; delete x.heard; Object.assign(x, { read, step: 'cold', made: 0, ...numbersOf(material.manuscript), rests: chapters.map((c) => ofChapter(ms, c.n)) }); delete x.took; });
   }
   let took = it.took || {}, told = null;
   const keep = async (step, fn) => { it = await changeLetter(archiveDir, ms, id, (x) => { x.step = step; x.took ||= {}; fn?.(x); }); took = it.took; };
   const call = async (part, prompt, more = {}) => {
     const inIt = new Set(part.map((p) => p.chapter)), its = chapters.filter((c) => inIt.has(c.n)).map((c) => ({ ...c, sent: part.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') }));
-    const text = await callFor(archiveDir, ms, id, { agent, model, signal, chapters: its, versions: it.heard, yours: [...yoursIn(it), told?.poetics], quoted: it.quoted, shutIn: material.shutIn, own: it.own, prompt, rests: restsOf(ms, it), ...more });
+    const text = await callFor(archiveDir, ms, id, { agent, model, signal, chapters: its, gave: told?.gave, versions: it.heard, yours: yoursIn(it), shutIn: material.shutIn, own: it.own, prompt, rests: restsOf(ms, it), ...more });
     it = await changeLetter(archiveDir, ms, id, (x) => { x.made = (x.made || 0) + 1; });
     return text;
   };
@@ -279,7 +282,7 @@ function together(list) {
 
 /** One letter, its places looked up in the chapters as they are today. */
 export async function letterNow(archiveDir, ms, id) {
-  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took, own: _, heard: __, quoted: ___, shut: ____, ...out } = it;
+  const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id)), draft = await getDraft(archiveDir, ms), { took, own: _, heard: __, shut: ___, ...out } = it;
   if (out.talk) out.talk = out.talk.map(({ own: _, ...t }) => t);
   if (took?.moments && !out.moments) out.moments = took.moments; // while the others are still at it, what the stranger said can be read
   const text = (n) => draft.texts[formatChapterKey(n)]?.text, on = (x) => { const place = text(x.n) === undefined ? null : standsNow(text(x.n), x.place); return { ...x, place: place || x.place, there: Boolean(place) }; };

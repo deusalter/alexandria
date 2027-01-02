@@ -24,8 +24,6 @@ const numbers = (text) => Uint32Array.from(wordsOf(even(text.replace(/´/g, "'")
 const same = (a, b) => a.length === b.length && a.every((x, i) => b[i] === x), once = (all) => all.reduce((l, x) => (x.length && !l.some((y) => same(x, y)) ? [...l, x] : l), []);
 /** The words of a text in every way they can be compared: as it is written and as it reads, and what stands in it beside its sentences. */
 function ways(text) { const { text: read, aside } = asRead(text); return { own: once([text, ...read].map(numbers)), aside: once(aside.map(numbers)) }; }
-/** Six words in a row, and every such six of a text, as signs. */
-export const runsOf = (text) => new Set(every(text).flatMap((l) => Array.from({ length: Math.max(0, l.length + 1 - RUN) }, (_, i) => key(l, i, RUN))));
 const every = (text) => { const { own, aside } = ways(text); return [...own, ...aside]; };
 const ENDS = /[.!?…。！？؟।\n]+/, LABELS = /[.!?…。！？؟।\n:;：；–—]+/;
 /** What is closed in a text: { long: [words], short: [words] }, the whole of it or your notes to yourself in it, and of these also each sentence. closely: footnotes too, and what stands behind a label of yours. */
