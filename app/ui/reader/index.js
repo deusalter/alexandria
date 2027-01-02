@@ -2566,7 +2566,7 @@ export function mount(host, route, ctx) {
     if (came) CSS.highlights.set('page-came', came);
     leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
     window.addEventListener('resize', onWinResize);
-    document.fonts?.addEventListener('loadingdone', fitFoot);
+    document.fonts?.addEventListener('loadingdone', onFontsLoaded);
     document.addEventListener('selectionchange', onSelClear);
     document.addEventListener('selectionchange', onSelCancel);
     document.addEventListener('pointerdown', onDocPointerDown, { capture: true });

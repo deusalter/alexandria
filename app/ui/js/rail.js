@@ -2152,7 +2152,7 @@ function drawStudioRail(host, seq) {
         const res = await api('PUT', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`, { folders: [folderPath] });
         const attached = res?.folders?.[0] || folderPath;
         linkedFolder = attached;
-        studioExtraCache.set(ms.id, { folders: res?.folders || [attached], at: Date.now() });
+        studioExtraCache.set(ms.id, { ...studioExtraCache.get(ms.id), folders: res?.folders || [attached], at: Date.now() });
         notesLink.href = '#human-memory/f/' + enc(attached);
         notesLink.title = attached;
         notesLink.removeAttribute('aria-expanded');
