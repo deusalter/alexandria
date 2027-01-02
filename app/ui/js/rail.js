@@ -783,6 +783,27 @@ function syncLibraryLeadButtons(hideButtons) {
   }
 }
 
+const CORNER_HOLD = '.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden])';
+
+function syncCornerQuiet() {
+  const corner = document.getElementById('rail-corner');
+  if (!corner) return;
+  const html = document.documentElement, body = document.body;
+  if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek === 'true') {
+    corner.classList.remove('is-quiet');
+    return;
+  }
+  const wantQuiet = body.classList.contains('writing')
+    || body.classList.contains('chrome-quiet')
+    || body.classList.contains('book-away')
+    || (body.classList.contains('quiet') && !document.querySelector('.reading-host:not(.away)'));
+  const held = wantQuiet && Boolean(
+    document.querySelector(CORNER_HOLD)
+    || document.activeElement?.closest?.('.note'),
+  );
+  corner.classList.toggle('is-quiet', wantQuiet && !held);
+}
+
 /** Syncs root attributes for left-bar mode, overlay, folded, and peek states. */
 export function syncRailState() {
   const html = document.documentElement;
@@ -817,6 +838,7 @@ export function syncRailState() {
     const here = document.getElementById('rail-here');
     if (here) here.hidden = true;
     updateFoldButton();
+  syncCornerQuiet();
     lastRouteHash = curHash;
     lastRouteSurface = curSurface;
     if (lastLayoutSig !== 'top') {
@@ -876,6 +898,7 @@ export function syncRailState() {
   const here = document.getElementById('rail-here');
   if (here) here.hidden = false;
   updateFoldButton();
+  syncCornerQuiet();
   const docked = !over && !folded;
   const handOver = !folded;
   if (state.route?.surface === 'human-memory') {
@@ -3296,6 +3319,9 @@ export function initRail() {
   };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  window.addEventListener('alexandria:rail-corner', syncCornerQuiet);
+  document.addEventListener('focusin', () => { if (document.documentElement.dataset.railFolded === 'true') syncCornerQuiet(); });
+  document.addEventListener('focusout', () => { if (document.documentElement.dataset.railFolded === 'true') requestAnimationFrame(syncCornerQuiet); });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
   on('search:open', () => { if (peeking) setPeek(false, { immediate: true }); });

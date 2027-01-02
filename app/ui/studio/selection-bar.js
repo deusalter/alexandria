@@ -103,8 +103,10 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
   function hide() {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
+    const wasOpen = !bar.hidden;
     bar.hidden = true;
     delete bar.dataset.place;
+    if (wasOpen) window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
   }
 
   // Visible text line rects (glyph bounds & block bounds), heading rects, and margin/panel obstacles.
@@ -159,7 +161,9 @@ export function selectionBar({ root, view, ask, note, say, enabled = () => true 
     if (selTop >= box.bottom || selBottom <= box.top) return hide();
 
     sync();
+    const wasHidden = bar.hidden;
     bar.hidden = false;
+    if (wasHidden) window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
     const width = bar.offsetWidth, height = bar.offsetHeight;
     if (!width || !height) return hide();
 

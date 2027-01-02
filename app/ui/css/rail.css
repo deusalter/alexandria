@@ -397,8 +397,7 @@ html[data-nav="left"][data-surface="studio"][data-rail-folded="true"]:not([data-
   display: none;
 }
 /* Pure paper while reading/writing quietly (folded & not peeking); visible whenever .read-foot is visible or anything is chosen, looked up, explained, asked, or noted. */
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .chrome-quiet, .book-away):not(:has(.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within),
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.quiet:not(:has(.reading-host:not(.away), .selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within) {
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-corner.is-quiet:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }

@@ -394,6 +394,7 @@ export function registerOverlay({
       const idx = stack.indexOf(entry);
       if (idx >= 0) stack.splice(idx, 1);
       stack.push(entry);
+      window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
     },
     close({ reason = 'program', restoreFocus: wantFocus, immediate = false, event = null } = {}) {
       const idx = stack.indexOf(entry);
@@ -412,6 +413,7 @@ export function registerOverlay({
           restoreFocus(cameFrom, { pageFocus: entry.pageFocus });
         }
       }
+      window.dispatchEvent(new CustomEvent('alexandria:rail-corner'));
       return true;
     },
     isOpen() {
@@ -419,7 +421,7 @@ export function registerOverlay({
     },
     destroy() {
       const idx = stack.indexOf(entry);
-      if (idx >= 0) stack.splice(idx, 1);
+      if (idx >= 0) { stack.splice(idx, 1); window.dispatchEvent(new CustomEvent('alexandria:rail-corner')); }
     },
   };
   return api;
