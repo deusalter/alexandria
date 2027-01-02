@@ -955,6 +955,7 @@ function leave(o, { soft = false } = {}) {
   if (stays && P && P.col.isConnected) {
     o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
     if (!P.items.left.includes(item)) P.items.left.push(item);
+    item.rise = undefined;
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
     item.whole = () => (o.id ? wholeGloss(o.id) : undefined);

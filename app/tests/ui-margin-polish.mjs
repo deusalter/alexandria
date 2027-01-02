@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UI test for margin polish (4a-4d):
-// - 4a: Explain in facing pages stands in the outer margin (>= 190px) or over the facing page (< 190px), never over the paragraph being read.
+// - 4a: Explain in facing pages stands in the outer margin (>= 340px) or over the facing page (< 340px), never over the paragraph or page being read.
 // - 4b: While a leaf stands in a margin, resting notes/glosses step aside (shift below above foot or fade aside) and return on close.
 // - 4c: Resting notes in scrolled reading end strictly above .read-foot.
 // - 4d: Peeking left bar in Full mode never overlaps .read-foot or .read-thread.
@@ -133,7 +133,44 @@ try {
     return true;
   }, idx);
 
-  await runner.check('4a & 4b: Proof night 1920x1080 facing pages — Explain stands in outer margin off prose, resting notes step aside and return on close', async () => {
+  await runner.check('4a & 4b: Proof night facing pages — Explain stands on facing page at 1920 (<340px margin) and in outer margin at 2560 (>=340px), where resting notes step aside and return on close', async () => {
+    const measureExplain = () => page.evaluate(() => {
+      const leaf = document.querySelector('.ex-leaf');
+      const lr = leaf.getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const words = [...document.querySelectorAll('.book .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const blk1 = document.querySelectorAll('.book [data-block]')[1]?.getBoundingClientRect();
+      const ownOnRight = Boolean(blk1 && (blk1.left + blk1.right) / 2 >= mid);
+      const ownWords = words.filter((r) => ((r.left + r.right) / 2 >= mid) === ownOnRight);
+      const coversWords = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      const coversOwnPage = ownWords.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      const marginItems = [...document.querySelectorAll('.book .margin > :is(.note, .gloss, .fnote, .ex-sign)')].filter((el) => !el.hidden);
+      const visibleOverlaps = marginItems.filter((el) => {
+        const cs = getComputedStyle(el);
+        if (parseFloat(cs.opacity) < 0.05 || cs.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1;
+      }).length;
+      const stepped = marginItems.filter((el) => el.classList.contains('leaf-aside') || el.classList.contains('leaf-shifted')).length;
+      const body = leaf.querySelector('.lf-body');
+      return {
+        side: leaf.dataset.side,
+        width: Math.round(lr.width),
+        coversWords,
+        coversOwnPage,
+        aboveFoot: !foot || foot.height <= 0 || lr.bottom <= foot.top + 1,
+        visibleOverlaps,
+        stepped,
+        scrolls: body.scrollHeight > body.clientHeight + 10,
+      };
+    });
+
+    // 1920x1080 facing pages (outer margin < 340px): Explain stands at readable width (340-420px) on the facing page, never over the page being read.
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night&nav=left#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
@@ -149,41 +186,36 @@ try {
     await page.click('.ex-leaf .ex-more');
     await page.waitForSelector('.ex-leaf .ex-turn[data-depth="more"] p');
 
-    const info = await page.evaluate(() => {
-      const leaf = document.querySelector('.ex-leaf');
-      const lr = leaf.getBoundingClientRect();
-      const col = document.querySelector('.book .column').getBoundingClientRect();
-      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
-      const words = [...document.querySelectorAll('.book .column [data-block]')]
-        .flatMap((b) => [...b.getClientRects()])
-        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
-      const coversWords = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
-      const marginItems = [...document.querySelectorAll('.book .margin > :is(.note, .gloss, .fnote, .ex-sign)')].filter((el) => !el.hidden);
-      const visibleOverlaps = marginItems.filter((el) => {
-        const cs = getComputedStyle(el);
-        if (parseFloat(cs.opacity) < 0.05 || cs.visibility === 'hidden') return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1;
-      }).length;
-      const stepped = marginItems.filter((el) => el.classList.contains('leaf-aside') || el.classList.contains('leaf-shifted')).length;
-      const body = leaf.querySelector('.lf-body');
-      return {
-        side: leaf.dataset.side,
-        width: Math.round(lr.width),
-        coversWords,
-        aboveFoot: !foot || foot.height <= 0 || lr.bottom <= foot.top + 1,
-        visibleOverlaps,
-        stepped,
-        scrolls: body.scrollHeight > body.clientHeight + 10,
-      };
-    });
-    assert.equal(info.side, 'margin', `1920 facing Explain must stand in outer margin: ${JSON.stringify(info)}`);
-    assert.ok(info.width >= 190, `Outer margin Explain must stay readable (>= 190px): ${JSON.stringify(info)}`);
-    assert.equal(info.coversWords, false, `Outer margin Explain must cover zero words: ${JSON.stringify(info)}`);
-    assert.equal(info.aboveFoot, true, `Explain must stay above .read-foot: ${JSON.stringify(info)}`);
-    assert.equal(info.visibleOverlaps, 0, `No resting margin note/gloss may visibly lie under the margin leaf: ${JSON.stringify(info)}`);
-    assert.ok(info.stepped > 0, `Resting items in that margin must step aside: ${JSON.stringify(info)}`);
-    assert.equal(info.scrolls, true, `Long More explanation must scroll inside .lf-body: ${JSON.stringify(info)}`);
+    const info1920 = await measureExplain();
+    assert.ok(['facing', 'clear'].includes(info1920.side), `1920 facing Explain (<340px margin) must stand on facing page: ${JSON.stringify(info1920)}`);
+    assert.ok(info1920.width >= 336 && info1920.width <= 424, `1920 facing Explain must stay 340-420px wide: ${JSON.stringify(info1920)}`);
+    assert.equal(info1920.coversOwnPage, false, `1920 facing Explain must cover zero words on the page being read: ${JSON.stringify(info1920)}`);
+    assert.equal(info1920.aboveFoot, true, `Explain must stay above .read-foot: ${JSON.stringify(info1920)}`);
+    assert.equal(info1920.visibleOverlaps, 0, `No resting margin item may visibly lie under the leaf: ${JSON.stringify(info1920)}`);
+    assert.equal(info1920.scrolls, true, `Long More explanation must scroll inside .lf-body: ${JSON.stringify(info1920)}`);
+
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ex-leaf', { state: 'detached' });
+
+    // 2560x1080 facing pages (outer margin >= 340px): Explain stands in the outer margin off both pages, and resting notes/glosses there step aside and return on close.
+    await page.setViewportSize({ width: 2560, height: 1080 });
+    await page.waitForSelector('.book.turned .margin.left > .note, .book.turned .margin.left > .gloss');
+    assert.equal(await selectInBlock(1), true);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-leaf .ex-turn p');
+    if (await page.locator('.ex-leaf .ex-more').count()) {
+      await page.click('.ex-leaf .ex-more');
+      await page.waitForSelector('.ex-leaf .ex-turn[data-depth="more"] p');
+    }
+
+    const info2560 = await measureExplain();
+    assert.equal(info2560.side, 'margin', `2560x1080 facing Explain (>=340px margin) must stand in outer margin: ${JSON.stringify(info2560)}`);
+    assert.ok(info2560.width >= 336 && info2560.width <= 424, `Outer margin Explain must stay 340-420px wide: ${JSON.stringify(info2560)}`);
+    assert.equal(info2560.coversWords, false, `Outer margin Explain must cover zero words: ${JSON.stringify(info2560)}`);
+    assert.equal(info2560.aboveFoot, true, `Outer margin Explain must stay above .read-foot: ${JSON.stringify(info2560)}`);
+    assert.equal(info2560.visibleOverlaps, 0, `No resting margin note/gloss may visibly lie under the margin leaf: ${JSON.stringify(info2560)}`);
+    assert.ok(info2560.stepped > 0, `Resting items in that margin must step aside: ${JSON.stringify(info2560)}`);
 
     // Closing restores all resting margin items cleanly.
     await page.keyboard.press('Escape');
@@ -237,7 +269,8 @@ try {
       const coversLeft = leftWords.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
       return { side: leaf.dataset.side, width: Math.round(lr.width), coversLeft, left: Math.round(lr.left), mid: Math.round(mid) };
     });
-    assert.equal(info.side, 'facing', `1280x800 Explain must land on facing page: ${JSON.stringify(info)}`);
+    assert.ok(['facing', 'clear'].includes(info.side), `1280x800 Explain must land on facing page or its free space: ${JSON.stringify(info)}`);
+    assert.ok(info.left >= info.mid - 2, `1280x800 Explain must stay on the facing page: ${JSON.stringify(info)}`);
     assert.ok(info.width >= 240, `Facing-page Explain must stay readable (>= 240px): ${JSON.stringify(info)}`);
     assert.equal(info.coversLeft, false, `Facing-page Explain must never cover left page being read: ${JSON.stringify(info)}`);
     await page.keyboard.press('Escape');
