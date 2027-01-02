@@ -208,7 +208,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -601,7 +601,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointerdown', onCoverPointer, { capture: true, passive: true });
   document.addEventListener('mousedown', onCoverPointer, { capture: true, passive: true });
   document.addEventListener('keydown', onCoverKey, { capture: true });
-  function toggle(what, by, more) {
+  function toggle(what, by, more, opts) {
     if (!view) return; asked = null; pendingKeys = [];
     const isCover = what === 'people' || what === 'versions' || what === 'days';
     if (isCover && !coverSpot && !people?.open && !versions?.open && !days?.open) {
@@ -614,7 +614,7 @@ export function mount(host, route, ctx) {
       later[what]().then(() => {
         if (!still(mine)) return;
         const queued = pendingKeys.splice(0);
-        toggle(what, by, more);
+        toggle(what, by, more, opts);
         flushPending(queued);
       }, () => {
         if (!still(mine)) return;
@@ -626,7 +626,10 @@ export function mount(host, route, ctx) {
     }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
     if (what === 'contents' && contents.embedded) { wake(); ctx.reveal?.(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
-    if (x.open && !more) return x.close();
+    if (x.open && !more) {
+      if (opts?.open) { wake(); x.el?.focus?.({ preventScroll: true }); return; }
+      return x.close();
+    }
     if (isCover) switchingCover = true;
     shut(x);
     switchingCover = false;
@@ -800,6 +803,13 @@ export function mount(host, route, ctx) {
       return false;
     }
     if (k === 'alt+arrowleft' && !optionWrites(e) && !history.state?.besideNote && goBack()) return true;
+    if (k === 'alt+o' || k === 'alt+j' || k === 'alt+v' || k === 'alt+s') {
+      const ownPanel = { 'alt+o': people, 'alt+j': days, 'alt+v': versions, 'alt+s': desk?.sources }[k];
+      const inOwnPanel = Boolean(ownPanel?.open && (ownPanel.el?.contains(e.target) || ownPanel.then?.contains(e.target)));
+      const menuUp = Boolean(e.target?.closest?.('.menu, [role="menu"]') || document.querySelector('.menu:not([hidden]), [role="menu"]:not([hidden])'));
+      if (menuUp) return false;
+      if (!inOwnPanel && e.target?.closest?.('input, textarea, select')) return false;
+    }
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back) || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   let tabbed = false; const onKey = (e) => { if (parked) return; tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
@@ -1109,7 +1119,7 @@ export function mount(host, route, ctx) {
   let drawerRef = null;
   const drawer = () => (contents ? (drawerRef ||= { el: contents.el, placeIn: (target) => contents.placeIn(target), setTab: (t, f) => contents.setTab(t, f), refreshNotes: () => contents.refreshNotes(), get open() { return contents.open; }, get embedded() { return contents.embedded; } }) : null);
   return {
-    ready, key, entitle, park, snapshotDraft, panel: (what) => toggle(what, buttons[what]), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
+    ready, key, entitle, park, snapshotDraft, panel: (what, opts) => toggle(what, buttons[what], undefined, opts), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     snapshot() { const s = view ? stateAt() : null; return s ? { state: s.state } : null; },
     show(r, opts = {}) {
       const fromTable = Boolean(opts?.fromTable);

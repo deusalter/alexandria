@@ -54,7 +54,7 @@ const legend = () => {
   const l = document.getElementById('legend');
   return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
 };
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect', 'open'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -679,6 +679,10 @@ export function hosted(g) {
     further: () => zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
     pan: m => void move(Number(m.dx) || 0, Number(m.dy) || 0),
+    open: m => {
+      if (!m.id || !where.has(m.id)) return false;
+      open(where.get(m.id));
+    },
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
