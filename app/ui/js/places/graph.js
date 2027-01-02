@@ -58,7 +58,8 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
+  const themeId = currentTheme().id;
+  const chosen = store.get('graph.of.' + themeId, null) ?? store.get('graph.' + themeId, null);
   return GRAPHS[chosen] ? chosen : 'atlas';
 }
 /** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
@@ -194,7 +195,18 @@ function wire(f, rec) {
   win.__axWired = true;
   forwardKeys(win);
   watchNames(doc, f);
-  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => {
+    emit('here', e);
+    if (what !== 'pointermove' && G.gid && G.gid !== 'atlas' && shadows.has(G.gid)) {
+      requestAnimationFrame(() => {
+        if (G.gid && G.gid !== 'atlas' && shadows.has(G.gid) && (state.about || askOpen() || G.api()?.away?.())) {
+          cancelShadow(G.gid);
+          old = true;
+          updateInFlight = false;
+        }
+      });
+    }
+  }, { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => {
     try { return !!f.contentDocument && [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length); }
@@ -318,6 +330,7 @@ window.addEventListener('message', ev => {
     else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
+    else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
     card.link(m.link);
@@ -667,7 +680,7 @@ function swapFrame(gid) {
   const g = GRAPHS[gid];
   const snapView = G.api()?.view?.() ?? null;
   const snapAway = Boolean(G.api()?.away?.());
-  const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+  const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
   const calm = reducedMotion();
   Object.assign(f.style, {
     opacity: '0',
@@ -716,7 +729,14 @@ async function finishShadow(sh) {
     cancelShadow(gid);
     return;
   }
+  if (state.about || askOpen() || G.api()?.away?.()) {
+    cancelShadow(gid);
+    old = true;
+    updateInFlight = false;
+    return;
+  }
   shadows.delete(gid);
+  delete sh.frame.dataset.shadow;
   G.frames[gid] = sh;
   G.frame = sh.frame;
   G.ready = true;
@@ -764,8 +784,8 @@ function flushChange() {
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
     return;
   }
-  // Older drawings (or a still-loading frame): defer while card/Ask is open, else soft double-buffered swap.
-  if (state.about || askOpen()) {
+  // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.
+  if (state.about || askOpen() || G.api()?.away?.()) {
     old = true;
     return;
   }

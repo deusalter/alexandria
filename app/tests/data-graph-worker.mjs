@@ -72,8 +72,8 @@ try {
   assert.equal(replies - before, 7, 'a fresh graph was returned on the second read');
   assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   // On the live path the worker hands back bytes. Pending requests must
-  // get a turn before the graph is decoded, before the first lookup for
-  // its openings, and between writing the two large JSON values.
+  // get a turn before the graph is decoded and before writing the corpus
+  // JSON, and the precomputed graph bytes are reused without re-stringifying.
   clear();
   const { parse, stringify } = JSON;
   const revision = idx.getRevision;
@@ -112,7 +112,7 @@ try {
     idx.getRevision = revision;
     Worker.prototype.emit = previous;
   }
-  assert.deepEqual(phases, [['decode', 1], ['openings', 2], ['graph', 2], ['corpus', 3]]);
+  assert.deepEqual(phases, [['decode', 1], ['openings', 1], ['corpus', 2]]);
   console.log('failed: 0');
 } finally {
   Worker.prototype.emit = emit;
