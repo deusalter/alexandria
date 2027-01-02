@@ -492,9 +492,12 @@ try {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library/${encodeURIComponent(walden.id)}/details`, { waitUntil: 'load' });
         await page.waitForTimeout(delayMs);
         await page.evaluate((cid) => { location.hash = `#reader/${encodeURIComponent(cid)}`; }, ch13.id);
+        // Opening late in chapter 13 with no prior counts finishes measuring all chapters (`complete === true`) and
+        // persists the exact counts to book-pages.json while holding chapter 13's displayed page (`certain` stays false
+        // until you turn or jump so the number does not jump under your eyes).
         await page.waitForFunction((cid) => {
           const P = window.AX?.state?.page;
-          return P?.id === cid && P.bookPages?.complete && P.bookPages?.certain && (!P._chunked || P._chunksComplete);
+          return P?.id === cid && P.bookPages?.complete && (!P._chunked || P._chunksComplete);
         }, ch13.id, { timeout: 60000 });
         await page.evaluate(() => window.AX.store.settled());
 

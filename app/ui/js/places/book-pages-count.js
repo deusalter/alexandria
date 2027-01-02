@@ -756,6 +756,7 @@ export function createBookPageModel(w) {
   }
 
   return {
+    workId: w?.id || '',
     key: countKey(w),
     chapters: entries,
     total,

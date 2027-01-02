@@ -689,9 +689,20 @@ try {
         lastRows = await readRows();
         return lastRows.some((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
       }, `Search ${wantGroup} result for "${query}" with ${chapterWord} page`, 10000);
-      // Allow any async cold chapter measurement triggered by visible rows (which loads page.css + fonts + measures in a private box) to finish.
-      await page.waitForFunction(() => Boolean(document.querySelector('link[href*="page.css"]')?.sheet) && document.querySelectorAll('.idle-measure').length === 0, null, { timeout: 10000 }).catch(() => {});
-      await page.waitForTimeout(350);
+      // Wait for any async cold chapter measurement triggered by Search's visible rows (loading page.css + fonts +
+      // hyphenator + measuring in a private box) to populate breaks before reading the settled Search row.
+      const wantChId = chapterWord === 'Alpha' ? r1Id : chapterWord === 'Beta' ? r2Id : r3Id;
+      await page.waitForFunction(async ({ wid, cid }) => {
+        const [{ createBookPageModel }, { measuredChapterMaps }] = await Promise.all([
+          import('/ui/js/places/book-pages-count.js'),
+          import('/ui/js/found-headings.js'),
+        ]);
+        const w = window.ALEXANDRIA?.get?.(wid);
+        if (!w) return false;
+        const m = createBookPageModel(w);
+        return Boolean(m?.cachedBreaks?.[cid] || measuredChapterMaps(m, cid));
+      }, { wid: rangeId, cid: wantChId }, { timeout: 15000 });
+      await page.waitForTimeout(150);
       lastRows = await readRows();
       const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
       await page.keyboard.press('Escape');

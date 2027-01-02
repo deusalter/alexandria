@@ -34,6 +34,7 @@ function trimCache(map) {
 }
 
 function workOf(pageModel, chId) {
+  if (pageModel?.workId) return A?.get?.(pageModel.workId) || null;
   const ch = chId ? A?.get?.(chId) : null;
   if (ch?.workId) return A.get(ch.workId) || null;
   const firstId = pageModel?.chapters?.[0]?.id;
