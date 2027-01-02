@@ -83,4 +83,5 @@ check('no user-visible string in app/ui writes plus-joined Ctrl+, Shift+, Alt+, 
   assert.deepEqual(bad, [], `Found inconsistent plus-joined shortcut strings in app/ui:\n${bad.join('\n')}`);
 });
 
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
