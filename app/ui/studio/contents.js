@@ -347,8 +347,16 @@ export function makeContents(o) {
     if (target) {
       embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
       openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
-      rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
+      rows = []; draw();
+      cancelAnimationFrame(postShowFrame);
+      postShowFrame = requestAnimationFrame(() => {
+        postShowFrame = 0;
+        if (dead || !open) return;
+        if (tab !== 'notes') rows[on]?.el.scrollIntoView({ block: 'center' });
+        o.noteDay(); probeTools(); notes.ensure();
+      });
     } else if (embedded) {
+      cancelAnimationFrame(postShowFrame); postShowFrame = 0;
       embedded = false; closeBtn.hidden = false; calm(el, { from: 'left' });
       openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }

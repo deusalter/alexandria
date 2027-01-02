@@ -134,6 +134,22 @@ const dirtyFolders = new Set();
 let dirtyDeep = false;
 const pendingRemoved = new Set(); // paths optimistically moved away or trashed until server settles
 const pendingAdded = new Map(); // folder -> Map<path, noteEntry> optimistically moved into folder
+const recentlyMoved = new Map(); // old path/folder -> timestamp (ms), prevents stray follow() 404 while route shifts
+export function markMovingAway(from) {
+  if (!from) return;
+  recentlyMoved.set(from, Date.now());
+}
+function isMovingAway(path) {
+  if (!path) return false;
+  if (pendingRemoved.has(path)) return true;
+  for (const m of moves) if (!m.over && m.from && newName(path, m) !== null) return true;
+  const now = Date.now();
+  for (const [from, at] of recentlyMoved) {
+    if (now - at > 5000) { recentlyMoved.delete(from); continue; }
+    if (newName(path, { from, to: '' }) !== null) return true;
+  }
+  return false;
+}
 
 function enqueueOp(fn) {
   pendingOps++;
@@ -345,7 +361,9 @@ on('elsewhere', ({ changes, own }) => {
   if (notes && !notes.length) return;
   firstFolder = null;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  const pathChanges = P?.path && notes ? notes.filter(c => !c.relPath || c.relPath === P.path) : null;
+  const onlyRemovedOwn = Boolean(own && pathChanges && pathChanges.length && pathChanges.every(c => c.relPath === P.path && c.action === 'removed'));
+  if (P?.path && (!pathChanges || pathChanges.length) && !onlyRemovedOwn && !isMovingAway(P.path)) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
@@ -1796,8 +1814,9 @@ let casts = null; const cast = () => import('./cast.js').then(m => (casts = m));
 async function move(from, to, isFolder) {
   const here = openPage, portraits = cast().catch(() => null);
   await openPage?.save?.(); // the last words go with it
+  markMovingAway(from);
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
-    one = { over: false };
+    one = { over: false, from, to };
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
   const done = await posted; await portraits;
@@ -1854,8 +1873,9 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
     for (let i = 0; i < completed.length; i++) {
       const it = completed[completed.length - 1 - i];
       const p = revPatches[i];
+      markMovingAway(it.to);
       const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
-        one = { over: false };
+        one = { over: false, from: it.to, to: it.from };
       one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
       moves.push(one);
       try {
@@ -1962,8 +1982,9 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       const it = plan[i], p = patches[i];
       const name = it.path.split('/').pop(),
         to = (dest ? dest + '/' : '') + name;
+      markMovingAway(it.path);
       const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
-        one = { over: false };
+        one = { over: false, from: it.path, to };
       one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
       moves.push(one);
       try {
