@@ -927,7 +927,11 @@ async function workOn(o, q, a) {
   try {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
     if (open !== o) return;
-    if (!preview.allowed) return draw(o, 'This answer is private.');
+    if (!preview.allowed) {
+      return draw(o, preview.leftOut
+        ? `${preview.leftOut.label || 'This'} is left out for this book.`
+        : 'This answer is private.');
+    }
     const typed = o.view.words;
     const draft = {
       agent: a.by, source,
@@ -935,6 +939,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;

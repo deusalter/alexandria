@@ -222,12 +222,14 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-w); }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 1; transition: none; }
-#graph-host[data-state=ready] .graph-veil { opacity: 0; transition: opacity .12s ease 0s; }
+#graph-host[data-state=ready] .graph-veil { opacity: 0; pointer-events: none; transition: opacity .12s ease 0s; }
 /* The picture it wears stands there until the graph itself does, and goes once that has come over it. */
 .gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 #graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition: opacity .2s ease .25s; }
 .easel { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 .gv-sketch { position: absolute; inset: 0; width: 100%; height: 100%; color: color-mix(in srgb, var(--ground-ink, var(--ink)) 62%, transparent); font-family: var(--f-display); }
+.gv-sketch .gv-hit { cursor: pointer; pointer-events: all; }
+.gv-sketch .gv-hit:hover, .gv-sketch .gv-hit.picked { color: var(--ground-ink, var(--ink)); }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
 #graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
 @keyframes gv-breathe { 50% { opacity: .14; } }

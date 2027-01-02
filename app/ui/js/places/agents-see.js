@@ -2,6 +2,7 @@
 import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { chapterNameAt } from '../found-headings.js';
 import { looseRef, sameName } from '../match.js';
 import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
@@ -61,7 +62,12 @@ function named(ref, label, vaults) {
   }
   const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
   if (/^[at]-/.test(ref)) {
-    const { book, title } = called({ ref }), says = label && label !== ref ? label : '', chapter = A.get(ref.split(':')[0])?.title, sort = kind === 'annotation' ? 'Note' : ref.includes(':') ? 'Passage' : 'Chapter';
+    const { book, title } = called({ ref }), says = label && label !== ref ? label : '';
+    const tid = kind === 'annotation' ? x?.textId : ref.split(':')[0];
+    const tObj = tid ? A.get(tid) : null, wObj = tObj?.workId ? A.get(tObj.workId) : (x?.workId ? A.get(x.workId) : null);
+    const blk = kind === 'annotation' ? x?.target : (ref.includes(':') ? ref : null);
+    const chapter = chapterNameAt(wObj, tid ? { textId: tid, block: blk } : null, tObj);
+    const sort = kind === 'annotation' ? 'Note' : ref.includes(':') ? 'Passage' : 'Chapter';
     return { ref, name: (kind === 'annotation' && (x.note || x.quote)) || (sort === 'Passage' && says) || chapter || says || title, under: book ? `${sort} in ${book}` : '' };
   }
   if (draftOf(ref)) return { ref, name: label || x?.title || 'Chapter ' + Number.parseInt(last(ref), 10), under: 'Chapter' + (draft?.title ? ' in ' + draft.title : '') };
