@@ -1893,13 +1893,12 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, alreadyQueued = false } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
 
-  await settleNotes(archiveDir);
-  return enqueueWrite(archiveDir, async () => {
+  const run = async () => {
     await finishMove(archiveDir, { letGo: true }); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
@@ -2365,6 +2364,50 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
+  };
+  if (alreadyQueued) return run();
+  await settleNotes(archiveDir);
+  return enqueueWrite(archiveDir, run);
+}
+
+/** Moves many notes or folders in a single write-lock batch, returning per-item results and failures. */
+export async function moveNotesBatch(archiveDir, rawItems, { updateLinks = true } = {}) {
+  if (!Array.isArray(rawItems) || !rawItems.length) {
+    throw httpError(400, 'At least one item to move is required.');
+  }
+  if (rawItems.length > 500) {
+    throw httpError(400, 'Too many items in one move.');
+  }
+  for (const it of rawItems) {
+    if (!it || typeof it.from !== 'string' || typeof it.to !== 'string') {
+      throw httpError(400, 'Each item requires "from" and "to" paths.');
+    }
+  }
+  await settleNotes(archiveDir);
+  return enqueueWrite(archiveDir, async () => {
+    const moved = [];
+    const failed = [];
+    for (const it of rawItems) {
+      const linkRevisions = new Map();
+      const undoId = typeof it.undoId === 'string' && it.undoId ? it.undoId : null;
+      try {
+        const res = await moveNoteOrFolder(archiveDir, it.from, it.to, {
+          updateLinks,
+          linkRevisions,
+          undoId,
+          alreadyQueued: true,
+        });
+        moved.push({ ...res, linkRevisions });
+      } catch (err) {
+        failed.push({
+          from: it.from,
+          to: it.to,
+          status: err?.statusCode || 500,
+          error: err?.message || 'Could not move.',
+        });
+      }
+    }
+    return { moved, failed };
   });
 }
 

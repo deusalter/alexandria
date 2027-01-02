@@ -16,6 +16,7 @@ import {
   saveAttachment,
   readAttachment,
   moveNoteOrFolder,
+  moveNotesBatch,
   trashPath,
   listTrash,
   restoreTrash,
@@ -362,6 +363,41 @@ export const routes = [
       ];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
+    },
+  },
+
+  // Batch move / Step back for multiple notes or folders in one request
+  {
+    method: 'POST',
+    path: '/api/notes/move-batch',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.items) || !body.items.length) {
+        throw httpError(400, 'An "items" array of { from, to } moves is required.');
+      }
+      const updateLinks = body.updateLinks !== false;
+      const batch = await moveNotesBatch(archiveDir, body.items, { updateLinks });
+      const { renamedInAsked } = await loadAsked();
+      const told = new Set();
+      let totalFollowed = 0;
+      const moved = [];
+      for (const item of batch.moved) {
+        const { linkRevisions, ...clean } = item;
+        await followRules(archiveDir, clean.moved.from, clean.moved.to, null, null, linkRevisions).catch(() => {});
+        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to).catch(() => {});
+        const followed = await refsFollow(archiveDir, clean.moved).catch(() => []);
+        totalFollowed += followed.length;
+        for (const p of followed) told.add(p);
+        if (clean.atlasFollowed) told.add('state.json');
+        for (const f of clean.updatedBeyond || []) told.add(f.path);
+        moved.push({ ...clean, ...(followed.length ? { followed: followed.length } : {}) });
+      }
+      if (told.size) await notifyArchiveChanged(archiveDir, [...told]).catch(() => {});
+      sendJson(res, 200, {
+        moved,
+        failed: batch.failed,
+        ...(totalFollowed ? { followed: totalFollowed } : {}),
+      });
     },
   },
 

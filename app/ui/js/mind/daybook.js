@@ -50,17 +50,23 @@ async function opened(id) {
   }
   return kept.get(id);
 }
-function write(k, text) {
+function write(k, text, opts) {
   k.text = text;
   k.keepaliveSent = null;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, patience(k), k);
+  if (opts?.immediate) {
+    k.immediate = true;
+    void send(k);
+  } else {
+    k.timer = setTimeout(send, patience(k), k);
+  }
 }
 async function send(k, opts = {}) {
   clearTimeout(k.timer);
   k.since = 0;
   if (k.busy || !unsaved(k)) return;
+  k.immediate = false;
   k.busy = true;
   let again = 0;
   const text = (k.sent = k.text);
@@ -85,7 +91,7 @@ async function send(k, opts = {}) {
   k.busy = false;
   if (!unsaved(k)) return;
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, again || 300, k);
+  k.timer = setTimeout(send, again || (k.immediate ? 0 : 300), k);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. The box
     stays under your hands; what the other file says is there once you leave it. */
@@ -499,7 +505,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t), complete: noteNames });
+    const s = sheet({ text: k.text, ctx, onChange: (t, opts) => write(k, t, opts), complete: noteNames });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -734,7 +740,7 @@ function writeToday(P, has) {
     all.querySelector('.md-edit')?.dispatchEvent(new InputEvent('input', { bubbles: true }));
   });
   /** What stands on the page of today now, to be kept. */
-  function wrote(text) {
+  function wrote(text, opts) {
     grew();
     if (!f.id && text === f.given) return void (f.text = '');
     f.text = text;
@@ -742,19 +748,20 @@ function writeToday(P, has) {
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
-      return write(kept.get(f.id), f.text);
+      return write(kept.get(f.id), f.text, opts);
     }
     clearTimeout(f.timer);
-    f.timer = setTimeout(begin, patience(f));
+    if (opts?.immediate) void begin();
+    else f.timer = setTimeout(begin, patience(f));
   }
   /** From a template on, and from the first link, today is read as it is written, as every other day is. It stays a page when you
       empty it, with every step to go back; only a template you take back, when nothing is before it, leaves the box and the names again. */
   function asPage(text) {
     let given = null, back = false; // what the template wrote, and whether a step back is under way
-    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
+    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: (now, opts) => {
       given ??= f.given;
       [f.cleared, f.given] = [!now, now && now === given ? given : null];
-      wrote(now);
+      wrote(now, opts);
       if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && s.atFirst() && toBox(s));
     } });
     s.el.addEventListener('keydown', e => {
