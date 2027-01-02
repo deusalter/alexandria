@@ -242,6 +242,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
   // An agent may be at work in these for minutes: what is written elsewhere meanwhile must not wait for it.
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
+  if (pathname.startsWith('/api/conversations/') && pathname.endsWith('/keep-note')) return ['summons', 'memory/notes'];
   if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
   if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
