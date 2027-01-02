@@ -899,7 +899,8 @@ export function mountFront(host, route, ctx) {
           g.globalAlpha = isNow || isFocusedCh ? 1 : 0.88;
           g.textBaseline = 'alphabetic';
           const numPad = Math.max(cw < 95 ? 14 : 18, numW + (cw < 95 ? 5 : 8));
-          const lines = wrapTitleLines(g, title, cw - numPad + Math.min(gap * 0.35, 6), 2);
+          const maxTitleW = i === n - 1 ? cw - numPad - 1 : cw - numPad + Math.min(gap * 0.25, 4);
+          const lines = wrapTitleLines(g, title, maxTitleW, 2);
           lines.forEach((ln, li) => g.fillText(ln, x + numPad, labelBaseY + li * (titlePx + 3.5)));
         }
       }
