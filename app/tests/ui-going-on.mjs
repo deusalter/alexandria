@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, waitForCondition, waitInPage } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, patient, waitForCondition, waitInPage } from './ui-harness.mjs';
 import { held } from './helpers/team.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { setAgentRunner } from '../server/arrange.mjs';
@@ -69,7 +69,7 @@ try {
     try { await fn(); } finally { await c.close(); }
   });
   const line = (q) => q.locator('.dl-line');
-  const ask = async (q, words, { direct = false } = {}) => { hold = held(); calls = []; if (direct) await q.keyboard.press('Alt+a'); else await q.click('#ask'); await line(q).waitFor(); await line(q).fill(words); await line(q).press('Enter'); await said(q, FIRST); return hold; };
+  const ask = async (q, words, { direct = false } = {}) => { hold = held(); calls = []; if (direct) await q.keyboard.press('Alt+a'); else await nav.clickHead(q, '#ask'); await line(q).waitFor(); await line(q).fill(words); await line(q).press('Enter'); await said(q, FIRST); return hold; };
 
   await check('loaded again while it is being said, the answer is there from where it is and goes on, beside the same words', async () => {
     p = await open(c, reader, page);
@@ -196,7 +196,7 @@ try {
     p = await open(c, reader, page);
     hold = held(); calls = [];
     const go = hold;
-    await p.click('#ask'); await p.locator('.dl-two').click(); await line(p).fill('What was measured?'); await line(p).press('Enter');
+    await nav.clickHead(p, '#ask'); await p.locator('.dl-two').click(); await line(p).fill('What was measured?'); await line(p).press('Enter');
     await waitForCondition(() => calls.length === 2, 'the two are not asked');
     await p.close();
     go.go();

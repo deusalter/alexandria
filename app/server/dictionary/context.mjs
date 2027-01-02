@@ -16,6 +16,7 @@ const TO_VERB = new Set(`want wants wanted wish wishes wished need needs needed 
 const TO_PREP_BEFORE = new Set(`went go goes gone came come comes walk walked walking run ran running return returned back down up over out off near close next from head headed get got brought bring took take sent send driven drove drive led lead carried carry moved move turned turn pointed point looked look listened listen spoke speak talked talk`.split(' '));
 const TO_DET_OBJ = new Set(`the a an my your his her its our their thy this that these those it him them us me you thee oneself himself herself themselves myself yourself`.split(' '));
 const TO_OBJ = new Set([...TO_DET_OBJ, ...`in out on off up down through with from by for away back forth together apart`.split(' ')]);
+const PERSON_OBJ = new Set(`me him her us them you thee whom someone somebody`.split(' '));
 const BE_AUX = new Set(`am is are was were be been being`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
@@ -82,9 +83,23 @@ export function inferPos(word, before, after, can, hasPos) {
   const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
   const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
 
-  // 2. Modals and auxiliaries ("I will ply", "they durst not consort").
+  // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including inverted questions
+  // ("What does this word mean in Greek?", "Did the captain propose a plan?").
   if (!hasComma && MODALS.has(prevBase) && can.has('verb')) {
     return { pos: 'verb', sure: true };
+  }
+  if (!hasComma && can.has('verb') && tokens.length >= 2 && !DET.has(prev) && !PREPS.has(prev) && !CONJ.has(prev)) {
+    const start = Math.max(0, tokens.length - 4);
+    for (let i = tokens.length - 2; i >= start; i--) {
+      if (MODALS.has(tokens[i])) {
+        const subj = tokens.slice(i + 1);
+        const looksSubject = subj.every((t) => DET.has(t) || PRON.has(t) || DEGREE.has(t) || MID_ADV.has(t) || hasPos(t, 'n') || hasPos(t, 'a'));
+        if (looksSubject && (hasPos(prev, 'n') || PRON.has(prev))) {
+          return { pos: 'verb', sure: true };
+        }
+        break;
+      }
+    }
   }
 
   // 3. Perfect auxiliary ("had victualled", "has cleaved").
@@ -163,4 +178,55 @@ export function isProgressiveBe(before) {
   const prev2 = tokens.at(-2) || '';
   const base = MID_ADV.has(prev) ? prev2 : prev;
   return BE_AUX.has(base);
+}
+
+/**
+ * Classifies the grammatical complement immediately after a verb:
+ *   'to-verb'        "propose to write an ode", "mean to offend you", "resolve not to go"
+ *   'to-person'      "propose to him in June", "propose to Elizabeth"
+ *   'person-to-verb' "allow you to see", "persuade him to stay"
+ *   'person-that'    "strike me that he was right"
+ *   'that-clause'    "observe that the wind has turned", "mean that we must..."
+ *   'person'         "I meant you when..."
+ *   'thing'          "propose a toast", "observe the Sabbath"
+ */
+export function afterFrame(after, hasPos) {
+  const raw = clean(after).trimStart();
+  if (!raw || /^[,.;:!?\u2014\u2013\n]/.test(raw)) return null;
+  const clause = raw.split(/[,.;:!?\u2014\u2013\n]/)[0].trim();
+  if (!clause) return null;
+  const words = clause.match(/[A-Za-z]+(?:'[A-Za-z]+)*/g) || [];
+  if (!words.length) return null;
+  const w0 = words[0].toLowerCase();
+  const w1 = (words[1] || '').toLowerCase();
+  const w2 = (words[2] || '').toLowerCase();
+
+  // "not to <verb>" / "never to <verb>"
+  if ((w0 === 'not' || w0 === 'never') && w1 === 'to' && w2 && !DET.has(w2) && !PERSON_OBJ.has(w2) && hasPos(w2, 'v')) {
+    return 'to-verb';
+  }
+  // "to + person" vs "to + verb"
+  if (w0 === 'to' && words[1]) {
+    if (PERSON_OBJ.has(w1) || (/^[A-Z][a-z]+$/.test(words[1]) && !CLOSED.has(w1))) return 'to-person';
+    if ((w1 === 'not' || w1 === 'never') && w2 && !DET.has(w2) && !PERSON_OBJ.has(w2) && hasPos(w2, 'v')) return 'to-verb';
+    if (!DET.has(w1) && hasPos(w1, 'v')) return 'to-verb';
+    return null;
+  }
+  // "that + clause" (followed by a word, not bare demonstrative "that.")
+  if (w0 === 'that' && words[1]) {
+    return 'that-clause';
+  }
+  // Person object ("me/him/us/them/you" or capitalized name) + "that" / "to <verb>" / bare person
+  const isPerson = PERSON_OBJ.has(w0) || (/^[A-Z][a-z]+$/.test(words[0]) && !CLOSED.has(w0));
+  if (isPerson) {
+    if (w1 === 'that' && words[2]) return 'person-that';
+    if (w1 === 'to' && w2 && !DET.has(w2) && !PERSON_OBJ.has(w2) && hasPos(w2, 'v')) return 'person-to-verb';
+    if ((w1 === 'not' || w1 === 'never') && w2 === 'to' && words[3] && hasPos(words[3].toLowerCase(), 'v')) return 'person-to-verb';
+    if (PERSON_OBJ.has(w0)) return 'person';
+  }
+  // Determiner + noun object ("a toast", "the Sabbath", "no harm")
+  if (DET.has(w0) && words[1] && !CLOSED.has(w1)) {
+    return 'thing';
+  }
+  return null;
 }

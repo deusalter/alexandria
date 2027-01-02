@@ -4,7 +4,7 @@ import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
 import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
-import { cleanExcerpt } from './table-plan.js';
+import { cleanExcerpt, renderFormattedInline } from './table-plan.js';
 import { nn, UNTITLED } from './text.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -238,12 +238,12 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
   const others = list.filter((p) => p.notesOnly || (p.id !== msId && p.chosenWorkId !== msId && !p.works?.some((w) => w.id === msId)));
   const myProj = list.find((p) => p.works?.some((w) => w.id === msId));
   const siblings = (myProj?.works || []).filter((w) => w.id !== msId).map((w) => ({
-    title: w.title || UNTITLED, words: w.words || 0, lastLine: (w.lastPage || []).at(-1) || '', href: `#studio/${w.id}/table`, isThought: !w.words,
+    title: w.title || UNTITLED, words: w.words || 0, lastLine: (w.lastPageFormatted || w.lastPage || []).at(-1) || '', href: `#studio/${w.id}/table`, isThought: !w.words,
   }));
   const cards = [
     ...siblings,
     ...others.map((p) => ({
-      title: p.title || UNTITLED, words: p.totalWords || 0, lastLine: (p.leadWork?.lastPage || []).at(-1) || '',
+      title: p.title || UNTITLED, words: p.totalWords || 0, lastLine: (p.leadWork?.lastPageFormatted || p.leadWork?.lastPage || []).at(-1) || '',
       href: p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/table`,
       isThought: Boolean(p.notesOnly || p.totalWords === 0),
     })),
@@ -262,7 +262,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
       'a',
       { class: `tb-proj-pile ${p.isThought ? 'is-slip' : 'is-paper'} ${p.isThought ? '' : `layers-${projectLayersOf(p.words)}`}`.trim(), href: p.href },
       h('span', { class: 'tb-proj-name' }, p.title),
-      p.lastLine ? h('span', { class: 'tb-proj-line' }, cleanExcerpt(p.lastLine, 92)) : null
+      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true })) : null
     )))
   );
 }

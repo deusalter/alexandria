@@ -114,7 +114,7 @@ const checks = [
     await p.waitForFunction(() => { const b = [...document.querySelectorAll('.thr .thr-act')].find((x) => x.textContent === 'Step back'), at = b?.getBoundingClientRect(), page = document.querySelector('.cm-scroller').getBoundingClientRect(); return at?.height && at.top > page.top && at.bottom < page.bottom; });
   }),
   () => check('stopped at once, and by itself nothing starts; in a narrow window it stands below the page', async () => {
-    const h = held(), a = await open({ wait: h.wait, w: 860 }), { p } = a; await a.choose('Ines could not', false); await p.keyboard.press('Alt+k'); await p.waitForSelector('.desk-dock .thr-asking .thr-with button'); await p.fill('.thr-ask', 'Go on.'); await p.press('.thr-ask', 'Enter'); await within(() => a.said.seen.length === 1, 'asked'); await p.click('.said-spot'); await a.press('.desk-dock .thr-act >> text=Stop'); await within(() => a.record().state === 'stopped', 'stopped'); h.go(); await new Promise((r) => setTimeout(r, 200)); equal(a.text(2), TWO, 'nothing changed'); equal(a.said.seen.length, 1, 'not asked again');
+    const h = held(), a = await open({ wait: h.wait, w: 860 }), { p } = a; await a.choose('Ines could not', false); await p.keyboard.press('Alt+k'); await p.waitForSelector('.desk-dock .thr-asking .thr-with button'); await p.fill('.thr-ask', 'Go on.'); await p.press('.thr-ask', 'Enter'); await within(() => a.said.seen.length === 1, 'asked'); await p.waitForSelector('.desk-dock .thr-act >> text=Stop'); await p.click('.said-spot'); await p.waitForSelector('.desk-dock .thr-act >> text=Stop', { state: 'hidden' }); await p.click('.said-spot'); await a.press('.desk-dock .thr-act >> text=Stop'); await within(() => a.record().state === 'stopped', 'stopped'); h.go(); await new Promise((r) => setTimeout(r, 200)); equal(a.text(2), TWO, 'nothing changed'); equal(a.said.seen.length, 1, 'not asked again');
   }),
   () => check('what it changed in your notes hangs from the thread with the words that went and the ones that came, and goes in or stays out as you say', async () => {
     const words = ['change note:The Salt Assize/People/Ines.md', 'words', 'I do not know yet.', 'instead', 'I know it by the summer.', 'why', 'Chapter 2 says so.'], a = await open({ answer: [...words, 'end'] }), { p } = a, ines = () => fs.readFileSync(a.note('People/Ines.md'), 'utf8'); await a.choose('Ines could not', false); await a.ask(); await p.waitForSelector('.thr-sheet'); equal(await p.textContent('.thr-sheet .thr-title'), 'Ines', 'which note'); ok((await p.textContent('.thr-sheet s')).includes('do not'), 'what went'); ok((await p.locator('.thr-sheet b').allTextContents()).join(' ').includes('summer'), 'what came'); ok(ines().includes('by the summer'), 'it is in the note');
@@ -159,6 +159,52 @@ const checks = [
   () => check('when nothing came, or not all of it, it is said', async () => {
     const a = await open({ answer: ['end'] }), { p } = a; await a.choose('Ines could not', false); await a.ask('Does it hold?'); await p.waitForSelector('.thr[data-state=done]'); equal(await p.textContent('.thr-body > .thr-notice'), 'Nothing came back.', 'nothing'); await p.hover('.thr'); await a.press('.thr-close'); await p.waitForSelector('.thr', { state: 'detached' });
     a.said.answer = [...COUNT, 'say', 'It holds because']; await a.ask('And why?'); await p.waitForSelector('.thr[data-state=done] .thr-notice'); equal(await p.textContent('.thr-body > .thr-notice'), 'The answer broke off. What came whole is here.', 'not all'); ok(a.text(1).includes('forty and six'), 'and what came is in');
+  }),
+  () => check('a tall multi-file card clears its bottom fade at the end so Beyond this chapter and Take this back stay legible above the foot', async () => {
+    const noteChange = ['change note:The Salt Assize/People/Ines.md', 'words', 'I do not know yet.', 'instead', 'I know it by the summer, and she keeps the brass astrolabe beside the ledger.', 'why', 'Chapter 2 says so.'];
+    const a = await open({
+      w: 1280,
+      h: 720,
+      answer: [
+        ...WHY,
+        ...COUNT,
+        ...noteChange,
+        'page People/Astrolabe Continuity',
+        '# Continuity\n\n' + 'Elena carries the brass astrolabe from Chapter 2 onward. '.repeat(14),
+        'say',
+        'Updated Chapters 1 and 2, revised the character note, and created a continuity note. '.repeat(3),
+        'end',
+      ],
+    }), { p } = a;
+    await a.choose('Ines could not', false);
+    await a.ask('Weave the brass astrolabe across this chapter.');
+    await p.waitForSelector('.thr-body.more');
+    await p.waitForSelector('.thr-further .thr-act');
+    const state = await p.evaluate(() => {
+      const body = document.querySelector('.thr-body.more');
+      const foot = document.querySelector('.thr-foot');
+      const overflows = body.scrollHeight > body.clientHeight + 2;
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const atEnd = body.classList.contains('end');
+      const mask = getComputedStyle(body).maskImage;
+      const takeBack = [...body.querySelectorAll('.thr-further .thr-act')].at(-1).getBoundingClientRect();
+      const footRect = foot.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      return {
+        overflows,
+        atEnd,
+        mask,
+        aboveFoot: takeBack.bottom <= footRect.top + 1 && takeBack.bottom <= bodyRect.bottom + 1,
+        takeBackHeight: takeBack.height,
+      };
+    });
+    ok(state.overflows, 'card overflows and scrolls');
+    ok(state.atEnd, 'scrolled to bottom sets .end');
+    ok(!state.mask.includes('to top') && !state.mask.includes('transparent)'), 'bottom fade clears at end: ' + state.mask);
+    ok(state.aboveFoot && state.takeBackHeight >= 16, 'Take this back stands clear above .thr-foot');
+    await a.press('.thr-further .thr-one:last-child .thr-act');
+    await within(() => fs.readFileSync(a.note('People/Ines.md'), 'utf8') === PAGE, 'taking back the last further change works');
   }),
 ];
 await run(checks);

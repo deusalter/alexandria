@@ -45,7 +45,7 @@ try {
     put('Tide/Short.md', 'Water. '.repeat(300) + '[[Middle]] [[Other]] [[Alone]]\n', 2); await page.waitForFunction(([n, was]) => +/scale\(([\d.]+)/.exec(document.querySelector(`.hb-colony g[data-at="${n}"]`)?.getAttribute('transform') || '')?.[1] > was * 1.1, [n, was], { timeout: 15000 });
     ok((await page.locator('a.fp-row b').allTextContents()).join() === rows.join(), 'the list is in another order'); ok(await drawn() > size, 'its links are not seen');
   });
-  await runner.check('a window too low for it has none, and it comes back with the room', async () => { await page.setViewportSize({ width: 1280, height: 330 }); await page.waitForFunction(() => !document.querySelector('.hb-colony g')); await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForSelector('.hb-colony g', { state: 'attached' }); });
+  await runner.check('a window too low for it has none, and it comes back with the room', async () => { await page.setViewportSize({ width: 1280, height: 250 }); await page.waitForFunction(() => !document.querySelector('.hb-colony g')); await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForSelector('.hb-colony g', { state: 'attached' }); });
   await runner.check('an answer that fails once is asked for again', async () => {
     let failed = 0; await page.route('**/api/notes/rows', (r) => (failed++ ? r.continue() : r.fulfill({ status: 500, json: { error: 'busy' } }))); await open(); await page.waitForSelector('.hb-colony g', { state: 'attached', timeout: 8000 }); ok(failed === 2, `asked ${failed} times`); await page.unroute('**/api/notes/rows');
   });

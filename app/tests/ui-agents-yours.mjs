@@ -5,6 +5,10 @@
 // - Everywhere else: only taken agents exist; 1 agent shows no chooser row; 0 agents leads to #settings/agents in one line;
 //   @handle ignores untaken agents; taking an agent away leaves its old answers signed as they were.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { installAgentPrograms } from './fixtures/agent-programs.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -259,6 +263,104 @@ try {
     await page.waitForSelector('.ag-use[data-agent="codex"]');
     assert.equal(await page.locator('.ag-use[data-agent="codex"]').getAttribute('aria-pressed'), 'false');
     assert.equal((await page.locator('.ag-use[data-agent="codex"]').textContent()).trim(), 'Add');
+  });
+
+  await runner.check('Reopening Settings -> Agents without reload asks fresh every time and discovers a newly installed stand-in agent', async () => {
+    const refreshHeaders = [];
+    let agentsNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: false, signedIn: false, version: null },
+      { id: 'antigravity', installed: false, signedIn: false, version: null },
+    ];
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', (r) => {
+      refreshHeaders.push(r.request().headers()['x-alexandria-refresh'] || '');
+      return r.fulfill({ json: agentsNow });
+    });
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', ['claude']);
+      window.AX?.store?.set('agents.seen', ['claude']);
+    });
+    await page.evaluate(() => window.AX.go('#settings/agents'));
+    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    assert.equal(await page.locator('.set-agent[data-agent="codex"]').isHidden(), true);
+    assert.equal(refreshHeaders.at(-1), '1', 'first open sends X-Alexandria-Refresh: 1');
+
+    // Leave Settings and install Codex while the app stays open (no page reload, within client TTL)
+    await page.evaluate(() => window.AX.go('#library'));
+    await page.waitForSelector('.lib-title, .shelf');
+    agentsNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: false, signedIn: false, version: null },
+    ];
+    await page.evaluate(() => window.AX.go('#settings/agents'));
+    await page.waitForSelector('.ag-use[data-agent="codex"]');
+    assert.equal(refreshHeaders.at(-1), '1', 'reopening Settings -> Agents sends X-Alexandria-Refresh: 1 again');
+    assert.equal((await page.locator('.ag-use[data-agent="codex"]').textContent()).trim(), 'Add');
+
+    // End-to-end against a real server with stand-in programs: installing Codex on disk appears on reopen
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ax-agents-refresh-'));
+    const env = installAgentPrograms(home, { only: ['claude'] });
+    const realSrv = await startRealServer({ env });
+    const realCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      await authenticateContext(realCtx, realSrv);
+      const rp = await realCtx.newPage();
+      rp.setDefaultTimeout(12000);
+      await rp.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings/agents`);
+      await rp.waitForSelector('.ag-use[data-agent="claude"]');
+      assert.equal(await rp.locator('.set-agent[data-agent="codex"]').isHidden(), true, 'only Claude Code installed at first');
+
+      await rp.evaluate(() => window.AX.go('#library'));
+      await rp.waitForSelector('.lib-title, .shelf, .nothing');
+      installAgentPrograms(home, { only: ['claude', 'codex'] });
+
+      await rp.evaluate(() => window.AX.go('#settings/agents'));
+      await rp.waitForSelector('.ag-use[data-agent="codex"]');
+      assert.equal((await rp.locator('.ag-use[data-agent="codex"]').textContent()).trim(), 'Add', 'newly installed Codex appears without reload or Add another');
+    } finally {
+      await realCtx.close();
+      await realSrv.stop();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  await runner.check('Starting from zero taken agents keeps the other installed agents visible after taking the first on the same visit', async () => {
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents', (r) => r.fulfill({ json: [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4' },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0' },
+      { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
+    ] }));
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', []);
+      window.AX?.store?.set('agents.seen', ['claude', 'codex', 'antigravity']);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'all agents visible when none are taken',
+    );
+    await page.locator('.ag-use[data-agent="claude"]').click();
+    assert.equal(await page.locator('.ag-use[data-agent="claude"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude', 'codex', 'antigravity'],
+      'taking the first agent does not hide the other installed agents during this visit',
+    );
+    // On a later visit, only the taken agent is shown beside Add another.
+    await open('library');
+    await page.waitForSelector('.lib-title, .shelf, .nothing');
+    await open('settings/agents');
+    await page.waitForSelector('.ag-use[data-agent="claude"]');
+    assert.deepEqual(
+      await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent)),
+      ['claude'],
+      'a later visit shows only the taken agent plus Add another',
+    );
   });
 
   await runner.check('No page errors occurred', () => {
