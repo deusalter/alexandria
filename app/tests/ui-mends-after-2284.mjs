@@ -88,11 +88,11 @@ try {
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load', timeout: 45000 });
   await page.waitForSelector('.page.library');
-  const firstChapter = await page.evaluate(() => {
-    const w = ALEXANDRIA.works.find(x => x.anchorTexts?.length);
-    return w?.anchorTexts?.[0] || null;
+  const firstWorkId = await page.evaluate(() => {
+    const w = ALEXANDRIA.works.find(x => !x.guide) || ALEXANDRIA.works[0];
+    return w?.id || null;
   });
-  assert.ok(firstChapter, 'expected a seeded chapter');
+  assert.ok(firstWorkId, 'expected a seeded work');
 
   // 1 & 2. Quick Ask @name failure + Retry passes on failed agent.
   await runner.check('Quick Ask: @name failure keeps Retry across leave/return and retries the failed agent', async () => {
@@ -113,31 +113,31 @@ try {
       }
     });
 
-    await goHash('#reader/' + firstChapter);
+    await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-line');
     await page.fill('.qk-line', '@codex What is the sounding depth?');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.qk-error:not([hidden])');
+    await page.waitForSelector('.qk-err:not([hidden])');
     assert.equal(calls.at(-1)?.agent, 'codex');
 
     // Leave to Library and come back -> Quick Ask must still show failure + Retry.
     await page.keyboard.press('Escape');
     await goHash('#library');
     await page.waitForSelector('.page.library');
-    await goHash('#reader/' + firstChapter);
+    await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-retry-draft');
-    const errText = await page.locator('.qk-error').textContent();
+    const errText = await page.locator('.qk-err').textContent();
     assert.ok(/timed out|failed/i.test(errText || ''), `expected failure message, got: ${errText}`);
 
     shouldFail = false;
     await page.locator('.qk-retry-draft').click();
-    await page.waitForFunction(() => document.querySelector('.qk-answer')?.textContent.includes('Answered by codex'));
+    await page.waitForFunction(() => document.querySelector('.qk-ans')?.textContent.includes('Answered by codex'));
     assert.equal(calls.at(-1)?.agent, 'codex', 'Quick Ask Retry must resend to @codex');
     assert.equal(calls.at(-1)?.prompt, 'What is the sounding depth?');
     await page.keyboard.press('Escape');
@@ -153,7 +153,7 @@ try {
     await page.waitForSelector('.qk-line');
     await page.fill('.qk-line', 'Check the ebb tide without handle?');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.qk-error:not([hidden])');
+    await page.waitForSelector('.qk-err:not([hidden])');
     assert.equal(calls.at(-1)?.agent, 'codex');
     await page.keyboard.press('Escape');
 
@@ -163,7 +163,7 @@ try {
     });
     await goHash('#library');
     await page.waitForSelector('.page.library');
-    await goHash('#reader/' + firstChapter);
+    await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('Shift+A');
@@ -171,7 +171,7 @@ try {
 
     shouldFail = false;
     await page.locator('.qk-retry-draft').click();
-    await page.waitForFunction(() => document.querySelector('.qk-answer')?.textContent.includes('Answered by codex'));
+    await page.waitForFunction(() => document.querySelector('.qk-ans')?.textContent.includes('Answered by codex'));
     assert.equal(calls.at(-1)?.agent, 'codex', 'Quick Ask Retry must preserve failed agent even after lastAgent changed');
     await page.keyboard.press('Escape');
     await page.unroute('**/api/summon');
@@ -180,44 +180,81 @@ try {
   // 3. Two agents fail on the same question -> leave -> return -> Retry asks both again.
   await runner.check('Ask: when both of two agents fail, Retry asks both again', async () => {
     const twoCalls = [];
+    let failTwo = true;
+    let twoSeq = 0;
     await page.route('**/api/summon', r => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Offline.' }) }));
     await page.route('**/api/two', async r => {
       const body = JSON.parse(r.request().postData() || '{}');
       twoCalls.push(body);
-      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversation: { id: 's-two-retry', two: body.agents, prompt: body.prompt } }) });
+      if (failTwo) {
+        await r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Both offline.' }) });
+      } else {
+        const id = 's-two-retry-' + (++twoSeq);
+        await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversation: { id, two: body.agents, prompt: body.prompt } }) });
+      }
+    });
+    await page.route('**/api/conversations/s-two-retry-*', r => {
+      const id = r.request().url().split('/').pop().split('?')[0];
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id, two: ['claude', 'codex'], prompt: 'Retry check', turns: [] }) });
     });
 
-    await goHash('#reader/' + firstChapter);
+    // Subcase A: "Both" fails /api/two -> leave -> return -> Retry calls /api/two with both agents.
+    await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('@');
-    await page.waitForSelector('.dlg .dl-line');
+    await page.waitForSelector('.dlg .dl-two');
+    await page.locator('.dlg .dl-two').click();
     await page.fill('.dlg .dl-line', 'Compare the two shoal warnings.');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.dl-failed');
+    await page.waitForSelector('.dlg .dl-notice:not([hidden])');
 
-    // Ask the second agent on the same question and let it fail too.
-    await page.locator('.dl-foot button', { hasText: /too/i }).first().click();
-    await page.waitForFunction(() => document.querySelectorAll('.dl-failed').length >= 2);
-
-    // Leave to Library and come back -> Retry must invoke /api/two with both agents.
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
     await goHash('#library');
     await page.waitForSelector('.page.library');
-    await goHash('#reader/' + firstChapter);
+    await goHash('#reader/' + firstWorkId);
+    await page.waitForSelector('.reader .column [data-block]');
+    await page.locator('.reader .column').first().focus();
+    await page.keyboard.press('@');
+    await page.waitForSelector('.dl-retry-draft');
+    failTwo = false;
+    await page.locator('.dl-retry-draft').click();
+    await page.waitForFunction(() => location.hash === '#two/s-two-retry-1');
+    assert.equal(twoCalls.length, 2, 'expected initial failed /api/two plus retried /api/two');
+    assert.deepEqual([...twoCalls[1].agents].sort(), ['claude', 'codex'], `expected both agents retried, got ${JSON.stringify(twoCalls[1])}`);
+    assert.equal(twoCalls[1].prompt, 'Compare the two shoal warnings.');
+
+    // Subcase B: Claude fails /api/summon, then "Ask Codex" also fails -> leave -> return -> Retry asks both via /api/two.
+    await goHash('#reader/' + firstWorkId);
+    await page.waitForSelector('.reader .column [data-block]');
+    await page.locator('.reader .column').first().focus();
+    await page.keyboard.press('@');
+    await page.waitForSelector('.dlg .dl-line');
+    await page.fill('.dlg .dl-line', 'Compare both tide tables.');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.dl-failed');
+    await page.locator('.dl-again button[data-agent="codex"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.dl-failed').length >= 2);
+
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await goHash('#library');
+    await page.waitForSelector('.page.library');
+    await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
     await page.locator('.reader .column').first().focus();
     await page.keyboard.press('@');
     await page.waitForSelector('.dl-retry-draft');
     await page.locator('.dl-retry-draft').click();
-    await page.waitForFunction(() => location.hash === '#two/s-two-retry');
-    assert.equal(twoCalls.length, 1, 'expected one /api/two call on Retry');
-    assert.deepEqual([...twoCalls[0].agents].sort(), ['claude', 'codex'], `expected both agents retried, got ${JSON.stringify(twoCalls[0])}`);
-    assert.equal(twoCalls[0].prompt, 'Compare the two shoal warnings.');
+    await page.waitForFunction(() => location.hash === '#two/s-two-retry-2');
+    assert.equal(twoCalls.length, 3, 'expected /api/two call on Retry after two single-agent failures');
+    assert.deepEqual([...twoCalls[2].agents].sort(), ['claude', 'codex'], `expected both agents retried, got ${JSON.stringify(twoCalls[2])}`);
+    assert.equal(twoCalls[2].prompt, 'Compare both tide tables.');
 
     await page.unroute('**/api/summon');
     await page.unroute('**/api/two');
+    await page.unroute('**/api/conversations/s-two-retry-*');
   });
 
   // 5 & 6. #2506 Later points: Shift+Tab from #rail-fold while peeking, and clearing openedFrom on non-Escape close.
@@ -268,20 +305,30 @@ try {
   });
 
   // 7. #2504 Later 1: Failed rename keeps focus on the original row, not the colliding row.
-  await runner.check('Notes: refused folder rename keeps focus on original row instead of colliding row', async () => {
+  await runner.check('Notes: refused folder and note renames keep focus on original row instead of colliding row', async () => {
     await goHash('#human-memory');
     await page.waitForSelector('.nc-tree a[data-id="Alder"]');
     const alder = page.locator('.nc-tree a[data-id="Alder"]');
     await alder.focus();
     await page.keyboard.press('F2');
-    await page.waitForSelector('.nc-edit input, .nc-row input');
-    const input = page.locator('.nc-col input:focus').first();
-    await input.fill('Birch');
+    await page.waitForSelector('input.nc-name');
+    await page.locator('input.nc-name').fill('Birch');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => !document.querySelector('.nc-col .nc-edit input, .nc-row input'));
+    await page.waitForSelector('input.nc-name', { state: 'detached' });
     await page.waitForFunction(() => document.activeElement?.matches?.('.nc-tree a[role="treeitem"]'));
-    const focusedId = await page.evaluate(() => document.activeElement?.dataset?.id || '');
-    assert.equal(focusedId, 'Alder', `refused rename moved focus to ${focusedId} instead of staying on Alder`);
+    const focusedDir = await page.evaluate(() => document.activeElement?.dataset?.id || '');
+    assert.equal(focusedDir, 'Alder', `refused folder rename moved focus to ${focusedDir} instead of staying on Alder`);
+
+    const noteRow = page.locator('.nc-tree a[data-id="WithLink.md"]');
+    await noteRow.focus();
+    await page.keyboard.press('F2');
+    await page.waitForSelector('input.nc-name');
+    await page.locator('input.nc-name').fill('PlainNote');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('input.nc-name', { state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.matches?.('.nc-tree a[role="treeitem"]'));
+    const focusedNote = await page.evaluate(() => document.activeElement?.dataset?.id || '');
+    assert.equal(focusedNote, 'WithLink.md', `refused note rename moved focus to ${focusedNote} instead of staying on WithLink.md`);
   });
 
   // 8. #2504 Later 2 & 3: Shift+Tab from .sheet-end does not skip inline links, and .sheet-end:focus-visible has no box-shadow halo.
