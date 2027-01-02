@@ -881,6 +881,7 @@ export function makeFlow(scroller, o) {
     // The opening takes whole lines, so facing pages keep one set of baselines; measure before compose mutates text nodes.
     evenHead(P);
     if (P.page.isConnected) compose(P, { defer: deferCompose, headOnly, center });
+    if (type.turned) P._needAfresh = true;
   }
   function evenHead(P, g = geo, isTurned = type.turned) {
     const head = P.col.querySelector('.text-head');
@@ -2606,9 +2607,15 @@ export function makeFlow(scroller, o) {
   // The browser may keep pages as they were laid for another size, with a first paragraph that went over whole: another height for a moment, and all are laid anew.
   function anew(P) {
     const prev = P._laidH;
+    const dirty = Boolean(P._needAfresh);
     P._laidH = geo.pageH;
-    if (!prev || prev === geo.pageH) return;
-    const y = P.col.style, was = y.height, x = P.col.scrollLeft; y.height = geo.pageH - geo.line + 'px'; P.col.getBoundingClientRect(); y.height = was; P.col.getBoundingClientRect(); P.col.scrollLeft = x;
+    P._needAfresh = false;
+    if (!dirty && (!prev || prev === geo.pageH)) return;
+    const y = P.col.style, x = P.col.scrollLeft;
+    y.display = 'none';
+    void P.col.offsetHeight;
+    y.display = '';
+    P.col.scrollLeft = x;
   }
   // A picture that just does not fit under the words before it would leave them alone on their page, and go over to the next. It is drawn
   // smaller where it keeps more than half its size by that. And it takes whole lines, so that those beside and under it stay level.
@@ -3933,6 +3940,29 @@ export function makeFlow(scroller, o) {
       col.style.width = '';
       col.style.height = mg.pageH + 'px';
     };
+    const afreshCol = () => {
+      col.style.display = 'none';
+      void col.offsetHeight;
+      col.style.display = '';
+    };
+    const needsFullLines = (c, isRtlNow) => {
+      if (wantBreaks) return true;
+      if (col.querySelector(':scope > .plate.sized')) return true;
+      let lastRect = null;
+      for (let k = col.children.length - 1; k >= 0; k--) {
+        const chEl = col.children[k];
+        if (chEl.classList.contains('blank')) continue;
+        const rs = chEl.getClientRects();
+        if (rs.length) { lastRect = rs[rs.length - 1]; break; }
+      }
+      if (!lastRect) return true;
+      const colTop = col.getBoundingClientRect().top;
+      const usedLines = (lastRect.bottom - colTop) / Math.max(1, mg.line);
+      const totalLines = mg.pageH / Math.max(1, mg.line);
+      const freeLines = totalLines - usedLines;
+      const band = Math.min(7, Math.max(3, Math.ceil(c * 0.25)));
+      return (c > 1 && usedLines <= band) || freeLines <= band;
+    };
     const abort = () => {
       if (gen) { try { gen.return(); } catch {} gen = null; }
       restoreCol();
@@ -3976,23 +4006,37 @@ export function makeFlow(scroller, o) {
           }
           placeVerse(M, mg);
           evenHead(M, mg, true);
+          afreshCol();
           const setting = type.edge === 'ragged' || rtl(M) ? '' : mg.letters + mg.measure;
-          if (setting && lines?.steps) {
-            const all = [...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
-            const pEls = prose(all);
-            M.setting = setting;
-            if (pEls.length) {
-              col.style.columnWidth = 'auto';
-              col.style.width = mg.measure + 'px';
-              col.style.height = 'auto';
-              gen = lines.steps(col, pEls, mg.letters + ',' + fontGen);
-              phase = 'lines';
-            } else {
-              phase = 'finish';
-            }
-          } else {
-            M.setting = '';
+          const pEls = setting && lines?.steps
+            ? prose([...M.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')))
+            : [];
+          if (!pEls.length) {
+            M.setting = setting || '';
             phase = 'finish';
+          } else {
+            // Fast pass without Knuth-Plass: if the last page ends well clear of both column boundaries,
+            // Knuth-Plass line balancing cannot change the chapter's total page count.
+            M.setting = '';
+            large(M);
+            filled(M, mg, () => {});
+            pictures(M, false, mg);
+            level(M, mg);
+            pictures(M, true, mg);
+            isRtl = rtl(M);
+            count = measureTotalCols(col, isRtl, mg);
+            if (!needsFullLines(count, isRtl)) {
+              phase = 'done';
+              return { done: true, count, exact: true, breaks: null };
+            }
+            M.setting = setting;
+            pageEl.classList.remove('close');
+            pageEl.style.removeProperty('--sink');
+            col.style.columnWidth = 'auto';
+            col.style.width = mg.measure + 'px';
+            col.style.height = 'auto';
+            gen = lines.steps(col, pEls, mg.letters + ',' + fontGen);
+            phase = 'lines';
           }
           if (over()) return { done: false };
         }
@@ -4002,6 +4046,7 @@ export function makeFlow(scroller, o) {
             if (n.done) {
               gen = null;
               restoreCol();
+              afreshCol();
               phase = 'finish';
               break;
             }

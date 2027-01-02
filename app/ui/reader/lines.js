@@ -143,7 +143,7 @@ export function makeLines() {
         if (missed) needRedo.push(idx);
       }
       if (want.size) {                                       // what is not known yet is measured in one go
-        const useShadow = Boolean((col.closest?.('.long-scroll') || isIdleMeasure) && document.body);
+        const useShadow = Boolean(col.closest?.('.long-scroll') && document.body);
         const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
         for (const [key, { chain: [el, ...chain], all }] of want) {
           const list = [...all];
