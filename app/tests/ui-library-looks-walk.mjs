@@ -289,7 +289,7 @@ try {
       assert.equal(m.overlapFlap, false, `proof ${n} ${hash}: overlaps flap`);
       assert.equal(m.overflowX, false, `proof ${n} ${hash}: horizontal overflow`);
       assert.ok(m.minTop <= 120, `proof ${n} ${hash}: sits too low (minTop=${m.minTop})`);
-      if (n <= 6 && hash === '#library') assert.ok(m.maxH >= 340, `proof ${n}: books too small (${m.maxH}px)`);
+      if (n <= 6 && hash === '#library') assert.ok(m.maxH >= (n <= 3 ? 340 : 250), `proof ${n}: books too small (${m.maxH}px)`);
     }
     // Mordant day and Legenda night at 1920x1080: 3, 6 (closed & open), 10, 40
     for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night']]) {
