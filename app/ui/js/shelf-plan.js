@@ -16,15 +16,18 @@ export function spineTitle(title) {
 }
 
 /** How many lines a title takes along a spine of this length. A word longer than the spine is broken. */
-export function linesOf(title, px, length, measure) {
+function linesOfWords(words, px, length, measure) {
   const gap = measure(' ', px);
   let n = 1, x = 0;
-  for (const word of title.split(/\s+/)) {
+  for (const word of words) {
     const m = measure(word, px);
     if (m > length) { const parts = Math.ceil(m / (length * .92)); n += parts - (x ? 0 : 1); x = m - (parts - 1) * length * .92; continue; }
     if (x && x + gap + m > length) { n++; x = m; } else x += (x ? gap : 0) + m;
   }
   return n;
+}
+export function linesOf(title, px, length, measure) {
+  return linesOfWords(title.split(/\s+/), px, length, measure);
 }
 
 /** How many lines a name takes in so much room. parts: what of it stays together, each part its letters, each letter as
@@ -49,18 +52,20 @@ export function linesIn(parts, room) {
 export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
+  const wordsByBook = new Map();
+  const wordsOf = (b) => { let ws = wordsByBook.get(b); if (!ws) { ws = b.title.split(/\s+/); wordsByBook.set(b, ws); } return ws; };
 
-  function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u) {
+  function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u, stopRows = Infinity, stopWidth = Infinity) {
     const top = Math.min(limit, rowH - growth - base), k = top / 250;
     let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
-    for (const g of sets) {
+    outer: for (const g of sets) {
       const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
       let stack;
-      const firstFace = g.books.findIndex(b => !b.least), feature = firstFace < 0 ? 3 : firstFace;
+      const firstFace = room && mode === 'case' ? g.books.findIndex(b => !b.least) : -1, feature = firstFace < 0 ? 3 : firstFace;
       const pile = room && mode === 'case' && g.name === 'Waiting' && g.books.length >= 3 ? g.books.slice(0, 3) : [];
       const span = Math.max(top, ...pile.map(b => Math.min(top * 1.4, measure(b.title, 15 * u) + 38 * u)));
-      const fitsPile = pile.length && pile.every(b => b.title.length <= 52 && linesOf(b.title, 16 * u, (span - 14 * u) * .82, measure) <= 2);
+      const fitsPile = pile.length && pile.every(b => b.title.length <= 52 && linesOfWords(wordsOf(b), 16 * u, (span - 14 * u) * .82, measure) <= 2);
       for (const [i, b] of g.books.entries()) {
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
         const flat = caseBook && fitsPile && i < 3;
@@ -76,9 +81,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         } else if (caseBook && face) {
           h = top; w = h * FACE;
         } else if (!face) {
-          const fit = () => { lines = linesOf(b.title, px, (h - 18 * u) / (journal ? 1.065 : 1.029), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
+          const words = wordsOf(b);
+          const fit = () => { lines = linesOfWords(words, px, (h - 18 * u) / (journal ? 1.065 : 1.029), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
-          const long = Math.max(...b.title.split(/\s+/).map((word) => measure(word, px))) * 1.03;
+          let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
+          const long = maxW * 1.03;
           if (long > h - 18 * u) h = Math.min(top, long + 18 * u);
           if (long > h - 18 * u) px = Math.max(Math.min(px, 10.5 * u), px * (h - 18 * u) / long);
           fit();
@@ -86,7 +93,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
           if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .46) {
-            const inField = linesOf(b.title, px, h * .46, measure);
+            const inField = linesOfWords(words, px, h * .46, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
@@ -95,7 +102,10 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
         const lean = caseBook && first && last && !flat && !face && i === 0;
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, lean ? Math.max(apart * u, h * .07) : apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
-        if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else x += gap;
+        if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) {
+          row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true;
+          if (rows.length > stopRows) break outer;
+        } else x += gap;
         // Every row a group runs onto keeps its name at the start, and leaves room before the next group's name.
         if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
@@ -103,6 +113,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         if (flat) stack = { x, rise: h + 2 * u };
         row.books.push({ id: b.id, x, w, h, px, lines, face, flat, label, lean: lean && x > 0, pocket: face && caseBook && w < b.least });
         x += w; row.end = row.runs.at(-1).end = x;
+        if (mode === 'row' && x > stopWidth) break outer;
       }
     }
     return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
@@ -145,8 +156,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     }
     return p;
   };
-  const row = (some) => lay('row', H, air * u, 40 * u, some);
-  let p = row();
+  const row = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, undefined, Infinity, stopWidth);
+  let p = row(undefined, W);
   if (p.width <= W && !low) return facing(row, still);
   if (journal && caseH >= 250 * u && (room || books.length > 150)) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
@@ -159,12 +170,12 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   for (const n of [2, 3, 4]) {
     const h = (caseH - over) / n, base = 30 * u, low = (n === 2 ? 150 : 112) * u, high = h - base - (n === 2 ? 58 : 30) * u;
     if (high < low) break;
-    const at = (top, big) => lay('case', h, h - base - top, base, undefined, big);
-    if (at(low).rows.length > n + 1) continue; // one row too many may still go: a little taller, a title takes fewer lines
+    const at = (top, big, stopRows = Infinity) => lay('case', h, h - base - top, base, undefined, big, undefined, stopRows);
+    if (at(low, 1, n + 1).rows.length > n + 1) continue; // one row too many may still go: a little taller, a title takes fewer lines
     for (let top = high; top >= low; top -= 6 * u) {
-      p = at(top); if (p.rows.length > n) continue;
+      p = at(top, 1, n); if (p.rows.length > n) continue;
       // Books that will not grow taller may be thicker, with larger titles.
-      let big = 1; if (air < 100) for (const b of [1.1, 1.2, 1.3, 1.4, 1.5]) { const q = at(top, b); if (q.rows.length > n) break; p = q; big = b; }
+      let big = 1; if (air < 100) for (const b of [1.1, 1.2, 1.3, 1.4, 1.5]) { const q = at(top, b, n); if (q.rows.length > n) break; p = q; big = b; }
       if (!best || top * big > best.size * 1.06) best = { size: top * big, p };
       break;
     }
@@ -279,15 +290,22 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
     return Math.min(3, most);
   };
+  const topMin = head * u + (named ? 4 * u + line : 0);
   const top = (c, w) => head * u + (named ? 4 * u + line * linesOver(c, w) : 0);
   let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
-  const fits = (c, w, room) => Math.ceil(n / c) * (top(c, w) + tall(w / u) * u + gy) - gy <= room - under(c);
+  const fits = (c, w, room) => {
+    const count = Math.ceil(n / c), th = tall(w / u) * u, avail = room - under(c);
+    if (count * (topMin + th + gy) - gy > avail) return false;
+    return count * (top(c, w) + th + gy) - gy <= avail;
+  };
   const high = (c, w, room) => Math.min(tall(w / u) * grow * u, (room - under(c) + gy) / Math.ceil(n / c) - gy - top(c, w));
+  const tallLeast = tall(least) * u;
   function best(room) {
     let at = { w: 0, c: 1, worth: 0 };
     for (let c = 1; c <= Math.max(1, n); c++) {
       let w = Math.min(most * u, (W - gx * (c - 1)) / c);
       if (w < least * u && c > 1) break;
+      if (Math.ceil(n / c) * (topMin + Math.min(tallLeast, tall(w / u) * u) + gy) - gy > room - under(c)) continue;
       while (w >= least * u && !fits(c, w, room)) w -= 2 * u;
       if (w < least * u) continue;
       const worth = good ? good(w / u, high(c, w, room) / u) * u : w; if (worth > at.worth * 1.05) at = { w, c, worth }; // a column more only when it makes them larger, so that the rows stay even
