@@ -444,15 +444,29 @@ try {
     }
   });
 
-  await runner.check('books under an hour show minutes instead of about 1 hour, while longer books stay in hours', async () => {
+  await runner.check('books under an hour show minutes instead of about 1 hour once pace is known, while longer books stay in hours', async () => {
     const { work: shortWork } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Short Pamphlet', author: 'A. Bellamy', year: '1904', chapters: makeChapters(2, 'Short') }), 'short-pamphlet.epub');
+    // Before enough reading sessions exist to know the person's pace, reading time is omitted (nothing invented).
     await open(`library/${shortWork.id}/details`, 'proof', 'night');
     await page.waitForSelector('.bs-facts');
+    const noPaceFacts = await page.locator('.bs-facts').innerText();
+    ok(!/\babout \d+/.test(noPaceFacts), `without known pace, reading time must be omitted: ${noPaceFacts}`);
+
+    // Once real reading sessions establish the person's own pace (~205 wpm overall), reading time appears in minutes or hours.
+    const paceRow = {
+      id: 'rs-pace', book: thin.id, chapter: thin.toc?.[0]?.textId || 't-thin-1',
+      start: '2026-12-22T19:00:00.000Z', end: '2026-12-22T19:50:00.000Z',
+      kind: 'read', from: 0, to: 24500, seconds: 3000, words: 24500, pages: 86, printed: false, paceWords: 24500, paceSeconds: 3000,
+    };
+    await fs.appendFile(path.join(sessDir, '2026-12.jsonl'), JSON.stringify(paceRow) + '\n');
+
+    await open(`library/${shortWork.id}/details`, 'proof', 'night');
+    await waitForCondition(async () => /about \d+ minutes?\b/.test(await page.locator('.bs-facts').innerText()), 'short unread book should show minutes');
     const thinFacts = await page.locator('.bs-facts').innerText();
     ok(/about \d+ minutes?\b/.test(thinFacts) && !thinFacts.includes('hour'), `short unread book should show minutes: ${thinFacts}`);
 
     await open(`library/${thick.id}/details`, 'proof', 'night');
-    await page.waitForSelector('.bs-facts');
+    await waitForCondition(async () => /about \d+ minutes? left\b/.test(await page.locator('.bs-facts').innerText()), 'short remaining reading should show minutes left');
     const thickFacts = await page.locator('.bs-facts').innerText();
     ok(/about \d+ minutes? left\b/.test(thickFacts) && !thickFacts.includes('hour'), `short remaining reading should show minutes left: ${thickFacts}`);
 
@@ -463,7 +477,7 @@ try {
       status: 'unread', progress: 0, pages: 120, toc: [], anchorTexts: [],
     }, null, 2));
     await open(`library/${longId}/details`, 'proof', 'night');
-    await page.waitForSelector('.bs-facts');
+    await waitForCondition(async () => /about 3 hours\b/.test(await page.locator('.bs-facts').innerText()), 'long book should show hours');
     const longFacts = await page.locator('.bs-facts').innerText();
     ok(/about 3 hours\b/.test(longFacts), `long book should show hours: ${longFacts}`);
 
@@ -474,7 +488,7 @@ try {
       status: 'reading', progress: 0.996, pages: 6, toc: [], anchorTexts: [],
     }, null, 2));
     await open(`library/${almostId}/details`, 'proof', 'night');
-    await page.waitForSelector('.bs-facts');
+    await waitForCondition(async () => (await page.locator('.bs-facts').innerText()).includes('about 1 minute left'), 'almost-done book keeps remaining time');
     const almostFacts = await page.locator('.bs-facts').innerText();
     ok(almostFacts.includes('99% read') && !almostFacts.includes('100% read'), `unfinished book must never say 100% read: ${almostFacts}`);
     ok(almostFacts.includes('about 1 minute left'), `almost-done book keeps remaining time: ${almostFacts}`);

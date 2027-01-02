@@ -143,7 +143,7 @@ try {
 
   await runner.check('it goes back to the Library when nothing waits any more, and Undo comes back to it', async () => {
     const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
-    const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
+    const inLibrary = () => until(() => location.hash === '#library' && document.querySelectorAll('.shelf [role=option]').length > 0);
     await leave(1); await leave(0); await inLibrary();
     must(!(await shelfNames()).some(n => /Waiting/.test(n)), 'The Library still offers a page with nothing on it');
     await page.locator('#toast button').click();
@@ -154,9 +154,9 @@ try {
 
   await runner.check('a book added the moment a note has come is taken in hand like any other', async () => {
     const lamp = clip('Harbour Lights (Ida Wren)', 601, 'The lamp was trimmed twice in a night, whatever the weather.'), more = path.join(dir, 'Lamp Clippings.txt'); fs.writeFileSync(more, lamp);
-    await open('#library'); await until(() => document.querySelector('.lib-hand .lib-title'));
+    await open('#library'); await until(() => document.querySelector('.shelf [role=option]'));
     await open('#library/' + await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'Outward Bound').id));
-    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Outward Bound'); await page.locator('.lib-picker').first().setInputFiles(more);
+    await until(() => document.querySelector('.lib-flap .lib-title')?.textContent === 'Outward Bound'); await page.locator('.lib-picker').first().setInputFiles(more);
     await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) }); await inHand('Harbour Lights');
     // The book reaches the server only once the page was drawn again for the note.
     await page.route(/import\/queue\?name=harbour/, async r => { await until(() => document.querySelector('#main .page') !== window.before); await r.continue(); });
@@ -166,7 +166,7 @@ try {
       add([{ file: new File([note], 'My Clippings.txt') }]);
     }, [createSampleEpub({ title: 'Harbour Lights', author: 'Ida Wren', year: '1911', chapters: [{ title: 'Chapter I', body: ['The lamp was trimmed twice in a night, whatever the weather.'] }] }).toString('base64'),
       lamp + 'Harbour Lights (Ida Wren)\r\n- Your Note on Location 603 | Added on Monday, 2 March 2026 10:06:00\r\n\r\nBy whom?\r\n==========\r\n']);
-    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Harbour Lights');
+    await until(() => document.querySelector('.lib-flap .lib-title')?.textContent === 'Harbour Lights');
   });
 
   // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.
@@ -176,10 +176,10 @@ try {
   let book = null;
 
   await runner.check('a book read in again: a mark goes to its words, and those that cannot are seen to wait', async () => {
-    await open('#library'); await until(() => document.querySelector('.lib-title')); const ask = (method, url, body) => page.evaluate(async ([m, u, b]) => (await import('/ui/js/archive.js')).api(m, u, b), [method, url, body]);
+    await open('#library'); await until(() => document.querySelector('.shelf [role=option]')); const ask = (method, url, body) => page.evaluate(async ([m, u, b]) => (await import('/ui/js/archive.js')).api(m, u, b), [method, url, body]);
     book = await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'The Northern Soundings').id);
     const texts = (await ask('GET', `/api/works/${book}/texts?include=blocks`)).texts, mark = async quote => { const t = texts.find(x => x.blocks.some(b => b.text.includes(quote))), b = t.blocks.find(x => x.text.includes(quote)), start = b.text.indexOf(quote); await ask('POST', '/api/annotations', { textId: t.id, block: b.id, start, end: start + quote.length, quote, note: 'Whose hand?', kind: 'note' }); };
-    await mark('trusting a single figure'); await mark('a date in pencil'); await open('#library'); await until(() => document.querySelector('.lib-title'));
+    await mark('trusting a single figure'); await mark('a date in pencil'); await open('#library'); await until(() => document.querySelector('.shelf [role=option]'));
     const newer = path.join(dir, 'northern-soundings-2.epub'); fs.writeFileSync(newer, createSampleEpub({ chapters: soundings.map(([title, body]) => ({ title, body })) }));
     await page.locator('.lib-picker').first().setInputFiles(newer); await page.locator('.adding .word[aria-expanded]', { hasText: 'not added' }).click({ timeout: patient(20000) }); await page.getByRole('button', { name: 'Replace' }).click();
     await until(() => document.getElementById('toast').textContent.startsWith('1 mark moved to its words. 2 marks wait for their place.')); const got = new Map((await theirs()).map(x => [x[0], x.slice(2).join('')]));
@@ -193,7 +193,7 @@ try {
     const [old, now] = await page.evaluate(async id => { const { A } = await import('/ui/js/archive.js'), { moved } = A.get(id); return Object.entries(moved).find(([k]) => k.includes(':')); }, book);
     const sees = () => until(words => [...document.querySelectorAll('.book .blk')].some(p => { const r = p.getBoundingClientRect(); return p.textContent.replace(/\u00ad/g, '').includes(words) && r.top >= 0 && r.bottom <= innerHeight; }), STONE)
       .catch(async () => must(false, 'It is not in sight: ' + await page.evaluate(() => JSON.stringify([location.hash, innerHeight, ...[...document.querySelectorAll('.book .blk')].map(p => [p.dataset.block, Math.round(p.getBoundingClientRect().top), p.textContent.slice(0, 50)])]))));
-    await open('#library'); await until(() => document.querySelector('.lib-title')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
+    await open('#library'); await until(() => document.querySelector('.shelf [role=option]')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
     await open(`#reader/${old.split(':')[0]}?at=${old}`); await sees(); must(await page.evaluate(id => AX.store.get('bookmarks.' + id)[0].block, book) === now, 'The bookmark is where nothing is');
     await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, old]); await open('#library/' + book); await until(() => document.querySelector('.lib-title')); must(await page.evaluate(id => AX.store.get('place.' + id).block, book) === now, 'The place you were at is lost');
     // A chapter and a paragraph that are no more, as if the chapter had gone where that paragraph went: you are at its beginning, also in the chapter you read last.

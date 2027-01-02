@@ -55,4 +55,18 @@ try {
     }
     await p.close();
   });
+  await runner.check('Book page uses folded paper margin that hugs content and pointed die-cut pull-tab action', async () => {
+    const p = await t.page('#library/w-moby-dick/details', { ready: '.page.book-sheet .bs-actions .primary' });
+    await p.evaluate(() => AX.userSetTheme('engine'));
+    await p.waitForFunction(() => document.documentElement.dataset.theme === 'engine');
+    const m = await p.evaluate(() => {
+      const act = getComputedStyle(document.querySelector('.page.book-sheet .bs-actions .primary'));
+      const margin = getComputedStyle(document.querySelector('.page.book-sheet .bs-margin'));
+      return { clip: act.clipPath, alignSelf: margin.alignSelf, shadow: margin.boxShadow };
+    });
+    assert.ok(/polygon/.test(m.clip), 'die-cut pull-tab clip-path: ' + m.clip);
+    assert.equal(m.alignSelf, 'start', 'Book margin hugs content height');
+    assert.ok(m.shadow && m.shadow !== 'none', 'Book margin casts true layered shadow');
+    await p.close();
+  });
 } finally { await t.finish(); }

@@ -127,6 +127,11 @@ try {
 
   // 6. Arrow keys choose
   await runner.check('Library: arrow keys choose next and previous book', async () => {
+    if (!await page.locator('.lib-flap:not([hidden]) .lib-title').count()) {
+      await page.locator('.shelf').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-title');
+    }
     const before = (await page.locator('.lib-title').innerText()).trim();
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(
@@ -148,7 +153,7 @@ try {
   });
 
   // 7. Enter opens
-  await runner.check('Library: Enter reads the chosen book on the first press', async () => {
+  await runner.check('Library: Enter opens the chosen book, and returning keeps it chosen', async () => {
     await page.locator('.shelf').focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(
@@ -158,7 +163,7 @@ try {
     );
     // Return to Library
     await nav.place(page, '#library');
-    await page.waitForSelector('.page.library .lib-title', { timeout: 6000 });
+    await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-title', { timeout: 6000 });
   });
 
   // 8. Day / night
@@ -189,11 +194,13 @@ try {
     });
     if (!res.ok) throw new Error('Failed to create manuscript fixture');
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.page.library .lib-title', { timeout: 6000 });
+    await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 6000 });
 
     const msBtn = page.locator('.page.library .shelf').getByRole('option', { name: /Field Notes on Ice/i }).first();
     await msBtn.waitFor({ state: 'visible', timeout: 6000 });
     await msBtn.click();
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open', { timeout: 6000 });
+    await page.locator('.lib-flap .lib-flap-open').click();
     await page.waitForFunction(
       () => location.hash.startsWith('#studio/'),
       undefined,

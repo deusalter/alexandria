@@ -37,6 +37,7 @@ import {
   loadWindowState,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
+  rescueWindowBounds,
   resolveWindowBounds,
   saveWindowState,
 } from '../desktop/window-state.mjs';
@@ -287,6 +288,51 @@ try {
     );
     assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= primary.workArea.width);
     assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= primary.workArea.height);
+
+    // Live display rescue leaves maximized, full-screen, minimized, snapped, and reachable windows untouched.
+    assert.equal(rescueWindowBounds({ x: -8, y: -8, width: 1936, height: 1056, isMaximized: true }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: -8, y: -8, width: 1936, height: 1056 }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: 0, y: 0, width: 1920, height: 1080, isFullScreen: true }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: -32000, y: -32000, width: 160, height: 28, isMinimized: true }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: -7, y: 0, width: 974, height: 1047 }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: 953, y: 0, width: 974, height: 1047 }, [primary], primary), null);
+    assert.equal(rescueWindowBounds({ x: 1200, y: 100, width: 1400, height: 800 }, [primary, secondary], primary), null);
+    assert.equal(rescueWindowBounds({ x: 1400, y: 100, width: 1000, height: 700 }, [primary], primary), null);
+
+    // Unreachable windows (< 120x24 px of title area on any display) move to primary, keeping their size if it fits.
+    const barelyPeeking = rescueWindowBounds({ x: 1840, y: 100, width: 1000, height: 700 }, [primary], primary);
+    assert.ok(barelyPeeking && barelyPeeking.width === 1000 && barelyPeeking.height === 700);
+    assert.ok(barelyPeeking.x >= 0 && barelyPeeking.x + barelyPeeking.width <= primary.workArea.width);
+
+    const titleAboveTop = rescueWindowBounds({ x: 200, y: -32, width: 1000, height: 700 }, [primary], primary);
+    assert.ok(titleAboveTop && titleAboveTop.width === 1000 && titleAboveTop.height === 700 && titleAboveTop.y >= 0);
+
+    // macOS: external display left of primary (negative x, menu bar y=25) unplugged; main and Quick Note keep their sizes.
+    const macPrimary = { workArea: { x: 0, y: 25, width: 1512, height: 916 } };
+    const macLeft = { workArea: { x: -1920, y: 25, width: 1920, height: 1055 } };
+    assert.equal(rescueWindowBounds({ x: -1600, y: 120, width: 1100, height: 740 }, [macLeft, macPrimary], macPrimary), null);
+    const macRescued = rescueWindowBounds({ x: -1600, y: 120, width: 1100, height: 740 }, [macPrimary], macPrimary);
+    assert.deepEqual(macRescued, { x: 206, y: 113, width: 1100, height: 740 });
+    const qnRescued = rescueWindowBounds({ x: -1500, y: 140, width: 480, height: 320 }, [macPrimary], macPrimary);
+    assert.deepEqual(qnRescued, { x: 516, y: 323, width: 480, height: 320 });
+    const macOversized = rescueWindowBounds({ x: -1800, y: 60, width: 1800, height: 1000 }, [macPrimary], macPrimary);
+    assert.deepEqual(macOversized, { x: 0, y: 25, width: 1512, height: 916 });
+
+    // Windows 150% scaling (logical 1280x693) with a second display left of the first unplugged.
+    const win150Primary = { workArea: { x: 0, y: 0, width: 1280, height: 693 } };
+    const win150Left = { workArea: { x: -1280, y: 0, width: 1280, height: 693 } };
+    assert.equal(rescueWindowBounds({ x: -1180, y: 40, width: 1040, height: 640 }, [win150Left, win150Primary], win150Primary), null);
+    const win150Rescued = rescueWindowBounds({ x: -1180, y: 40, width: 1040, height: 640 }, [win150Primary], win150Primary);
+    assert.deepEqual(win150Rescued, { x: 120, y: 27, width: 1040, height: 640 });
+    const win150Clamped = rescueWindowBounds({ x: -1500, y: 20, width: 1400, height: 820 }, [win150Primary], win150Primary);
+    assert.deepEqual(win150Clamped, { x: 0, y: 0, width: 1280, height: 693 });
+
+    const desktopMainSrc = await fsp.readFile(path.join(APP_DIR, 'desktop', 'main.mjs'), 'utf8');
+    assert.match(desktopMainSrc, /screen\.on\('display-removed',\s*keepWindowsOnScreen\)/, 'main.mjs rescues windows on display-removed');
+    assert.match(desktopMainSrc, /screen\.on\('display-metrics-changed',\s*keepWindowsOnScreen\)/, 'main.mjs rescues windows on display-metrics-changed');
+    assert.match(desktopMainSrc, /w\.isMaximized\(\)\s*\|\|\s*w\.isFullScreen\(\)\s*\|\|\s*w\.isMinimized\(\)/, 'main.mjs skips maximized, full-screen, and minimized windows');
+    assert.match(desktopMainSrc, /rescueWindowBounds\(w\.getBounds\(\)/, 'main.mjs rescues only unreachable live windows');
+    assert.doesNotMatch(desktopMainSrc, /html\.desktop-mac\s+#finder\s+\.fi-field\s*\{\s*margin-left:/, 'MAC_CHROME_CSS must not override search.css narrow-only fi-field margin');
 
     const clamped = resolveWindowBounds({ x: 40, y: 40, width: 200, height: 150 }, [primary], primary);
     assert.equal(clamped.width, MIN_WINDOW_WIDTH);
@@ -563,8 +609,14 @@ try {
     assert.ok(viewMenu.submenu.some((i) => i.accelerator === 'CmdOrCtrl+Shift+F'));
     assert.ok(!viewMenu.submenu.some((i) => i.role === 'toggleDevTools'), 'Packaged builds hide DevTools menu item');
 
-    const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: false });
+    const newWinCalls = [];
+    const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: false, actions: { newWindow: () => newWinCalls.push('mac') } });
     assert.equal(macMenu[0].label, 'Alexandria');
+    const macFile = macMenu.find((m) => m.label === 'File');
+    const macNewWin = macFile.submenu.find((i) => i.label === 'New Window');
+    assert.ok(macNewWin && macNewWin.accelerator === 'CmdOrCtrl+Shift+N', 'macOS File menu must offer New Window (CmdOrCtrl+Shift+N)');
+    macNewWin.click();
+    assert.deepEqual(newWinCalls, ['mac']);
     const macView = macMenu.find((m) => m.label === 'View');
     assert.ok(macView.submenu.some((i) => i.accelerator === 'Ctrl+Command+F'));
 
@@ -701,6 +753,8 @@ try {
         // The logs have their place beside the version, where no row of menus is left to hold them.
         await electronApp.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push(p); return ''; }; });
         await page.evaluate(() => { location.hash = '#settings/about'; });
+        const moreSummary = page.locator('.set-about .set-more > summary');
+        if (await moreSummary.count()) await moreSummary.click();
         await page.locator('.set-line:has(.set-name:text-is("Logs")) button:text-is("Open")').click();
         for (let i = 0; i < 50 && !(await electronApp.evaluate(() => globalThis.__opened.length)); i++) await page.waitForTimeout(100);
         assert.match((await electronApp.evaluate(() => globalThis.__opened))[0], /[\\/]logs$/);
@@ -708,6 +762,7 @@ try {
         await electronApp.close().catch(() => {});
       }
     });
+    else console.log('SKIP electron live: on Windows the page runs to the top edge, and nothing of it stands under the buttons (Windows only)');
 
     await runner.check('electron live: focus Escape, multi-drop, post-autosave continuous recovery, and quit-after-typing', async () => {
       const archiveDir = path.join(tempRoot, 'e2e-session');
@@ -734,6 +789,24 @@ try {
         );
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
+
+        // 1b. File > New Window opens a second live window and closing it keeps the first alive.
+        const [secondPage] = await Promise.all([
+          electronApp.waitForEvent('window', { timeout: 25000 }),
+          electronApp.evaluate(({ Menu }) => {
+            const file = Menu.getApplicationMenu().items.find((m) => m.label === 'File');
+            const nw = file && file.submenu.items.find((i) => i.label === 'New Window');
+            if (!nw || typeof nw.click !== 'function') throw new Error('File > New Window missing');
+            nw.click();
+          }),
+        ]);
+        await secondPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, { timeout: 25000 });
+        assert.equal(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2, 'New Window must open a second BrowserWindow');
+        await secondPage.close();
+        await waitForCondition(
+          async () => (await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 1,
+          { timeoutMs: 10000, message: 'Closing the second window must leave the first window open' }
+        );
 
         // 2. Dropping two EPUBs imports both books.
         await electronApp.evaluate(({ BrowserWindow, ipcMain }, files) => {
@@ -860,8 +933,18 @@ try {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);
         });
-        const exited2 = await waitForExit(run2.proc, 25000);
-        assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
+        if (process.platform === 'darwin') {
+          await waitForCondition(
+            async () => (await run2.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 0,
+            { timeoutMs: 25000, message: 'Window must close when user chooses Close Anyway after save failure' }
+          );
+          await run2.electronApp.evaluate(({ app }) => setTimeout(() => app.quit(), 20));
+          const exitedMac = await waitForExit(run2.proc, 15000);
+          assert.equal(exitedMac, true, 'App must quit cleanly after Close Anyway on macOS');
+        } else {
+          const exited2 = await waitForExit(run2.proc, 25000);
+          assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
+        }
       } finally {
         if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
       }
