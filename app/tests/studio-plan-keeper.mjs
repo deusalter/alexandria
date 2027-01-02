@@ -529,5 +529,92 @@ await check('explicit regressions for finds 1–4, backoff (2s–30s), focused r
   assert.equal(kStale.planOf('ms-s', 1).plan, 'Committed R1');
 });
 
+await check('pre-read queued plan letters survive leaving, failed reads with backoff, and browser storage recovery', async () => {
+  const rng = mulberry32(99);
+  const clock = makeFakeClock();
+  const srv = makeFakeServer(rng);
+  const mem = new Map();
+  const fakeStorage = {
+    get length() { return mem.size; },
+    key(i) { return [...mem.keys()][i] ?? null; },
+    getItem(k) { return mem.has(k) ? mem.get(k) : null; },
+    setItem(k, v) { mem.set(k, String(v)); },
+    removeItem(k) { mem.delete(k); },
+  };
+
+  // 1. Typed while GET /plans is held back, then left Studio (deferPendingSave=false) -> appended behind loaded plan & saved immediately
+  const k1 = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-slow', 2, 'Hold the sluice.');
+  let releaseRead;
+  const readOnce = () => new Promise((resolve) => {
+    releaseRead = () => resolve({ plans: { '02': srv.getRaw('ms-slow', 2) }, emptyRev: srv.EMPTY_REV });
+  });
+  const readP = k1.readPlans('ms-slow', { read: readOnce, send: srv.send });
+  k1.queuePending('ms-slow', 2, ' Watch the lanterns.', { read: readOnce, send: srv.send });
+  k1.queuePending('ms-slow', 2, 'x', { read: readOnce, send: srv.send });
+  k1.queuePending('ms-slow', 2, 'backspace', { read: readOnce, send: srv.send });
+  assert.equal(k1.hasUnsaved('ms-slow'), true, 'pending pre-read text marks manuscript unsaved');
+  assert.equal(mem.size, 1, 'pending pre-read text stored in browser storage while read is in flight');
+
+  // Simulate leaving Studio and calling settle() while GET /plans is still in flight
+  const settleP = k1.settle('ms-slow', srv.send);
+  releaseRead();
+  await readP;
+  await Promise.resolve();
+  assert.equal(mem.size, 0, 'stored pending key cleared once read folded letters into keeper draft');
+  assert.equal(srv.pending.length, 1, 'PUT fired immediately after read when user left');
+  assert.equal(srv.pending[0].payload.plan, 'Hold the sluice. Watch the lanterns.');
+  srv.deliver(0, 'normal');
+  assert.equal(await settleP, true, 'settle resolves true once combined plan is saved');
+  assert.equal(srv.getRaw('ms-slow', 2).plan, 'Hold the sluice. Watch the lanterns.');
+
+  // 2. Failed GET /plans while away preserves pendingText, schedules backoff retry, and saves once read succeeds
+  const failClock = makeFakeClock();
+  const k2 = createPlanKeeper({ schedule: failClock.schedule, cancel: failClock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-fail', 1, 'Keep the bridge.');
+  let failReads = true;
+  const flakyRead = async () => {
+    if (failReads) { const e = new Error('Disk busy'); e.status = 500; throw e; }
+    return { plans: { '01': srv.getRaw('ms-fail', 1) }, emptyRev: srv.EMPTY_REV };
+  };
+  k2.queuePending('ms-fail', 1, ' Check the tide.', { read: flakyRead, send: srv.send });
+  const rFail = await k2.readPlans('ms-fail', { read: flakyRead, send: srv.send });
+  assert.equal(rFail.ok, false);
+  assert.equal(k2.hasUnsaved('ms-fail'), true, 'failed read keeps pending pre-read letters');
+  assert.equal(failClock.delays[0], 2000, 'failed read schedules 2s backoff retry');
+  const failSettle = await k2.settle('ms-fail', srv.send);
+  assert.equal(failSettle, false, 'settle returns false while read still fails');
+  failReads = false;
+  failClock.fireAll();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(srv.pending.length, 1, 'backoff retry read succeeds and fires PUT');
+  assert.equal(srv.pending[0].payload.plan, 'Keep the bridge. Check the tide.');
+  srv.deliver(0, 'normal');
+  await Promise.resolve();
+  assert.equal(k2.hasUnsaved('ms-fail'), false, 'clean once retry saves');
+  assert.equal(srv.getRaw('ms-fail', 1).plan, 'Keep the bridge. Check the tide.');
+
+  // 3. Reload before GET /plans answers: new window recovers stored entry via recoverStoredPending
+  const kOld = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-rel', 3, 'Existing plan.');
+  kOld.queuePending('ms-rel', 3, ' Typed before reload.', { send: srv.send });
+  assert.equal(mem.size, 1, 'old window wrote pending entry to storage');
+  const kNew = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const stored = kNew.storedPendingEntries(fakeStorage);
+  assert.equal(stored.length, 1, 'new window sees old window stored entry');
+  const fakeApi = (method, url, payload) => {
+    if (method === 'GET') return Promise.resolve({ plans: { '03': srv.getRaw('ms-rel', 3) }, emptyRev: srv.EMPTY_REV });
+    const p = srv.send('ms-rel', 3, payload);
+    queueMicrotask(() => srv.deliver(0, 'normal'));
+    return p;
+  };
+  const rec = await kNew.recoverStoredPending(stored[0].key, { api: fakeApi, local: fakeStorage });
+  assert.equal(rec.how, 'sent', 'new window recovered and saved pre-reload typed letters');
+  assert.equal(mem.size, 0, 'storage cleared after recovery');
+  assert.equal(srv.getRaw('ms-rel', 3).plan, 'Existing plan. Typed before reload.');
+});
+
 console.log(`${passed + failed} checks, failed: ${failed}`);
 process.exit(failed ? 1 : 0);

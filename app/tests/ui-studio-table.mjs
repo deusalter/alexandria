@@ -86,7 +86,6 @@ await check('head, Proof cobalt Write, descender room, seamless facing-page spli
       writeBg: wcs.backgroundColor,
       writeRadius: wcs.borderRadius,
       hasSvgSwitcher: Boolean(sw?.querySelector('svg')),
-      haveReadShown: Boolean(document.querySelector('.sf-have-read')),
     };
   });
   equal(head.titleText, 'The Founder’s Daughter', 'book title shown in head');
@@ -95,7 +94,8 @@ await check('head, Proof cobalt Write, descender room, seamless facing-page spli
   equal(head.writeBg, 'rgb(46, 64, 214)', 'Proof night primary Write button uses cobalt');
   equal(head.writeRadius, '0px', 'square Write button');
   equal(head.hasSvgSwitcher, true, 'switcher icon is drawn SVG (no fallback glyph)');
-  equal(head.haveReadShown, false, 'Have it read stays hidden while letter-card.js is absent');
+  await p.waitForSelector('.page.studio-front .sf-have-read');
+  equal(await p.locator('.sf-have-read').getAttribute('href'), `#studio/${t.MS}/letters`, 'Have it read opens letters when none exist yet');
 
   // 2. Lossless facing-page split across widths and themes (zero lost words, zero stray *, readable citation)
   for (const [theme, light, width, height] of [
@@ -184,6 +184,10 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
       { n: 3, title: 'The ledger', text: '' },
     ],
   });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, {
+    status: 'planned',
+    plan: 'Ledger entries begin at the south sluice.',
+  });
   const p = await openFront(a, t.MS, { theme: 'proof', light: 'night' });
 
   // Screen-reader options match chapter names and sentence counts
@@ -220,7 +224,17 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
   await p.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The ledger'));
   await p.keyboard.press('Enter');
   await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForSelector('.ch-plan-text[aria-label="Plan for chapter 3"]:not([hidden]):not([disabled])');
   ok(p.url().includes(`#studio/${t.MS}/03?panel=plan`), 'planned dotted outline opens chapter plan panel');
+  equal(await p.inputValue('.ch-plan-text[aria-label="Plan for chapter 3"]'), 'Ledger entries begin at the south sluice.', 'planned chapter opens with its written plan in the box');
+
+  // Reloading with ?panel=plan still opens with the written plan (never an empty box)
+  await p.reload({ timeout: 45000 });
+  await p.waitForSelector('.ch-plan-text[aria-label="Plan for chapter 3"]:not([hidden]):not([disabled]):focus');
+  ok(p.url().includes(`#studio/${t.MS}/03?panel=plan`), 'reload keeps ?panel=plan in the address');
+  equal(await p.inputValue('.ch-plan-text[aria-label="Plan for chapter 3"]'), 'Ledger entries begin at the south sluice.', 'reload shows the written plan in the box');
+  const ch3PlanFile = fs.readdirSync(path.join(a.dir, 'manuscripts', t.MS, 'plans')).find((f) => f.startsWith('03-'));
+  ok(fs.readFileSync(path.join(a.dir, 'manuscripts', t.MS, 'plans', ch3PlanFile), 'utf8').includes('Ledger entries begin at the south sluice.'), 'plan file on disk stays intact across strip open and reload');
 
   // 60-chapter book renders without horizontal overflow; empty book shows single calm empty sheet without gait strip
   const sixty = (await a.api('POST', '/api/manuscripts', { title: 'Sixty Short Chapters', kind: 'novel' })).manuscript.id;

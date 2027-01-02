@@ -63,9 +63,7 @@ function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
-  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id);
-  const breaksCount = c?.breaks ? Object.keys(c.breaks).length : 0;
-  const key = `${make.keyOf ? make.keyOf(w) : currentGlobalPageKey()}|b${breaksCount}`;
+  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
   let info = workPageInfo.get(w);
   if (!info || info.key !== key) {
     const pm = make(w);
@@ -100,7 +98,7 @@ function warmVisiblePages(slice) {
     seen.add(chId);
     const m = pageModelFor(x.work);
     if (!m?.hasPages || m.cachedBreaks?.[chId] || measuredChapterMaps(m, chId, A.get(chId)?.blocks)) continue;
-    jobs.push(ensureChapterMeasured(m, chId));
+    jobs.push(ensureChapterMeasured(m, chId, { isDead: () => !searching() }));
   }
   if (jobs.length) {
     Promise.all(jobs).then(results => {
@@ -406,7 +404,7 @@ async function notes(words, signal, offset = 0, files = false) {
   const taskAsked = openTaskQuery(words), terms = termsOf(taskAsked ? taskAsked.rest : words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
-    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !openTasks && (!n.match || (!n.near && holds(title, loose))), said = asRead(n.match ? n.match.text : n.opening || '');
+    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !openTasks && (!n.match || (!n.near && holds(title, loose))), said = replaceCitationsInText(asRead(n.match ? n.match.text : n.opening || ''));
     return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
@@ -473,9 +471,12 @@ async function readNote(x, was) {
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed, tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
-    const parts = preview(n.data, sure), at = n.parentElement;
+    const at = n.parentElement;
+    if (at.closest('[data-math], [data-lang=mermaid]')) continue;
+    const display = at.closest('code, pre') ? n.data : replaceCitationsInText(n.data);
+    const parts = preview(display, sure);
     if (parts.some(p => p.nodeType)) for (let c = at.closest('.md-call-body'); c; c = c.parentElement.closest('.md-call-body')) c.parentElement.classList.remove('is-folded'); // what was found is not folded away
-    if (!at.closest('[data-math], [data-lang=mermaid]')) n.replaceWith(...parts);
+    n.replaceWith(...parts);
   }
   for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className, 'data-task': n.dataset.task }, ...n.childNodes));
   x.drawn = h('div', { class: 'mind fi-note' }, el);
@@ -485,7 +486,7 @@ async function readNote(x, was) {
 async function earlier(words, signal) {
   const { found } = await api('GET', '/api/history/cut?q=' + encodeURIComponent(words), null, signal ? { signal } : {});
   return found.map(f => {
-    const file = f.path.split('/').pop(), on = f.domain === 'memory' && /^\d{4}-\d\d-\d\d/.exec(file)?.[0], said = f.passages.map(p => (f.domain === 'manuscript' ? p : asRead(p)));
+    const file = f.path.split('/').pop(), on = f.domain === 'memory' && /^\d{4}-\d\d-\d\d/.exec(file)?.[0], said = f.passages.map(p => (f.domain === 'manuscript' ? asSpoken(p) : replaceCitationsInText(asRead(p))));
     return { group: 'earlier', name: f.name || (on ? longDate(on) : stem(file)), under: joined([f.of, date(f.day)]), hash: daysHref(f.path, f.versionId) + '&q=' + encodeURIComponent(words), you: true, line: said[0], text: said };
   });
 }
@@ -1527,7 +1528,7 @@ function showIt(x, failed) {
       const cls = 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : '');
       const ag = (!quote && x.agent) || null;
       if (rawSlice && rawSlice[i]) {
-        const rendered = inlineMarkdownHtml(rawSlice[i], { ellipsis: false });
+        const rendered = inlineMarkdownHtml(replaceCitationsInText(rawSlice[i]), { ellipsis: false });
         if (rendered) return h('p', { class: cls, 'data-agent': ag, html: rendered });
       }
       return h('p', { class: cls, 'data-agent': ag }, passageText(p, around?.[i], sure));

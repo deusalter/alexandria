@@ -6,7 +6,7 @@
 import { getTextById } from '../archive.mjs';
 import { withArchiveIndex } from '../index-db.mjs';
 import { passageBlocks } from '../passage-blocks.mjs';
-import { measure } from './measure.mjs';
+import { countOf as count, measure } from './measure.mjs';
 import { lookAgain, ofMark } from './rests.mjs';
 
 const MOST_WORDS = 170, LEAST_WORDS = 35, LOOK_AT = 80;
@@ -18,16 +18,15 @@ export const OLD_ONES = [
   { from: 'William Faulkner, 1930', text: 'In a strange room you must empty yourself for sleep. And before you are emptied for sleep, what are you. And when you are emptied for sleep, you are not. And when you are filled with sleep, you never were. I dont know what I am. I dont know if I am or not. Jewel knows he is, because he does not know that he does not know whether he is or not. He cannot empty himself for sleep because he is not what he is and he is what he is not.' },
 ];
 
-const count = (t) => (t.match(/[\p{L}\p{N}]+/gu) || []).length;
 /** Around the words that were marked, as much of their paragraph as is needed, and never more than MOST_WORDS. */
 export function around(paragraph, quote) {
   if (count(paragraph) <= MOST_WORDS) return paragraph.trim();
-  const at = Math.max(0, paragraph.indexOf(quote.slice(0, 40))), parts = paragraph.match(/[^.!?…]+[.!?…]+["'”’)\]]*\s*|[^.!?…]+$/g) || [paragraph];
+  const at = Math.max(0, paragraph.indexOf(quote.slice(0, 40))), parts = paragraph.match(/[^.!?…。！？]+[.!?…。！？]+["'”’」』）)\]]*\s*|[^.!?…。！？]+$/g) || [paragraph];
   let from = 0, i = 0;
   while (i < parts.length - 1 && from + parts[i].length <= at) from += parts[i++].length;
   let text = '';
   for (; i < parts.length && count(text + parts[i]) <= MOST_WORDS; i++) text += parts[i];
-  return (text || parts[i].split(/\s+/).slice(0, MOST_WORDS).join(' ')).trim();
+  return (text || parts[i].split(/\s+/).slice(0, MOST_WORDS).join(' ').slice(0, MOST_WORDS * 12)).trim();
 }
 
 /** How a text walks, as a few numbers between 0 and about 1. */

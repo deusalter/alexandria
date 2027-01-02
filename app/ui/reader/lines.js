@@ -104,7 +104,6 @@ function widthMapFor(letters) {
 }
 
 export function makeLines() {
-  let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */
   function free(els) {
     for (const el of els) {
@@ -119,9 +118,13 @@ export function makeLines() {
     for (const { node, len } of list) { const from = i; for (let n = 0; i < had.length && (n < len || had[i] === SHY); i++) if (had[i] !== SHY) n++; if (node.data !== had.slice(from, i)) node.data = had.slice(from, i); }
   }
 
-  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
-  function* steps(col, els, letters) {
-    free(els); if (letters !== face) { face = letters; known = widthMapFor(letters); }
+  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another.
+      opts.widths: optional private Map owned by one measuring job so concurrent jobs and live pages never share a width table. */
+  function* steps(col, els, letters, opts = null) {
+    free(els);
+    const known = opts?.widths || widthMapFor(letters);
+    const isIdleMeasure = Boolean(col.closest?.('.idle-measure'));
+    const SLICE = isIdleMeasure ? 7 : 12, LEAD_SLICE = isIdleMeasure ? 7 : 10;
     let finished = false;
     try {
       const want = new Map();
@@ -135,7 +138,7 @@ export function makeLines() {
       const needRedo = [];
       let all = new Array(els.length), since = performance.now();
       for (let idx = 0; idx < els.length; idx++) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        if (performance.now() - since > SLICE) { yield; since = performance.now(); }
         missed = false;
         all[idx] = placesIn(els[idx], ask);
         if (missed) needRedo.push(idx);
@@ -199,7 +202,7 @@ export function makeLines() {
         try {
           since = performance.now();
           for (const [key, box, text, list] of boxes) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
             for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
           }
@@ -209,7 +212,7 @@ export function makeLines() {
         cacheKey = ''; cacheMap = null;
         since = performance.now();
         for (const idx of needRedo) {
-          if (performance.now() - since > 12) { yield; since = performance.now(); }
+          if (performance.now() - since > SLICE) { yield; since = performance.now(); }
           all[idx] = placesIn(els[idx], ask);
         }
       }
@@ -217,7 +220,7 @@ export function makeLines() {
       const jobs = [];
       since = performance.now();
       for (let i = 0; i < els.length; i++) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        if (performance.now() - since > SLICE) { yield; since = performance.now(); }
         if (!all[i]) continue;
         const el = els[i], c = getComputedStyle(el);
         const em = parseFloat(c.fontSize), W = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
@@ -247,13 +250,13 @@ export function makeLines() {
           return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
         };
         const multiCol = Boolean(col.parentElement?.parentElement?.classList.contains('turned') && col.style.columnWidth !== 'auto');
-        const done = [], odd = [], BATCH = multiCol ? Math.max(jobs.length, 1) : 24;
+        const done = [], odd = [], BATCH = (multiCol || isIdleMeasure) ? Math.max(jobs.length, 1) : 24;
         for (let off = 0; off < jobs.length; off += BATCH) {
           const chunk = jobs.length > BATCH ? jobs.slice(off, off + BATCH) : jobs;
           const batchDone = [];
           let since = performance.now();
           for (const job of chunk) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
             const drop = el.classList.contains('drop');
             const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
@@ -270,7 +273,7 @@ export function makeLines() {
           yield;
           since = performance.now();
           for (const job of batchDone) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             if (!job.el.isConnected || !job.el._ends || job.el._ends.some(([n, at, skip]) => !job.el.contains(n) || at < 0 || at + skip > n.length)) { free([job.el]); job.el._late = true; continue; }
             if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
           }
@@ -309,6 +312,6 @@ export function makeLines() {
       if (!finished) free(els);
     }
   }
-  function set(...args) { for (const _ of steps(...args)) { /* called on an open page */ } }
+  function set(col, els, letters, opts = null) { for (const _ of steps(col, els, letters, opts)) { /* called on an open page */ } }
   return { steps, set, free };
 }

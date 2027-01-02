@@ -88,8 +88,8 @@ export function open(place, o) {
     get top() {
       return scroll()?.scrollTop ?? null; // null while it is not there yet
     },
-    /** A list of names is open over it, so the keys are for that. */
-    busy: () => !!document.querySelector('.sheet-links'),
+    /** A list of names or the format bar is open over it, so the keys are for that. */
+    busy: () => !!document.querySelector('.sheet-links') || !!page.closest('.desk-beside, .nt-beside')?.querySelector('.selbar.fmt-bar:not([hidden])'),
     /** Where it begins, or in a new one its first empty line. */
     write: () => P.words?.start(),
     /** What you were writing in it is let go; a name you had not finished is the old one again. */

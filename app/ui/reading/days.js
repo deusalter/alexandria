@@ -56,6 +56,45 @@ function split(row) {
 }
 
 export const sittingGapMs = 5 * 60 * 1000;
+export const SITTING_BREAK_MS = 30 * 60 * 1000;
+
+/**
+ * Group reading stretches into whole sittings: consecutive stretches of the same book
+ * less than 30 minutes apart belong to one sitting, across midnight too.
+ */
+export function groupSittings(sessions, gapMs = SITTING_BREAK_MS) {
+  if (!Array.isArray(sessions) || !sessions.length) return [];
+  const ordered = sessions
+    .map(row => {
+      const start = Date.parse(row?.start);
+      const parsedEnd = Date.parse(row?.end);
+      const durMs = Math.max(0, (Number(row?.seconds) || 0) * 1000);
+      const end = Number.isFinite(parsedEnd) ? Math.max(start, parsedEnd) : start + durMs;
+      return { row, start, end };
+    })
+    .filter(x => Number.isFinite(x.start))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const latest = new Map();
+  const out = [];
+  for (const { row, start, end } of ordered) {
+    const key = row.book || '';
+    let sitting = latest.get(key);
+    if (!sitting || start - sitting.endMs >= gapMs) {
+      sitting = { book: key, startMs: start, endMs: end, seconds: 0, rows: [] };
+      latest.set(key, sitting);
+      out.push(sitting);
+    } else {
+      sitting.endMs = Math.max(sitting.endMs, end);
+    }
+    sitting.seconds += Number(row.seconds) || 0;
+    sitting.rows.push(row);
+  }
+  return out;
+}
+
+export function countSittings(sessions, gapMs = SITTING_BREAK_MS) {
+  return groupSittings(sessions, gapMs).length;
+}
 
 // The clock changes rows at a note, a turn back or a new chapter. Follow
 // each book in start order, just as when only that book's history is loaded.
@@ -107,5 +146,6 @@ export function readingDays(sessions, settings = {}, now = Date.now()) {
       if (!evening || day.seconds > evening.seconds) evening = day;
     }
   }
-  return { sessions, now, rows, brief, days, books, hours, rules, today, thisWeek, thisYear, evening, ...streak(days, today, rules) };
+  for (const book of books.values()) book.sittings = countSittings(book.rows);
+  return { sessions, now, rows, brief, days, books, hours, rules, today, thisWeek, thisYear, evening, sittingCount: countSittings(rows), ...streak(days, today, rules) };
 }

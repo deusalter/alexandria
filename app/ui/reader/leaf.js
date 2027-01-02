@@ -217,17 +217,18 @@ export function makeLeaf(scroller, o) {
     if (!P?.col || !g) return null;
     if (lastBox && lastBoxP === P && lastBoxGeo === g) return lastBox;
     const hr = host().getBoundingClientRect();
+    const sr = scroller.getBoundingClientRect();
     const cr = P.col.getBoundingClientRect();
     if (!cr.width || !cr.height) return null;
     const padOut = g.padOut ?? Math.round(32 * g.scale);
     const padTop = g.padTop ?? Math.round(32 * g.scale);
     const padBot = g.padBot ?? Math.round(48 * g.scale);
     if (g.edgeBook) {
-      const colX = cr.left - hr.left, colY = cr.top - hr.top;
+      const colX = cr.left - sr.left, colY = cr.top - sr.top;
       lastBox = { left: 0, top: 0, w: hr.width, h: hr.height, hostW: hr.width, leafW: g.spread ? hr.width / 2 : hr.width, colX, colY, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: true, scale: g.scale };
     } else {
-      const left = cr.left - hr.left - padOut;
-      const top = cr.top - hr.top - padTop;
+      const left = cr.left - sr.left - padOut;
+      const top = cr.top - sr.top - padTop;
       const w = cr.width + 2 * padOut;
       const hPx = cr.height + padTop + padBot;
       lastBox = { left, top, w, h: hPx, hostW: hr.width, leafW: g.spread ? w / 2 : w, colX: padOut, colY: padTop, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };

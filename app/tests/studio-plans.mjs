@@ -228,9 +228,21 @@ try {
     assert.equal(conflict.status, 409);
     assert.equal(conflict.json.conflict, true);
 
-    // Saving with current rev preserves the extra hand-written section
+    // Saving with current rev and keepBefore copies the replaced version to .trash/ first
+    const trashDir = path.join(archiveDir, '.trash');
+    const trashBefore = fs.existsSync(trashDir) ? new Set(fs.readdirSync(trashDir)) : new Set();
+    const rejectedKeep = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
+      expectedRev: rev3,
+      keepBefore: true,
+      plan: 'Stale overwrite rejected.',
+    });
+    assert.equal(rejectedKeep.status, 409);
+    const trashAfterReject = fs.existsSync(trashDir) ? fs.readdirSync(trashDir).filter((f) => !trashBefore.has(f)) : [];
+    assert.deepEqual(trashAfterReject, [], 'rejected keepBefore save leaves no stray trash copy');
+
     const okSave = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
       expectedRev: conflict.json.currentRev,
+      keepBefore: true,
       plan: 'Updated plan text.',
     });
     assert.equal(okSave.status, 200);
@@ -238,6 +250,10 @@ try {
     const disk = fs.readFileSync(planPath, 'utf8');
     assert.ok(disk.includes('Updated plan text.'));
     assert.ok(disk.includes('## Notes\nWritten outside the app.'));
+    const addedTrash = fs.readdirSync(trashDir).filter((f) => !trashBefore.has(f));
+    assert.equal(addedTrash.length, 1, 'keepBefore copies the replaced plan into .trash/');
+    const keptBefore = fs.readFileSync(path.join(trashDir, addedTrash[0]), 'utf8');
+    assert.ok(keptBefore.includes('Ines compares the 1889 ledger') && keptBefore.includes('Written outside the app.'), 'trash copy holds the full version from before');
   });
 
   await check('unrelated edits and moves preserve handwritten unrecognized status lines', async () => {

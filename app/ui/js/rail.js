@@ -847,6 +847,11 @@ export function syncRailState() {
   const over = isOverlayMode();
   const auto = isAutoFolded();
   const folded = auto || (writing ? !studioRailOpen : reading ? !readerRailOpen : userFolded);
+  // Release Graph's adopted .gfoot back to .graph-stage before checking #head focus so folding never steals focus or falsely pins peek.
+  if (state.route?.surface === 'graph' && folded && adoptedGraphFoot) {
+    releaseGraphFoot();
+    deferredRailDraw = true;
+  }
   // On changing to a different folded surface (e.g. Library/Graph -> Reader), move focus to #main first so inert never drops focus to BODY.
   // Within the same surface (slow Studio mount, chapter hash normalization, resize), keep #head out and usable until focus leaves.
   const activeEl = document.activeElement;
@@ -1285,7 +1290,12 @@ export function toggleFold(force) {
   leaveTimer = 0;
   afterPlacePending = false;
   const head = document.getElementById('head');
+  const inGraphFoot = () => Boolean(
+    adoptedGraphFoot?.foot?.contains(document.activeElement)
+    || document.activeElement?.closest?.('.page.graph .gfoot'),
+  );
   const leaveHeadFocus = () => {
+    if (inGraphFoot()) return;
     if (head?.contains(document.activeElement)) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
@@ -1296,7 +1306,7 @@ export function toggleFold(force) {
     if (!wantOpen) leaveHeadFocus();
     setPeek(wantOpen, { hold: wantOpen, immediate: !wantOpen });
     if (!wantOpen) markClosedByHand();
-    if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
+    if (wantOpen && !inGraphFoot()) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
     announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
     return;
   }
@@ -1460,18 +1470,36 @@ function adoptableGraphFoot() {
   return foot && foot.querySelector('.gfoot-find') ? foot : null;
 }
 
+function saveGraphFootFocus(foot) {
+  const el = foot?.contains(document.activeElement) ? document.activeElement : null;
+  if (!el) return null;
+  const sel = typeof el.selectionStart === 'number'
+    ? [el.selectionStart, el.selectionEnd, el.selectionDirection]
+    : null;
+  return { el, sel };
+}
+
+function restoreGraphFootFocus(saved) {
+  if (!saved?.el?.isConnected) return;
+  void saved.el.offsetWidth;
+  saved.el.focus({ preventScroll: true });
+  if (saved.sel) {
+    try { saved.el.setSelectionRange(saved.sel[0], saved.sel[1], saved.sel[2]); } catch {}
+  }
+}
+
 /** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
 function adoptGraphFoot(slot) {
   releaseGraphFoot();
   if (!isLeft() || !slot || isFolded()) return false;
   const foot = adoptableGraphFoot();
   if (!foot) return false;
-  const active = foot.contains(document.activeElement) ? document.activeElement : null;
+  const saved = saveGraphFootFocus(foot);
   adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
   graphFootRetryKey = '';
   foot.classList.add('in-rail');
   slot.replaceChildren(foot);
-  if (active && slot.contains(active)) active.focus({ preventScroll: true });
+  if (saved && slot.contains(saved.el)) restoreGraphFootFocus(saved);
   emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
   return true;
@@ -1482,13 +1510,13 @@ function releaseGraphFoot() {
   if (!adoptedGraphFoot) return;
   const { foot, footParent, footNext } = adoptedGraphFoot;
   adoptedGraphFoot = null;
-  const active = foot?.contains(document.activeElement) ? document.activeElement : null;
+  const saved = saveGraphFootFocus(foot);
   foot?.classList.remove('in-rail');
   if (foot && footParent && footParent.isConnected) {
     if (footNext && footNext.parentNode === footParent) footParent.insertBefore(foot, footNext);
     else footParent.append(foot);
   }
-  if (active && active.isConnected) active.focus({ preventScroll: true });
+  if (saved) restoreGraphFootFocus(saved);
   if (isRailFloating()) syncFootOcclusion();
   emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
@@ -1983,19 +2011,12 @@ function drawStudioRail(host, seq) {
   if (isProjects) {
     releaseStudioDrawer();
     host.classList.remove('is-studio');
-    const projGroup = h('div', { class: 'rh-group rh-projects' },
-      h('h2', { class: 'rh-label' }, 'Projects'),
-      ...all.map(m =>
-        h('a', { href: `#studio/${m.id}/home`, class: 'rh-item', title: m.title || 'Untitled' },
-          h('span', { class: 'rh-name' }, m.title || 'Untitled'))),
+    // The page itself names every project, starts one and brings one in: the bar says only where you are.
+    const group = h('div', { class: 'rh-group' },
       h('a', { href: '#studio/projects', class: 'rh-item on', 'aria-current': 'page' }, h('span', { class: 'rh-name' }, 'All projects')),
+      h('a', { href: '#sources', class: 'rh-item' }, h('span', { class: 'rh-name' }, 'Sources')),
     );
-    const actsGroup = h('div', { class: 'rh-group' },
-      h('a', { href: '#studio/new', class: 'rh-item rh-sub' }, 'New project'),
-      h('a', { href: '#bring-in', class: 'rh-item rh-sub' }, 'Bring in'),
-      h('a', { href: '#sources', class: 'rh-item rh-sub' }, 'Sources'),
-    );
-    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, projGroup, actsGroup)]);
+    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, group)]);
     return;
   }
 
@@ -2218,10 +2239,22 @@ function drawStudioRail(host, seq) {
   const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
   sourcesLink.hidden = r.surface !== 'sources';
   questionsLink.hidden = r.surface !== 'questions';
+  const historyHref = `#studio/${ms.id}/history` + (isHome ? '?from=home' : '');
+  const historyLink = link('History', historyHref, r.surface === 'studio' && arg.endsWith('/history'));
+  historyLink.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
+    go(historyHref);
+  });
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
     word('People', 'people'),
     notesLink,
-    link('History', `#studio/${ms.id}/history` + (isHome ? '?from=home' : ''), r.surface === 'studio' && arg.endsWith('/history')),
+    historyLink,
     link('Export', '#export/' + ms.id, r.surface === 'export'),
     sourcesLink,
     questionsLink,

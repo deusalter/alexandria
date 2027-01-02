@@ -238,14 +238,14 @@ try {
     // | is where you are, or both ends of what is chosen.
     for (const [was, key, is] of [
       ['One **two th|ree four** five', 'b', 'One two th|ree four five'],
-      ['One **two |three| four** five', 'b', 'One two |three| four five'],
+      ['One **two |three| four** five', 'b', 'One **two** |three| **four** five'],
       ['One *two th|ree four* five', 'i', 'One two th|ree four five'],
       ['One ***two th|ree*** four', 'b', 'One *two th|ree* four'],
       ['One ***two th|ree*** four', 'i', 'One **two th|ree** four'],
       ['One **two *th|ree x* four** five', 'b', 'One two *th|ree x* four five'],
       ['One **two *th|ree x* four** five', 'i', 'One **two th|ree x four** five'],
       ['One **two *three* fo|ur five** six', 'b', 'One two *three* fo|ur five six'],
-      ['One **two** th|ree **four** five', 'b', 'One **two** **|three|** **four** five'],
+      ['One **two** th|ree **four** five', 'b', 'One **two |three| four** five'],
       ['One **two th|ree** four', 'i', 'One **two *|three|*** four'],
       ['One **two `a ** b` th|ree** four', 'b', 'One two `a ** b` th|ree four'],
       ['One `a **b` th|ree `c** d` four', 'b', 'One `a **b` **|three|** `c** d` four'],

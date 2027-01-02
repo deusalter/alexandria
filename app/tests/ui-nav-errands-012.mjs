@@ -51,25 +51,26 @@ try {
       assert.ok(await page.locator(sel).isVisible(), `${key} must open ${label} from Studio dashboard`);
     }
 
-    // Clicking another project in the left bar keeps focus in the bar; Alt+O must still open People on that project.
+    // Switching to another project from the title menu and focusing the left bar: Alt+O must open People on that project.
     await openHome();
-    const otherProj = page.locator('#rail-here .rh-proj-list a').first();
+    await page.locator('.page.studio-front .sf-switch').click();
+    const otherProj = page.locator('.tb-switcher-menu .sh-works-list a.sh-works-item[href$="/home"]').first();
     await otherProj.waitFor({ state: 'visible' });
     const otherHref = await otherProj.getAttribute('href');
     const otherId = otherHref.split('/')[1];
     await otherProj.click();
     await page.waitForFunction((id) => location.hash.startsWith(`#studio/${id}/home`), otherId);
     await page.waitForSelector('.page.studio-front .sf-write');
+    await page.locator('#rail-here .rh-title').focus();
     await page.keyboard.press('Alt+o');
     await page.waitForSelector('.people-page:not([hidden])');
-    assert.ok((await page.evaluate(() => location.hash)).startsWith(`#studio/${otherId}/`), 'Alt+O after clicking another project in bar opens People on that project');
+    assert.ok((await page.evaluate(() => location.hash)).startsWith(`#studio/${otherId}/`), 'Alt+O after switching to another project opens People on that project');
 
     // Focus on each kind of control in the left bar (#head): Alt+O / Alt+J / Alt+V / Alt+S still work.
     const barControls = [
       ['#rail-fold', 'Alt+o', '.people-page:not([hidden])', 'fold button'],
       ['#places a[href="#studio"]', 'Alt+j', '.desk-panel[aria-label="History"]:not([hidden])', 'place link'],
       ['#rail-here .rh-tools-grid button', 'Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'rail tool button'],
-      ['#rail-here .rh-proj-list a', 'Alt+s', '.src-panel:not([hidden])', 'project link'],
       ['#rail-here .rh-title', 'Alt+s', '.src-panel:not([hidden])', 'book title'],
       ['#to-search', 'Alt+o', '.people-page:not([hidden])', 'Search button'],
       ['#to-settings', 'Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'Settings link'],
@@ -134,10 +135,11 @@ try {
       await page.setViewportSize({ width, height });
       await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=proof&light=night&nopharos=1&nohint#studio/${MS}/home`, { waitUntil: 'load' });
       await page.waitForSelector('.page.studio-front .sf-write');
-      await page.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
-      const short = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item')]
-        .map((el) => ({ label: el.textContent.trim(), h: Math.round(el.getBoundingClientRect().height * 10) / 10 }))
-        .filter((x) => x.h < 23.5));
+      await page.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item:not([hidden])');
+      const items = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item:not([hidden])')]
+        .map((el) => ({ label: el.textContent.trim(), h: Math.round(el.getBoundingClientRect().height * 10) / 10 })));
+      assert.ok(items.length >= 4, `${width}x${height}: expected at least 4 visible Studio rail items, got ${JSON.stringify(items)}`);
+      const short = items.filter((x) => x.h < 23.5);
       assert.deepEqual(short, [], `${width}x${height}: Studio rail buttons must be >= 24px tall`);
     }
   });

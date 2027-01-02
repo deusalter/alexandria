@@ -189,10 +189,10 @@ try {
         await page.keyboard.press('Escape');
         await page.waitForSelector('.page-panel', { state: 'hidden', timeout: 5000 });
 
-        // Type sheet (Y) floats at the right edge clear of the open left bar without shifting the reading column (#2692)
+        // Type sheet (Y) and the reading column stay completely clear of the open bar and of each other
         const beforeCol = await page.evaluate(() => {
           const col = document.querySelector('.book .column').getBoundingClientRect();
-          return { colL: Math.round(col.left), colR: Math.round(col.right) };
+          return { colL: Math.round(col.left), colR: Math.round(col.right), colTop: Math.round(col.top), colH: Math.round(col.height) };
         });
         await page.keyboard.press('y');
         await page.waitForSelector('.type-sheet:not([hidden])', { timeout: 8000 });
@@ -201,12 +201,14 @@ try {
           const h = document.getElementById('head').getBoundingClientRect();
           const ts = document.querySelector('.type-sheet:not([hidden])').getBoundingClientRect();
           const col = document.querySelector('.book .column').getBoundingClientRect();
-          return { headR: Math.round(h.right), colL: Math.round(col.left), colR: Math.round(col.right), tsL: Math.round(ts.left), tsR: Math.round(ts.right), vw: innerWidth };
+          const layout = document.querySelector('.reading-host')?.dataset.typeLayout || '';
+          return { headR: Math.round(h.right), colL: Math.round(col.left), colR: Math.round(col.right), colTop: Math.round(col.top), colH: Math.round(col.height), tsL: Math.round(ts.left), tsR: Math.round(ts.right), vw: innerWidth, layout };
         });
         assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
         assert.ok(typeGeo.tsR <= typeGeo.vw + 1, `Type sheet clipped off right edge (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
         assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
-        assert.ok(Math.abs(typeGeo.colL - beforeCol.colL) <= 1 && Math.abs(typeGeo.colR - beforeCol.colR) <= 1, `Reading column moved when Type opened (${c.theme} ${c.width}): before=${JSON.stringify(beforeCol)} after=${JSON.stringify(typeGeo)}`);
+        assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+        assert.ok(Math.abs(typeGeo.colTop - beforeCol.colTop) <= 1 && Math.abs(typeGeo.colH - beforeCol.colH) <= 1, `Reading column reflowed vertically when Type opened (${c.theme} ${c.width}): before=${JSON.stringify(beforeCol)} after=${JSON.stringify(typeGeo)}`);
         await page.keyboard.press('Escape');
         await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
       }
