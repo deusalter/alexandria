@@ -5,7 +5,7 @@ import path from 'node:path';
 import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setConversationRunner } from '../server/agents.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
-import { setExclusion } from '../server/memory/index.mjs';
+import { setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { answerCheck } from '../server/team/since.mjs';
 import { MS, check, open, standIn, end } from './helpers/letters.mjs';
 
@@ -48,6 +48,9 @@ await check('what an agent proposes to change is told of it too, and not once it
   let p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(p[0].includes(`<aim>\n- ${AIM}`) && p[0].includes(`<kept>\n- “${COIN}`), p[0].slice(0, 2500)); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
   const sent = fs.readFileSync(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).findLast((x) => x.purpose === 'suggestions'); ok(sent.items.some((i) => i.ref === `${MS}:after`), 'it is on record');
   await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' }); p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(!/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+  // Of a work that is closed but for this chapter, the chapter goes and nothing of what the work is after.
+  const b = await open(); await mean(b, AIM); await mean(b, HERE, 1); await setExclusion(b.dir, MS, true); await setAllowance(b.dir, `${MS}/01`, true); p = answering('{"none":true}'); const r = await b.ms('POST', '/suggestions/ask', { agent: 'claude', ask: 'Where does this fall short?', where: [{ n: 1 }] }); equal(p.length, 1, JSON.stringify(r).slice(0, 300)); ok(p[0].includes('I counted seven.') && !/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+  p = answering(); await ask(b); equal(p.length, 1); ok(!p[0].includes('does the grieving')); const calls = standIn(), its = await b.read(); equal(its.state, 'done', its.problem); ok(!calls.some((c) => c.prompt.includes('does the grieving')));
 });
 
 // An answer that says what it was told, and what becomes of it when that changes: asked further, asked anew, worked on.
