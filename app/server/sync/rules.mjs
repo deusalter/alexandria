@@ -12,6 +12,7 @@ import { sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
+import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -182,7 +183,12 @@ export async function settleRules(archiveDir) {
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
+    const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     // A copy that cannot be put away now still counts at reading.
-    await settleRules(archiveDir).catch(() => {});
-    return work();
+    const settled = await settleRules(archiveDir).catch(() => false);
+    const result = await work();
+    if (!settled && before?.ready) {
+      await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+    }
+    return result;
   });
