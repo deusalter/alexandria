@@ -61,18 +61,18 @@ const held = (step) => { let go; const until = new Promise((r) => { go = r; }); 
 const raw = await startServer({ archiveDir: dir, port: 0 }), srv = { baseUrl: `http://${raw.host}:${raw.port}`, token: raw.token };
 const api = async (method, url, body) => (await fetch(srv.baseUrl + url, { method, headers: { 'X-Alexandria-Token': srv.token, Origin: srv.baseUrl, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) })).json();
 const browser = await launchBrowser();
-async function open(hash, { width = 1920, height = 1080, agents = ['claude', 'codex'] } = {}) {
+async function open(hash, { width = 1920, height = 1080, agents = ['claude', 'codex'], until = '.lt-side > *, .sf-letter.lt-card' } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
   const p = await ctx.newPage(); p.setDefaultTimeout(process.env.CI ? 30000 : 12000); p.on('pageerror', (e) => errors.push(e.message));
   await p.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map((id) => ({ id, installed: agents.includes(id), available: agents.includes(id), signedIn: true })) }));
-  await p.goto(`${srv.baseUrl}/?theme=mordant&nohint#studio/${hash}`); await p.waitForSelector('.lt-side > *, .sf-letter.lt-card');
+  await p.goto(`${srv.baseUrl}/?theme=mordant&nohint#studio/${hash}`); await p.waitForSelector(until);
   return p;
 }
 /** A letter that has been written, and its page. */
-async function written(id, { cold = false, ...o } = {}) {
+async function written(id, { cold = false, writing = false, ...o } = {}) {
   draft(id); const { letter } = await api('POST', `/api/manuscripts/${id}/letters`, { agent: 'claude', about: { chapters: [1] }, cold });
   for (let i = 0; i < 400; i++) { const now = await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`); if (now.letter.state !== 'running') break; await new Promise((r) => setTimeout(r, 20)); }
-  return { id, letter: letter.id, p: await open(`${id}/letters/${letter.id}`, o), now: async () => (await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`)).letter, meant: async () => (await api('GET', `/api/manuscripts/${id}/poetics`)).entries };
+  return { id, letter: letter.id, p: await open(writing ? `${id}/01` : `${id}/letters/${letter.id}`, { ...o, ...(writing && { until: writing }) }), now: async () => (await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`)).letter, meant: async () => (await api('GET', `/api/manuscripts/${id}/poetics`)).entries };
 }
 const text = (p, s) => p.locator(s).first().innerText(), unchanged = (id) => equal(made.get(id)(), [POUR, CART], 'the pages are as they were');
 /** What stands beside the page: no two over one another, and nothing wider than the window. */
@@ -152,6 +152,28 @@ try {
     ok(await p.evaluate(() => { const r = document.querySelector('.lt-r.is-open').getBoundingClientRect(), w = document.querySelector('.lt-w.is-on').closest('.sf-p').getBoundingClientRect(); return r.top >= w.bottom - 1 && r.left >= w.left - 30 && r.right <= w.right + 2; }), 'it stands under its paragraph');
     await p.setViewportSize({ width: 720, height: 900 }); await p.waitForSelector('.lt-body.is-single'); ok(await apart(p)); await p.locator('.lt-answer').scrollIntoViewIfNeeded(); await p.fill('.lt-answer', 'Yes.'); unchanged(id);
     await p.setViewportSize({ width: 1920, height: 1080 }); await waitInPage(p, () => document.querySelectorAll('.lt-margin .lt-r:not([hidden])').length === 3, null, 'with room they stand in the margin again'); equal(await p.locator('.lt-answer').inputValue(), 'Yes.', 'what you began is kept'); await p.context().close();
+  });
+  const NEAR = '.margin.left > .lt-near', lit = (p) => p.evaluate(() => [...(CSS.highlights.get('remark') || [])].map((r) => r.toString()).join(''));
+  await check('where you write, what was said stands beside the words: one is opened, called meant and goes; rewritten words take theirs along', async () => {
+    const { id, p, now, meant } = await written('ms-near', { writing: NEAR });
+    await waitInPage(p, () => document.querySelectorAll('.margin.left > .lt-near:not([hidden])').length === 3, null, 'all three stand in the margin'); ok(await apart(p));
+    equal([await text(p, NEAR + '[data-kind="fails"]'), await lit(p), await p.locator('.tethers .tether.agent').count()], ['A second voice speaks here.', '', 0], 'folded to a sentence, nothing lit');
+    await p.click(NEAR + '[data-kind="fails"] .lt-r-says'); await waitInPage(p, () => CSS.highlights.has('remark'), null, 'its words are lit'); equal([await lit(p), await p.locator('.tethers .tether.agent').count()], [MOON, 1]); ok(/Nothing in the yard/.test(await text(p, '.lt-near.is-open'))); ok(await apart(p), 'they make room for it');
+    await p.click('.lt-near.is-open >> text=This is meant'); await p.keyboard.type('It is a sermon.'); await p.keyboard.press('Enter'); await p.waitForSelector('.lt-near[data-kind="fails"][data-state="meant"] >> text=It is a sermon.');
+    equal([(await now()).reading.remarks[0].state, (await meant()).map((e) => e.says)], ['meant', ['It is a sermon.']]); unchanged(id);
+    await p.click('.lt-near[data-kind="fails"] .lt-r-says'); await waitInPage(p, () => !document.querySelector('.lt-near[data-kind="fails"]') && !CSS.highlights.has('remark'), null, 'what is settled goes when you close it');
+    await p.click(NEAR + '[data-kind="works"] .lt-r-says'); await waitInPage(p, () => CSS.highlights.has('remark'), null, 'another is lit');
+    await p.evaluate(() => { const r = [...CSS.highlights.get('remark')][0].getBoundingClientRect(); window.at = [r.left + 30, r.top + 6]; }); const [x, y] = await p.evaluate(() => window.at); await p.mouse.click(x, y); await p.keyboard.type('now ');
+    await waitInPage(p, () => /now /.test([...(CSS.highlights.get('remark') || [])].map((r) => r.toString()).join('')), null, 'it stays with the words while you work on them'); ok(await p.evaluate(() => getComputedStyle(document.querySelector('.lt-near.is-open')).opacity === '1'), 'and in sight');
+    const kept = async () => JSON.stringify((await api('GET', `/api/manuscripts/${id}/draft`)).texts); for (let i = 0; i < 400 && !/now /.test(await kept()); i++) await p.waitForTimeout(20);
+    await p.reload(); await p.waitForSelector(NEAR); await p.waitForTimeout(300); equal(await p.locator(NEAR).evaluateAll((l) => l.map((e) => e.dataset.kind)), ['more'], 'words that are no longer there have nothing beside them');
+    await p.click(NEAR + ' .lt-r-says'); await p.click('.lt-near.is-open >> text=Answer'); await p.waitForSelector('.lt-write .lt-of'); ok(await p.evaluate(() => document.activeElement.matches('.lt-answer')), 'you can answer at once'); equal((await now()).reading.remarks.map((r) => r.state), ['meant', 'open', 'open']); await p.context().close();
+  });
+  await check('without margins its sign stands at the words, and the remark at the foot', async () => {
+    const { id, p } = await written('ms-near-narrow', { writing: '.said-spot[data-sign]', width: 820, height: 900 });
+    await p.click('.said-spot[data-sign] >> nth=0'); await p.waitForSelector('.desk-dock > .lt-near .lt-acts'); await waitInPage(p, () => CSS.highlights.has('remark'), null, 'its words are lit'); equal(await lit(p), MOON);
+    await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]'); await p.click('.desk-dock >> text=Open again'); await p.waitForSelector('.desk-dock > .lt-near[data-state="open"]'); await p.click('.desk-dock >> text=Set aside'); await p.waitForSelector('.desk-dock > .lt-near[data-state="left"]');
+    await p.keyboard.press('Escape'); await waitInPage(p, () => !document.querySelector('.desk-dock > .lt-near:not([hidden])') && document.querySelectorAll('.said-spot[data-sign]').length === 2, null, 'it is put away, and its sign with it'); unchanged(id); await p.context().close();
   });
   await check('the pages raised no errors', () => equal(errors, []));
 } finally {
