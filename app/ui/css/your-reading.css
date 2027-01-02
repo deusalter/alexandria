@@ -474,6 +474,7 @@ html[data-theme=engine] .cd-pop {
   margin-top: 8px;
   max-height: 320px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .cd-pop-row {
   display: flex;
