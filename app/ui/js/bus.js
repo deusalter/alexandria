@@ -13,6 +13,7 @@
      taken            what you took from an agent has changed
      menu:shut        the menu that was open is closed                                 {}
      selection        you selected words on a page, or let them go                     { page, quote }
+     import:kept      one or more imports were saved                                  {}
      check            the archive's check has something that needs you                 {}
      highlights:wait  highlights came in that wait for their book                      {} */
 const listeners = new Map();

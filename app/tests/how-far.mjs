@@ -1,6 +1,7 @@
 // What a book says of how far you have read in it, from your place in it, from the archive and from what you said yourself.
 import { createRunner } from './ui-harness.mjs';
 import { equal } from './helpers/bare.mjs';
+import { lastView } from '../ui/reader/last-view.js';
 import { endsWith, finished, howFar } from '../ui/js/how-far.js';
 
 const { check, finish } = createRunner(), is = (has, place, said) => { const x = howFar(has, place, said); return [x.status, x.progress]; }, NEW = { status: 'unread', progress: 0 }, say = (status, at, place, more = {}) => is({ status, progress: 0 }, place, { status, at, ...more }); // what you say is written into the book
@@ -26,5 +27,26 @@ await check('finished is its last page, or your word for it: not a place shortly
 await check('a book ends with its own last chapter, not with what its publisher put behind it, unless that is long', () => {
   const ends = (...list) => endsWith(list.map(([id, chars]) => ({ id: 't-x-' + id, chars })));
   equal([ends(['1', 500], ['2', 500]), ends(['1', 5000], ['2', 5000], ['end-1', 90], ['end-2', 90]), ends(['1', 5000], ['end-1', 900], ['end-2', 9]), ends(['1', 5000], ['2', 9]), ends(['end-1', 9])], [1, 1, 1, 1, 0], 'which chapter');
+});
+await check('the final words need time in sight, uninterrupted, at your pace', () => {
+  let count = 0;
+  const last = lastView('last', () => {}, () => count++);
+  const short = { chapter: 'last', from: 0, to: 9, length: 9, kind: 'read' };
+  for (const other of [{ chapter: 'first' }, { to: 8 }, { kind: 'aside' }, { kind: 'listen' }]) {
+    last.see(short, 240, 0); last.see({ ...short, ...other }, 240, 9999); last.see(short, 240, 20000);
+    equal(count, 0, 'an interruption starts the time again');
+    last.reset();
+  }
+  last.see(short, 240, 0); last.see(short, 240, 9999); equal(count, 0);
+  last.see(short, 240, 10000); last.see(short, 240, 20000); equal(count, 1);
+  last.reset();
+  const longer = { ...short, to: 800, length: 800, from: 500 };
+  last.see(longer, 150, 0); last.see(longer, 150, 119999); equal(count, 1);
+  last.see(longer, 150, 120000); equal(count, 2);
+  last.reset();
+  const word = { fromLastLine: true, at: 0, status: 'read' };
+  equal(is(NEW, 0, word), ['read', 1]);
+  equal(is(NEW, 0, { ...word, status: 'reading' }), ['reading', 0]);
+  equal(is(NEW, .2, word), ['reading', .2]);
 });
 process.exit(finish() ? 1 : 0);

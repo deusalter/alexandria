@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Lucubration, the trash: a candle for everything you threw away, no more and no fewer. Today's smokes, an old one is cold, and the longer ago it was the lower it stands.
+import { openDaybook } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,14 +37,14 @@ try {
     const p = await open('night', { width: 700 }); await p.waitForSelector('.tr-row'); await p.waitForFunction(() => document.querySelector('.luc-beside')?.hidden); await p.setViewportSize({ width: 1280, height: 800 }); await until(p, 5); await p.context().close();
   });
   await runner.check('there and back again before the drawing has come, there is one drawing', async () => {
-    let go; const late = new Promise((done) => { go = done; }), p = await open('night', { late }); await p.waitForSelector('.tr-row'); await p.evaluate(() => { location.hash = '#human-memory'; }); await p.waitForSelector('.db'); await p.evaluate(() => { location.hash = '#human-memory/trash'; }); await p.waitForSelector('.tr-row');
+    let go; const late = new Promise((done) => { go = done; }), p = await open('night', { late }); await p.waitForSelector('.tr-row'); await openDaybook(p); await p.evaluate(() => { location.hash = '#human-memory/trash'; }); await p.waitForSelector('.tr-row');
     go(); await until(p, 5); assert.deepEqual(await p.evaluate(() => [document.querySelectorAll('.luc-beside').length, document.querySelectorAll('.luc-beside canvas').length]), [1, 1]); await p.context().close();
   });
   await runner.check('what is put back takes its candle along, and an empty trash has none', async () => {
     const p = await open('night');
     for (let n = 5; n > 1; n--) { await until(p, n); if (n === 5) await p.evaluate(() => { window.before = document.querySelector('.luc-beside canvas'); }); if (n === 4) assert.equal(await p.evaluate(() => window.before === document.querySelector('.luc-beside canvas')), true, 'the others stay as they were drawn'); await p.locator('.tr-row > button').first().click(); }
     await until(p, 1); assert.equal((await candles(p))[0][2], 0, 'the oldest is the one that stays'); await p.locator('.tr-row > button').first().click(); await p.getByText('The trash is empty').waitFor(); assert.equal((await candles(p)).length, 0);
-    await p.evaluate(() => { location.hash = '#human-memory'; }); await p.waitForSelector('.db'); assert.equal(await p.locator('.luc-beside').count(), 0); await p.context().close();
+    await openDaybook(p); assert.equal(await p.locator('.luc-beside').count(), 0); await p.context().close();
   });
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }

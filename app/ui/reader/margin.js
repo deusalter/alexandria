@@ -61,27 +61,38 @@ function marginLabels(P, col, view) {
   return out;
 }
 
+const SIGNS = '◆●■◇○□';   // one for each of your notes, so that two on a page are told apart
+
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const scaleZ = parseFloat(getComputedStyle(P.page).getPropertyValue('--ax-scale')) || 1;
   const labels = marginLabels(P, col, view);
+  // Only the notes on this side inherit its inset. Setting it on the page
+  // makes the browser style the entire chapter again for each margin.
   for (const [side, prop] of [['right', '--leaf-inset-r'], ['left', '--leaf-inset-l']]) {
-    const box = P[side].getBoundingClientRect();
-    if (!labels[side].length || box.width <= 0) { P.page.style.setProperty(prop, '0px'); continue; }
-    let raw = 0;
-    for (const r of labels[side]) {
-      const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
-      raw = Math.max(raw, side === 'right' ? r.right + gap - box.left : box.right - (r.left - gap));
+    const target = P[side], box = target.getBoundingClientRect();
+    let val = '';
+    if (labels[side].length && box.width > 0) {
+      let raw = 0;
+      for (const r of labels[side]) {
+        const gap = Math.round((r.kind === 'pn' ? 6 : 22) * scaleZ);
+        raw = Math.max(raw, side === 'right' ? r.right + gap - box.left : box.right - (r.left - gap));
+      }
+      const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
+      const inset = Math.min(Math.ceil(raw), cap);
+      if (inset > 0) val = Math.ceil(inset / scaleZ) + 'px';
     }
-    const cap = Math.max(0, Math.floor(box.width - 120 * scaleZ));
-    const inset = Math.min(Math.ceil(raw), cap);
-    P.page.style.setProperty(prop, inset > 0 ? Math.ceil(inset / scaleZ) + 'px' : '0px');
+    if (target.style.getPropertyValue(prop) !== val) {
+      if (val) target.style.setProperty(prop, val);
+      else target.style.removeProperty(prop);
+    }
   }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
-    if (it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
+    // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
+    if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
@@ -94,9 +105,12 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const z = grown(items), shown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
-    // On a spread your notes and marks for the left page stand across the right one: a number joins them to their words.
-    let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
-    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    // On a spread your notes and marks for the left page stand across the right one: a sign joins them to their words.
+    let no = 0, own = 0; for (const it of items) if (!it._shown && it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }
+    // One that is open in a leaf keeps its sign, and those after it theirs.
+    const lent = P.items[side].filter((it) => it.leaf && it.el.dataset.no && it.kind === 'yours').map((it) => ({ it, r: topOf(it, view) })).filter((x) => x.r).map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items[side].indexOf(it) }));
+    const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items[side].indexOf(it)) < 0).length;
+    for (const it of shown) if (/^(yours|back)$/.test(it.kind)) { const far = view?.spread && it._ar.left < view.middle; if (far || (skipBook && it.kind === 'yours')) { it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own++ + before(it)) % SIGNS.length] : ++no; const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
     // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
     const stack = () => {

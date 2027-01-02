@@ -169,8 +169,10 @@ function agents(host) {
       const onNow = taken.has(id), isNew = fresh.includes(id) && !onNow;
       if (a.installed) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0];
-        const notes = [isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
-        said.textContent = notes ? `${ver}. ${notes}` : ver;
+        const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
+        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
+        said.classList.toggle('has-usage', Boolean(todayText));
+        said.textContent = todayText ? `${notes} · ${ver}` : notes ? `${ver}. ${notes}` : ver;
         const toggle = h('button', {
           type: 'button',
           class: 'ag-use',
@@ -202,8 +204,10 @@ function agents(host) {
             });
           },
         }, chosenModelLabel(id, chosenModel(id, null), found)) : null;
+        ctrl.after(said);
         ctrl.replaceChildren(...[toggle, modelBtn].filter(Boolean));
       } else {
+        said.classList.remove('has-usage');
         said.textContent = 'Not installed';
         const remove = onNow ? h('button', {
           type: 'button',
@@ -214,7 +218,7 @@ function agents(host) {
             drawRows();
           },
         }, 'Remove') : null;
-        ctrl.replaceChildren(...[remove, getIt(id)].filter(Boolean));
+        ctrl.replaceChildren(...[said, remove, getIt(id)].filter(Boolean));
       }
     });
     addRow.hidden = showAll || visible.length >= AGENTS.length;

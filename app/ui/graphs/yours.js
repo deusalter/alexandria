@@ -90,7 +90,9 @@ export function yours(archive) {
       busy: () => false,
       frame() {},
       pick: () => -1,
+      hit: () => null,
       pressed: () => false,
+      inspect: () => false,
       opened: () => false,
       through: door => door,
       join: () => null,
@@ -225,16 +227,40 @@ export function yours(archive) {
       dirty = false;
     },
     pick,
+    hit(x, y) {
+      if (!painter || !part) return null;
+      let best = -1,
+        near = Infinity,
+        centerDist = Infinity;
+      for (let k = 0; k < notes.count; k++) {
+        if (notes.seen[k] < 0.3) continue;
+        const d = painter.near ? painter.near(k, x, y) : Math.hypot(notes.x[k] - x, notes.y[k] - y) - Math.max(notes.r[k], 2.5);
+        if (d < 5 && d < near) {
+          near = d;
+          centerDist = painter.near ? Math.max(0, d) : Math.hypot(notes.x[k] - x, notes.y[k] - y);
+          best = k;
+        }
+      }
+      if (best < 0) return null;
+      const size = painter.sizeOf ? painter.sizeOf(best) : notes.r[best] * 2;
+      return { k: best, node: part.wholeOfNote[best], dist: centerDist, size };
+    },
     pressed(x, y) {
-      const k = pick(x, y);
-      if (k < 0 || !app) return false;
-      app.pressed(part.wholeOfNote[k], x, y);
+      const h = mine.hit(x, y);
+      if (!h || !app) return false;
+      app.pressed(h.node, x, y, { size: h.size });
+      return true;
+    },
+    inspect(x, y) {
+      const h = mine.hit(x, y);
+      if (!h || !app) return false;
+      app.inspect(h.node, x, y);
       return true;
     },
     opened(x, y) {
-      const k = pick(x, y);
-      if (k < 0 || !app) return false;
-      app.opened(part.wholeOfNote[k]);
+      const h = mine.hit(x, y);
+      if (!h || !app) return false;
+      app.doublePressed(h.node, x, y, { size: h.size });
       return true;
     },
     /** The door of a drawing to days and moments, with your notes: it is given the whole graph, and the books get theirs. */
@@ -428,10 +454,11 @@ export function yours(archive) {
           [-gap - wide, px * 0.95],
           [-wide / 2, -up - high],
           [-wide / 2, up + high],
+          ...(first ? [[gap, -2 * high], [gap, 2 * high], [-gap - wide, -2 * high], [-gap - wide, 2 * high]] : []),
           ...(ambientSmall ? [[gap + 14, -up], [gap + 14, up], [-gap - wide - 14, -up], [-gap - wide - 14, up]] : []),
         ];
       let box = null,
-        least = first ? Infinity : 1; // only the one you chose or point at is written over something, where it is least
+        least = first ? Infinity : 1; // only a pointed or selected name can cover dots
       const had = spots.get(k) ?? 0;
       const otherDots = ambientSmall ? noteDots.filter((_, m) => m !== k) : [];
       for (const p of [had, ...places.keys()]) {
@@ -443,8 +470,9 @@ export function yours(archive) {
         if (x < 8 || x + wide > size.w - 8 || y < px + 4 || y > size.h - px - 4) continue;
         // beside the card rather than under it, though it may end above
         const hitTaken = taken.filter(t => b[0] < t[2] + padX && t[0] < b[2] + padX && b[1] < t[3] + padY && t[1] < b[3] + padY).length;
+        if (hitTaken) continue;
         const hitDots = otherDots.filter(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]).length;
-        const cost = hitTaken + hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
+        const cost = hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
         if (cost >= least) continue;
         least = cost;
         box = b;
@@ -528,6 +556,16 @@ export function yours(archive) {
         ops.giveBack(v.books);
         painter.giveBack(v.yours);
       },
+      restore(v) {
+        if (ops.restore) ops.restore(v.books);
+        else ops.giveBack(v.books);
+        painter.giveBack(v.yours);
+      },
+      hovered() {
+        if (hover >= 0) return part.wholeOfNote[hover];
+        const b = ops.hovered?.() ?? -1;
+        return b >= 0 ? wholeOfBook[b] : -1;
+      },
       whole() {
         ops.whole();
         painter.giveBack(null);
@@ -540,8 +578,10 @@ export function yours(archive) {
     app = inner;
     window.graph.written = () => ({ names, others: painter?.others?.() ?? [], folders: painter?.drawn?.() ?? null });
     return {
-      pressed: (i, x, y) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y),
-      opened: i => inner.opened(i >= 0 ? wholeOfBook[i] : -1),
+      pressed: (i, x, y, opts) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y, opts),
+      inspect: (i, x, y) => inner.inspect(i >= 0 ? wholeOfBook[i] : -1, x, y),
+      doublePressed: (i, x, y, opts) => inner.doublePressed(i >= 0 ? wholeOfBook[i] : -1, x, y, opts),
+      opened: (i, x, y) => inner.opened(i >= 0 ? wholeOfBook[i] : -1, x, y),
       went: inner.went,
       home: inner.home,
     };

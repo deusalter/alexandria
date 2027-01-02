@@ -1,6 +1,6 @@
 // Pure data model for the Candles view of Your reading.
 // Every height, width, notch, streak link, and unburnt-wax length comes directly from session data.
-import { dateOf, dayOf, pace, shift, sum } from './days.js';
+import { pace, readingDays, shift, sittingGapMs, sum } from './days.js';
 
 export const MONTHS_SHORT = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 export const MONTHS_LONG = 'January February March April May June July August September October November December'.split(' ');
@@ -47,9 +47,9 @@ export function dayPph(day, fallbackPph = 32) {
   const read = day.rows.filter(r => r.kind !== 'aside' && r.words > 0 && r.seconds > 0);
   if (!read.length) return { pph: fallbackPph, measured: false };
   const secs = sum(read, 'seconds');
-  const pages = read.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+  const pages = read.reduce((n, r) => n + (r.pages || 0), 0);
   if (secs <= 0 || pages <= 0) return { pph: fallbackPph, measured: false };
-  return { pph: Math.max(8, Math.min(95, pages * 3600 / secs)), measured: true };
+  return { pph: pages * 3600 / secs, measured: true };
 }
 
 /** Notches where the reader got up or tabbed out between sittings on the same day. */
@@ -67,7 +67,7 @@ export function dayNotches(day) {
     segments.push({ row, book: row.book, startFrac, endFrac, seconds: row.seconds });
     if (i + 1 < rows.length) {
       const gapMs = Date.parse(rows[i + 1].start) - Date.parse(row.end);
-      if (gapMs >= 60000) {
+      if (gapMs > sittingGapMs) {
         notches.push({ at: endFrac, gapSeconds: Math.round(gapMs / 1000), index: i });
       }
     }
@@ -75,31 +75,31 @@ export function dayNotches(day) {
   return { rows, segments, notches };
 }
 
+// The live clock includes any checkpoint already on disk for this stretch.
+// Count it once, together with earlier short rows, before dividing into days.
+function withLiveClock(data, active) {
+  if (!active?.book || !(active.seconds > 0)) return data;
+  const sessions = data.sessions.slice();
+  const start = active.start || new Date(data.now - active.seconds * 1000).toISOString();
+  const i = sessions.findLastIndex(r => r.book === active.book && r.start === start);
+  const saved = sessions[i];
+  const seconds = Math.max(active.seconds, saved?.seconds || 0);
+  const row = {
+    id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
+    words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0,
+    ...saved, live: true, seconds, start, end: new Date(Date.parse(start) + seconds * 1000).toISOString(),
+  };
+  if (saved) sessions[i] = row;
+  else sessions.push(row);
+  return readingDays(sessions, data.rules, data.now);
+}
+
 /**
  * Builds the complete table model for a selected year/month (or adaptive single/week view).
  * `active` is optional live clock state `{ book, chapter, start, seconds }` from `/api/reading/sessions`.
  */
 export function buildCandleTable(data, { month = null, active = null } = {}) {
-  const { days, books, rows, rules, today } = data;
-  // Clone days map if an active live sitting is currently burning on today's date
-  const allDays = new Map();
-  for (const [k, v] of days) allDays.set(k, v);
-  let liveToday = false;
-  if (active && active.book && active.seconds > 0) {
-    const liveDate = dayOf(active.start || Date.now(), rules.boundary);
-    liveToday = liveDate === today;
-    const prev = allDays.get(liveDate);
-    if (!prev) {
-      const row = {
-        id: 'live', book: active.book, chapter: active.chapter, kind: active.kind || 'read',
-        start: active.start || new Date().toISOString(), end: new Date().toISOString(),
-        seconds: active.seconds, words: 0, pages: 0, printed: false, paceWords: 0, paceSeconds: 0, from: 0, to: 0, live: true,
-      };
-      allDays.set(liveDate, { date: liveDate, rows: [row], seconds: active.seconds, books: new Map([[active.book, active.seconds]]), main: active.book, live: true });
-    } else if (prev.rows.every(r => r.start !== active.start)) {
-      allDays.set(liveDate, { ...prev, live: true });
-    }
-  }
+  const { days: allDays, books, rows, rules, today } = withLiveClock(data, active);
 
   const dates = [...allDays.keys()].sort();
   if (!dates.length) return { empty: true, mode: 'empty', slots: [], candles: [], runs: [], months: [], years: [] };
@@ -120,7 +120,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const activeMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : lastDate.slice(0, 7);
   const activeYear = activeMonth.slice(0, 4);
   const overallPace = pace(rows);
-  const fallbackPph = overallPace ? overallPace.pph : 32;
+  const fallbackPph = overallPace?.pph || 32;
   const { byDate, activeChain, longestChain } = streakChains(allDays, today, rules);
 
   // Build ordered slots for the table
@@ -161,11 +161,11 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
     const { pph, measured } = dayPph(day, fallbackPph);
     const heightRatio = Math.max(0.09, Math.min(1, day.seconds / maxSeconds));
     const widthRatio = Math.max(0, Math.min(1, (pph - 12) / 56));
-    const pages = dayRows.reduce((n, r) => n + (r.pages || r.words / 250), 0);
+    const pages = dayRows.reduce((n, r) => n + (r.pages || 0), 0);
     const words = sum(dayRows, 'words');
     const chain = byDate.get(date) || null;
     const isToday = date === today;
-    const burning = isToday || Boolean(day.live) || (liveToday && date === today);
+    const burning = isToday;
     const ember = !burning && Boolean(chain?.active) && date === chain.end && (date === yesterday || daysBetween(date, today) <= 2);
     return {
       idx, date, day, isFuture, isToday,
@@ -177,7 +177,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
       chain,
       burning,
       ember,
-      live: Boolean(day.live),
+      live: isToday && dayRows.some(row => row.live),
     };
   });
 
@@ -235,7 +235,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const multiMonth = allMonths.length > 1 || mode === 'month';
 
   // Pick the current book lying at the table's end (most recently read book overall, or live book)
-  const latestRow = active?.book ? { book: active.book, chapter: active.chapter, to: 0 } : rows.at(-1);
+  const latestRow = rows.at(-1);
   const currentBookId = latestRow?.book || null;
   const currentBookRows = currentBookId ? (books.get(currentBookId)?.rows || []) : [];
   const currentBookPace = pace(currentBookRows) || overallPace;
@@ -276,25 +276,30 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
 }
 
 /** Computes how much of the current book remains as unburnt wax, from its actual chapters. */
-export function bookRemaining(chapters, bookInfo) {
+export function bookRemaining(chapters, bookInfo, model) {
   if (!chapters?.length || !bookInfo?.lastRow) return null;
-  let totalWords = 0, readWords = 0, seenChapter = false;
+  let totalWords = 0, readWords = 0, chapterFraction = null;
   const targetChapter = bookInfo.lastRow.chapter;
   const targetTo = bookInfo.lastRow.to || 0;
   for (const ch of chapters) {
     const w = Number.isFinite(ch?.words) ? ch.words : 0;
     if (ch?.id === targetChapter) {
       readWords = totalWords + Math.min(w, Math.max(0, targetTo));
-      seenChapter = true;
+      chapterFraction = Math.min(1, Math.max(0, targetTo) / Math.max(1, w));
     }
     totalWords += w;
   }
   if (!totalWords) return null;
-  if (!seenChapter) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
+  if (chapterFraction === null) readWords = Math.min(totalWords, sum(bookInfo.rows, 'words'));
+  const saved = bookInfo.placeFrac;
+  if (Number.isFinite(saved)) readWords = Math.round(totalWords * saved);
   const remainingWords = Math.max(0, totalWords - readWords);
   const remainingFrac = Math.max(0, Math.min(1, remainingWords / totalWords));
   const readFrac = 1 - remainingFrac;
-  const remainingPages = remainingWords > 0 ? Math.max(1, Math.round(remainingWords / 250)) : 0;
+  const entry = model.byId.get(targetChapter);
+  const position = Number.isFinite(saved) ? saved
+    : entry && chapterFraction !== null ? entry.f0 + (entry.f1 - entry.f0) * chapterFraction : readFrac;
+  const remainingPages = remainingWords > 0 ? Math.max(0, model.total - model.pageForFraction(position)) : 0;
   const rate = bookInfo.pace;
   const remainingSeconds = rate?.wpm > 0 ? Math.round((remainingWords / rate.wpm) * 60) : null;
   return {
@@ -307,6 +312,15 @@ export function bookRemaining(chapters, bookInfo) {
 }
 
 /** Deterministic integer hash for organic per-candle engraving seed. */
+/** Omits synthetic page-range labels from converted books ("Pages 1–40") or duplicates of the book title. */
+export function realChapterName(title, bookTitle = '') {
+  const t = String(title || '').trim();
+  if (!t) return '';
+  if (/^(?:pages?|pp?\.?)\s*\d+(?:\s*(?:[-–—]|to)\s*\d+)?$/i.test(t)) return '';
+  if (bookTitle && t.toLowerCase() === String(bookTitle).trim().toLowerCase()) return '';
+  return t;
+}
+
 export function seedOf(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);

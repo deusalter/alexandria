@@ -24,8 +24,8 @@ export const open = async (n, size, state = {}, query = '', keys = {}, theme = '
 };
 /** What is wrong with the shelf as it stands, in words. */
 export const wrong = (page) => page.evaluate(() => {
-  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), act = box(document.querySelector('.lib-go .primary'));
-  if (hand.bottom > innerHeight + 1 || act.bottom > innerHeight || act.right > innerWidth || act.height < 40) out.push('the way in is out of sight');
+  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), about = document.querySelector('.lib-hand .lib-about, .lib-go .primary');
+  if (hand.bottom > innerHeight + 1 || (about && (box(about).bottom > innerHeight + 1 || box(about).right > innerWidth + 1))) out.push('the book strip is out of sight');
   if (S.bottom > hand.top + 1) out.push('the shelf runs into the book in hand');
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window ' + [document.documentElement.scrollWidth, shelf.scrollWidth, shelf.clientWidth] + ': ' + [...document.querySelectorAll('.library *')].filter(el => box(el).right > innerWidth + 1).map(el => el.className).slice(0, 5));
   for (const el of document.querySelectorAll('.lib-hand p, .lib-hand h2, .lib-lead button')) { const r = box(el); if (r.bottom > innerHeight || r.top < 0) out.push('cut off: ' + el.textContent.slice(0, 40)); }

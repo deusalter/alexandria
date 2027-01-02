@@ -104,6 +104,8 @@ try {
     // What you open now and then comes when you first do.
     const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|openings)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month|opening)|js\/(caret|opening|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/(people|filing)\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
+    assert.deepEqual(requests.filter(r => /\/(css\/details\.css|js\/places\/(classics|details|book-draw|book-pages-count)\.js)/.test(r)), [],
+      'the ordinary shelf fetched another Library page before opening it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));
     // Every screen needs js/fullscreen.js to follow the desktop window.

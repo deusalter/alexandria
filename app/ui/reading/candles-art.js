@@ -279,7 +279,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
   const tableThickness = Math.max(10, Math.round(14 * u));
   const hasBook = Boolean(table.currentBook);
 
-  const bookZoneW = hasBook ? Math.max(210, Math.min(350 * u, tableW * 0.24)) : 0;
+  const bookZoneW = hasBook ? Math.max(232, Math.min(375 * u, tableW * 0.255)) : 0;
   const bookZoneX = hasBook ? tableRight - bookZoneW : tableRight;
   const candleLeft = tableLeft + Math.max(14, Math.round(tableW * 0.015));
   const candleRight = hasBook ? bookZoneX - Math.max(30, Math.round(tableW * 0.036)) : tableRight - Math.max(18, Math.round(tableW * 0.02));
@@ -325,15 +325,24 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
 
   let book = null;
   if (hasBook) {
-    const bw = Math.round(Math.min(bookZoneW * 0.62, 185 * u));
-    const bh = foreEdge?.pages ? restingBookHeight(foreEdge.pages, u) : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
+    const laid = table.mode === 'laid';
+    const bw = laid
+      ? Math.round(Math.min(W * 0.22, 260 * u))
+      : Math.round(Math.min(bookZoneW * 0.62, 185 * u));
+    const bh = foreEdge?.pages
+      ? restingBookHeight(foreEdge.pages, laid ? u * 1.15 : u)
+      : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
     const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
-    const waxMaxH = Math.round(maxCandleH * 0.9);
-    const waxH = Math.round(Math.max(36 * u, remFrac * waxMaxH));
-    const waxW = Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
-    const gap = Math.round(Math.max(12, 16 * u));
+    const waxMaxH = Math.round(maxCandleH * (laid ? 0.72 : 0.9));
+    const waxH = remaining?.finished ? Math.round(14 * u) : Math.round(Math.max(laid ? 110 * u : 36 * u, remFrac * waxMaxH));
+    const waxW = laid
+      ? Math.round(Math.max(32, Math.min(48 * u, W * 0.03)))
+      : Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
+    const gap = Math.round(Math.max(laid ? 34 : 26, (laid ? 44 : 32) * u));
     const groupW = bw + gap + waxW;
-    const groupX = Math.round(bookZoneX + (bookZoneW - groupW) * 0.5);
+    const groupX = laid
+      ? Math.round((W - groupW) * 0.5)
+      : Math.round(bookZoneX + (bookZoneW - groupW) * 0.5);
     const bookTopY = tableY - bh;
     book = {
       x: groupX,
@@ -1065,7 +1074,7 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
   // 4. Photogram silhouette of the resting book & unburnt wax column (pure rim light, no heavy outline)
   if (book) {
     const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
-    if (!book.finished) {
+    if (book.waxH > 0) {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       ug.addColorStop(0, rgbStr(silver, 0.48));
       ug.addColorStop(0.22, rgbStr(silver, 0.18));
@@ -1714,9 +1723,9 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(c.x - c.w, c.topY - 6, c.w * 2, c.h + 12);
       const pattern = seedOf(c.slot.mainBook || 'book') % 5;
-      ctx.strokeStyle = rgbStr(pal.ink, 0.76);
-      ctx.fillStyle = rgbStr(pal.ink, 0.76);
-      ctx.lineWidth = Math.max(0.75, 0.82 * u);
+      const burin = pal.isDark ? mixRgb(pal.ink, [255, 228, 182], 0.38) : pal.ink;
+      ctx.strokeStyle = ctx.fillStyle = rgbStr(burin, pal.isDark ? 0.98 : 0.84);
+      ctx.lineWidth = Math.max(0.9, (pal.isDark ? 1.22 : 0.96) * u);
       const sp = Math.max(3.2, 4.0 * u);
       const xL = c.x - c.w / 2, xR = c.x + c.w / 2;
       if (pattern === 0) {
@@ -1759,6 +1768,14 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       // Always deepen the shadow flank with crisp vertical burin lines
       ctx.globalAlpha = 0.58;
       for (let x = c.x + c.w * 0.14; x < xR; x += Math.max(2.4, 2.8 * u)) {
+        ctx.beginPath(); ctx.moveTo(x, c.topY); ctx.lineTo(x, c.y); ctx.stroke();
+      }
+      // Leave a double copper line on the lit edge of the engraved cylinder.
+      const rim = lightSide > 0 ? xR : xL;
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = rgbStr(mixRgb(burin, pal.flame, c.slot.burning ? 0.8 : 0.24), 0.94);
+      for (const inset of [1.5, 4]) {
+        const x = rim + (lightSide > 0 ? -1 : 1) * inset * u;
         ctx.beginPath(); ctx.moveTo(x, c.topY); ctx.lineTo(x, c.y); ctx.stroke();
       }
       // Caliper 15-min graduation ticks along the left inner spine in red/ink
@@ -1904,8 +1921,16 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       const xL = c.x - c.w / 2, xR = c.x + c.w / 2;
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(xL - 2, c.topY - 2, c.w + 4, c.h + 4);
-      ctx.fillStyle = rgbStr(waxCol, pal.isDark ? 0.24 : 0.16);
+      ctx.fillStyle = rgbStr(waxCol, pal.isDark ? 0.46 : 0.26);
       ctx.fillRect(xL, c.topY, c.w, c.h);
+      // A second pass of the pen leaves a narrow strip of bare vellum beside the rubric.
+      const right = lightSide > 0 && !c.slot.burning;
+      const edge = right ? xR : xL;
+      const dir = right ? -1 : 1;
+      ctx.fillStyle = rgbStr(pal.wax, pal.isDark ? 0.66 : 0.9);
+      ctx.fillRect(edge + dir * 3 * u, c.topY, dir * 2.2 * u, c.h);
+      ctx.fillStyle = rgbStr(waxCol, 0.48);
+      ctx.fillRect(edge + dir * c.w * 0.72, c.topY, dir * c.w * 0.28, c.h);
       if (c.slot.segments.length > 1) {
         for (const seg of c.slot.segments) {
           if (seg.book === c.slot.mainBook) continue;
@@ -1917,7 +1942,7 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.34 : 0.28);
       ctx.lineWidth = 0.7 * u;
       for (let y = c.y - 6 * u; y > c.topY + 8 * u; y -= Math.max(4.5, 5.5 * u)) {
-        ctx.beginPath(); ctx.moveTo(xL + 5 * u, y); ctx.lineTo(xR - 5 * u, y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(edge + dir * 6 * u, y); ctx.lineTo(edge + dir * c.w * (0.74 + 0.17 * Math.sin(y * 0.31)), y); ctx.stroke();
       }
       const barX = lightSide > 0 && !c.slot.burning ? xR - 3 * u : xL;
       ctx.fillStyle = rgbStr(c.slot.burning ? pal.flame : waxCol, 0.86);
@@ -2579,8 +2604,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
 
   ctx.save();
   const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
-  if (!book.finished) {
-    const coneH = Math.min(10 * u, book.waxW * 0.28);
+  if (book.waxH > 0) {
+    const coneH = book.finished ? 2 * u : Math.min(10 * u, book.waxW * 0.28);
     const shoulder = new Path2D();
     shoulder.moveTo(ux0, book.waxBaseY);
     shoulder.lineTo(ux0, uy0 + coneH);
@@ -2602,8 +2627,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     if (isEngine) {
       ctx.fillStyle = rgbStr(pal.leaf, 1);
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      ctx.strokeStyle = rgbStr(pal.ink, 0.34);
-      ctx.lineWidth = 0.75 * u;
+      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.68 : 0.46);
+      ctx.lineWidth = 1.05 * u;
       for (let y = uy0 + 6; y < book.waxBaseY - 3; y += 6 * u) {
         ctx.beginPath(); ctx.moveTo(book.waxX + 2, y); ctx.lineTo(ux0 + book.waxW, y); ctx.stroke();
       }
@@ -2644,7 +2669,7 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     ctx.lineWidth = Math.max(1.1, 1.3 * u);
     ctx.beginPath();
     ctx.moveTo(book.waxX, uy0);
-    ctx.lineTo(book.waxX, uy0 - Math.max(8, 10 * u));
+    ctx.lineTo(book.waxX, uy0 - (book.finished ? 4 * u : Math.max(8, 10 * u)));
     ctx.stroke();
   }
 

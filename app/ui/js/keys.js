@@ -46,14 +46,22 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 // A number brought you to a place that puts the caret into your words. Another number pressed next, before anything else,
 // goes on from there as it would from anywhere, and is not written down.
 let since = 0; // how many keys ago that was. The app itself may open at such a place
-addEventListener('keydown', () => { since++; }, true);
+const escapeTo = () => escapeTarget(state.route, { trail, behind, menuOpen: menuOpen() });
+addEventListener('keydown', e => {
+  since++;
+  // Studio and other panels hear keys on capture, before a menu inside them.
+  if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && escapeTo() === 'menu') {
+    e.preventDefault(); e.stopPropagation(); closeMenu();
+  }
+}, true);
 // A pointer press separates typing from the next shortcut, even after a fast search.
 addEventListener('pointerdown', () => { since = 9; lastPrintable = -1000; }, true);
 
 /** Leaves a non-main page according to the route table (where.js). */
 function leavePage() {
-  const dest = escapeTarget(state.route, { trail, behind });
+  const dest = escapeTo();
   if (!dest) return false;
+  if (dest === 'menu') return closeMenu();
   if (dest === 'back') back();
   else go(dest);
   return true;
@@ -63,8 +71,7 @@ function leavePage() {
 function closeOne() {
   const changes = document.getElementById('hand');
   if (closeTopOverlay('menu')) return true;
-  if (menuOpen()) closeMenu();
-  else if (searching()) searchFor(false);
+  if (searching()) searchFor(false);
   else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;

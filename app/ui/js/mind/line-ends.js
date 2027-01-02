@@ -1,9 +1,6 @@
 /* The line ends of a file. The page works on lines that end alike, as every field in a browser does; what each line ended
    in is kept beside them and put back to the letter. */
 
-/** Every line ends in \n or \r\n, and every letter is where it was. */
-export const inPlace = t => (t.includes('\r') ? t.replace(/\r(?!\n)/g, '\n') : t);
-
 export const plain = t => (t.includes('\r') ? t.replace(/\r\n?/g, '\n') : t);
 
 /** How the lines end: one kind for all of them, or a list with the end of each. */

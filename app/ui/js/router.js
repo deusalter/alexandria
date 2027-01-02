@@ -1,3 +1,4 @@
+import { pageRange } from './page-range.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -55,7 +56,7 @@ export function stepName(entry) {
   if (!hash) return '';
   const r = parse(hash);
   if (r.surface === 'reader' && r.arg && isChapter(r.arg)) {
-    const book = bookName(r.arg), t = known(r.arg), ch = t && (t.title || t.label);
+    const book = bookName(r.arg), t = known(r.arg), ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
@@ -421,7 +422,7 @@ export function openLabel(w) {
   if (w.id.startsWith('ms-')) return 'Write';
   if (through(w)) return 'Read again';
   const text = leftAt(w);
-  if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */

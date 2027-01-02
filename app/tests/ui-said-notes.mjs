@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Notes and Ask by ear: every place has its heading, an answer is
 // said once and whole when it is there; and the fields you write in show where you are, in every theme.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EAR, listen, stillReading, twice } from './ear.mjs';
@@ -34,7 +35,7 @@ try {
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('Each of them says once where you are, and has one heading', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.nothing', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water']]) {
+    for (const [hash, sel, name] of [[DAYBOOK, '.db', 'Notes'], ['#human-memory/notes', '.nothing', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water']]) {
       const heard = (await go(hash, sel)).filter((l) => !stillReading(l)), found = await headings();
       ok(heard.length && !twice(heard).length, `${hash} says ${JSON.stringify(heard)}`);
       ok(found.length === 1 && found[0] === name, `${hash} has ${JSON.stringify(found)}`);
@@ -65,7 +66,7 @@ try {
   });
 
   await runner.check('The years beside the days go to a day that has nothing to press', async () => {
-    await go('#human-memory', '.db');
+    await go(DAYBOOK, '.db');
     await page.locator('.fe-year', { hasText: /^2025$/ }).focus();
     await ear.said();
     const heard = await ear.press('Enter');
@@ -74,7 +75,7 @@ try {
 
   await runner.check('With the colours of the system the field you are in has a line round it', async () => {
     await page.emulateMedia({ forcedColors: 'active' });
-    for (const [hash, sel] of [['#human-memory/n/' + encodeURIComponent(note.path), 'textarea.ns-title'], ['#human-memory', '.db-write']]) {
+    for (const [hash, sel] of [['#human-memory/n/' + encodeURIComponent(note.path), 'textarea.ns-title'], [DAYBOOK, '.db-write']]) {
       await go(hash, sel);
       await page.locator(sel).first().focus();
       ok(await page.locator(sel).first().evaluate((e) => getComputedStyle(e).outlineStyle) === 'solid', sel);
@@ -99,7 +100,7 @@ try {
 
   await runner.check('The field you are in shows it, at three to one or more, in every theme', async () => {
     const faint = [];
-    for (const [hash, sel] of [['#human-memory', '.nc-find'], ['#human-memory', '.db-write'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns-title']]) {
+    for (const [hash, sel] of [['#human-memory', '.nc-find'], [DAYBOOK, '.db-write'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns-title']]) {
       await go(hash, sel);
       // What the styles say is also what is drawn: the foot of the field looks another way once you are in it.
       const foot = async () => { const r = await page.locator(sel).boundingBox(); return page.screenshot({ clip: { x: r.x + r.width / 2, y: r.y + r.height - 6, width: 40, height: sel === '.nc-find' ? 24 : 10 } }); };

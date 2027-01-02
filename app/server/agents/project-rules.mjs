@@ -13,6 +13,7 @@ import { getNote, validateRelPath } from '../notes/store.mjs';
 import { folderRenamed, folderTier, inFolders, isOldPaper, novelOf, novelOfNote, renamed, everyNote } from '../team/novel.mjs';
 
 const file = dir => safeResolve(dir, 'memory', 'project-rules.json');
+export { saved as savedRuleChoices };
 const saved = dir => readJsonIfExists(file(dir), []);
 const parents = path => path.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'));
 const identity = (dir, path) => Object.fromEntries(noteFileIds(dir, parents(path)));

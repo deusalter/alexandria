@@ -2,7 +2,8 @@
 // readable sheets + sewn threads with names at each tail; active projects below show real last-page leaves or pinned thought slips.
 import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
-import { mountFolderHome, mountHome } from './home.js';
+import { mountTable } from './table.js';
+import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { nn, UNTITLED } from './text.js';
 
@@ -184,7 +185,7 @@ export function mountProjects(host, route, ctx) {
       root.remove();
       delegatedHome = projects[0].notesOnly
         ? mountFolderHome(host, { ...route, arg: `folder/${enc(projects[0].folder)}` }, ctx)
-        : mountHome(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
+        : mountTable(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
       return;
     }
     if (!projects.length) { root.replaceChildren(h('div', { class: 'sp-empty' }, h('a', { class: 'sp-continue-btn', href: '#studio/new' }, 'New project'))); return; }

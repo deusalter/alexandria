@@ -105,6 +105,18 @@ try {
   await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Uranographia');
   await ready();
+  await runner.check('Back and Forward revisit the graph chosen in the menu', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Planet');
+    const shown = id => page.waitForSelector('#graph-host[data-state=ready][data-graph=' + id + ']', { state: 'attached' });
+    await shown('planet');
+    await page.goBack();
+    await shown('celestial');
+    await page.goForward();
+    await shown('planet');
+    await page.goBack();
+    await shown('celestial');
+  });
   const book = await page.evaluate(() => {
     const A = ALEXANDRIA;
     return { id: A.works[0].id, title: A.works[0].title, chapter: A.texts.find(t => t.workId === A.works[0].id).id };
@@ -149,6 +161,8 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.goBack();
     await ready();
+    await page.waitForFunction(() => document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow.graph?.lit()?.length);
+
   });
 
   await runner.check('a note you write, and a link in it, are in the graph you come back to; a word you mend leaves it as you left it', async () => {
@@ -503,6 +517,41 @@ try {
       }
       must(a.full && a.room >= 4 && a.over >= 4, `at ${size.width}×${size.height}: ${JSON.stringify(a)}`);
       must(size.width / size.height > 1.6 || a.fills > 0.5, `it is small: ${JSON.stringify(a)}`);
+    }
+  });
+
+  await runner.check('Search lets the covered graph rest, then the same drawing wakes up', async () => {
+    const frame = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+    await page.click('#to-search');
+    await page.waitForSelector('#finder input');
+    const stopped = await frame.evaluate(async f => {
+      const w = f.contentWindow, { state } = w.__cloisonne, before = state.time;
+      // Even a message which normally wakes it should not paint behind Search.
+      w.postMessage({ type: 'graph.control', op: 'index' }, '*');
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return !f.checkVisibility({ visibilityProperty: true }) && state.time === before ? before : null;
+    });
+    must(stopped !== null, 'the covered graph is still drawing');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(({ frame, stopped }) => frame.isConnected && frame.checkVisibility({ visibilityProperty: true }) &&
+      frame.contentWindow.__cloisonne.state.time > stopped, { frame, stopped });
+  });
+
+  await runner.check('a graph that is still loading when Search opens goes on, and is there when Search closes', async () => {
+    // Search opened while it loads; and a graph you come to with Search already open.
+    for (const first of ['graph', 'search']) {
+      const p = await page.context().newPage();
+      try {
+        await p.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library`);
+        await p.waitForSelector('.page.library');
+        if (first === 'search') { await p.keyboard.press('Control+k'); await p.waitForSelector('#finder input'); }
+        await p.evaluate(() => { location.hash = '#graph'; });
+        await p.waitForSelector('#graph-host iframe', { state: 'attached' });
+        if (first === 'graph') { must(await p.evaluate(() => document.getElementById('graph-host').dataset.state) !== 'ready', 'it was ready too soon to try'); await p.keyboard.press('Control+k'); await p.waitForSelector('#finder input'); }
+        await p.waitForTimeout(1200);
+        if (await p.locator('#finder input').count()) await p.keyboard.press('Escape');
+        await p.waitForFunction(() => document.querySelector('#graph-host.on')?.dataset.state === 'ready', null, { timeout: 20000 }).catch(() => { throw new Error(`${first} first: it stays on its veil`); });
+      } finally { await p.close(); }
     }
   });
 

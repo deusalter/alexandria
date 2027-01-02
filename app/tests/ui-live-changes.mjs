@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // What another window, an agent or your own editor writes appears by itself, and never takes anything from under your hands.
 // Here the shelf and your days; the page you read is in -b, the notes in its margin in -c, what you write in -d.
+import { DAYBOOK, openDaybook } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { importEpubApi, waitForCondition } from './ui-harness.mjs';
@@ -32,10 +33,14 @@ await liveChanges(async (t) => {
 
   await check('the book you are pressing when another one comes is the one you get', async () => {
     const book1 = page.locator('.shelf [role=option][aria-selected=false]').first(), id = await book1.getAttribute('id'), b = await book1.boundingBox();
+    const chapter = await page.evaluate(async id => (await import('/ui/js/archive.js')).A.get(id).toc[0].textId, id.slice(5));
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
     await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
     await page.mouse.up();
-    await page.waitForFunction(id => document.getElementById(id)?.getAttribute('aria-selected') === 'true', id);
+    await page.waitForSelector('.page.reader .blk');
+    equal(await page.evaluate(() => window.AX.state.page.id), chapter, 'the chapter of the pressed book');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.waitForSelector('.page.library .shelf');
     await onPage('Spring Tide');
   });
 
@@ -62,7 +67,7 @@ await liveChanges(async (t) => {
   });
 
   await check('an entry written with another editor appears among your days', async () => {
-    await start('#human-memory');
+    await start(DAYBOOK);
     const dir = path.join(srv.archiveDir, 'memory', 'yours');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '2026-03-04-the-harbour.md'), '---\ntitle: The harbour at low water\ndate: 2026-03-04\n---\n\nThe chain lay bare to the third ring.\n');
@@ -71,7 +76,7 @@ await liveChanges(async (t) => {
 
   await check('a quick note shows at once while the box for today is empty, and the cursor stays in it', async () => {
     const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
-    await start('#human-memory');
+    await start(DAYBOOK);
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
     const today = page.locator('.today .db-write');
@@ -92,7 +97,7 @@ await liveChanges(async (t) => {
     const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
-    await start('#human-memory');
+    await start(DAYBOOK);
     const today = page.locator('.today .db-write');
     await today.click(); await page.keyboard.type('Second thoughts'); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete');
     await elsewhere(() => quick('Slipped in over an emptied box.'));
@@ -115,7 +120,7 @@ await liveChanges(async (t) => {
     const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`;
-    await start('#human-memory');
+    await start(DAYBOOK);
     let answer; const held = new Promise(done => { answer = done; });
     await page.route('**/api/memory', async r => { if (r.request().method() === 'POST') { const got = await r.fetch(); await held; await r.fulfill({ response: got }); } else await r.fallback(); });
     const asked = page.waitForRequest(r => r.url().endsWith('/api/memory') && r.method() === 'POST');
@@ -136,7 +141,7 @@ await liveChanges(async (t) => {
   });
 
   await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
-    await start('#human-memory');
+    await start(DAYBOOK);
     const today = page.locator('.today .db-write');
     await today.click(); await page.keyboard.type('Half a thou');
     await page.evaluate(() => { window.__box = document.activeElement; });
@@ -174,7 +179,7 @@ await liveChanges(async (t) => {
     await page.evaluate(() => { window.__title = document.activeElement; });
     await elsewhere(async () => fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-06-the-lamp.md'), '---\ntitle: The lamp was mended\ndate: 2026-03-06\n---\n\nIt burns.\n'));
     equal(await page.evaluate(() => window.__title.isConnected && document.activeElement === window.__title && window.__title.value), 'Tide tables', 'The note');
-    await page.evaluate(() => { location.hash = '#human-memory'; });
+    await openDaybook(page);
     await onPage('The lamp was mended');
   });
 });

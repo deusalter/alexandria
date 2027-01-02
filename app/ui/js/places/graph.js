@@ -5,7 +5,7 @@
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
-import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
+import { askOpen, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
@@ -15,14 +15,23 @@ import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
-import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
-import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, forward, go, redraw, step } from '../router.js';
+import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+
+/* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
+const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+
+/** The answer of a place to a key (docs/PLACES.md, `key`). `find()` is the field, or null. */
+const slashTo = find => e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || typing(e.target)) return false;
+  const field = find();
+  if (field) field.focus();
+  return !!field;
+};
 
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
@@ -65,10 +74,18 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+/** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
+function cover(covered) {
+  host.classList.toggle('on', G.shown && !covered);
+  host.classList.toggle('covered', G.shown && covered);
+}
 function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  // Search covers the whole window. The graph watches its host's visibility
+  // to stop drawing and resume the same view, just as when leaving the page.
+  heed('search:visibility', cover);
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -173,7 +190,13 @@ let before = null; // where the keyboard was: it goes back there
 export const closeGraphSelection = () => {
   if (find && legendOpen() && !document.getElementById('hand').hidden) return hand.toggle(false), true; // the changes lie before it
   if (find && legendOpen()) return readLegend(false), true;
-  return !!find?.close() || putDown();
+  if (find?.close()) return true;
+  if (putDown()) return true;
+  if (G.shown && G.ready && G.api()?.away?.()) {
+    tell({ op: 'whole' });
+    return true;
+  }
+  return false;
 };
 const putDown = () => {
   if (!card || !card.close()) return false;
@@ -183,7 +206,15 @@ const putDown = () => {
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
-function openNode(hash) {
+function openNode(hash, id, message = {}) {
+  pendingOpenSnap = {
+    gid: G.gid,
+    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
+    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    selected: null,
+    flashId: id,
+    day: days ? days.now() : null,
+  };
   // Opening consumes the card. A visit elsewhere keeps an intentional selection.
   putDown();
   go(hash);
@@ -232,10 +263,17 @@ window.addEventListener('message', ev => {
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
-    const hash = addressOf(m.id);
-    if (hash) openNode(hash);
+    const hash = parts.addressOf(m.id);
+    if (hash) openNode(hash, m.id, m);
   }
 });
+let pendingOpenSnap = null;
+function applyPendingRestore(gid) {
+  if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
+  const rs = pendingRestore;
+  pendingRestore = null;
+  tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected || null, flashId: rs.flashId || null });
+}
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
@@ -345,12 +383,8 @@ async function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
+  applyPendingRestore(gid);
   days?.ready();
-  if (pendingRestore && pendingRestore.gid === gid) {
-    const rs = pendingRestore;
-    pendingRestore = null;
-    tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected });
-  }
   keepLook(gid, rec);
 }
 
@@ -377,7 +411,7 @@ function forwardKeys(win) {
   const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   win.addEventListener('keydown', e => {
-    if (forwardingD) return;
+    if (forwardingD || (searching() && e.key !== 'Escape')) return;
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
@@ -387,10 +421,9 @@ function forwardKeys(win) {
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
-      if (askOpen()) { stop(e); backOutOfAsk(); return; }
-      if (closeGraphSelection()) { stop(e); return; }
-      if (searching()) { stop(e); searchFor(false); return; }
-      if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
+      stop(e);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
+      return;
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
@@ -402,10 +435,17 @@ function forwardKeys(win) {
     if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
     if ((e.key === 'y' || e.key === 'Y') && !e.altKey) { stop(e); go(days ? '#graph' : DAYS); return; }
     if (days && e.key === ' ' && !e.altKey && !e.target.closest?.('button')) { stop(e); if (!e.repeat) days.play(); return; }
-    if (days && e.key === 'Escape') { stop(e); go('#graph'); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); readLegend(); return; }
+    if ((e.key === 'i' || e.key === 'I') && !e.altKey && !e.ctrlKey && !e.metaKey) { stop(e); tell({ op: 'inspect' }); return; }
     if (e.target.closest?.('#legend')) return; // its own keys scroll it
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && card) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      along(e.shiftKey ? 'PageUp' : 'PageDown');
+      return;
+    }
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -421,7 +461,7 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   ensureHost();
-  G.shown = true; host.classList.add('on');
+  G.shown = true; cover(searching());
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
@@ -433,7 +473,7 @@ G.show = function (gid) {
 };
 G.hide = function () {
   if (!host || !G.shown) return;
-  G.shown = false; host.classList.remove('on');
+  G.shown = false; cover(false);
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
   // Any graph still loading when you leave stops quietly instead of drawing behind another place.
@@ -458,9 +498,14 @@ const drawings = () => {
     label: g.name,
     on: g.id === cur,
     act: () => {
+      if (g.id !== cur) push(state.route.hash);
       store.set('graph.' + state.theme, g.id);
       hand.graphChosen();
       if (worn()) wear(null);
+      if (state.route) {
+        state.route.restored = false;
+        state.route.state = null;
+      }
       redraw({ keepScroll: false });
     },
   }));
@@ -514,6 +559,9 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+/** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
+let parts = null;
+export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
 export function mount(main, route, app) {
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
   if (bare) {
@@ -551,12 +599,12 @@ export function mount(main, route, app) {
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
-  card = graphCard(stage, tell, {
+  card = parts.graphCard(stage, tell, {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = bare ? null : graphFind(line, tell);
+  find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => line.offsetHeight !== tall && ((tall = line.offsetHeight), room()));
   grown.observe(line);
@@ -573,14 +621,14 @@ export function mount(main, route, app) {
     page.append(days.el);
     onKey([' '], () => days.play());
   }
-  pendingRestore = rs && (rs.view != null || rs.selected) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null } : null;
+  pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
     if (pendingRestore && pendingRestore.gid === gid) {
       const r0 = pendingRestore;
       pendingRestore = null;
-      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected }); });
+      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected, flashId: r0.flashId }); });
     }
   }
   const slash = slashTo(() => find);
@@ -589,6 +637,11 @@ export function mount(main, route, app) {
   return {
     focus: () => which,
     snapshot() {
+      if (pendingOpenSnap) {
+        const snap = pendingOpenSnap;
+        pendingOpenSnap = null;
+        return { state: snap };
+      }
       const api = G.ready ? G.api() : null;
       return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), selected: state.about?.ref || null, day: days ? days.now() : null } };
     },
@@ -605,9 +658,11 @@ export function mount(main, route, app) {
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
-      if (e.key === '+' || e.key === '=') { tell({ op: 'nearer' }); return true; }
+      if (e.key === '+') { tell({ op: 'nearer' }); return true; }
+      if (e.key === '=') { tell({ op: 'nearer' }); return true; }
       if (e.key === '-') { tell({ op: 'further' }); return true; }
       if (e.key === '0') { tell({ op: 'whole' }); return true; }
+      if (e.key === 'i' || e.key === 'I') { tell({ op: 'inspect' }); return true; }
       if (!e.shiftKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key)))) {
         if (t && t.closest?.('#head')) return false;
         return along(e.key);

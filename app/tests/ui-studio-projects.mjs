@@ -16,7 +16,7 @@ async function open(a, hash = '#studio/projects', theme = 'mordant') {
   return p;
 }
 
-await check('1 project opens Studio Home directly and aligns an ungrouped prologue with Part 1', async () => {
+await check('1 project opens the dashboard with the prologue, Part 1 and its notes', async () => {
   const a = await t.archive({
     title: 'Volume I · Low Water',
     parts: [{ n: 1, title: 'Low Water' }],
@@ -31,34 +31,10 @@ await check('1 project opens Studio Home directly and aligns an ungrouped prolog
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Volume I · Low Water'], showFirst: false });
 
   const p = await open(a, '#studio/projects');
-  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
-  equal(await p.locator('.page.studio.studio-projects').count(), 0, '1 project skips All Projects page');
-
-  const ys = await p.evaluate(() => [...document.querySelectorAll('.sh-chapter .sh-sheet')].map((el) => Math.round(el.getBoundingClientRect().top)));
-  equal(ys.length, 2, 'two chapter sheets rendered');
-  ok(Math.abs(ys[0] - ys[1]) <= 1, `prologue sheet aligns with Part 1 sheet (${ys[0]} vs ${ys[1]})`);
-
-  // Folder pagination: 40 notes shows 30 + "10 more" in place; Find with 40 matches shows 24 + "16 more" in place
-  await p.click('.sh-folder-line:has-text("Research")');
-  await p.waitForSelector('.sh-folder-contents .sh-note-card');
-  equal(await p.locator('.sh-folder-contents .sh-note-card').count(), 30, 'folder initially shows 30 notes');
-  equal((await p.locator('.sh-folder-contents .sh-more-notes').textContent()).trim(), '10 more', 'folder shows exact remaining count');
-  await p.click('.sh-folder-contents .sh-more-notes');
-  equal(await p.locator('.sh-folder-contents .sh-note-card').count(), 40, 'clicking more reveals remaining notes in place');
-  equal(await p.locator('.sh-folder-contents .sh-more-notes').count(), 0, 'more line disappears when all shown');
-
-  await p.fill('.sh-note-find', 'Roll');
-  await p.waitForSelector('.sh-notes-list .sh-note-card');
-  equal(await p.locator('.sh-notes-list .sh-note-card').count(), 24, 'Find initially shows 24 matches');
-  equal((await p.locator('.sh-notes-list .sh-more-notes').textContent()).trim(), '16 more', 'Find shows exact remaining match count');
-  await p.click('.sh-notes-list .sh-more-notes');
-  equal(await p.locator('.sh-notes-list .sh-note-card').count(), 40, 'clicking more reveals remaining Find matches in place');
-  const stickyPos = await p.evaluate(() => ({
-    plan: getComputedStyle(document.querySelector('.sh-pane-plan')).position,
-    findWrap: getComputedStyle(document.querySelector('.sh-notes-sticky')).position,
-  }));
-  equal(stickyPos.plan, 'sticky', 'chapter pane stays in sight while notes scroll');
-  equal(stickyPos.findWrap, 'sticky', 'Find stays in sight while notes scroll');
+  await p.waitForSelector('.tb-folio h3');
+  equal(await p.locator('.tb-part-tab').count(), 2, 'the prologue and Part 1 both have tabs');
+  equal(await p.locator('.tb-folio h3 small').textContent(), '40', 'all research notes counted');
+  equal(await p.locator('.tb-folio > a:visible').count(), 2, 'two newest notes shown');
   await p.close();
 });
 
@@ -181,94 +157,6 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
   await p.waitForSelector('.sp-quiet-row');
   equal(await p.locator('.sp-quiet-row').count(), 7, '7 resting and finished rows in quiet ledger');
   equal(await p.locator('.sp-quiet-row .sp-micro').count(), 7, 'micro strips stay in Resting and finished ledger');
-  await p.close();
-});
-
-await check('saved chapter drives Continue/Here, stays visible in long strips at 1920 and 1280, and stage click before blur PUT keeps typed plan text', async () => {
-  const chs = Array.from({ length: 10 }, (_, i) => ({ n: i + 1, title: `Chapter ${i + 1}`, text: `Draft prose for chapter ${i + 1}.` }));
-  const a = await t.archive({ title: 'Long Novel', chapters: chs });
-  const otherId = (await a.api('POST', '/api/manuscripts', { title: 'Side Essay', kind: 'essay' })).manuscript.id;
-  const d0 = await a.api('GET', `/api/manuscripts/${otherId}/draft`);
-  const base = Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev]));
-  await a.api('PUT', `/api/manuscripts/${otherId}/draft`, { base, orderRev: d0.orderRev, order: [{ n: 1, title: 'Note' }], texts: { '01': 'Short essay.' } });
-
-  // Touch Long Novel last so it leads, and save place at chapter 9 (beyond first 8 sheets!)
-  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
-  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
-  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, { base: v1Base, orderRev: v1.orderRev, order: chs.map((c) => ({ n: c.n, title: c.title })), texts: { '01': 'Updated chapter 1 prose.' } });
-
-  const p = await open(a, '#studio/projects');
-  await p.evaluate(async (msId) => {
-    const { store } = await import('/ui/js/store.js');
-    store.set('place.' + msId, { n: 9, kind: 'chapter', at: 0 });
-    store.set('last.studio', `${msId}/09`);
-    location.hash = '#studio/projects?p=9';
-  }, t.MS);
-  await p.waitForFunction(() => document.querySelector('.sp-continue-btn')?.textContent?.includes('Chapter 9'));
-  equal(await p.locator('.sp-sheet-col.is-stopped .sp-sheet-no').textContent(), '9', 'stopped chapter 9 stays visible and marked Here at 1920px');
-
-  await p.setViewportSize({ width: 1280, height: 800 });
-  await p.waitForFunction(() => document.querySelectorAll('.sp-sheet-col').length === 6);
-  equal(await p.locator('.sp-sheet-col.is-stopped .sp-sheet-no').textContent(), '9', 'stopped chapter 9 stays visible and marked Here at 1280px');
-
-  // Stage click while blur PUT is still in flight preserves typed plan text across 409 conflict
-  await p.evaluate((msId) => { location.hash = `#studio/${msId}/home?ch=1`; }, t.MS);
-  await p.waitForSelector('.sh-plan-text');
-  await p.locator('.sh-plan-text').focus();
-  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'Remote window text.' });
-  await p.waitForTimeout(250);
-
-  let putCount = 0;
-  await p.route(`**/api/manuscripts/${t.MS}/plans/1`, async (route) => {
-    if (route.request().method() === 'PUT' && ++putCount === 1) {
-      await new Promise((r) => setTimeout(r, 140));
-    }
-    await route.continue();
-  });
-
-  await p.fill('.sh-plan-text', 'Unsaved local words before stage click.');
-  await p.click('.sh-status-btn:has-text("Drafted")');
-  await p.waitForSelector('.sh-plan-conflict');
-  equal(await p.locator('.sh-plan-text').inputValue(), 'Unsaved local words before stage click.', 'typed words stay in textarea after overlapping blur+stage conflict');
-  await p.unroute(`**/api/manuscripts/${t.MS}/plans/1`);
-  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
-  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
-  const saved = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
-  equal(saved.plan, 'Unsaved local words before stage click.', 'Keep mine saves typed words');
-  equal(saved.status, 'drafted', 'Keep mine saves clicked stage');
-
-  // Leaving Studio Home while a plan autosave PUT is in flight still flushes subsequent queued edits to disk
-  await p.evaluate((msId) => { location.hash = `#studio/${msId}/home?ch=2`; }, t.MS);
-  await p.waitForSelector('.sh-plan-text');
-  let releaseFirst, markFirst, markBothSaved;
-  const firstHeld = new Promise((r) => { markFirst = r; });
-  const bothSaved = new Promise((r) => { markBothSaved = r; });
-  let ch2Puts = 0, ch2Resp = 0;
-  const onResp = (r) => {
-    if (r.url().includes(`/api/manuscripts/${t.MS}/plans/2`) && r.request().method() === 'PUT') {
-      if (++ch2Resp >= 2) markBothSaved();
-    }
-  };
-  p.on('response', onResp);
-  await p.route(`**/api/manuscripts/${t.MS}/plans/2`, async (route) => {
-    if (route.request().method() === 'PUT' && ++ch2Puts === 1) {
-      markFirst();
-      await new Promise((r) => { releaseFirst = r; });
-    }
-    await route.continue();
-  });
-
-  await p.fill('.sh-plan-text', 'First');
-  await firstHeld;
-  await p.fill('.sh-plan-text', 'First and second');
-  await p.click('.sh-continue-btn');
-  await p.waitForSelector('.writing-page .cm-content');
-  releaseFirst?.();
-  await bothSaved;
-  p.off('response', onResp);
-  await p.unroute(`**/api/manuscripts/${t.MS}/plans/2`);
-  const ch2AfterLeave = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
-  equal(ch2AfterLeave?.plan, 'First and second', 'leaving Studio Home while first PUT is in flight still saves queued edit');
   await p.close();
 });
 

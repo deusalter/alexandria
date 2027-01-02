@@ -1,13 +1,11 @@
 // Whole-book page numbering: exact for the active chapter, length-estimated for the rest,
 // refined smoothly in idle slices (< 50ms, never while a leaf turns), cached per book + type + window,
 // and monotonically anchored so the page under your eyes never jumps.
-import { h } from './set.js';
 import { rangeOf } from './offsets.js';
-import { fitOf } from '../js/script.js';
 
 const CACHE_PREFIX = 'ax.bookpages.v1.';
 const CACHE_LIMIT = 4;
-const IDLE_DELAY = 1500;
+const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
 const MAX_DOM_BLOCKS = 420;
 
@@ -463,25 +461,33 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     clearTimeout(removeBoxTimer);
     removeBoxTimer = 0;
     if (measureBox && measureBox.isConnected) return measureBox;
-    const sp = setMetrics(), g = flow.geo, t = flow.type;
-    const col = h('article', { class: 'column' });
-    // Always measure canonical set pages (turned columns) so Pages and Scrolled agree on every page number.
-    const box = h('section', { class: 'page reading reader book turned ' + (t.edge === 'ragged' ? 'ragged' : 'even'), 'aria-hidden': 'true', inert: '' }, h('div', { class: 'reading-body' }, col));
-    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;';
-    box.style.setProperty('--close', (g?.close || 0) + 'em');
-    box.style.setProperty('--read', sp.read + 'px');
-    box.style.setProperty('--line', sp.line + 'px');
-    box.style.setProperty('--measure', sp.measure + 'px');
-    box.style.setProperty('--fold', sp.fold + 'px');
-    box.style.setProperty('--page-h', sp.pageH + 'px');
-    box.style.setProperty('--open-w', sp.measure + 'px');
-    box.style.setProperty('--margin-w', '0px');
-    const face = flow.active?.page?.closest('.page-run')?.style.getPropertyValue('--reader-face') || '';
-    if (face) box.style.setProperty('--reader-face', face);
+    const sp = setMetrics(), t = flow.type;
+    const activeCol = flow.active?.col;
+    const cs = activeCol ? getComputedStyle(activeCol) : null;
+    const col = document.createElement('div');
+    const box = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    box.inert = true;
+    // Neutral offscreen container with strict containment and no .page/.book/.blk classes
+    // so measuring idle chapters never invalidates theme or :has(.book) rules on the live chapter.
+    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
     box.style.width = sp.measure + 'px';
     box.style.height = sp.pageH + 'px';
+    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
     col.style.width = sp.measure + 'px';
     col.style.height = sp.pageH + 'px';
+    col.style.columnWidth = sp.measure + 'px';
+    col.style.columnGap = sp.fold + 'px';
+    col.style.fontFamily = cs?.fontFamily || 'serif';
+    col.style.fontSize = sp.read + 'px';
+    col.style.lineHeight = sp.line + 'px';
+    col.style.fontWeight = cs?.fontWeight || '400';
+    if (cs?.fontSizeAdjust && cs.fontSizeAdjust !== 'none') col.style.fontSizeAdjust = cs.fontSizeAdjust;
+    col.style.letterSpacing = cs?.letterSpacing || 'normal';
+    col.style.wordSpacing = cs?.wordSpacing || 'normal';
+    col.style.textAlign = t.edge === 'ragged' ? 'start' : 'justify';
+    col.style.hyphens = t.edge === 'ragged' ? 'none' : 'auto';
+    box.append(col);
     box._col = col;
     document.body.append(box);
     measureBox = box;
@@ -514,13 +520,10 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const col = box._col;
     const ch = chapters[idx];
     const frag = document.createDocumentFragment();
-    const head = h('header', { class: 'text-head' });
-    if (idx === 0 && book.work.title) {
-      head.append(h('h1', { class: 'book-title', style: '--fit:' + fitOf(book.work.title) }, book.work.title));
-      if (book.work.author) head.append(h('p', { class: 'book-rest' }, book.work.author));
-    }
-    if (ch.label) head.append(h('span', { class: 'chap' }, ch.label));
-    if (ch.title) head.append(h('h2', { class: 'text-title', style: '--fit:' + fitOf(ch.title) }, ch.title));
+    const head = document.createElement('div');
+    const headLines = idx === 0 ? 7 : 5;
+    const headH = Math.max(sp.line * headLines, Math.round(sp.line * (headLines + (ch.title && ch.title.length > 36 ? 1 : 0))));
+    head.style.cssText = `height:${headH}px;margin:0 0 ${sp.line}px;break-inside:avoid;`;
     frag.append(head);
 
     let firstPara = true;
@@ -528,26 +531,28 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       if (b.duplicateTitle) continue;
       if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
       if (b.kind === 'h') {
-        frag.append(h('h3', { class: 'blk blk-h' }, blockText(b)));
+        const el = document.createElement('div');
+        el.style.cssText = `margin:${sp.line}px 0 ${Math.round(sp.line * 0.5)}px;font-weight:600;break-after:avoid;`;
+        el.textContent = blockText(b);
+        frag.append(el);
       } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
-        const st = h('div', { class: 'blk stanza' });
-        for (const l of (b.lines || [])) st.append(h('span', { class: 'line' }, typeof l === 'string' ? l : l.text || ''));
+        const st = document.createElement('div');
+        st.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 0;white-space:pre-wrap;`;
+        st.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
         frag.append(st);
       } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
-        const fig = h('figure', { class: 'blk plate' });
-        fig.style.height = Math.min(sp.pageH * 0.65, 320) + 'px';
+        const fig = document.createElement('div');
+        fig.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
         frag.append(fig);
       } else {
-        const cls = firstPara ? 'blk first' : 'blk';
+        const p = document.createElement('p');
+        p.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
         firstPara = false;
-        frag.append(h('p', { class: cls }, blockText(b)));
+        p.textContent = blockText(b);
+        frag.append(p);
       }
     }
     col.replaceChildren(frag);
-    // Match flow.js evenHead(): round header height + bottom margin to whole lines so baselines align.
-    const below = parseFloat(getComputedStyle(head).marginBottom) || 0;
-    const rem = (head.getBoundingClientRect().height + below) % sp.line;
-    if (rem) head.style.marginBottom = below + (rem < 1 ? -rem : sp.line - rem) + 'px';
     const one = sp.measure + sp.fold;
     return { count: Math.max(1, Math.round((col.scrollWidth + sp.fold) / one)), exact: true };
   }
@@ -672,10 +677,11 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
     if (cached != null) return { count: cached, exact: true };
-    if (idx >= 0 && P.chapter?.blocks) {
-      const measured = measureBlocks(idx, P.chapter.blocks);
-      removeMeasureBox();
-      if (measured != null) return measured;
+    const sp = setMetrics();
+    // Never create or style DOM synchronously on chapter open or mark in scrolled mode:
+    // use line-aware block math immediately and refine offscreen during genuine idle time.
+    if (idx >= 0 && sp && P.chapter?.blocks) {
+      return { count: estimateFromBlocks(idx, P.chapter.blocks, sp), exact: false };
     }
     return { count: idx >= 0 ? model.chapterPages(idx) : 1, exact: false };
   }

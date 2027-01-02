@@ -1,6 +1,7 @@
 // yours.js — your notes are a written page in the middle of this field. The books are clouds of blue around it; what you
 // write is set in ink, line by line, a paragraph for each folder and a dash for each note, as long as its title. Come
 // nearer, and the dashes are the titles.
+const HEADING = '"Tiny5", "Departure Mono", monospace';
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
@@ -31,7 +32,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
   }
   // The name of a folder over its column, in at most two lines: disambiguated names put the parent smaller on the first line.
   // What does not fit in them ends in an ellipsis: no name runs into the next one, or out of the page.
-  const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HAND}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
+  const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HEADING}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
   function cut(text, px, room, more = false) {
     if (!more && wideAt(text, px) <= room) return text;
     const signs = [...new Intl.Segmenter().segment(text)].map((g) => g.segment);
@@ -87,7 +88,9 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     const most = Math.max(1, Math.min(count <= 4 ? 1 : count <= 20 ? 3 : 4, folders.length)); let best = null;
     for (cols = 1; cols <= most; cols++) {
       if (cols > 1 && names.filter((n) => n && wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
-      heading(names.every((n) => !n || wideAt(n, count <= 20 ? 27 : 25) <= across(cols) * z) ? (count <= 20 ? 27 : 25) : 22); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      const large = eye().w >= 1600 ? 3 : 0;
+      const preferred = (count <= 20 ? 27 : 25) + large;
+      heading(names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
       let lo = 0.2 / z, hi = (count <= 20 ? 22 : all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }
@@ -102,11 +105,11 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
   // the names of folders in your hand, on the same coarse grain as everything here
   const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
   lies?.(() => sheet && paper(eye()), () => sheet && [sheet.x - sheet.w / 2 - PAD / laid, sheet.y - sheet.h / 2 - PAD / laid, sheet.x + sheet.w / 2 + PAD / laid, sheet.y + sheet.h / 2 + PAD / laid]);
-  const plates = new Map(); document.fonts?.load(`20px ${HAND}`).then((got) => { if (got.length && sheet) { plates.clear(); sheet = null; } });
+  const plates = new Map(); Promise.all([HAND, HEADING].map(font => document.fonts?.load(`20px ${font}`))).then(() => { if (sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
     const key = text + px + colour; let c = plates.get(key); if (c) return c;
-    const small = Math.round(px / 1.5); measure.font = `${small}px ${HAND}`; c = document.createElement('canvas'); c.width = Math.ceil(measure.measureText(text).width) + 6; c.height = Math.ceil(small * 1.7);
-    const p = c.getContext('2d', { willReadFrequently: true }); p.font = measure.font; p.fillStyle = colour; p.textBaseline = 'middle'; p.fillText(text, 2, c.height / 2); p.strokeStyle = colour; p.lineWidth = 0.5; p.strokeText(text, 2, c.height / 2);
+    const small = Math.round(px / 1.5); measure.font = `${small}px ${HEADING}`; c = document.createElement('canvas'); c.width = Math.ceil(measure.measureText(text).width) + 6; c.height = Math.ceil(small * 1.7);
+    const p = c.getContext('2d', { willReadFrequently: true }); p.font = measure.font; p.fillStyle = colour; p.textBaseline = 'middle'; p.fillText(text, 2, c.height / 2);
     const d = p.getImageData(0, 0, c.width, c.height); for (let q = 3; q < d.data.length; q += 4) d.data[q] = d.data[q] > 105 ? 255 : 0; p.putImageData(d, 0, 0);
     if (plates.size > 60) plates.clear(); plates.set(key, c); return c;
   }
@@ -114,6 +117,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     get ink() { return ink().ink; }, get halo() { return ink().paper; }, get thread() { return ink().ink; }, titleSize: 21, world: true,
     font: (px) => `400 ${px}px ${HAND}`,
     near: (k, px, py) => Math.max(0, Math.abs(px - x[k]) - L[k] * view.z / 2) + Math.max(0, Math.abs(py - y[k]) - unit * view.z / 2),
+    sizeOf: () => (view ? unit * view.z * 1.5 : 0),
     step(dt, wind, win) {
       const v = eye(), anew = !sheet || Math.abs(v.home / laid - 1) > 0.15, all = anew ? clouds() : null; // a page for this window
       if (all) { heads = []; lay(all, v.home); last = ''; } else if (!sheet) return false;

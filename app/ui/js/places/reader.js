@@ -1,5 +1,6 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
@@ -11,7 +12,7 @@ import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
-import { readOn } from '../read.js';
+import { readOn, readThrough } from '../read.js';
 import { behind, go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -104,6 +105,14 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
+  quickAsk(sel) {
+    if (sel?.range) {
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(sel.range);
+    }
+    openQuickAsk();
+  },
   A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -120,7 +129,7 @@ const context = shell => ({
   push: (address, more) => { if (state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
   canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
-  readOn,
+  readOn, readThrough,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: firstPages,

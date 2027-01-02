@@ -50,12 +50,10 @@ try {
     once(end, /, option, chosen, .*300 of 300$/, 'End' + where);
     const last = await page.locator('.lib-title').textContent();
     await page.keyboard.press('Tab');
-    once(await ear.said({ some: true }), /^Read .+, button$/, 'The way in');
-    once(await ear.press('ArrowRight', { some: true }), /^Read .+, button$/, 'Another book, from the way in');
-    await page.keyboard.press('Tab');
-    await ear.said({ some: true });
+    once(await ear.said({ some: true }), /^About .+, link$/, 'About the chosen book');
+    once(await ear.press('ArrowRight', { some: true }), /^About .+, link$/, 'Another book, from About');
     const there = await ear.press('ArrowLeft', { some: true });
-    ok(there.length === 1 && there[0] === 'Details for ' + last + ', link', 'Another book, from Details: ' + JSON.stringify(there));
+    ok(there.length === 1 && there[0] === 'About ' + last + ', link', 'Another book, from About: ' + JSON.stringify(there));
     await page.locator('#to-search').focus();
     await ear.said({ some: true });
     once(await ear.press('ArrowRight', { some: true }), /^¶ .+/, 'Another book, from the bar');

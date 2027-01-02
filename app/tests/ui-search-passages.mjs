@@ -176,7 +176,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await post('/api/memory', { title: 'A shelf', body: 'كِتَاب قديم على الرف.' });
     await post('/api/memory', { title: 'The pier', body: 'A well-known pier (and lanterns) — [seen] 2024-05.' }); await post('/api/notes/file', { path: 'Coast/The pier.md', content: 'The well-known pier (and lanterns) — [seen] 2024-05.\n' });
     await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/daybook`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-find');
     await page.fill('.nc-find', 'كتاب'); await waitForCondition(async () => await page.locator('.nc-hit').count() === 1 && await page.locator('.nc-hit mark').textContent() === 'كِتَاب', 'a word is not found through its vowel signs');
     // Whatever else is typed is looked for as it is, also where something of yours has such signs.
     for (const c of '-–—.,:;!?\'"()[]{}<>|/\\^$*+=&%#@~`_') ok(holds(fold(`كِتَاب a${c}b`), termsOf(`a${c}b`)), `“a${c}b” is not found beside vowel signs`);

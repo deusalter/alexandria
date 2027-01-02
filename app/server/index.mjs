@@ -392,7 +392,7 @@ export async function startServer({
   }
   ensureBackupScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  await startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;

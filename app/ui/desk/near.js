@@ -6,7 +6,6 @@ import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
-import { nearbyNote } from '../js/nearby-note.js';
 import { textOf } from '../reader/set.js';
 import { pictureIn } from '../studio/picture.js';
 import { indexAt, section } from '../studio/text.js';
@@ -121,7 +120,7 @@ export function makeNear(room) {
   function later() { counts(question.whom); room.hush(); question = null; }
   // A rest at the end of the paragraph you are writing, not in the middle of a thought.
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
-  const local = nearbyNote(room, room.root, () => {
+  const local = room.nearbyNote(room, room.root, () => {
     const view = room.view(), p = view && paragraph(view.state);
     if (!p || !on() || !view.hasFocus) return null;
     return { ref: room.id + '/' + String(p.n).padStart(2, '0'), text: p.text, at: p.from };

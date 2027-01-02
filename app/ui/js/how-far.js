@@ -16,7 +16,9 @@ export const finished = ({ status }, place, said = null) => /^read$/i.test(statu
 /** { status, progress } of a book. It is given what the archive says, how far in it you are, and what you said last, with where you were.
     What you say is written into the book too. If that says something else now, something else wrote it later, and that counts. */
 export function howFar({ status = 'unread', progress = 0 }, place, said = null) {
-  if (said && said.status !== status.toLowerCase()) said = null;
+  // A finish observed here lives with the reading place. Only a status
+  // set in Details is also written into the book itself.
+  if (said && !said.fromLastLine && said.status !== status.toLowerCase()) said = null;
   const at = place ?? 0, reads = { status: 'reading', progress: place ?? progress }, read = { status: 'read', progress: 1 }, not = { status: 'unread', progress: 0 };
   if (said && !said.over && !movedOn(place, said)) return { read, unread: not }[said.status] || reads;
   if (!said && !/^(unread|reading)$/i.test(status)) return { status, progress: /^read$/i.test(status) ? 1 : place ?? progress }; // from before this was kept, or it came with the book

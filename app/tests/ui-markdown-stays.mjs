@@ -43,7 +43,9 @@ async function tryAll(notes) {
         cells = table ? fresh()[i].querySelectorAll('th, td').length : 1;
       for (let c = 0; c < cells; c++) {
         const d = fresh()[i];
-        (table ? d.querySelectorAll('th, td')[c] : d).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1, clientY: 1 }));
+        // Properties open one value at a time. Source edits the whole block, including comments and line ends.
+        const target = table ? d.querySelectorAll('th, td')[c] : d.querySelector('.md-props-raw') || d;
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1, clientY: 1 }));
         const box = s.el.querySelector('.md-edit');
         if (!box) return [...wrong, `note ${n}: block ${i} does not open`];
         const v = box.value,

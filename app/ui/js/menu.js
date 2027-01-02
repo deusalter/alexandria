@@ -31,7 +31,7 @@ export function closeMenu(focus = true, { immediate = false } = {}) {
 }
 
 // A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
-document.addEventListener('keydown', e => {
+if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
   const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
   if (!button) return;
   e.preventDefault(); e.stopPropagation();
@@ -113,7 +113,9 @@ export function openMenu(button, items, { within = document.body, label = button
 }
 
 // A press inside a graph's frame is not seen from here, but the window loses the focus to it.
-addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
-addEventListener('resize', () => closeMenu(true, { immediate: true }));
-addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+if (typeof addEventListener === 'function') {
+  addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
+  addEventListener('resize', () => closeMenu(true, { immediate: true }));
+  addEventListener('hashchange', () => closeMenu(false, { immediate: true }));
+}
 for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false, { immediate: true }));

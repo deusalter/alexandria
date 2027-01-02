@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: who writes on without a pause is saved all the same: a note, a new note, today, an older day and a template.
 // When the file changes elsewhere meanwhile, the page stays under your hands and is yours from then on, beside the other.
+import { DAYBOOK, notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -47,7 +48,7 @@ try {
         const words = content ?? body ?? template ?? '';
         if (/lantern/.test(words)) saves++, (said = words);
       });
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(place)}`);
       await begin(page);
       const from = Date.now();
       let gap = 0, // the longest wait between two letters: on a slow computer it is a pause
@@ -97,7 +98,7 @@ try {
       page.on('pageerror', e => errors.push(e.message));
       let refused = 0;
       page.on('response', r => r.request().method() === 'PUT' && [404, 409].includes(r.status()) && refused++);
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(place)}`);
       await end(page, box);
       await page.evaluate(() => (document.activeElement.same = true));
       const same = () => page.evaluate(() => !!document.activeElement.same),
@@ -231,7 +232,7 @@ try {
         if (route.request().method() === 'GET') asked++, await new Promise(done => setTimeout(done, 300 * asked));
         return route.continue();
       });
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${DAYBOOK}`);
       await page.locator('.db-day[data-id="h-2025-03-07"] .sheet').focus();
       await page.keyboard.press('Enter');
       await page.waitForTimeout(60);

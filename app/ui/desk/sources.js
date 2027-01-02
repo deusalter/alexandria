@@ -222,7 +222,7 @@ export function makeSources(given) {
     const it = shown[on]; it?.el.classList.add('working'); try { const r = await o.api('POST', '/api/scholar/lookup', { ...what, confirm: true, save: true, onDuplicate: 'skip' }), s = r.saved?.source || r.saved || r.source; await load(); field.value = ''; await o.changed(); draw(s?.id); }
     catch (e) { it?.el.classList.remove('working'); it?.el.querySelector('.pp-t')?.replaceChildren(e.status === 404 ? `${service} does not have it.` : e.message); }
   });
-  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0, more = r.completed || []; o.say([n || (!had && !more.length) ? count(n, 'source', 'sources') + ' added' : '', more.length ? more.length + ' completed' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.', more.length ? undoing(more) : undefined); };
+  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0, more = r.completed || []; if (n || more.length) o.imported?.(); o.say([n || (!had && !more.length) ? count(n, 'source', 'sources') + ' added' : '', more.length ? more.length + ' completed' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.', more.length ? undoing(more) : undefined); };
   // What a list added to sources that were here is taken out again, but for what you have changed since.
   const undoing = (more) => ({ word: 'Undo', fn: once(async () => {
     try {
@@ -247,7 +247,7 @@ export function makeSources(given) {
   // ---- by keyboard ----
   field.addEventListener('input', () => { turn++; chosen = null; draw(); });
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { if (o.page && e.target === field && !field.value) return; e.preventDefault(); e.stopPropagation(); if (e.target === field && field.value) { field.value = ''; draw(); } else if (e.target !== field) field.focus({ preventScroll: true }); else close(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (o.page && e.target === field && !field.value) field.blur(); else if (e.target === field && field.value) { field.value = ''; draw(); } else if (e.target !== field) field.focus({ preventScroll: true }); else close(); return; }
     if (e.target !== field) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
     if (d) { e.preventDefault(); e.stopPropagation(); if (shown.length) select(Math.max(0, Math.min(shown.length - 1, on + d))); } else if (e.key === 'Enter' && shown[on]) { e.preventDefault(); e.stopPropagation(); shown[on].go(); }
   });

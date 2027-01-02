@@ -13,14 +13,14 @@ import { addLeftOut } from '../import/left-out.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
-import { isFull, statOrNull } from './files.mjs';
+import { checkSave, isFull, sameSave, saveStamp, statOrNull } from './files.mjs';
 import { readOlderLetters } from './letters.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
 import { joinWritten, MARKS, marksIn, marksOf } from './spoiled.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
-import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
+import { ASIDE_DIRS, byRisk, pendingSettings, readState, writeState } from './scan.mjs';
 
 const START_MS = 3000;
 const BUSY_MS = 2000;
@@ -112,7 +112,7 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
     const own = ownWritten(a.dir);
-    const result = await inWorker(a, { full, retryMs, synced, own, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
+    const result = await inWorker(a, { full, retryMs, synced, own, pending: await a.pending, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
     a.unwritten = result.state || null;
     const later = ownWritten(a.dir);
     if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a);
@@ -123,11 +123,31 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   }).finally(() => { a.running--; });
 }
 
+/** Claim a notice once, even when two views ask together or the next start has a new port. */
+export function claimNotices(archiveDir, ids) {
+  const a = of(archiveDir);
+  return inTurn(a, async () => {
+    const state = await stateOf(a);
+    const wanted = new Set(Array.isArray(ids) ? ids : []);
+    const fresh = state.items.filter(i => !i.notified && wanted.has(i.id));
+    for (const i of fresh) i.notified = true;
+    if (fresh.length) await keepState(a, state);
+    return fresh.map(i => i.id);
+  });
+}
+
+function unchangedPair(dir, item) {
+  checkSave(dir, path.join(dir, item.file), path.join(dir, item.target), item.stamp, item.targetStamp);
+}
+
 const unchanged = (stat, stamp) => Boolean(stat && stamp && stat.size === stamp[0] && stat.mtimeMs === stamp[1]);
 
 // An entry is still true while its file is as it was read, or still gone. A stopped restore has only its marker to be
 // there or not.
 async function stillStands(dir, item) {
+  if (item.target) {
+    try { unchangedPair(dir, item); return true; } catch { return false; }
+  }
   if (item.code === 'book') return partsStand(dir, item);
   if (item.code === 'past') return true; // read anew with every reading
   const stat = await statOrNull(path.join(dir, item.file));
@@ -148,7 +168,7 @@ export async function getCheck(archiveDir) {
 }
 
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
-function shown({ stamp, dir, parts, meta, untried, stays, source, whole, hash, ids, more, ...item }) {
+function shown({ stamp, targetStamp, dir, parts, meta, untried, stays, source, whole, hash, ids, more, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
   if (own) return { ...item, fix: { kind: 'book', label: parts.every((p) => p.why === 'moved' && !p.lost) ? 'Put them in order' : item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
@@ -191,7 +211,7 @@ async function asideName(dir, rel) {
 /** Where what is gone is kept in the list of what is gone. A whole book is known by its details. */
 const goneAt = (item) => (item.whole ? `${item.dir}/meta.json` : item.file);
 
-const DOABLE = new Set(['bring', 'keep', 'restore', 'book', 'letters']);
+const DOABLE = new Set(['bring', 'use', 'keep', 'restore', 'book', 'letters']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // The rest of the app takes turns to write these files, and so does bringing one back: a mark saved in that very
@@ -296,7 +316,7 @@ async function unmakeWhole(dir, { item, parts, folder }) {
 }
 
 // One entry's one thing, and what it takes to take it back. Null when the file is no longer as it was listed.
-async function act(a, item, made) {
+async function act(a, item, made, aside) {
   const from = path.join(a.dir, item.file);
   if (!(await stillStands(a.dir, item))) return null;
   if (item.fix.kind === 'book') return item.fix.whole ? putBookBack(a, item, made) : makeWhole(a, item, made);
@@ -346,14 +366,25 @@ async function act(a, item, made) {
       return { item, from, kept, put: sha(Buffer.from(text)) };
     });
   }
-  const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
+  if (!aside && item.fix.kind === 'use') {
+    if (item.target !== 'state.json') return null;
+    return inItsTurn(a.dir, item.target, async () => {
+      if (!(await stillStands(a.dir, item))) return null;
+      const to = path.join(a.dir, item.target);
+      const put = sha(await fs.readFile(from));
+      const kept = await writeOver(a.dir, to, () => renameWithRetry(from, to, { lastLook: () => unchangedPair(a.dir, item) }));
+      return { item, from, to, kept, put };
+    });
+  }
+  const to = !aside && item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
+  if (!(await stillStands(a.dir, item))) return null;
   try {
     await moveBeside(from, to);
   } catch (err) {
     if (err.code === 'EEXIST') return null;
     throw err;
   }
-  return { item, from, to, dir: a.dir };
+  return { item, from, to, dir: a.dir, aside };
 }
 
 // The reverse, when nothing was written there since.
@@ -365,6 +396,18 @@ async function unact(dir, was) {
       if (!now || sha(now) !== was.put) return null;
       await moveToTrash(dir, was.from);
       return was.item;
+    });
+  }
+  if (was.kept && was.item.fix.kind === 'use') {
+    return inItsTurn(dir, was.item.target, async () => {
+      const now = await statOrNull(was.to);
+      if (!now?.isFile() || await statOrNull(was.from) || sha(await fs.readFile(was.to)) !== was.put) return null;
+      const old = await fs.readFile(was.kept);
+      if (!sameSave(was.to, saveStamp(now))) return null;
+      await fs.link(was.to, was.from);
+      const stamp = saveStamp(await fs.lstat(was.from));
+      await atomicWriteFile(was.to, old, 'utf8', { lastLook: () => checkSave(dir, was.from, was.to, stamp, stamp) });
+      return { ...was.item, stamp: saveStamp(await fs.lstat(was.from)), targetStamp: saveStamp(await fs.lstat(was.to)) };
     });
   }
   if (was.kept) {
@@ -379,7 +422,7 @@ async function unact(dir, was) {
   if (!unchanged(await statOrNull(was.to), was.item.stamp)) return null;
   await fs.mkdir(path.dirname(was.from), { recursive: true }); // its folder may have been removed since
   await moveBeside(was.to, was.from);
-  return was.item;
+  return { ...was.item, stamp: saveStamp(await fs.lstat(was.from)) };
 }
 
 // The rest of the app hears of a file that was written over.
@@ -398,7 +441,8 @@ function said(done, asked) {
   if (asked === 1) {
     const [{ item, to, dir, left, parts, kept }] = done;
     if (parts) return `${left ? 'Part of it is back; the rest is still listed.' : item.whole || item.parts.length === 1 ? 'It is back.' : 'They are back.'}${kept ? ' What was there is in the trash.' : ''}`;
-    if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (done[0].aside || item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (item.fix.kind === 'use') return 'Settings restored. The previous copy is in the trash.';
     if (item.fix.kind === 'letters') return 'Its letters can be read again. The old file is in the trash.';
     if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
@@ -475,7 +519,7 @@ export async function resolveCheck(archiveDir, body) {
       return { items: state.items.map(shown), done: words, undo: stuck.length ? body.undo : null };
     }
     const wanted = new Set(ids);
-    const items = state.items.filter((i) => wanted.has(i.id) && (body.leave === true ? i.leave : DOABLE.has(i.fix.kind)));
+    const items = state.items.filter((i) => wanted.has(i.id) && (body.leave === true ? i.leave : body.aside === true ? i.aside : DOABLE.has(i.fix.kind)));
     if (!items.length) throw httpError(404, 'There is nothing to do for that entry.');
     const token = crypto.randomBytes(8).toString('hex');
     if (body.leave === true) {
@@ -494,7 +538,7 @@ export async function resolveCheck(archiveDir, body) {
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
-        const did = await act(a, item, partsFor(made[books.indexOf(item)]));
+        const did = await act(a, item, partsFor(made[books.indexOf(item)]), body.aside === true);
         if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}), ...(state.spoiled?.[item.file] ? { spoiled: state.spoiled[item.file] } : {}) });
         if (did?.damaged) state.books = { ...state.books, [item.dir]: { proof: did.damaged } };
       } catch (err) {
@@ -526,7 +570,7 @@ export async function resolveCheck(archiveDir, body) {
 export async function unfinishedPair(archiveDir, id) {
   const a = of(archiveDir);
   const item = (await stateOf(a)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
-  if (!item) return null;
+  if (!item || !(await stillStands(a.dir, item))) return null;
   const [saved, other] = await Promise.all([statOrNull(path.join(a.dir, item.target)), statOrNull(path.join(a.dir, item.file))]);
   if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
   return { item, saved, other };
@@ -582,6 +626,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   a.stopped = false;
   a.stopping = null;
   a.isBusy = isBusy;
+  a.pending = pendingSettings(a.dir).catch(() => ['*']);
   clearStaging(a.dir);
   const first = () => {
     if (isBusy()) a.timers[0] = setTimeout(first, BUSY_MS).unref();
@@ -593,6 +638,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
     if (Date.now() - fullAt >= WEEK_MS) await runCheck(a.dir, { full: true });
   };
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
+  return a.pending;
 }
 
 /** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */

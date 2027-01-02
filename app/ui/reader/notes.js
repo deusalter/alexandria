@@ -5,6 +5,7 @@ import { h } from './set.js';
 import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
+import { noteLeaf } from './note-leaf.js';
 import { calm, registerOverlay } from '../js/overlay.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
@@ -16,6 +17,7 @@ const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise' };   // wher
 // o: { host, flow(), ctx, say(text, act), hush() }. While `trouble` is not null there are words the archive does not have, and hush() shows it again.
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
+  const leaf = noteLeaf(flow);
   const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
   let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], failed = new Map(), leaving = new Set();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
@@ -39,11 +41,11 @@ export function makeNotes(o) {
 
   // ---- one note in the margin ----
   function item(page, m) {
-    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
+    const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`), marks = () => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, spellcheck: 'true' }, m.note);
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
-    const it = { el, find, anchor: find(), last: () => m.further ? find() : [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
-    const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
+    const it = { el, find, marks, anchor: find(), last: () => m.further ? find() : [...marks()].at(-1), block: m.block, kind: 'yours', id: m.id };
+    const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0;
     const now = () => words.innerText.replace(/\n$/, ''), keep = (done) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done); };
@@ -59,7 +61,7 @@ export function makeNotes(o) {
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async (e) => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); it.open = false; words.blur(); page.land(m.block); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } it.open = false; words.blur(); page.land(m.block); } });
     m._words = words; return it;
   }
   function items(page) {
@@ -365,8 +367,9 @@ export function makeNotes(o) {
   function begin(page, m) {
     let it = page.items.right.find((x) => x.id === m.id);
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
-    if (m.further) showStart(page, it);
-    it.open = true; flow().settle(page); m._words.focus({ preventScroll: true });
+    if (m.further || flow().type.turned) showStart(page, it);
+    if (!leaf.show(page, it, it.find())) { it.open = true; flow().settle(page); }
+    m._words.focus({ preventScroll: true });
     if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
@@ -496,8 +499,36 @@ export function makeNotes(o) {
       old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
+  // Hold a selection at the outer edge to turn once. Return to the text to pick
+  // the other end, or go out to the edge again to include another spread.
+  let edge = 0, timer;
+  function leaveEdge() { clearTimeout(timer); edge = 0; }
+  function cancelDrag() { leaveEdge(); dragging = false; }
+  off.push(cancelDrag);
+  on(window, 'blur', cancelDrag);
+  on(window, 'pointercancel', cancelDrag);
+  on(window, 'pointermove', e => {
+    if (!dragging || e.pointerType === 'touch') return;
+    if (!(e.buttons & 1)) return cancelDrag();
+    const page = P();
+    if (!page || !flow().type.turned) return leaveEdge();
+    const box = o.scroller.getBoundingClientRect();
+    const side = e.clientX < box.left + 48 ? -1 : e.clientX > box.right - 48 ? 1 : 0;
+    if (!side) return leaveEdge();
+    const c = page.col.getBoundingClientRect();
+    if (e.clientY < c.top || e.clientY > c.bottom || (e.clientX >= c.left && e.clientX <= c.right)) return leaveEdge();
+    if (side === edge) return;
+    leaveEdge(); edge = side;
+    timer = setTimeout(() => {
+      const s = getSelection(), d = flow().rtl ? -side : side;
+      if (P() !== page || s.isCollapsed || !page.col.contains(s.anchorNode) || !flow().turnSelecting(d)) return;
+      const x = side > 0 ? c.left + 6 : c.right - 6, y = d > 0 ? c.top + 6 : c.bottom - 6;
+      const p = document.caretPositionFromPoint(x, y);
+      if (p && page.col.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
+    }, 450);
+  }, { passive: true });
   on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
-  on(window, 'pointerup', (e) => { if (dragging) { dragging = false; setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
+  on(window, 'pointerup', (e) => { if (dragging) { cancelDrag(); setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
   function words() {
     const s = getSelection(); if (dead || !s.rangeCount || s.isCollapsed) return; const n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement; if (n?.closest(EDIT) || !n?.closest('.column')) return;
     const sel = current(); if (!sel || sel.other) return; const a = sel.parts[0], b = sel.parts.at(-1), one = a === b, [from, to] = one ? wholeWords(a.el._text, a.start, a.end) : [nearWord(a.el._text, a.start, -1), nearWord(b.el._text, b.end, 1)]; if (from === a.start && to === b.end) return;
@@ -512,7 +543,7 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = el.dataset.a.split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { if (noted.further) showStart(page, it); if (flow().geo.fullBook && flow().geo.narrow) for (const x of page.items.right) if (x !== it && (x.kind === 'yours' || x.kind === 'book')) x.open = false; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true)) return; it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
@@ -549,9 +580,9 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
-    destroy() { barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 
   // What was left behind by a closed window goes into the archive, and stands on its page.
   async function recover() {

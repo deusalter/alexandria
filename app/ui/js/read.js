@@ -22,6 +22,26 @@ export function tell(w) {
 }
 /** You are through with it: opening it is reading it again, from its beginning. */
 export const through = w => { tell(w); return finished(w, store.get('place.' + w.id, null), store.get('said.' + w.id, null)); };
+/** Finishing by staying with the last line changes no words, offsets or times.
+    An explicit choice in Details, or taking this back, wins at this place. */
+export function readThrough(w) {
+  const at = placeIn(w), choice = readOn(w);
+  if (at == null || (choice && !choice.over)) return;
+  store.set('said.' + w.id, { status: 'read', at, fromLastLine: true });
+  tell(w);
+}
+
+export function lastLineChoice(w) {
+  const choice = store.get('said.' + w.id, null);
+  return choice?.fromLastLine && !choice.over && !movedOn(placeIn(w), choice) ? choice.status : null;
+}
+
+export function stillReading(w) {
+  if (lastLineChoice(w) !== 'read') return;
+  store.set('said.' + w.id, { status: 'reading', at: placeIn(w), fromLastLine: true });
+  tell(w);
+}
+
 /** Every book does. */
 export const tellAll = () => A.works.forEach(tell);
 on('archive:changed', tellAll);

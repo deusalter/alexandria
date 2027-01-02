@@ -38,6 +38,17 @@ const desktopApi = Object.freeze({
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
+  revealExport: (url) => ipcRenderer.invoke('desktop:reveal-export', url),
+  onExportFinished: (url, listener) => {
+    const off = () => ipcRenderer.removeListener('desktop:export-finished', finished);
+    function finished(_event, saved, name) {
+      if (saved !== url) return;
+      off();
+      listener(name);
+    }
+    ipcRenderer.on('desktop:export-finished', finished);
+    return off;
+  },
   revealArchive: () => ipcRenderer.invoke('desktop:reveal-archive'),
   revealLogs: () => ipcRenderer.invoke('desktop:reveal-logs'),
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),

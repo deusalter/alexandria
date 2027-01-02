@@ -2,7 +2,7 @@
 import { BUILTIN_STYLES, chosenCitationStyle, nameOfCitationStyle } from '../../desk/copy-quote.js';
 import { makeSources } from '../../desk/sources.js';
 import { A, api, refresh } from '../archive.js';
-import { onFiles } from '../bus.js';
+import { emit, onFiles } from '../bus.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -23,7 +23,7 @@ export function mount(main, route, ctx) {
   const near = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { near.unobserve(x.target); x.target._draw(); } }, { rootMargin: '300px' });
   const bound = (id) => { const w = (A.works || []).find(x => x.id === id); if (!w) return null; const el = plate(w); near.observe(el); return el; };
   const page = makeSources({
-    host: main, A, api, store, page: true, bound, slot, coming, nothing,
+    host: main, A, api, store, page: true, bound, slot, coming, nothing, imported: () => emit('import:kept'),
     style: () => chosenCitationStyle(store, A),
     styles: () => styles,
     restyle: (id) => { store.set('citation.style', id); },

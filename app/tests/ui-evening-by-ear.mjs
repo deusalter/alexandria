@@ -93,7 +93,7 @@ await check('the library and a book: found, opened and read by ear', async () =>
   if (now === from || !turned.some((l) => new RegExp(`Page ${now}(\\D|$)`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('Alt+c', /Contents, complementary › .*combobox/);
-  await press('ArrowDown', /PHAEDRUS, option/);
+  await press('ArrowDown', /PHAEDRUS, page \d+, option/);
   await press('Enter', /PHAEDRUS, heading/);
   await press('Space', /Page \d+ of \d+/);
   await press('Alt+[', /INTRODUCTION, heading/i);
@@ -111,7 +111,7 @@ await check('a sentence marked, remarked on and asked about, and a word looked u
   await type('What does this mean?');
   await press('Enter', /Claude Code: Writing only reminds you/, /Claude Code: /);
   await press('Escape');
-  await press('Alt+w', /Look up, complementary › Word to look up, textbox/);
+  await press('Alt+w', /Look up, dialog › Word to look up, textbox/);
   await type('invention');
   await press('Enter', /invention, noun, .+ meanings\./, /invention, /);
   await press('Escape');
@@ -172,7 +172,7 @@ await check('a note that links to the page, a search, another theme, and the dra
   await rest();
   await tabTo(/Page, slider, .*page .* of /, 3);
   await tabTo(/Save as, radiogroup › .*radio/);
-  await press('ArrowRight', /E-book, radio, chosen/);
+  await press('ArrowRight', /E-book EPUB, radio, chosen/);
   await press('ArrowRight', /Word, radio, chosen/);
   await rest();
   await tabTo(/Save, button/);

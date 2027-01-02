@@ -43,7 +43,7 @@ try {
     const expected = [
       ['2', '#reader', '.page.reader'],
       ['3', '#studio', '.page.studio, .desk-begin'],
-      ['4', '#human-memory', '.page.days'],
+      ['4', '#human-memory', '.page.nts'],
       ['5', '#graph', '.page.graph'],
       ['1', '#library', '.page.library'],
     ];
@@ -197,7 +197,7 @@ try {
     await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.page.reader', { timeout: 6000 });
     await page.locator('#places a[href="#human-memory"]').click();
-    await page.waitForSelector('.page.days', { timeout: 6000 });
+    await page.waitForSelector('.page.nts', { timeout: 6000 });
 
     // Back button -> #reader
     await page.locator('#back').click();
@@ -220,7 +220,7 @@ try {
       if (!res.ok) throw new Error('Could not write an entry: ' + res.status);
     }
     await page.goto('about:blank');
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory/daybook`, { waitUntil: 'load' });
     await page.waitForSelector('.page.days', { timeout: 6000 });
     const top = await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 300; return s.scrollTop; });
     if (top < 100) throw new Error('Nothing to scroll: ' + top);

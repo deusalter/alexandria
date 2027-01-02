@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   getNotesTree,
   listNotes,
+  listNoteNames,
   getNote,
   saveNote,
   keepBeside,
@@ -105,8 +106,17 @@ export const routes = [
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
       const forAgents = parseBoolParam(query.get('forAgents'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true });
+      const allFolders = parseBoolParam(query.get('allFolders'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'GET',
+    path: '/api/notes/names',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await listNoteNames(archiveDir));
     },
   },
 
@@ -300,8 +310,9 @@ export const routes = [
         throw httpError(400, 'Both "from" and "to" paths are required.');
       }
       const updateLinks = body.updateLinks !== false;
+      const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});

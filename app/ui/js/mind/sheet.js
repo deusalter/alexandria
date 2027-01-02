@@ -10,6 +10,7 @@ import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
 import { carry, endsOf, plain, withEnds } from './line-ends.js';
+import { readFrontProp, writeFrontProp } from './front-edit.js';
 import { blocksOf, draw, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
@@ -50,7 +51,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
-    open = null;
+    open = null,
+    activeProp = null;
   const before = [], // the page as it was: { src, ends }
     after = [];
   /** Other words on the page. Every line that stays keeps its end. */
@@ -60,8 +62,20 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   };
   const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
+  const liveSrc = () => {
+    if (!activeProp) return src;
+    const { blockIndex, key, type, initial, input } = activeProp;
+    if (input.value === initial) return src;
+    const b = blocks[blockIndex];
+    if (!b || b.kind !== 'front') return src;
+    const front = src.slice(b.start, b.end);
+    const updated = writeFrontProp(front, key, input.value, type);
+    return updated === front ? src : src.slice(0, b.start) + updated + src.slice(b.end);
+  };
   const words = () => {
-    return bare() ? withEnds(open.was, carry(ends, src, open.was)) : withEnds(src, ends);
+    if (bare()) return withEnds(open.was, carry(ends, src, open.was));
+    const cur = liveSrc();
+    return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
   const change = () => {
     told = src;
@@ -97,7 +111,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     pressing &&
     setTimeout(() => {
       pressing = false;
-      if (!open) close();
+      if (!open && !activeProp) close();
     });
   /** Where a place in the page as drawn is in the source now. */
   const moved = at => (at > editedAt ? at + src.length - painted.length : at);
@@ -133,6 +147,19 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       if (!d) {
         d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
+        if (b.kind === 'front') {
+          d.append(h('button', {
+            type: 'button',
+            class: 'md-props-raw',
+            title: 'Edit raw properties (F2)',
+            onclick: e => {
+              e.stopPropagation();
+              const idx = +d.dataset.i;
+              const fb = blocks[idx];
+              if (fb) { close(); edit(fb, 0, el.children[idx]); }
+            },
+          }, 'Source'));
+        }
         d.reads = reads;
         fresh.push(d);
       }
@@ -368,6 +395,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
   }
   function close() {
+    if (activeProp) activeProp.finish(true);
     if (!open) return void (stale && paint());
     shut();
     paint();
@@ -485,11 +513,92 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     change();
   }
 
+  /** Only Source can edit values that cannot round-trip through a single line. */
+  let pendingPropKey = null;
+  function editProp(blockIndex, propEl) {
+    const b = blocks[blockIndex];
+    if (!b || b.kind !== 'front') return false;
+    const key = propEl.dataset.propKey, type = propEl.dataset.propType || 'text';
+    const frontSrc = src.slice(b.start, b.end);
+    const info = readFrontProp(frontSrc, key, type);
+    if (!info) return false;
+    close();
+    const hadValSpan = !!propEl.querySelector('.md-prop-val');
+    const valSpan = propEl.querySelector('.md-prop-val') || propEl.appendChild(h('span', { class: 'md-prop-val' }));
+    const oldChildren = [...valSpan.childNodes];
+    const restoreVal = () => (hadValSpan ? valSpan.replaceChildren(...oldChildren) : valSpan.remove());
+    const input = h('input', {
+      type: 'text',
+      class: 'md-prop-edit',
+      value: info.value,
+      'aria-label': key,
+      size: Math.max(8, Math.min(48, info.value.length + 2)),
+    });
+    let done = false;
+    const finish = (commit, move = 0, focusSheet = false) => {
+      if (done) return;
+      done = true;
+      if (activeProp?.input === input) activeProp = null;
+      const nextRaw = input.value;
+      if (commit && nextRaw !== info.value) {
+        const curBlock = blocks[blockIndex];
+        if (curBlock && curBlock.kind === 'front') {
+          const updated = writeFrontProp(src.slice(curBlock.start, curBlock.end), key, nextRaw, type);
+          if (updated !== src.slice(curBlock.start, curBlock.end)) swap(curBlock.start, curBlock.end, updated);
+          else restoreVal();
+        }
+      } else {
+        restoreVal();
+        if (!commit && nextRaw !== info.value) onChange(words());
+      }
+      if (move) {
+        const frontEl = el.children[blockIndex];
+        const all = frontEl ? [...frontEl.querySelectorAll('.md-prop')] : [];
+        const nextIdx = all.findIndex(p => p.dataset.propKey === key) + move;
+        if (all[nextIdx]) editProp(blockIndex, all[nextIdx]);
+      } else if (pendingPropKey) {
+        const nextKey = pendingPropKey;
+        pendingPropKey = null;
+        const frontEl = el.children[blockIndex];
+        const nextProp = frontEl?.querySelector(`.md-prop[data-prop-key="${CSS.escape(nextKey)}"]`);
+        if (nextProp) editProp(blockIndex, nextProp);
+      } else if (focusSheet) {
+        el.focus({ preventScroll: true });
+      }
+    };
+    activeProp = { blockIndex, key, type, initial: info.value, input, finish };
+    input.addEventListener('input', () => {
+      input.size = Math.max(8, Math.min(48, input.value.length + 2));
+      onChange(words());
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true, 0, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false, 0, true); }
+      else if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); finish(true, e.shiftKey ? -1 : 1); }
+      else if (e.key === 'F2') {
+        e.preventDefault(); e.stopPropagation();
+        finish(true);
+        const fb = blocks[blockIndex];
+        if (fb) edit(fb, 0, el.children[blockIndex]);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    valSpan.replaceChildren(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    return true;
+  }
+
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
     if (e.target.closest('a, button, input, video, .md-film.runs, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
     if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
+    if (d.classList.contains('md-front')) {
+      const propEl = e.target.closest('.md-prop');
+      if (propEl && editProp(+d.dataset.i, propEl)) return;
+      return; // never dump raw YAML block unless explicitly asked via Source / F2
+    }
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
     let drawn = '';
     if (pos && d.contains(pos.offsetNode) && !d.classList.contains('md-mermaid') && !d.classList.contains('md-math')) {
@@ -508,6 +617,15 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     else if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
   });
   el.addEventListener('mousedown', e => {
+    if (activeProp) {
+      const nextProp = e.target.closest?.('.md-prop');
+      if (nextProp && nextProp.dataset.propKey && nextProp.dataset.propKey !== activeProp.key && !e.target.closest('a, button, input')) {
+        pendingPropKey = nextProp.dataset.propKey;
+        e.preventDefault();
+        activeProp.finish(true);
+        return;
+      }
+    }
     // beside the words in the cell you write in
     if (open?.cell && e.target !== open.box && open.cell.td.contains(e.target)) e.preventDefault();
   });
@@ -649,7 +767,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   document.addEventListener('keydown', onBarKey, true);
 
   el.addEventListener('keydown', e => {
-    if (open || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    // In the field of a property the keys are for its words, not for the page around it.
+    if (open || activeProp || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) {
       e.preventDefault();
@@ -850,7 +969,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       if (stay && !here) next = { to, src };
       else write(to);
     },
-    isOpen: () => !!open,
+    isOpen: () => !!open || !!activeProp,
     /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
         your hands the first of them stands, from the top of their field. */
     written(links) {
@@ -935,7 +1054,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
     follow(t) {
-      if (pressing) return false;
+      if (pressing || activeProp) return false;
       const now = plain(t),
         moves = samePlace(bare() ? open.was : src, now);
       let next = now;

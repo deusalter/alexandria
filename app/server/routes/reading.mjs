@@ -43,7 +43,7 @@ function reader(req, root) {
       if (entry.owner !== client) return { paused: true };
       entry.clock.observe(client, event, view, idle);
       if (event === 'blur' || event === 'end') entry.owner = null;
-      return { pace: entry.clock.pace(view?.book) };
+      return { pace: entry.clock.pace(view?.book), any: entry.clock.any() };
     },
   };
   live.set(server, entry);
@@ -55,11 +55,13 @@ export const routes = [
   { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, url, sendJson }) {
     const entry = reader(req, archiveDir), book = url.searchParams.get('book');
     const result = await entry.run(async () => {
-      if (book !== null && (await getState(archiveDir)).state['reading.keep'] === false) return { rows: [], active: null };
+      const keep = (await getState(archiveDir)).state['reading.keep'] !== false;
+      if (book !== null && !keep) return { rows: [], active: null };
       await entry.clock?.flush();
       const all = await sessions(archiveDir);
-      const active = entry.owner ? entry.clock?.current?.() || null : null;
-      return { rows: book === null ? all : all.filter(r => r.book === book), active: book === null || active?.book === book ? active : null };
+      const active = keep && entry.owner ? entry.clock?.current?.() || null : null;
+      if (book !== null) return { rows: all.filter(r => r.book === book), active: active?.book === book ? active : null };
+      return { rows: all, active };
     });
     sendJson(res, 200, result);
   } },

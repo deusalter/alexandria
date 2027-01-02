@@ -440,7 +440,7 @@ function promoteByAllCapsTitles(items, startFrom, titleKeys) {
     const it = items[i];
     if (it.kind !== 'p' || !it.text || it.text.length > 80) continue;
     const raw = it.text.trim();
-    if (!raw || raw.length < 3 || raw.length > 60) continue;
+    if (!raw || raw.length < 3 || raw.length > 60 || EXPLICIT_UNIT_RE.test(raw)) continue;
     if (SCENE_BREAK_RE.test(raw) || CLOSING_RE.test(raw) || FRONT_LABEL_RE.test(raw)) continue;
     if (/[.!?…]$/.test(raw) || /["“”‘’«»]/.test(raw) || /^\d+$/.test(raw)) continue;
     if (!/\p{Lu}{2,}/u.test(raw) || raw !== raw.toUpperCase() || /\p{Ll}/u.test(raw)) continue;

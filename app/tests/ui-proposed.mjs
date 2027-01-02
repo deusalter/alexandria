@@ -63,7 +63,7 @@ try {
     await key(']');
     await page.locator('.leaf .lf-chapter', { hasText: 'Night 2' }).waitFor(); // the words stand on the leaf before too, and the chapter's name comes when the chapter was read
     equal([await chosen(), await page.locator('.leaf .lf-chapter').innerText(), await page.locator('svg.threads path').count()], ['He did it himself.', 'Night 2', 1], 'The second');
-    equal(await page.evaluate(() => document.querySelector('#places .here')?.getAttribute('href')), '#human-memory', 'The place in the bar');
+    equal(await page.evaluate(() => document.querySelector('#ask')?.classList.contains('here')), true, 'The place in the bar');
   });
 
   await check('taken it stands in the margin, signed by the agent; Undo takes it back, and nothing of yours changes', async () => {

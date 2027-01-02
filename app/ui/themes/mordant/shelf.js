@@ -251,7 +251,10 @@ export function shelf(el, ctx) {
   function buttonOf(w, b, d) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
-      style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
+      style: { width: b.w + 'px', height: b.h + 'px' },
+      onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
+      ondblclick: () => { if (!now.press) now.open(w.id); },
+      oncontextmenu: e => now.menu?.(w.id, e) });
     if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));

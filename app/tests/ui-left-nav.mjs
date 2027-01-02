@@ -171,7 +171,7 @@ try {
     assert.equal(openState.addVis, false, 'Library Add button should hide when column is open');
     assert.equal(openState.findVis, true, 'Find a book must stay visible');
 
-    // Folding restores the page controls
+    // Folding retains the page controls
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const foldedState = await page.evaluate(() => {
@@ -265,39 +265,38 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
   });
 
-  await runner.check('Studio first page hides duplicate header controls, stays on one line, and restores on fold', async () => {
+  await runner.check('Studio dashboard keeps book navigation when the rail opens and folds', async () => {
     await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
-    await page.waitForSelector('.page.studio-home .sh-head', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-table .tb-head .tb-write-btn', { timeout: 15000 });
     const homeOpen = await page.evaluate(() => {
       const vis = sel => {
         const el = document.querySelector(sel);
         return !!el && getComputedStyle(el).display !== 'none';
       };
-      const title = document.querySelector('.sh-work-title')?.getBoundingClientRect();
-      const stats = document.querySelector('.sh-stats')?.getBoundingClientRect();
-      const cont = document.querySelector('.sh-continue-btn')?.getBoundingClientRect();
-      const head = document.querySelector('.sh-head')?.getBoundingClientRect();
+      const title = document.querySelector('.tb-title-text')?.getBoundingClientRect();
+      const stats = document.querySelector('.tb-stats')?.getBoundingClientRect();
+      const cont = document.querySelector('.tb-write-btn')?.getBoundingClientRect();
+      const head = document.querySelector('.tb-head')?.getBoundingClientRect();
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
-        toolsVis: vis('.sh-tools'),
-        worksVis: vis('.sh-works'),
+        toolsVis: vis('.tb-ways'),
+        worksVis: vis('.tb-switcher-wrap'),
         sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, false, 'Studio home .sh-tools should hide when left column is open');
-    assert.equal(homeOpen.worksVis, false, 'Studio home .sh-works should hide when left column is open');
+    assert.equal(homeOpen.toolsVis, true, 'book navigation remains available');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Continue must stay on one line');
     for (const needed of ['People', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
-    // Folding restores .sh-tools and .sh-works
+    // Folding restores .tb-ways and .tb-switcher-wrap
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const homeFolded = await page.evaluate(() => ({
-      toolsVis: getComputedStyle(document.querySelector('.sh-tools')).display !== 'none',
-      worksVis: getComputedStyle(document.querySelector('.sh-works')).display !== 'none',
+      toolsVis: getComputedStyle(document.querySelector('.tb-ways')).display !== 'none',
+      worksVis: getComputedStyle(document.querySelector('.tb-switcher-wrap')).display !== 'none',
     }));
     assert.deepEqual(homeFolded, { toolsVis: true, worksVis: true });
     await page.locator('#rail-edge').click();

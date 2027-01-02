@@ -22,6 +22,46 @@ const said = (id) => page.locator(`.det-row:has(#det-${id}) .det-said`).innerTex
 const kept = (key, want, msg) => waitForCondition(async () => JSON.stringify((await meta())[key]) === JSON.stringify(want), msg || `${key} was not kept`);
 
 try {
+  await runner.check('leaving before the book page arrives keeps its editor and keys off the shelf', async () => {
+    await open('library');
+    await page.waitForSelector('.lib-title');
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const url = '**/ui/js/places/details.js';
+    await page.route(url, async route => { await held; await route.continue(); });
+    try {
+      const requested = page.waitForRequest(url);
+      await page.evaluate(id => window.AX.go('#library/' + id + '/details?edit=1'), work.id);
+      await requested;
+      assert.ok(await page.locator('.lib-title').isVisible(), 'the shelf disappeared before the book was ready');
+      await page.evaluate(() => window.AX.go('#library'));
+      release();
+      await page.evaluate(async () => { await import('/ui/js/places/details.js'); await new Promise(requestAnimationFrame); });
+      assert.equal(await page.locator('.book-sheet, .det-sheet').count(), 0);
+      await page.keyboard.press('e');
+      await page.waitForSelector('.bs-title');
+      assert.equal(await page.locator('.det-sheet:visible').count(), 0);
+    } finally { release(); await page.unroute(url); }
+  });
+  await runner.check('a direct visit draws the book on the first frame of its page', async () => {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await authenticateContext(p.context(), srv);
+      await p.addInitScript(() => {
+        window.requestIdleCallback = () => 0;
+        const first = () => {
+          if (!document.querySelector('.book-sheet')) return requestAnimationFrame(first);
+          const canvas = document.querySelector('.bs-canvas');
+          window.firstBook = Boolean(document.querySelector('link[data-lazy="css/details.css"]')?.sheet?.cssRules.length &&
+            canvas?.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v));
+        };
+        requestAnimationFrame(first);
+      });
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${work.id}/details`);
+      await p.waitForFunction(() => window.firstBook !== undefined);
+      assert.equal(await p.evaluate(() => window.firstBook), true, 'the drawing arrived after the page');
+    } finally { await p.close(); }
+  });
   await runner.check('E opens the book page, Edit details opens the form, and Esc closes each in turn back to the same book', async () => {
     await open('library'); await page.waitForSelector('.shelf [role=option][aria-selected=true]');
     await page.keyboard.press('e'); await page.waitForSelector('.page.book-sheet .bs-title');
@@ -32,7 +72,7 @@ try {
     ok(await page.locator('.bs-title').isVisible(), 'book page closed with edit sheet');
     await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
     ok(await page.locator('.lib-title').innerText() === work.title, 'not the same book');
-    await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('.page.book-sheet .bs-title');
+    await page.locator('a.lib-about').click(); await page.waitForSelector('.page.book-sheet .bs-title');
     await openEdit();
   });
   await runner.check('a title keeps itself, shows on the book page at once, and Undo puts the old one back', async () => {
@@ -154,7 +194,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     const gap = await page.evaluate(() => {
       const who = document.querySelector('.lib-journal .lib-by .lib-who');
-      const det = document.querySelector('.lib-journal .lib-details');
+      const det = document.querySelector('.lib-journal .lib-title');
       const rng = document.createRange();
       rng.selectNodeContents(who); const wr = rng.getBoundingClientRect();
       rng.selectNodeContents(det); const dr = rng.getBoundingClientRect();

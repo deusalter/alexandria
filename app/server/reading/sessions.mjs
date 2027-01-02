@@ -204,7 +204,7 @@ export async function openClock(root, now = Date.now) {
     })().finally(() => { writing = null; });
     return writing;
   }
-  const history = await sessions(root, { forPace: true }), totals = new Map();
+  const history = await sessions(root, { forPace: true }), totals = new Map(), ids = new Set(history.map(r => r.id));
   let last;
   function count(row, sign) {
     if (row.kind !== 'read') return;
@@ -216,11 +216,15 @@ export async function openClock(root, now = Date.now) {
   for (const row of history) count(row, 1);
   const tick = readingClock({ now, history, save(row, withdraw) {
     if (last?.id === row.id) count(last, -1);
-    if (!withdraw) count(row, 1);
+    if (withdraw) ids.delete(row.id);
+    else { count(row, 1); ids.add(row.id); }
     last = withdraw ? null : row;
     pending.set(row.id, { row, withdraw });
   } });
   return {
+    any() {
+      return ids.size > 0;
+    },
     pace(book) {
       const t = totals.get(book);
       return t?.seconds >= 60 && t.words >= 60 ? t.words * 60 / t.seconds : null;

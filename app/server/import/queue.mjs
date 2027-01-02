@@ -228,6 +228,7 @@ export const placesOf = (work) => (work?.id ? [`books/${work.id}`, `notes/${work
 export class ImportQueue extends EventEmitter {
   constructor(archiveDir) {
     super();
+    this.stoppedUploads = new Set();
     this.setMaxListeners(100);
     this.archiveDir = path.resolve(archiveDir);
     this.queueFile = path.join(this.archiveDir, QUEUE_REL);
@@ -636,7 +637,7 @@ export class ImportQueue extends EventEmitter {
     return true;
   }
 
-  async enqueueBuffer(buffer, filename, { collections = [] } = {}) {
+  async enqueueBuffer(buffer, filename, { collections = [], upload } = {}) {
     await this.ensureLoaded();
     const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
     const cleanName = path.basename(String(filename || 'book.epub').trim() || 'book.epub');
@@ -645,7 +646,13 @@ export class ImportQueue extends EventEmitter {
     await ensureDir(this.stagingDir);
     const ext = path.extname(cleanName).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
     const stagedPath = path.join(this.stagingDir, `${id}${ext}`);
+    if (upload && this.stoppedUploads.has(upload)) return null;
     await atomicWriteFile(stagedPath, buf);
+    // Stop can arrive while these bytes are being staged. Nothing has been published yet.
+    if (upload && this.stoppedUploads.has(upload)) {
+      await fs.rm(stagedPath, { force: true });
+      return null;
+    }
 
     const rec = {
       id,
@@ -968,7 +975,11 @@ export class ImportQueue extends EventEmitter {
     throw httpError(400, 'Action must be cancel, retry, replace, keep-both, or dismiss.');
   }
 
-  async cancelAllWaiting({ includeReading = false, dismiss = false } = {}) {
+  async cancelAllWaiting({ includeReading = false, dismiss = false, upload } = {}) {
+    if (typeof upload === 'string' && upload.length > 0 && upload.length <= 64) {
+      this.stoppedUploads.add(upload);
+      if (this.stoppedUploads.size > 1024) this.stoppedUploads.delete(this.stoppedUploads.values().next().value);
+    }
     await this.ensureLoaded();
     let cancelled = 0;
     let dismissed = 0;

@@ -225,8 +225,8 @@ try {
     };
     await record('start: library');
 
-    // Step 1: Select a specific book in Library, then open its Details
-    await page.locator('#book-w-' + WALDEN).click();
+    // Step 1: Select a specific book in Library (Ctrl+click without opening), then open its Details via About
+    await page.locator('#book-w-' + WALDEN).click({ modifiers: ['Control'] });
     await pushRoute(page, `#library/w-${WALDEN}/details`);
     await page.waitForSelector('.page.book-sheet .bs-title');
     await record('walden details');

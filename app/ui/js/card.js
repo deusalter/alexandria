@@ -51,7 +51,7 @@ export function unfolds({ P, item }) {
 export function takeCardAway({ P, item, dock }) {
   if (dock) dock.remove();
   if (!item) return;
-  item.el.remove();
+  item.el?.remove();
   const at = P.items.left.indexOf(item);
   if (at >= 0) P.items.left.splice(at, 1);
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
+import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -30,7 +31,7 @@ try {
   // A save that has just made a note changes the address when its answer comes, and Playwright can take that for the
   // arrival: the reload then comes back to the note. So the address is the one asked for before the page is reloaded.
   const at = async place => {
-    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(place)}`;
     await page.goto(to);
     await page.waitForURL(to);
     await page.reload();
@@ -40,7 +41,7 @@ try {
   const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
 
   await runner.check('before there is anything: the first day has a page of its own, and an empty sheet becomes a template', async () => {
-    await at('');
+    await at('/daybook');
     await page.locator('.db.is-first .today .db-write').waitFor();
     await at('/trash');
     await page.getByRole('heading', { name: 'The trash is empty' }).waitFor();
@@ -147,7 +148,7 @@ try {
   await runner.check('today takes a day template, and is kept only once you write on it', async () => {
     fs.mkdirSync(path.join(tpl, 'day'), { recursive: true });
     fs.writeFileSync(path.join(tpl, 'day', 'Morning.md'), 'Weather: {{cursor}}\nRead:\n');
-    await at('');
+    await at('/daybook');
     await name('Morning').click();
     // It is a page at once, as every other day is, and the caret stands where the template says.
     const filled = () => page.waitForFunction(() => { const e = document.activeElement; return e?.matches('.today .sheet .md-edit') && e.value === 'Weather: \nRead:' && e.selectionStart === 9; });
@@ -163,7 +164,7 @@ try {
   });
 
   await runner.check('a day becomes a template that opens with its name ready to type', async () => {
-    await at('');
+    await at('/daybook');
     await page.locator('.db-day.today .db-then').press('Enter');
     await item('Use as a template').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/day/'));
@@ -191,7 +192,7 @@ try {
     await at('/new');
     await page.locator('.ns-body', { hasText: 'Seen' }).or(page.locator('.ns-body .md-edit')).first().waitFor();
     await page.waitForFunction(() => /Heard/.test(document.querySelector('.ns-body')?.innerText || document.querySelector('.md-edit')?.value || ''));
-    await at('');
+    await at('/daybook');
     must(list(notes).length === before, 'a note was kept that nobody wrote');
     // it leaves you at the name, and going into the page goes to the place it left for you
     fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n## Seen\n\n{{cursor}}\n');
@@ -390,17 +391,22 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/ms-tide/01`).then(() => page.reload());
     const names = page.locator('.writing-page .cm-content .tp-names'), stands = () => page.evaluate(() => { const n = getSelection().anchorNode; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line')?.textContent ?? null; });
     const writing = () => page.evaluate(() => document.activeElement.classList.contains('cm-content'));
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    const scene = step => names.getByRole('button', { name: 'Scene' }).waitFor().catch(async e => {
+      throw new Error(step + ' at ' + await stands() + ' with focus on ' + await focused() + ': ' + e.message);
+    });
+    await scene('arrival');
     must((await names.count()) === 1, 'more than the chapter the caret stands in has them: ' + await names.count());
     must((await writing()) && (await stands()) === '', 'the caret is not on the empty line');
     const y = async l => (await l.boundingBox()).y, next = page.locator('.writing-page .ed-opening', { hasText: 'Ebb' });
+    const nextPlan = page.locator('.ch-plan-slot[data-chapter="2"]');
+    must((await y(names)) < (await y(nextPlan)), 'the next plan comes before the current templates');
     must((await y(names)) < (await y(next)), 'the names do not lie before the next chapter');
     await page.keyboard.press('ArrowDown');
     must((await writing()) && (await stands()) === 'Ebb', 'Down did not go on to the next chapter: ' + await stands() + ' | ' + await focused());
     await names.waitFor({ state: 'hidden' });
     await page.keyboard.press('ArrowUp');
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('ArrowUp');
     // A click in the chapter below moves nothing, while the button is down or after: the room stays.
     const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb);
     const box = await ebb.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const { x, y, height } = r.getClientRects()[0]; return { x, y, height }; }); // its words, not the air around them
@@ -413,18 +419,18 @@ try {
     must((await page.evaluate(() => getSelection().toString())) === '', 'a click selected words: ' + await page.evaluate(() => getSelection().toString()));
     await names.waitFor({ state: 'hidden' });
     await page.locator('.writing-page .cm-line.ed-blank').first().click(); // and back
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('click');
     const word = await ebb.evaluate(line => { const r = document.createRange(), t = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode(), at = t.data.indexOf('water'); r.setStart(t, at); r.setEnd(t, at + 5); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
     await page.mouse.dblclick(word.x, word.y);
     must((await page.evaluate(() => getSelection().toString())) === 'water', 'a double click took other words: ' + await page.evaluate(() => getSelection().toString()));
     await page.locator('.writing-page .cm-line.ed-blank').first().click();
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('double click');
     await page.keyboard.type('The ebb.'); // words typed here are this chapter's, though another follows
     await until(() => chapter('01') === 'The ebb.' && chapter('02') === 'The water went.', 'the typing went astray: ' + JSON.stringify([chapter('01'), chapter('02')]));
     await names.waitFor({ state: 'hidden' });
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('clear');
     await page.waitForSelector('.desk-host.away'); // you have written and stopped: the first Esc is still the names’
     await page.keyboard.press('Tab');
     must((await focused()) === 'Scene', 'Tab did not go to the names: ' + await focused());
@@ -444,7 +450,7 @@ try {
     await page.keyboard.press('Control+z'); // what you typed, not the template with it
     await until(() => chapter('01').startsWith('Where: Low\n') && !chapter('01').includes('X'), 'one Ctrl+Z took the template with your words: ' + JSON.stringify(chapter('01')));
     await page.keyboard.press('Control+End'); // the last chapter, also empty
-    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await scene('last chapter');
     await page.keyboard.type('o');
     await names.waitFor({ state: 'hidden' });
     await until(() => chapter('03') === 'o', 'the names became text: ' + JSON.stringify(chapter('03')));
@@ -579,7 +585,7 @@ try {
     await page.unroute('**/api/templates/file');
     for (const f of list(days)) fs.rmSync(path.join(days, f));
     fs.rmSync(path.join(tpl, 'day'), { recursive: true, force: true });
-    await at('');
+    await at('/daybook');
     await page.locator('.db-write').pressSequentially('A first line');
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });

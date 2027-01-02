@@ -62,41 +62,18 @@ export async function stays(drawings) {
       for (const [how, go] of [
         ['nearer by the wheel', async () => (await page.mouse.move(600, 400), await page.mouse.wheel(0, -300))],
         ['aside with the pointer', async () => (await page.mouse.move(600, 400), await page.mouse.down(), await page.mouse.move(560, 380, { steps: 4 }), await page.mouse.up())],
-        // Land, an island, a constellation: ask the graph where land stands, then press there.
-        ...(['pixelfield', 'celestial'].includes(graph) ? [['nearer by a press', async () => {
+        // Double press on open space zooms nearer without leaving the graph.
+        ...(['pixelfield', 'celestial'].includes(graph) ? [['nearer by a double press', async () => {
           const at = () => frame().evaluate(() => JSON.stringify(window.graph.view())), was = await at();
           const box = await page.locator('#graph-host .graph-frame:not([hidden])').first().boundingBox();
           const ox = box ? box.x : 0, oy = box ? box.y : 0;
-          const maxX = box ? box.x + box.width - 12 : 1268, maxY = box ? box.y + box.height - 70 : 730;
-          const spots = await frame().evaluate(() => {
-            const out = [];
-            const titles = typeof window.__pf?.titles === 'function' ? window.__pf.titles() : [];
-            for (const t of titles) {
-              if (Array.isArray(t?.box) && t.box.length === 4) {
-                out.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
-              }
-            }
-            const shapes = typeof window.__pf?.shapes === 'function' ? window.__pf.shapes() : [];
-            for (const s of shapes) {
-              if (Array.isArray(s) && s.length >= 2) {
-                const h = s[2] || 0;
-                out.push([s[0] + 18, s[1] - h * 0.5], [s[0] - 18, s[1] - h * 0.5], [s[0], s[1]]);
-              }
-            }
-            return out;
-          });
-          const fallback = [[980, 250], [860, 250], [400, 300], [700, 350], [900, 400], [300, 450]];
-          const points = [
-            ...spots.map(([x, y]) => [Math.round(ox + x), Math.round(oy + y)]).filter(([x, y]) => x > ox + 12 && y > oy + 12 && x < maxX && y < maxY),
-            ...fallback,
-          ];
-          for (const [x, y] of points) {
-            await page.mouse.click(x, y);
+          const pts = [[ox + 120, oy + 120], [ox + 180, oy + 200], [ox + 640, oy + 400]];
+          for (const [x, y] of pts) {
+            await page.mouse.dblclick(x, y);
             await frame().waitForFunction(() => window.graph.resting());
-            if (await page.evaluate(() => window.AX?.state.about)) { await page.keyboard.press('Escape'); continue; }
             if ((await at()) !== was) return;
           }
-          throw new Error('no press goes nearer');
+          throw new Error('no double press goes nearer');
         }]] : []),
       ])
         await runner.check(`${graph}: ${how}, it stays, and has the note when you see all of it again`, async () => {

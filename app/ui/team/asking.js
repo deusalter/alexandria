@@ -150,7 +150,7 @@ export function makeAsking(o) {
       agents: agents || [], agent, team, project: true, name: id => o.agentName(id).replace(/ Code$/, ''),
       modelOf: id => {
         const m = chosenModel(id, 'studio');
-        return m ? chosenModelLabel(id, m, agentList) : '';
+        return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
         openModelPicker({
@@ -202,7 +202,8 @@ export function makeAsking(o) {
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);
-    const chosen = !team && agent ? chosenModel(agent, 'studio') : '';
+    const rawChosen = !team && agent ? chosenModel(agent, 'studio') : '';
+    const chosen = rawChosen && rawChosen !== 'auto' ? rawChosen : '';
     try { await o.send({ ...(team ? { agents: team } : { agent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
   }
   el.addEventListener('keydown', (e) => {

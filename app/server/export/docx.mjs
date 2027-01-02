@@ -1229,7 +1229,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
  * - Clean essay format (`preset: 'essay'`) with styles, real footnotes, and block quotations
  * - A paper to hand in (`preset: 'paper'`): double spaced, your name, the title, the page at the top right
  */
-export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
+export async function exportManuscriptDocx(archiveDir, msId, options = {}, previewChapters) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
   const preset = resolvePreset(ms, options);
@@ -1329,6 +1329,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       }));
     }
 
+    // The preview can follow this chapter without writing a local filename into Word.
+    previewChapters?.set(bodyParas.length, ch.file);
     const showChapterHeading = preset === 'manuscript' || ms.chapters.length > 1 || (ch.title && ch.title.toLowerCase() !== ms.title.toLowerCase());
     if (showChapterHeading) {
       if (preset === 'manuscript') {

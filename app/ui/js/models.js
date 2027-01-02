@@ -69,10 +69,13 @@ export function rememberCustomModel(agentId, raw) {
   return id;
 }
 
-/** The short list of choices for an agent: "As in <Agent>", discovered models, and kept custom models. */
+/** The short list of choices for an agent: "Alexandria chooses", "As in <Agent>", discovered models, and kept custom models. */
 export function modelsFor(agentId, agentList) {
-  const seen = new Set(['']);
-  const out = [{ id: '', label: `As in ${agentName(agentId)}` }];
+  const seen = new Set(['auto', '']);
+  const out = [
+    { id: 'auto', label: 'Alexandria chooses' },
+    { id: '', label: `As in ${agentName(agentId)}` },
+  ];
   const info = Array.isArray(agentList) ? agentList.find((a) => a.id === agentId) : null;
   const discovered = Array.isArray(info?.models) ? info.models : [];
   for (const m of discovered) {
@@ -90,21 +93,21 @@ export function modelsFor(agentId, agentList) {
   return out;
 }
 
-/** Chosen model id for an agent in a place ('' means "As in <Agent>"). */
+/** Chosen model id for an agent in a place ('auto' means "Alexandria chooses", '' means "As in <Agent>"). */
 export function chosenModel(agentId, place = null) {
-  if (!agentId) return '';
+  if (!agentId) return 'auto';
   if (place) {
     const group = placeGroup(place);
     const placed = store.get(`agents.model.${group}.${agentId}`, null);
     if (typeof placed === 'string') return placed;
   }
-  const fallback = store.get(`agents.model.${agentId}`, '');
-  return typeof fallback === 'string' ? fallback : '';
+  const fallback = store.get(`agents.model.${agentId}`, 'auto');
+  return typeof fallback === 'string' ? fallback : 'auto';
 }
 
 /** Save model choice for a place (reading/writing), or as the default when place is null (Settings). */
 export function setChosenModel(agentId, modelId, place = null) {
-  const val = String(modelId || '').trim();
+  const val = modelId === '' ? '' : String(modelId || 'auto').trim();
   if (place) {
     store.set(`agents.model.${placeGroup(place)}.${agentId}`, val);
   } else {
@@ -117,12 +120,28 @@ export function setChosenModel(agentId, modelId, place = null) {
   return val;
 }
 
-/** Short display label for the chosen model (e.g. "Haiku" or "As in Claude Code"). */
+/** Short display label for the chosen model (e.g. "Alexandria chooses", "Haiku", or "As in Claude Code"). */
 export function chosenModelLabel(agentId, modelId, agentList) {
-  const id = String(modelId || '').trim();
+  const id = modelId === '' ? '' : String(modelId ?? 'auto').trim();
+  if (id === 'auto') return 'Alexandria chooses';
   if (!id) return `As in ${agentName(agentId)}`;
   const found = modelsFor(agentId, agentList).find((m) => m.id === id);
   return found ? found.label : (formatModelName(id) || id);
+}
+
+/** Question kinds where the person previously pressed "Ask <Stronger>" so local rules step up next time. */
+export function escalatedKinds(book) {
+  if (!book) return [];
+  const saved = store.get('agents.escalatedKinds.' + book, []);
+  return Array.isArray(saved) ? saved.filter((x) => typeof x === 'string' && x.trim()) : [];
+}
+
+/** Remember that a question kind needed a stronger answer. */
+export function rememberEscalation(kind, book) {
+  const k = String(kind || '').trim();
+  if (!k || !book) return;
+  const prev = escalatedKinds(book);
+  if (!prev.includes(k)) store.set('agents.escalatedKinds.' + book, [...prev, k]);
 }
 
 let activePicker = null;

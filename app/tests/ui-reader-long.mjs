@@ -19,12 +19,13 @@ await check('its words are styled once when it opens, and not again while you sc
 await check('a highlight is asked of the page it lies on, not of every word', async () => {
   const css = new URL('../ui/css/', import.meta.url), bare = fs.readdirSync(css).filter((f) => f.endsWith('.css')).flatMap((f) => (fs.readFileSync(new URL(f, css), 'utf8').match(/(?<![\w\])])::highlight\([\w-]+\)/g) || []).map((x) => f + ' ' + x)); equal(bare.join(', '), '', 'without a page before them');
 });
+// A rule ending in [href] catches every footnote link, including on a page turn.
 // The browser has one list for all the rules with :has(…): what one of them ends in is styled again when any of them may have changed.
 await check('no rule goes on from :has(…) to what the words of a book are made of', async () => {
   const ui = new URL('../ui/', import.meta.url), files = [...fs.readdirSync(new URL('css/', ui)).map((f) => 'css/' + f), ...fs.readdirSync(new URL('themes/', ui)).map((f) => `themes/${f}/theme.css`)].filter((f) => f.endsWith('.css') && fs.existsSync(new URL(f, ui))), found = [];
   for (const f of files) for (const [, rule] of fs.readFileSync(new URL(f, ui), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]*:has\([^{};]*)\{/g)) {
     let bare = rule; for (let was; was !== bare;) { was = bare; bare = bare.replace(/:has\([^()]*\)/g, '~HAS').replace(/:not\([^()]*\)/g, '').replace(/:(?:is|where)\(([^()]*)\)/g, (_, any) => any.split(',').every((x) => /[.#[][^\s>+~]*$/.test(x.trim())) ? '.any' : '').replace(/:(?!has|not|is\b|where)[\w-]+\([^()]*\)/g, ''); }   // what stands in brackets is not where it ends
-    for (const one of bare.split(',')) { const [, after] = /~HAS\S*([\s>+~][\s\S]*)$/.exec(one.trim()) || []; if (/(?:^|[\s>+~])(?:\*|span|p|a|i|em|b|strong|small|mark|sup|sub|div|li|td)?(?::[\w-]+)*$/.test((after || '.none').trim())) found.push(f + ' ' + rule.trim().replace(/\s+/g, ' ')); }
+    for (const one of bare.split(',')) { const [, after] = /~HAS\S*([\s>+~][\s\S]*)$/.exec(one.trim()) || []; if (/\[href\b/.test(after) || /(?:^|[\s>+~])(?:\*|span|p|a|i|em|b|strong|small|mark|sup|sub|div|li|td)?(?::[\w-]+)*$/.test((after || '.none').trim())) found.push(f + ' ' + rule.trim().replace(/\s+/g, ' ')); }
   }
   equal(found.join('\n'), '', 'give it a class');
 });

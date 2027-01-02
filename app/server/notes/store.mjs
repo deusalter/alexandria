@@ -604,7 +604,7 @@ async function forDisplay(archiveDir, sync, partial) {
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await forDisplay(archiveDir, sync, partial && !forAgents);
@@ -779,6 +779,9 @@ export async function getNotesTree(
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
+    ...(wantAllFolders
+      ? { allFolders: [...knownFolders].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })) }
+      : {}),
     files: filesOut,
     tree: {
       path: folderNorm,
@@ -807,6 +810,17 @@ export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
       (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
+}
+
+// The first letter in Search should not have to wait for a body search.
+export async function listNoteNames(archiveDir) {
+  const { db, folders } = await forDisplay(archiveDir, false, true);
+  const notes = db.prepare(`
+    SELECT path, title FROM files
+    WHERE kind IN ('markdown','text','canvas') OR ext = '.base'
+    ORDER BY mtime_ms DESC, path LIMIT 25000
+  `).all();
+  return { notes, folders: folders.slice(0, 25000) };
 }
 
 // Keep the same page and order as the former Studio request, without
@@ -1687,7 +1701,17 @@ async function carry(archiveDir, plan, free) {
  * Rename or move a note, attachment, or folder, surgically updating all wiki-links,
  * embeds, local Markdown links, and Obsidian `.canvas` file nodes across the archive.
  */
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions } = {}) {
+// Bounded in-memory snapshots of link-rewritten files so one Step back restores exact original link text verbatim.
+const moveSnapshots = new Map();
+function keepMoveSnapshot(snap) {
+  if (!snap.notes.length && !snap.beyond.length) return null;
+  const id = crypto.randomUUID();
+  moveSnapshots.set(id, snap);
+  while (moveSnapshots.size > 32) moveSnapshots.delete(moveSnapshots.keys().next().value);
+  return id;
+}
+
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -1965,23 +1989,38 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+    // Restore only the exact reverse move, and only over the revision that move wrote.
+    // The ordinary write plan then protects concurrent edits and crash recovery too.
+    const savedMove = undoId && moveSnapshots.get(undoId);
+    const undoSnap = savedMove && savedMove.archiveDir === archiveDir && savedMove.to === fromPath && savedMove.from === toPath ? savedMove : null;
+    const originals = new Map(undoSnap?.notes.map(entry => [entry.path, entry]));
+    for (const rel of originals.keys()) if (isMarkdownPath(rel)) candidateSources.add(rel);
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
       for (const rel of rels) {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
-        if (page) pages.push({ ...page, rel, work });
+        const old = originals.get(rel);
+        if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
+          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || 1, rel, work });
+        } else if (page) pages.push({ ...page, rel, work });
       }
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
     const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
+    for (const old of undoSnap?.beyond || []) {
+      const planned = beyond.find(p => p.path === old.path);
+      if (!planned) beyond.push({ path: old.path, was: old.afterRev, text: old.beforeText });
+      else if (planned.was === old.afterRev) planned.text = old.beforeText;
+    }
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     await carry(archiveDir, plan, free);
 
     const updatedFiles = [];
     const skippedFiles = [];
+    const snapNotes = [];
     for (const planned of pages) {
       const file = safeResolve(root, planned.path);
       // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
@@ -1991,12 +2030,15 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const rawBuf = await readIfThere(planned.path);
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page.changes > 0) {
-            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
-            linkRevisions?.set(page.path, { was: page.was, rev: contentRevision(page.text) });
+          if (page?.changes > 0) {
+            const beforeText = rawBuf.toString('utf8');
+            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
+            const afterRev = contentRevision(page.text);
+            linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
             updatedFiles.push({ path: page.path, count: page.changes });
+            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev });
           }
-          if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+          if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
         });
       } catch (err) {
         if (err?.statusCode !== 503) throw err;
@@ -2004,10 +2046,18 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
     const others = await relinkBeyond(archiveDir, beyond, inOthers);
+    const snapBeyond = !undoSnap
+      ? beyond
+          .filter((b) => others.updated.some((u) => u.path === b.path))
+          .map((b) => ({ path: b.path, beforeText: b.before, afterRev: contentRevision(b.text) }))
+      : [];
     await endMove(archiveDir);
+    if (undoSnap) moveSnapshots.delete(undoId);
+    const nextUndoId = !undoSnap ? keepMoveSnapshot({ archiveDir, from: fromPath, to: toPath, notes: snapNotes, beyond: snapBeyond }) : null;
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    if (movedMap.size + updatedFiles.length <= 100) {
+    const allUpdatedNotePaths = [...new Set(updatedFiles.map((f) => f.path))];
+    if (movedMap.size + allUpdatedNotePaths.length <= 100) {
       const addedFolders = [];
       if (isDir) {
         addedFolders.push(toPath);
@@ -2021,7 +2071,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       await applyMoveIndexUpdate(archiveDir, {
         deletedPaths: [...movedMap.keys()],
-        updatedPaths: [...movedMap.values(), ...updatedFiles.map((f) => f.path)],
+        updatedPaths: [...movedMap.values(), ...allUpdatedNotePaths],
         removedFolderPrefix: isDir ? fromPath : null,
         renamedFolderTo: isDir ? toPath : null,
         addedFolders,
@@ -2033,7 +2083,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       ...movedMap.keys(),
       ...movedMap.values(),
       ...versions.flat(),
-      ...updatedFiles.map((f) => f.path),
+      ...allUpdatedNotePaths,
     ]);
 
     return {
@@ -2044,6 +2094,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         filesMoved: movedMap.size,
       },
       updatedFiles,
+      ...(nextUndoId ? { undoId: nextUndoId } : {}),
       ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
       ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };

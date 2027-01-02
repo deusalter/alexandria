@@ -1,4 +1,4 @@
-import { getCheck, resolveCheck, runCheck } from '../check/index.mjs';
+import { claimNotices, getCheck, resolveCheck, runCheck } from '../check/index.mjs';
 import { getVectors, missingFromApp } from '../vectors-fetch.mjs';
 import { noBackup } from './export.mjs';
 
@@ -21,6 +21,14 @@ export const routes = [
       const body = await readJsonBody(req);
       await runCheck(archiveDir, { full: body?.full === true });
       sendJson(res, 200, await listed(archiveDir));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/archive/check/notice',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { ids: await claimNotices(archiveDir, body?.ids) });
     },
   },
   {

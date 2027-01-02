@@ -243,7 +243,7 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 .days-said { display: none; font-size: calc(15px * var(--k, 1)); } .under .days-said { display: block; }
 .days-list { position: absolute; inset: 0; opacity: 0; overflow: hidden; pointer-events: none; } .days-tip { fill: var(--leaf); stroke: var(--accent); stroke-width: 2; opacity: 0; } .desk-days:has(.days-list:focus-visible) .days-tip { opacity: 1; } .days-list:focus-visible { outline: none !important; box-shadow: none !important; } .desk-host.dayed .read-name { display: inline; }
 /* In a low window a panel scrolls as one, its list still some rows high, and what can be done stands at its foot. */
-@media (max-height: 34.9375em) { .desk-panel { overflow: hidden auto; scrollbar-width: thin; scroll-padding-bottom: calc(136 * var(--u)); } .desk-panel > * { flex-shrink: 0; } .desk-panel > .pp-list { flex: 1 0 auto; height: calc(132 * var(--u)); } .desk-panel.pp-toc > .pp-list { flex: 1 1 0; min-height: 0; height: auto; } .desk-panel > .pp-foot { position: sticky; bottom: 0; z-index: 2; background: var(--leaf); } }
+:where(.low-window) { .desk-panel { overflow: hidden auto; scrollbar-width: thin; scroll-padding-bottom: calc(136 * var(--u)); } .desk-panel > * { flex-shrink: 0; } .desk-panel > .pp-list { flex: 1 0 auto; height: calc(132 * var(--u)); } .desk-panel.pp-toc > .pp-list { flex: 1 0 0; min-height: calc(132 * var(--u)); height: auto; } .desk-panel > .pp-notes-pane { flex: 1 0 auto; height: calc(148 * var(--u)); } .desk-panel > .pp-foot { position: sticky; bottom: 0; z-index: 2; background: var(--leaf); } }
 
 /* Whole-book left drawer: title link, switcher, Chapters | Notes tabs, and tools foot. */
 .pp-book-home { white-space: normal; overflow-wrap: break-word; line-height: 1.22; }
@@ -318,7 +318,12 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 /* Chapter Plan slip tucked under the sheet above each chapter title */
 .writing-page .cm-content.ed:has(> .ch-plan-slot:first-child) { padding-top: calc(var(--line) * 1.4); }
 .ch-plan-slot { padding: calc(var(--line) * 3) 6px 0; position: relative; z-index: 2; transition: opacity var(--m-2, 240ms) var(--ease, ease); }
-.cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; }
+/* The folded slip occupies part of the three lines already above the first title. */
+.cm-content.ed > .ch-plan-slot:first-child { padding-top: 0; min-height: calc(var(--line) * 1.6); }
+.writing-page .cm-content.ed > .ch-plan-slot:first-child + .cm-line.ed-opening {
+  padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3));
+  padding-bottom: calc(var(--line) * 2);
+}
 .writing-page .cm-content .ed-part + .ch-plan-slot { padding-top: calc(var(--line) * .5); }
 .writing-page .cm-content .ch-plan-slot + .ed-opening { padding-top: calc(var(--line) * .75); padding-bottom: calc(var(--line) * 1.15); }
 .desk-host.only .ch-plan-slot:not(.is-open) { visibility: hidden; pointer-events: none; }

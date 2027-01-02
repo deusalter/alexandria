@@ -6,9 +6,13 @@ export let scale = 1;
 /** How much the user scaled their root text size (1 at 16 px, 2 at 200%). */
 export const textZoom = () => Math.max(0.5, Math.round(((parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16) * 1000) / 1000);
 
+/** A window too low for a drawer to share its height out: it scrolls as a whole. Counted in letters, so larger ones make it low sooner. */
+export const fitLow = () => document.documentElement.classList.toggle('low-window', innerHeight < 560 * textZoom());
+
 export function fitScale() {
   const s = Math.max(1, Math.min(1 + (innerWidth - 1600) / 1920, innerHeight / 900, 1.5));
   scale = Math.round(s * 1000) / 1000;
   document.documentElement.style.setProperty('--ax-scale', scale);
+  fitLow();
 }
 fitScale();

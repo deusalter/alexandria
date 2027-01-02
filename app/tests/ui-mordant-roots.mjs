@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Mordant, the daybook: the days beside your pages are the roots of its plant. Each is as long as what you wrote that day, and leaves
 // the middle at the height of its line; today stands above the ground, in bud until you write; and nothing is drawn while you scroll.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openStudio } from './helpers/studio.mjs';
@@ -11,7 +12,7 @@ const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-08-10', 1600], ['
 for (const [date, letters] of DAYS) for (const x of [a, now, two]) day(x.dir, date, letters);
 for (let i = 0; i < 500; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
 
-const open = async (from, { light = 'day', theme = 'mordant', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
+const open = async (from, { light = 'day', theme = 'mordant', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}${DAYBOOK}`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
 const rooted = (p, days = 0) => p.waitForFunction((days) => { if (document.querySelectorAll('.db-day').length < days) return false; const all = [...document.querySelectorAll('.fe i')]; return all.length && all.every((i) => i.querySelectorAll('.m-rootlet').length === 1) && document.querySelectorAll('.m-taproot').length === 1; }, days);
 /** For each line: how far its root reaches from the middle, in parts of the room there is; to which side; and how far from its line it begins and ends. */
 const look = (p) => p.evaluate(() => {
@@ -41,7 +42,7 @@ await Promise.all([
     await p.context().close();
   }),
   check('what you wrote today in another window opens the bud too', async () => {
-    const p = await open(two), date = await p.locator('.db-day.today').getAttribute('data-date'); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await two.api('POST', '/api/memory', { date, title: 'From elsewhere', body: 'Stone and ice.' }); await p.waitForSelector('.m-taproot .m-open', { state: 'attached' }); equal(await p.locator('.db-day.today textarea').first().inputValue(), ''); await p.context().close();
+    const p = await open(two), date = await p.locator('.db-day.today').getAttribute('data-date'); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await p.locator('.today .db-write').focus(); await two.api('POST', '/api/memory', { date, title: 'From elsewhere', body: 'Stone and ice.' }); await p.waitForSelector('.m-taproot .m-open', { state: 'attached' }); equal(await p.locator('.db-day.today textarea').first().inputValue(), ''); await p.context().close();
   }),
   check('scrolling draws nothing', async () => {
     const p = await open(a, { size: [1280, 560] }); await rooted(p); await p.waitForTimeout(400);

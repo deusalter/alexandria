@@ -9,7 +9,6 @@ import { textOf } from '../reader/set.js';
 import { drawAxis } from './axis.js';
 import { match, rowsFrom } from './find-source.js';
 import { small } from './scale.js';
-import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
@@ -40,6 +39,7 @@ export function cut(els) {
 
 // o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, marked(entry) -> what you marked in its chapter, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
 export async function makeTable(o) {
+  const { makeAsking } = await import('./table-ask.js');
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
   const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = inBook;

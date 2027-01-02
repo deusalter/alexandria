@@ -33,9 +33,7 @@ export default async ({ page, shot }) => {
   await page.keyboard.press('Escape');
   await page.waitForSelector('.lib-thread svg');
   await shot('room');
-  await page.locator('.shelf').focus();
-  await page.keyboard.press('Enter');
-  await page.waitForSelector('.lib-down[open] .lib-thread svg');
-  const cut = await page.locator('.lib-side').evaluate(side => [...side.querySelectorAll('.lib-mark:not([hidden])')].some(mark => mark.getBoundingClientRect().bottom > side.getBoundingClientRect().bottom + 1));
-  if (cut) throw Error('Part of a mark is missing');
+  await page.locator('.lib-about').click();
+  await page.waitForSelector('.page.book-sheet .bs-title');
+  await shot('about');
 };

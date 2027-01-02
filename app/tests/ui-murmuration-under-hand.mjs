@@ -16,8 +16,8 @@ await murmurationSuite(async ({ check, page }) => {
     must(moved.length, 'every name stays where it is');
     const press = async () => {
       await page.evaluate(() => (window.chosen = null));
-      await page.mouse.down();
-      await page.mouse.up();
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.up({ button: 'right' });
       await page.rests();
       const title = await page.evaluate(() => window.chosen?.title);
       await page.keyboard.press('Escape');

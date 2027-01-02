@@ -11,6 +11,7 @@ import {
 } from './agents/cli.mjs';
 import {
   runConversationTurn,
+  keepQuickAnswer,
   stopConversation,
   isConversationRunning,
   computeCrux,
@@ -34,6 +35,7 @@ export {
   setConversationRunner,
   resetConversationRunner,
   runConversationTurn,
+  keepQuickAnswer,
   stopConversation,
   isConversationRunning,
   computeCrux,
@@ -143,8 +145,13 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     : null;
   let allowRearrange = payload.allowRearrange !== false;
   let useMcp = payload.useMcp !== false;
+  const ephemeral = payload.ephemeral === true;
+  const trigger = ['quick', 'normal', 'stronger'].includes(payload.trigger) ? payload.trigger : (quick ? 'quick' : 'normal');
+  const escalatedKinds = Array.isArray(payload.escalatedKinds)
+    ? payload.escalatedKinds.filter((x) => typeof x === 'string' && x.length <= 24).slice(0, 10)
+    : [];
   const rawModel = typeof payload.model === 'string' ? payload.model.trim() : '';
-  const model = rawModel ? sanitizeModelId(rawModel) : null;
+  const model = rawModel === 'auto' ? 'auto' : (rawModel ? sanitizeModelId(rawModel) : null);
   if (rawModel && !model) {
     sendJson(res, 400, { error: 'That model name is not valid.' });
     return;
@@ -227,17 +234,32 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       quick,
       mode,
       horizonHint,
+      trigger,
+      escalatedKinds,
+      ephemeral,
       signal: run.signal,
       runner: extraOpts.runner || null,
       onDelta: (text) => sendSse('delta', { text }),
       onEvent: (name, data) => sendSse(name, data),
     });
 
+    if (ephemeral) {
+      sendSse('done', {
+        turn: result.turn,
+        route: result.route || null,
+        outbound: result.outbound,
+        ...(result.knows ? { knows: result.knows } : {}),
+        ms: result.ms,
+      });
+      return;
+    }
+
     const thread = await withMemory(archiveDir, result.thread);
     sendSse('done', {
       summon: thread,
       thread,
       turn: thread.turns.find((t) => t.id === result.turn.id),
+      route: result.route || null,
       do: result.do,
       refused: result.refused,
       arrangement: result.arrangement,

@@ -142,7 +142,7 @@ try {
     // Open Ask via keyboard ('a') and submit a question.
     await page.keyboard.press('a');
     await page.waitForSelector('.dlg .dl-line');
-    await page.fill('.dlg .dl-line', 'What is going on in this opening?');
+    await page.fill('.dlg .dl-line', 'Analyze the opening in light of my notes.');
     await page.keyboard.press('Enter');
 
     await page.waitForSelector('.dlg .dl-knows-toggle');
@@ -203,7 +203,7 @@ try {
     must(putBackRes, 'Put back succeeded');
 
     const beforeThird = seenPrompts.length;
-    await page.fill('.dlg .dl-line', 'Check the note again now.');
+    await page.fill('.dlg .dl-line', 'Analyze the note again now.');
     await page.keyboard.press('Enter');
     await waitForCondition(() => seenPrompts.length > beforeThird, { timeoutMs: 5000 });
     must(seenPrompts[beforeThird].includes('UI_KNOWS_NOTE_MARKER_77'), 'Restored note returned in third prompt');

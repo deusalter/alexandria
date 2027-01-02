@@ -66,12 +66,13 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
 
   // 1. Head links all present with real routes
   const ways = await p.locator('.tb-ways .tb-way').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('href')]));
-  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Export'], 'all five head links shown');
+  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
   ok(ways[0][1].includes('?panel=people'), 'People opens panel=people');
   ok(ways[1][1].includes('#human-memory/f/Salt%20Notes'), 'Notes opens book folder');
   ok(ways[2][1].includes('?panel=sources'), 'Sources opens panel=sources');
   ok(ways[3][1].includes('?panel=versions'), 'Versions opens panel=versions');
-  equal(ways[4][1], `#export/${t.MS}`, 'Export leads to book export');
+  equal(ways[4][1], `#questions/${t.MS}`, 'Questions leads to the book');
+  equal(ways[5][1], `#export/${t.MS}`, 'Export leads to book export');
 
   // 2. Write is the shared .primary button in Proof cobalt
   const writeStyle = await p.locator('.tb-write-btn.primary').evaluate((el) => {
@@ -112,7 +113,9 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   ok((await sugRow.getAttribute('href')).includes('item=s-0001'), 'suggestion row carries item id');
   await sugRow.click();
   await p.waitForSelector('.writing-page .cm-content');
-  ok(p.url().includes('panel=suggest') && p.url().includes('item=s-0001'), 'suggestion opens exact chapter and item');
+  // The editor normalizes the URL as soon as it saves the caret.
+  await p.waitForSelector('.sug.here[data-id="s-0001"]');
+  ok(p.url().includes('#studio/' + t.MS + '/02'), 'suggestion opens exact chapter and item');
 
   // 6. Alt+M returns to Table; cancelled load before leaving to Library does not inject a letter on a later visit
   await p.keyboard.press('Alt+m');
@@ -173,17 +176,19 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
   equal(Math.round(boxBefore.width), Math.round(boxAfter.width), 'open sheet width stays fixed (zero jump)');
   await p.unroute('**/api/studio/notes');
 
+  // A longer book keeps the open chapter in the ordered spread.
+  // Here the current sheet is shown only once, beside its neighbours.
   // Keyboard reorder (Alt+ArrowRight) + Step back
-  await p.locator('.tb-sheet[data-n="1"] .tb-sheet-open').focus();
+  await p.locator('.tb-sheet[data-n="1"] .tb-sheet-open, .tb-open-sheet[data-n="1"] .tb-open-hit').focus();
   await p.keyboard.press('Alt+ArrowRight');
-  await p.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '2,1,3');
+  await p.waitForFunction(() => document.querySelector('[data-n="1"] :is(.tb-sheet-no, .tb-folio-no)')?.textContent.trim() === '2');
   equal(a.meta().chapters.map((c) => c.n), [2, 1, 3], 'reorder persisted to archive');
   await p.keyboard.press('Control+z');
-  await p.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '1,2,3');
+  await p.waitForFunction(() => document.querySelector('[data-n="1"] :is(.tb-sheet-no, .tb-folio-no)')?.textContent.trim() === '1');
 
   // Quiet + adds a new chapter
   await p.click('.tb-add-chapter');
-  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length === 4);
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet, .tb-open-sheet').length === 4);
   equal(a.meta().chapters.length, 4, 'new chapter saved');
 
   // 1280x800, 1920x1080, and 2560x1440: zero horizontal overflow and zero overlap between ledger and footer

@@ -32,7 +32,7 @@ try {
     await p.waitForSelector('.shelf [role=option]'); await p.evaluate(() => document.addEventListener('click', (e) => { window.there = e.target.closest?.('[role=option]')?.id; }, true));
     for (const to of ['day', 'night']) {
       const { x, y } = await p.evaluate(() => { window.there = null; for (const o of document.querySelectorAll('.shelf [role=option][aria-selected=false]')) { const r = o.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; if (o.contains(document.elementFromPoint(x, y))) return { x, y }; } });
-      await p.evaluate(() => window.AX.toggleLight()); if (to === 'night') await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.mouse.click(x, y);
+      await p.evaluate(() => window.AX.toggleLight()); if (to === 'night') await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.keyboard.down('Control'); await p.mouse.click(x, y); await p.keyboard.up('Control');
       assert.ok(await p.evaluate(() => !!document.documentElement.dataset.moves), 'it was over before the click'); await rests(p); const there = await p.evaluate(() => window.there); assert.ok(there, 'the click went to nobody'); assert.deepEqual([await p.getAttribute('[role=option][aria-selected=true]', 'id'), (await now())[1]], [there, to]);
     }
     // A book is opened, and another place asked for in the same moment; then it is opened, and left again before its page has grown.

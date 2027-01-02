@@ -216,7 +216,8 @@ function render(options = {}) {
   const r = state.route, main = document.getElementById('main'), name = places[r.surface] ? r.surface : 'library';
   drawing++;
   const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
-  if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
+  const place = screen(name), preparing = place?.prepare?.(r);
+  if (dressing || !place || preparing) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing]), options);
   drawn = name;
   ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.

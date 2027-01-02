@@ -46,6 +46,12 @@ function wanted(name) {
 /** A sheet of the screen itself: it is not drawn without it, and says so instead (js/shell.js), then tries again. */
 const needed = link => sheet(link)?.then(() => { if (!isHere(link)) throw new Error(link.dataset.lazy + ' did not come'); });
 
+/** A part of a screen can wait for its own sheet at its usual place in the cascade. */
+export const partSheet = name => {
+  const link = document.querySelector(`link[data-lazy="css/${name}.css"]`);
+  return link && needed(link);
+};
+
 /** Brings them: the ones index.html lists where they stand there, and one it does not list as js/dom.js puts it. */
 function dressed(name) {
   const unlisted = (places[name].css || []).filter(n => !document.querySelector(`link[href="css/${n}.css"], link[data-lazy="css/${n}.css"]`));

@@ -5,7 +5,7 @@ const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
 
 /* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view; there(): where it is going. The water is
    a plane one unit under the eye. night(): from 0 to 1, how much farther the light of a lantern carries. corner: how much of the lower left the app keeps for itself, [w, h]. years(): the boxes of the years on the shore. */
-export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'], years = () => [] }) => (notes) => {
+export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'], foldersDrawn = () => {}, years = () => [] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = count <= 4 ? 9.2 : count <= 16 ? 6.6 : Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
@@ -134,7 +134,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
     others: () => [...named, ...years()],
     drawn: () => drawnNames.slice(),
     names(pen, shade) {
-      named = []; drawnNames = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round';
+      named = []; foldersDrawn(named); drawnNames = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round';
       const [cW, cH] = getCorner();
       const footBox = cW > 0 && cH > 0 ? [0, H - cH, cW, H] : null;
       const hitsRect = (a, b) => b[0] < a[2] + 4 && a[0] < b[2] + 4 && b[1] < a[3] + 2 && a[1] < b[3] + 2;

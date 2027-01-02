@@ -18,7 +18,15 @@ export function makePanel(o) {
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
-  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
+  // The page stands apart in print. Give it the same separation in the name
+  // of the option, including when the count settles with Contents open.
+  function namePage(r) {
+    const page = r.querySelector('.pp-p');
+    if (!page) return r.removeAttribute('aria-label');
+    const words = [...r.querySelectorAll('.pp-n, .pp-t, .pp-line, .pp-note, .pp-q')].map(el => el.textContent.trim()).filter(Boolean);
+    r.setAttribute('aria-label', words.join(' ') + ', page ' + page.textContent);
+  }
+  const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); namePage(r); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
   const chapterRow = c => {
     const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
@@ -40,7 +48,7 @@ export function makePanel(o) {
           h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)),
           p);
         r._place = { textId: c.id };
-        r._badge = p;
+        r._badge = p; namePage(r);
         r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
         return r;
       });
@@ -48,17 +56,17 @@ export function makePanel(o) {
       for (let i = 0; i < chs.length; i++) {
         const r = cachedChapters[i], label = o.chapterPage?.(chs[i].id) || '';
         r.classList.remove('here'); r.removeAttribute('aria-current'); r.setAttribute('aria-selected', 'false');
-        if (label) {
-          if (!r._badge) { r._badge = h('span', { class: 'pp-p' }, label); r.append(r._badge); }
-          else if (r._badge.textContent !== label) r._badge.textContent = label;
-        } else if (r._badge) { r._badge.remove(); r._badge = null; }
+        if ((r._badge?.textContent || '') === label) continue;
+        r._badge?.remove(); r._badge = pageBadge(label);
+        if (r._badge) r.append(r._badge);
+        namePage(r);
       }
     }
     rows = cachedChapters.slice();
     return rows;
   }
 
-  function draw() {
+  function draw(reopening = false) {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
@@ -68,7 +76,9 @@ export function makePanel(o) {
     if (q) { list.replaceChildren(); find(q); }
     else if (tab === 'contents') {
       const built = chapterRows();
-      if (list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
+      // On reopening, the same chapters may have new marks and a new place.
+      // Let the themes redraw their progress once, not on every page count.
+      if (reopening || list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
       const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
       if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
@@ -174,7 +184,7 @@ export function makePanel(o) {
     isOpen: () => open,
     onClose: (info) => shut(info),
   });
-  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; reg.open({ from, trigger: focus || null }); if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
+  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; reg.open({ from, trigger: focus || null }); if (what === 'search') { field.select(); } else field.value = ''; draw(true); field.focus({ preventScroll: true }); }
   function close(to, { reason = 'program', restoreFocus } = {}) {
     if (!open) return;
     pendingTo = to;

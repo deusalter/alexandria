@@ -501,7 +501,18 @@ try {
         if (summonCalls !== i + 1) throw new Error(`${say}: expected ${i + 1} /api/summon calls, got ${summonCalls}`);
         if (arrangeCalls !== 0) throw new Error(`${say}: expected 0 /api/arrange calls, got ${arrangeCalls}`);
       }
+      // What tells an order from a question does not come: what you say is a question, sent once.
+      let tried = 0;
+      await page.route('**/js/orders.js', route => { tried++; route.fulfill({ status: 500, body: '' }); });
+      await page.goto('about:blank');
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+      await page.waitForFunction(() => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'), undefined, { timeout: 6000 });
+      if (summonCalls !== 4) throw new Error('without orders.js: expected one more /api/summon call, got ' + (summonCalls - 3));
+      if (tried > 3) throw new Error('orders.js was asked for ' + tried + ' times');
     } finally {
+      await page.unroute('**/js/orders.js');
       await page.unroute('**/api/summon');
       await page.unroute('**/api/arrange');
     }
@@ -510,7 +521,8 @@ try {
   // Which is which, in many sentences: tests/orders.mjs. Here only that the page asks it, with its own themes.
   await runner.check('the page knows an order from a question, and its themes by their names', async () => {
     const got = await page.evaluate(async () => {
-      const { shouldArrange } = await import('/ui/js/arrange.js');
+      const { ordersCome, shouldArrange } = await import('/ui/js/arrange.js');
+      await ordersCome();
       return ['Switch to Fair Sheet', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
     });
     if (JSON.stringify(got) !== '[true,false,true,false]') throw new Error('taken for the other: ' + got);
@@ -902,7 +914,7 @@ try {
     const idle = await look();
     if (alive.some(([off, opacity]) => off || opacity < 1) || idle.some(([off, opacity]) => !off || opacity > 0.6)) throw new Error('A button that does nothing looks like one that does: ' + JSON.stringify({ alive, idle }));
 
-    for (const [name, address, there] of [['Library', '#library', '.page.library .shelf'], ['Details', `#library/${imported.work.id}/details`, '.page.book-sheet .bs-title'], ['Notes', '#human-memory', '.page.nts .db-day.today'], ['Sources', '#sources', '.page.sources'], ['Settings', '#settings', '.page.settings']]) {
+    for (const [name, address, there] of [['Library', '#library', '.page.library .shelf'], ['Details', `#library/${imported.work.id}/details`, '.page.book-sheet .bs-title'], ['Notes', '#human-memory/daybook', '.page.nts .db-day.today'], ['Sources', '#sources', '.page.sources'], ['Settings', '#settings', '.page.settings']]) {
       await page.evaluate(to => { location.hash = to; }, address);
       await page.waitForSelector(there, { timeout: 6000 });
       const under = () => page.evaluate(() => {

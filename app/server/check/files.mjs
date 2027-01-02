@@ -1,5 +1,6 @@
 // What may be done with a file without reading it wrongly: whether it is only in the cloud, whether it is one of our
 // own unfinished saves, and what becomes of such a save. Nothing here deletes anything.
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -40,6 +41,32 @@ export function processIsGone(pid) {
   }
 }
 
+// Do not touch a save under another writer, even on a retry of a busy rename.
+export function saveIdle(base, pid) {
+  if (!processIsGone(pid) || lstatSync(path.join(base, '.trash', '.restore-in-progress.json'), { throwIfNoEntry: false })) return false;
+  const locks = path.join(base, '.alexandria', 'locks');
+  if (!lstatSync(locks, { throwIfNoEntry: false })) return true;
+  return readdirSync(locks).filter(n => n.endsWith('.lock')).every(n => {
+    const file = path.join(locks, n);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    return !stat || (stat.isFile() && stat.size < 128 && processIsGone(parseInt(readFileSync(file, 'utf8'), 10)));
+  });
+}
+
+export const saveStamp = stat => stat ? [stat.size, stat.mtimeMs, stat.ino, stat.ctimeMs] : null;
+export function sameSave(file, stamp) {
+  const now = lstatSync(file, { throwIfNoEntry: false });
+  return now ? now.isFile() && saveStamp(now).every((v, i) => stamp?.[i] === v) : stamp === null;
+}
+
+export function checkSave(base, file, target, stamp, targetStamp) {
+  const match = UNFINISHED_RE.exec(path.basename(file));
+  if (!match || path.join(path.dirname(file), match[1]) !== target || !saveIdle(base, Number(match[2])) ||
+      !sameSave(file, stamp) || !sameSave(target, targetStamp)) {
+    throw Object.assign(new Error('The save has changed.'), { statusCode: 409 });
+  }
+}
+
 /** No room left, on the disk or in your share of it. */
 export const isFull = (err) => ['ENOSPC', 'EDQUOT'].includes(err?.code) || err?.statusCode === 507;
 
@@ -66,7 +93,7 @@ export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED
   const out = { file, target, stat, pid: Number(match[2]) };
   if (ageMs > 0 && now - stat.mtimeMs < ageMs) return { ...out, kind: 'young' };
   const there = await statOrNull(target);
-  if (stat.size === 0) return { ...out, kind: 'spare' };
+  if (stat.size === 0) return { ...out, kind: 'spare', targetStat: there };
   if (!there) return { ...out, kind: 'alone' };
   if (!there.isFile()) return { ...out, kind: 'away' };
   // A size is known without opening; only two of the same size have to be read, and only if both are here.
@@ -77,7 +104,7 @@ export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED
       return { ...out, kind: 'differs', targetStat: there, uncompared: true };
     }
     const [a, b] = await Promise.all([fs.readFile(file), fs.readFile(target)]);
-    if (a.equals(b)) return { ...out, kind: 'spare' };
+    if (a.equals(b)) return { ...out, kind: 'spare', targetStat: there };
   }
   return { ...out, kind: 'differs', targetStat: there };
 }

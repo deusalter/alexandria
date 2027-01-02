@@ -19,7 +19,7 @@ const checks = [
     await p.reload(); await told(p, '105 words  ·  5 of 50 today'); await contents(p); await set(p, DAY, ''); await told(p, '105 words'); await saved(a, [null, null, null]);
   }),
   () => check('a length by a day: today’s share of it, which stands still while you write; the length gone, the day goes too', async () => {
-    const a = await t.archive(HUNDRED), p = await open(a); await contents(p); await set(p, WHOLE, '1100'); await saved(a, [1100, null, null]); equal(await foot(p), '100 words', 'a length alone asks nothing of today'); await pick(p, inDays(9)); await told(p, '100 words  ·  0 of 100 today'); equal(await p.getAttribute(DAY, 'placeholder'), '100');
+    const a = await t.archive(HUNDRED), p = await open(a); await contents(p); await set(p, WHOLE, '1100'); await saved(a, [1100, null, null]); equal(await foot(p), '100 words', 'a length alone asks nothing of today'); await pick(p, inDays(9)); await told(p, '100 words  ·  0 of 100 today'); await p.waitForFunction(s => document.querySelector(s)?.placeholder === '100', DAY);
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await write(p, ' ' + words(30, 'new')); await told(p, '130 words  ·  30 of 100 today'); await contents(p); await set(p, WHOLE, ''); await told(p, '130 words'); await saved(a, [null, null, null]); await p.waitForSelector(BY, { state: 'hidden' });
     await set(p, WHOLE, '1100'); await pick(p, inDays(-3)); await saved(a, [1100, inDays(-3), null]); await p.waitForTimeout(400); equal(await foot(p), '130 words', 'a day gone by asks nothing, and says nothing');
   }),
@@ -50,7 +50,7 @@ const checks = [
     await direct(p, { manuscript: t.MS, words: 1100, until: inDays(9) }); await p.waitForFunction(([s, v]) => document.querySelector(s).value === v, [BY, inDays(9)]); await told(p, '100 words  ·  0 of 100 today'); await empty(); await told(p, '100 words'); await p.waitForFunction(() => import('/ui/js/hand.js').then((m) => !(m.hand || m.default).layout.laid.aim)); await saved(a, [1100, null, null]); equal(await byValue(p), '', 'an agent’s');
   }),
   () => check('asked for in the Studio it is laid out, not talked about', async () => {
-    const p = await open(await t.archive(HUNDRED)); equal(await p.evaluate(() => import('/ui/js/arrange.js').then(({ shouldArrange: f }) => ['I want ninety thousand words by March', 'set a target of 90,000 words by 1 March', '500 words a day', 'How many words had he written by March?', 'Cut this to two hundred words', 'Which words does he repeat by the end of the chapter?'].map((x) => f(x, 'studio')))), [true, true, true, false, false, false]);
+    const p = await open(await t.archive(HUNDRED)); equal(await p.evaluate(() => import('/ui/js/arrange.js').then(async ({ ordersCome, shouldArrange: f }) => (await ordersCome(), ['I want ninety thousand words by March', 'set a target of 90,000 words by 1 March', '500 words a day', 'How many words had he written by March?', 'Cut this to two hundred words', 'Which words does he repeat by the end of the chapter?'].map((x) => f(x, 'studio'))))), [true, true, true, false, false, false]);
   }),
   () => check('what is not so is refused, and the page alone shows none of it', async () => {
     const a = await t.archive(HUNDRED), p = await open(a); for (const params of [{ manuscript: 'ms-ghost', day: 5 }, { manuscript: t.MS }, { manuscript: t.MS, day: 5, until: '2027-01-01' }, { manuscript: t.MS, words: 5, until: '2027-02-30' }, { manuscript: t.MS, day: -5 }]) equal((await direct(p, params))[0].status, 'refused', JSON.stringify(params));

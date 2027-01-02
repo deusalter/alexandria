@@ -867,6 +867,8 @@ html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-b
 html[data-theme=legenda] .pp-list.lg-fish { padding-bottom: calc(150 * var(--u, 1px)); }
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row { padding-right: calc(27 * var(--u, 1px)); } html[data-theme=legenda] .pp-list.lg-fish .pp-t { min-width: 0; overflow-wrap: anywhere; } /* a name ends before the spine */
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row:last-child { scroll-margin-bottom: calc(140 * var(--u, 1px)); }
+html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: calc(6 * var(--u)); }
+html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(27 * var(--u)); text-align: right; }
 .lg-bone { position: absolute; left: 0; pointer-events: none; }
 .lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
 @media (forced-colors: active) { .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }

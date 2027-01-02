@@ -147,9 +147,8 @@ try {
   });
 
   // 7. Enter opens
-  await runner.check('Library: Enter takes down the chosen book and Enter again reads it', async () => {
+  await runner.check('Library: Enter reads the chosen book on the first press', async () => {
     await page.locator('.shelf').focus();
-    await page.keyboard.press('Enter'); await page.waitForSelector('.lib-down[open]');
     await page.keyboard.press('Enter');
     await page.waitForFunction(
       () => location.hash.startsWith('#reader/') && document.querySelector('.page.reader .blk') !== null,
@@ -194,12 +193,6 @@ try {
     const msBtn = page.locator('.page.library .shelf').getByRole('option', { name: /Field Notes on Ice/i }).first();
     await msBtn.waitFor({ state: 'visible', timeout: 6000 });
     await msBtn.click();
-    await page.waitForFunction(
-      () => document.querySelector('.lib-title')?.textContent.includes('Field Notes on Ice'),
-      undefined,
-      { timeout: 15000 }
-    );
-    await page.locator('.lib-go .primary').click();
     await page.waitForFunction(
       () => location.hash.startsWith('#studio/'),
       undefined,

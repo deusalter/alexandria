@@ -37,8 +37,9 @@ try {
     await go('#human-memory/f/F'); await press(folder); await is(folder); await press(inside(n)); await sees(`Zebra${i} on`, IN);
     await page.reload(); await sees(`Zebra${i} on`, IN); await page.goBack(); await is(folder); await page.locator(`a[href=${JSON.stringify(inside(n))}]`).first().waitFor(); await page.goForward(); await sees(`Zebra${i} on`, IN);
   });
+  // Returning restores the scroll position. Wait for the link itself, as the first paragraph may be off screen.
   await each('a note, from a link in another', '/n/Links.md', async ({ page, n, i, go, sees, press }) => {
-    for (const [href, words] of [[inside(n), `Zebra${i} on`], [note(n), `Quagga${i} by`]]) { await go('#human-memory/n/Links.md'); await sees('to 0 in', IN); await press(href, IN); await sees(words, IN); }
+    for (const [href, words] of [[inside(n), `Zebra${i} on`], [note(n), `Quagga${i} by`]]) { await go('#human-memory/n/Links.md'); await press(href, IN); await sees(words, IN); }
     must((await page.title()).includes(n.trim().replace(/\s+/g, ' ')), 'the window is called ' + await page.title());
   });
   await each('from Search', '', async ({ page, i, sees }) => {

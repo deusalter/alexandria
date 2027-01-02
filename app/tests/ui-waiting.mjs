@@ -71,7 +71,7 @@ try {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
     await chooser.setFiles(sea);
     await until(() => /^#library\/w-/.test(location.hash) && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
-    await until(() => document.activeElement.matches('.lib-hand .primary')); // so that Enter opens it
+    await until(() => document.activeElement.matches('.shelf') && document.activeElement.getAttribute('aria-activedescendant') === 'book-' + location.hash.split('/')[1]); // so that Enter opens it
     const left = await waits();
     must(left.total === 3 && !left.books.some(b => /Soundings/.test(b.title)), 'It should wait no more: ' + left.books.map(b => b.title));
     const id = await page.evaluate(() => location.hash.split('/')[1]);

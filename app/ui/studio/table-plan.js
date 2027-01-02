@@ -82,6 +82,8 @@ export function tailParagraphs(text, { maxChars = 2600, maxParas = 7 } = {}) {
 export function planToCardText(plan) {
   if (!plan) return '';
   const parts = [];
+  const status = String(plan.status || '').trim();
+  if (status && status !== 'empty') parts.push(`Stage: ${status}`);
   const summary = String(plan.plan || plan.summary || '').trim();
   if (summary) parts.push(summary);
   for (const s of plan.scenes || []) { if (String(s || '').trim()) parts.push(String(s).trim()); }
@@ -91,7 +93,45 @@ export function planToCardText(plan) {
 }
 
 export function hasPlanCardContent(plan) {
-  return Boolean(planToCardText(plan).trim());
+  if (!plan) return false;
+  return Boolean(
+    String(plan.plan || plan.summary || '').trim() ||
+    (plan.scenes || []).some((s) => String(s || '').trim()) ||
+    (plan.lines || plan.threads || []).some((t) => String(t || '').trim()) ||
+    (plan.questions || []).some((q) => String(q || '').trim())
+  );
+}
+
+/**
+ * Convert edited plain slip text back into a plan patch without losing stage or questions:
+ * - "Stage: <value>" line preserves or updates `status`.
+ * - Lines ending with "?", prefixed with "Question:", or matching an existing question in `currentPlan.questions`
+ *   stay in `questions` (so Open keeps showing non-"?" questions too).
+ * - Superseded `scenes`/`lines` arrays are cleared once folded into edited prose so reload never duplicates them.
+ */
+export function cardTextToPlanPatch(currentPlan, editedText) {
+  const prevQ = new Set((currentPlan?.questions || []).map((q) => String(q || '').trim()).filter(Boolean));
+  const blocks = String(editedText || '').replace(/\r\n?/g, '\n').split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
+  const prose = [], questions = [];
+  let status;
+  for (const blk of blocks) {
+    const lines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
+    const nonQ = [];
+    for (const l of lines) {
+      const sm = /^stage\s*:\s*(.+)$/i.exec(l);
+      if (sm && status === undefined) { status = sm[1].trim().toLowerCase(); continue; }
+      const qm = /^question\s*:\s*(.+)$/i.exec(l);
+      if (qm) { questions.push(qm[1].trim()); continue; }
+      if ((l.endsWith('?') && l.length > 1) || prevQ.has(l)) questions.push(l);
+      else nonQ.push(l);
+    }
+    if (nonQ.length) prose.push(nonQ.join('\n'));
+  }
+  const patch = { plan: prose.join('\n\n'), questions };
+  if (status !== undefined) patch.status = status;
+  if ((currentPlan?.scenes || []).length) patch.scenes = [];
+  if ((currentPlan?.lines || []).length) patch.lines = [];
+  return patch;
 }
 
 /** Build the chapter/part order array expected by PUT /api/manuscripts/:id/draft. */

@@ -110,6 +110,16 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   border-top: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--rule) 65%, transparent);
 }
 .at-leaf > .lf-foot[hidden] { display: none; }
+/* Without a title, the close button and a small drag area sit beside the first line. */
+.at-leaf.lf-untitled > .lf-head {
+  position: absolute; inset-block-start: var(--s-2); inset-inline-end: var(--s-2);
+  padding: 0 0 0 var(--s-3); border: 0; gap: 0; z-index: 1;
+}
+.at-leaf.lf-untitled > .lf-head > .lf-close { margin: 0; }
+.at-leaf.lf-untitled > .lf-body {
+  padding-inline-end: calc(var(--control-h, 36px) + var(--s-2) + var(--s-3));
+  min-height: calc(var(--control-h, 36px) + 2 * var(--s-2));
+}
 
 /* Calm overlays (js/overlay.js): GPU-only (transform + opacity), timed from the theme's --m-1, --m-2 and --ease.
    In <= ~180 ms (quick surfaces ~100 ms), out faster, interactive from the first frame, no movement under reduced motion. */

@@ -11,7 +11,7 @@ await check('a book and a manuscript share the shelf with their own words', asyn
   ok((await link.innerText()).includes('Call me Ishmael.'), 'opening: ' + await link.getAttribute('href') + ' ' + (await link.innerText()).slice(0, 90));
   ok((await draft.innerText()).includes('The barge came in'), 'the manuscript has no opening');
   equal(await p.locator('.shelf .m-name').count(), 0, 'index letters for two books');
-  await draft.click();
+  await draft.click({ modifiers: ['Control'] });
   await p.waitForSelector('.lib-passage[href^="#studio/"]');
   const end = await link.innerText(), where = await link.getAttribute('href');
   ok(end.length && !end.includes('The barge came in') && /^#studio\/ms-the-salt-assize\/\d+\?line=\d+$/.test(where), 'draft ending');

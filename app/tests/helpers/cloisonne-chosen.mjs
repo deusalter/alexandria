@@ -38,7 +38,7 @@ export async function chosenSuite(hour, checks) {
     // The app says how much its card covers once something is chosen, and that it is gone afterwards.
     const press = async i => {
       const [x, y] = await page.evaluate(i => window.graph.at(i), i);
-      await page.mouse.click(x, y);
+      await page.mouse.click(x, y, { button: 'right' });
       await page.waitForFunction(i => window.__cloisonne.state.selected === i, i);
       await control({ op: 'room', left: 0, top: 0, right: CARD, bottom: 0 });
       await page.mouse.move(2, 2);

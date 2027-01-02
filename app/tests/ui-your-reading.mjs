@@ -4,6 +4,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 import { readings } from './looks/reading-year.mjs';
 
 const t = await openReader(), { check } = t.runner;
+t.timezoneId = 'UTC';
 
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
@@ -24,13 +25,103 @@ await check('a first sitting shows one lit candle, aligns with the top bar, and 
   equal(await p.locator('.cd-flame').count(), 1, 'today flame');
   const text = await p.innerText('.cd-callouts');
   ok(text.includes('42\u00a0min today'), 'today duration');
-  ok(!/pages\s+1\s+to/i.test(text), 'no chapter-local page count');
   const headEdge = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#head')).paddingLeft));
   const titleLeft = await p.locator('.cd-head h1').boundingBox();
   ok(Math.abs(headEdge - titleLeft.x) <= 2, 'shares one left edge with top bar');
 });
 
+await check('whole-book pages show cleanly, omit page-range chapter titles, and clear a tall neighbour candle', async () => {
+  const folder = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(folder, { recursive: true });
+  const two = [
+    { id: 'tall-1', book: 'w-moby-dick', chapter: 't-moby-dick-41', start: '2026-12-25T19:00:00Z', end: '2026-12-25T20:30:00Z', kind: 'read', from: 0, to: 18000, seconds: 5400, words: 18000, paceWords: 18000, paceSeconds: 5400, pages: 72, printed: false },
+    { id: 'short-2', book: 'w-moby-dick', chapter: 't-moby-dick-42', start: '2026-12-26T21:00:00Z', end: '2026-12-26T21:14:00Z', kind: 'read', from: 0, to: 3000, seconds: 840, words: 3000, paceWords: 3000, paceSeconds: 840, pages: 12, printed: false },
+  ];
+  fs.writeFileSync(path.join(folder, '2026-12.jsonl'), two.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
+  await p.evaluate(() => { location.hash = '#your-reading'; });
+  await p.waitForSelector('.cd-hit');
+  await p.waitForFunction(() => /p\.\s*\d+\s+to\s+\d+/i.test(document.querySelector('.cd-note-today')?.innerText || ''));
+  const note = await p.innerText('.cd-note-today');
+  const m = /p\.\s*([\d,]+)\s+to\s+([\d,]+)/i.exec(note);
+  ok(m && Number(m[1].replace(/,/g, '')) > 100, 'whole-book start page > 100: ' + note);
+  const readerStart = await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    return createBookPageModel(A.get('w-moby-dick')).chapterStart('t-moby-dick-42');
+  });
+  equal(Number(m[1].replace(/,/g, '')), readerStart, 'evening begins on the same page as the Reader');
+  ok(note.includes('The Whiteness of the Whale'), 'real chapter name kept: ' + note);
+  await p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    A.get('w-moby-dick').short = 'The Very Long Voyage of the Pequod Across the Pacific Ocean and Beyond';
+    window.dispatchEvent(new Event('resize'));
+  });
+  await p.setViewportSize({ width: 1919, height: 1080 });
+  await p.waitForFunction(() => document.querySelector('.cd-note-today')?.innerText.includes('Pequod'));
+  // Today's callout must never touch the tall candle beside it on the left
+  const gap = await p.evaluate(() => {
+    const tall = document.querySelectorAll('.cd-hit')[0].getBoundingClientRect();
+    const call = document.querySelector('.cd-note-today').getBoundingClientRect();
+    return { horiz: call.left - tall.right, above: tall.top - call.bottom };
+  });
+  ok(gap.horiz >= 24 || gap.above >= 24, `today callout clears tall neighbour (${JSON.stringify(gap)})`);
+  ok((await p.innerText('.cd-wax-left')).includes('left'), 'time left stands over the unlit candle');
+  const chCheck = await p.evaluate(async () => {
+    const { realChapterName } = await import('/ui/reading/candles-data.js');
+    return [
+      realChapterName('Pages 1–40', 'As I Lay Dying'),
+      realChapterName('Pages 41-80', 'As I Lay Dying'),
+      realChapterName('As I Lay Dying', 'As I Lay Dying'),
+      realChapterName('The Whiteness of the Whale', 'Moby-Dick'),
+    ];
+  });
+  equal(chCheck, ['', '', '', 'The Whiteness of the Whale'], 'synthetic page-range chapter names omitted');
+
+  // Two days after the last evening (Monday 28 Dec): no candle burns and the callout says "Saturday", never "today"
+  const p2 = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p2.clock.setFixedTime(new Date('2026-12-28T21:00:00Z'));
+  await p2.evaluate(() => { location.hash = '#your-reading'; });
+  await p2.waitForSelector('.cd-hit');
+  equal(await p2.locator('.cd-flame').count(), 0, 'no candle burns two days after the last evening');
+  const later = await p2.innerText('.cd-note-today');
+  ok(!/\btoday\b/i.test(later), 'earlier evening is never called today: ' + later);
+  ok(/Saturday,\s*14\s+min/i.test(later), 'earlier evening names its day ("Saturday, 14 min"): ' + later);
+});
+
 readings(t.dir, 7, 120);
+await check('the longest days in a row never stand on the words of the last evening', async () => {
+  const file = path.join(t.dir, 'reading', 'sessions', '2026-12.jsonl'), before = fs.readFileSync(file), rows = [];
+  const evening = (day, seconds) => rows.push({ id: 'run-' + day, book: 'w-moby-dick', chapter: 't-moby-dick-42', start: `2026-12-${day}T20:00:00Z`, end: `2026-12-${day}T21:00:00Z`, kind: 'read', from: 0, to: 4000, seconds, words: 4000, paceWords: 4000, paceSeconds: seconds, pages: 14, print: null });
+  for (const day of ['19', '20', '21', '22']) evening(day, 1500);
+  evening('24', 1500);
+  fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const wrong = [];
+  let seen = 0;
+  for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-24T22:00:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-note-today');
+    for (const [w, h] of [[1024, 768], [1280, 800], [1920, 1080], [2560, 1440]]) for (const size of ['', '150%']) {
+      await p.setViewportSize({ width: w, height: h });
+      await p.evaluate((size) => { document.documentElement.style.fontSize = size; dispatchEvent(new Event('resize')); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }, size);
+      const found = await p.evaluate(() => {
+        const notes = [...document.querySelectorAll('.cd-callouts > .cd-note')].map(el => ({ text: el.innerText, r: el.getBoundingClientRect() }));
+        const over = notes.flatMap((a, i) => notes.slice(i + 1).filter(b => a.r.left < b.r.right && a.r.right > b.r.left && a.r.top < b.r.bottom && a.r.bottom > b.r.top).map(b => a.text + ' / ' + b.text));
+        return { over, streak: notes.some(n => n.text.startsWith('Longest')) };
+      });
+      if (found.streak) seen++;
+      wrong.push(...found.over.map(x => `${theme} ${w}×${h} ${size}: ${x}`));
+    }
+    await p.context().close();
+  }
+  fs.writeFileSync(file, before);
+  equal(wrong, []);
+  ok(seen > 0, 'where there is room, the longest days in a row are still named');
+});
+
 await check('the first week shows hours on long evenings and respects reduced motion', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=mordant' });
   await p.emulateMedia({ reducedMotion: 'reduce' });
@@ -152,8 +243,8 @@ await check('resting book thickness scales with real book length and reads strip
       id, chapter: ch, from, to, kind: 'read',
       start: `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`,
     });
-    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin' });
-    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick' });
+    const thin = buildBookForeEdge(shortCh, [row('a', 'c1', 0, 6000, 9)], [], { id: 'w-thin', pages: 48 });
+    const thick = buildBookForeEdge(longCh, [row('b1', 'c1', 0, 80000, 20), row('b2', 'c1', 40000, 90000, 23)], [], { id: 'w-thick', pages: 960 });
     return {
       thinH: restingBookHeight(thin.pages, 1),
       thickH: restingBookHeight(thick.pages, 1),
@@ -166,6 +257,35 @@ await check('resting book thickness scales with real book length and reads strip
   equal(res.bands, 2, 'two read stripes');
   equal(res.rereads, 1, 'reread overlap detected');
   ok(res.highest > 0.3 && res.highest < 0.45, 'highest read fraction honest');
+});
+
+await check('three sittings span the gap even when the last returns to an earlier page', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const span = await p.evaluate(async () => {
+    const { eveningSpan } = await import('/ui/js/places/your-reading.js');
+    return eveningSpan([{ p0: 4, p1: 5 }, { p0: 11, p1: 12 }, { p0: 4, p1: 5 }]);
+  });
+  equal(span, 'p. 4 to 12', 'the middle sitting extends the range');
+});
+
+await check('the saved place moves pages, time and ribbon both forward and back', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const result = await p.evaluate(async () => {
+    const { bookRemaining } = await import('/ui/reading/candles-data.js');
+    const { buildBookForeEdge } = await import('/ui/reading/flat-book.js');
+    const chapters = [{ id: 'c', words: 25600 }];
+    const model = { total: 256, byId: new Map([['c', { f0: 0, f1: 1 }]]),
+      pageForFraction: f => 1 + Math.floor(f * 255.9999) };
+    const rows = [[300, 500], [1000, 1200], [300, 500]].map(([from, to], i) => ({
+      id: String(i), book: 'invented', chapter: 'c', from, to, start: new Date(i * 3600000).toISOString(),
+    }));
+    return [0.14, 0.01, 0, undefined].map(placeFrac => {
+      const left = bookRemaining(chapters, { rows, lastRow: rows.at(-1), pace: { wpm: 200 }, placeFrac }, model);
+      const edge = buildBookForeEdge(chapters, rows, [], { pages: model.total, placeFrac });
+      return [left.remainingPages, left.remainingSeconds, edge.highestFrac];
+    });
+  });
+  equal(result, [[220, 6605, 0.14], [253, 7603, 0.01], [255, 7680, 0], [251, 7530, 500 / 25600]], 'saved place wins, even at the beginning');
 });
 
 // Clean up any leftover month files created by readings(70)

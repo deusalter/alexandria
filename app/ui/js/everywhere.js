@@ -1,7 +1,7 @@
 /* What you can do from every place, in the order it is shown. The keys of a single place are listed at the
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { chooseFiles } from './adding.js';
-import { openAsk } from './ask.js';
+import { openAsk, openQuickAsk } from './ask.js';
 import { emit } from './bus.js';
 import { command, isMac } from './commands.js';
 import { openNoteFinder, searchFor } from './search.js';
@@ -41,6 +41,7 @@ export function addEverywhere() {
     { id: 'toggle-rail', name: 'Navigation bar', keys: ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
+    { id: 'quick-ask', name: 'Quick question', keys: ['Alt Shift A'], group: 'Everywhere', run: () => openQuickAsk() },
     { id: 'hand', name: 'Agents’ changes', keys: ['H'], group: 'Everywhere', slow: true, run: () => hand.toggle() },
     { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => hand.stepBack(travel) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
@@ -58,7 +59,7 @@ export const HELD = { key: 'U', name: 'Without the agents’ changes' };
 
 export const PLACE_KEYS = {
   library: [['F', 'Find a book'], ['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Take down or read'], ['E', 'Details']],
-  reader: [['C', 'Contents'], ['F', 'Search'], ['G', 'Go to page'], ['[ ]', 'Chapter'], ['Space ← →', 'Page'], ['J K', 'Sentence'], ['Shift J K', 'One more sentence with it'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['Z', 'A picture, larger'], ['O', 'The printed page of a PDF'], ['P', 'Pages'], ['Shift F / F11', 'Whole screen'], ['Y', 'Type']],
+  reader: [['C', 'Contents'], ['F', 'Search'], ['G', 'Go to page'], ['[ ]', 'Chapter'], ['Space ← →', 'Page'], ['J K', 'Sentence'], ['Shift J K', 'One more sentence with it'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['Shift A', 'Quick question'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['Z', 'A picture, larger'], ['O', 'The printed page of a PDF'], ['P', 'Pages'], ['Shift F / F11', 'Whole screen'], ['Y', 'Type']],
   studio: [['Ctrl I', 'Italic'], ['Ctrl B', 'Bold'], ['Ctrl U', 'Underline'], ['Ctrl Shift H', 'Mark'], ['Alt C', 'Contents'], ['Alt I', 'Chapter plan'], ['Alt M', 'Table'], ['Alt O', 'People'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move text or a chapter'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Alt Delete', 'Keep one place as it is'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['Alt Z', 'A picture, larger'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt J', 'Days'], ['Alt G', 'Edits'], ['Alt K', 'Ask for work'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt Shift W', 'Put away this note'], ['Alt B', 'A book beside it'], ['Q', 'Quote from that book'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
   'human-memory': [['Ctrl I', 'Italic'], ['Ctrl B', 'Bold'], ['Ctrl U', 'Underline'], ['Ctrl Shift H', 'Mark'], ['F', 'Find'], ['N', 'New note'], ['Alt W', 'Open the nearby note'], ['Alt Shift W', 'Put away this note'], ['Alt K', 'Ask for work'], ['[ ]', 'Note'], ['Alt ↑ ↓', 'Move a section'], ['F2', 'The signs of a table']],
   errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],

@@ -72,7 +72,7 @@ export function coverageOf(bands) {
  * Builds the flat resting-book model (true page thickness, honest [f0, f1] read stripes,
  * reread overlaps, and protruding mark/note slips) strictly from recorded sessions & chapters.
  */
-export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48' } = {}) {
+export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', spineColor = '#705c48', pages, placeFrac } = {}) {
   if (!chapters?.length) return null;
   const chMap = new Map();
   let totalWords = 0;
@@ -92,7 +92,9 @@ export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', s
     const f1 = clamp((c.start + clamp(row.to, 0, c.words)) / totalWords, f0, 1);
     if (f1 > f0) sittings.push({ id: row.id, f0, f1, light: lightOfHour(row.start), kind: row.kind || 'read' });
   }
-  const { highestFrac, reread } = coverageOf(sittings);
+  const cov = coverageOf(sittings);
+  const highestFrac = Number.isFinite(placeFrac) ? clamp(placeFrac, 0, 1) : (sittings.at(-1)?.f1 ?? 0);
+  const reread = cov.reread;
 
   // Place protruding paper slips for highlights and written notes on this book
   const byCh = new Map();
@@ -116,7 +118,6 @@ export function buildBookForeEdge(chapters, rows, annotations = [], { id = '', s
   }
   slips.sort((a, b) => a.f - b.f);
 
-  const pages = Math.max(24, Math.round(totalWords / 250));
   return { id, pages, spineColor, sittings, reread, slips, highestFrac, finished: highestFrac >= 0.985 };
 }
 
@@ -398,15 +399,15 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
     ctx.strokeRect(sx, sy - thick / 2, len, thick);
   }
 
-  // 6. Trailing swallowtail silk bookmark ribbon emerging from the highest read page!
+  // 6. Trailing swallowtail silk bookmark ribbon emerging from the saved place.
   const highest = foreEdge?.highestFrac ?? 0.45;
-  if (highest > 0.01 && !foreEdge?.finished) {
+  if (highest > 0 && !foreEdge?.finished) {
     const ry = clamp(pageBotY - highest * blockH, pageTopY + 3, pageBotY - 3);
     const rx = rightEdgeAt(ry);
     const rLen = clamp((yBot - ry) + 12 * u, 14 * u, 42 * u);
     const sway = (4.5 + (seed % 4)) * u;
     const ribW = Math.max(3.2, 4.0 * u);
-    const ribCol = isEngine ? pal.accent : mix(cloth, pal.accent, 0.62);
+    const ribCol = isEngine ? pal.accent : (isProof && dark ? pal.flame : mix(cloth, pal.accent, 0.62));
     ctx.beginPath();
     ctx.moveTo(rx - 2, ry - ribW * 0.32);
     ctx.bezierCurveTo(rx + sway + 3, ry - 0.5, rx + sway + 2.5, ry + rLen * 0.55, rx + sway, ry + rLen);

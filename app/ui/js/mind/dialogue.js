@@ -19,6 +19,13 @@ export const exchanges = turns =>
     else all.at(-1).answers.push(t);
     return all;
   }, []);
+/** The answers to the last question that are done. */
+export const settled = o =>
+  exchanges(o.turns)
+    .at(-1)
+    .answers.filter(t => t.status === 'done');
+/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
+export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 export const paragraphs = text =>
   String(text || '')
     .split(/\n{2,}/)
@@ -268,10 +275,10 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
-        return m ? chosenModelLabel(id, m, agentList) : '';
+        return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
-        const inLeaf = Boolean(el.closest('.leaf'));
+        const inLeaf = Boolean(el.closest('.at-leaf, .leaf'));
         if (inLeaf) modelSlot.hidden = false;
         openModelPicker({
           anchor: btn,
@@ -314,11 +321,16 @@ export function dialogue(act) {
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
+    const latestAns = answered.at(-1);
+    const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
+      ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
+      : null;
     foot.replaceChildren(
       sendOff,
       ...(busy
         ? [button('Stop', act.stop)]
         : [
+            upLabel && act.stronger ? button(upLabel, () => act.stronger(latestAns), { class: 'mbt dl-stronger' }) : null,
             answered.length && now.canWork ? button('Work on this', () => act.work(last.asked, answered.at(-1)), { class: 'mbt dl-work' }) : null,
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
             answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,

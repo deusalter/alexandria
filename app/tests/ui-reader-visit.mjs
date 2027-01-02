@@ -40,7 +40,7 @@ const come = async (p) => { await go(p, '#library'); await p.waitForSelector('.p
 
 await check('from a search you look at a passage: the shelf and the book still know where you were reading', async () => {
   const { p, spot } = await begun(); await come(p); equal(await kept(p), AWAY, 'at the passage'); await roll(p, 500); equal(await kept(p), AWAY, 'a little further'); ok(await p.locator('.way-back').count(), 'in sight');
-  await go(p, '#library/' + BOOK); await p.waitForFunction(() => /chapter 42/i.test(document.querySelector('.lib-hand .primary')?.textContent || '')); await p.click('.lib-hand .primary'); await active(p, C + '42');
+  await go(p, '#library/' + BOOK); await p.waitForSelector(`#book-${BOOK}[aria-selected=true]`); await p.click(`#book-${BOOK}`); await active(p, C + '42');
   equal([await p.evaluate(() => AX.state.page.flow.place().block), await p.locator('.way-back').count()], [spot, 0], 'where you were'); equal(await kept(p), HERE, 'and nothing is left of the visit'); await p.close();
 });
 await check('you go to your notes and come back by the bar, or close the window: the passage is there, and the way back', async () => {
@@ -84,7 +84,7 @@ await check('two passages of the chapter you are reading, one after the other, a
 });
 await check('a book you have not begun stays so when you look something up in it', async () => {
   const p = await t.page('#library', { ready: '.page.library' }); await go(p, '#reader/t-phaedrus-1?at=t-phaedrus-1:40'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.store.get('visiting', null)); equal(await p.evaluate(() => [AX.store.get('place.w-phaedrus', null), AX.store.get('last.w-phaedrus', null)]), [null, null], 'nothing kept');
-  await go(p, '#library/w-phaedrus'); await p.waitForFunction(() => document.querySelector('.lib-hand .primary')?.textContent === 'Read'); await p.click('.lib-hand .primary'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.state.page.flow.place().book < .01); await p.close();
+  await go(p, '#library/w-phaedrus'); await p.waitForSelector('#book-w-phaedrus[aria-selected=true]'); await p.click('#book-w-phaedrus'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.state.page.flow.place().book < .01); await p.close();
 });
 await check('another book in between, and back in the history: it is still a passage you came for', async () => {
   const { p } = await begun(); await come(p); await roll(p, 300); await p.waitForFunction((h) => location.hash === h, '#reader/' + C + '100'); await go(p, '#library'); await p.waitForSelector('.page.library'); await go(p, '#reader/t-phaedrus-1'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => !AX.store.get('visiting', null) && AX.store.get('last.reader') === 't-phaedrus-1');

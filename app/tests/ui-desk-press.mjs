@@ -21,6 +21,45 @@ const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.pres
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
 const checks = [
+  () => check('the chapter you came from, the beginning in one press, then the same place even across formats and a fresh visit', async () => {
+    const { p } = await open(LONG, {}, '#studio/' + MS + '/02');
+    await p.waitForSelector('.cm-content:focus'); await p.keyboard.press('Control+e'); await ready(p, 'pdf');
+    const select = async id => { await p.click('.press-kinds [data-id=' + id + ']'); await ready(p, id); };
+    const chapter = () => p.evaluate(() => { const { info, at } = AX.state.place.press; return info.starts.findLast(s => s.page <= at)?.files; });
+    for (const id of ['pdf', 'epub', 'docx', 'markdown']) {
+      await select(id); equal(await chapter(), ['02.md'], 'the Studio chapter in ' + id);
+      equal(await p.locator('.press-return:visible').textContent(), 'Beginning', 'one press to the start in ' + id);
+      await p.focus('.press-return'); await p.keyboard.press('Enter');
+      equal((await press(p)).at, 1, id + ' begins at the beginning');
+      await p.click('.press-return');
+    }
+    for (const id of ['markdown', 'docx', 'epub', 'pdf']) {
+      await select(id); equal(await chapter(), ['02.md'], 'brought along to ' + id);
+    }
+    await p.click('.press-ask:has-text("Face") button'); await p.click('.press-ask [role=menuitemradio]:has-text("Literata")');
+    await p.waitForFunction(() => document.querySelector('.press-frame:not(.coming)')?.src.includes('Literata'));
+    equal(await chapter(), ['02.md'], 'another face');
+    await p.focus('.press-hold'); await p.keyboard.press('End'); await select('docx'); equal(await chapter(), ['03.md'], 'the latest place');
+    await p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    await p.reload(); await ready(p, 'docx'); equal(await chapter(), ['03.md'], 'the last page read');
+    await p.click('.press-return'); equal(await chapter(), ['02.md'], 'one press back to the chapter being written');
+  }),
+  () => check('only a finished desktop download shows the chosen name and reveals the corresponding file', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=markdown]'); await ready(p, 'markdown');
+    await p.evaluate(() => {
+      window.alexandriaDesktop = {
+        onExportFinished(url, done) { window.pending = { url, done }; return () => { window.pending = null; }; },
+        async revealExport(url) { window.shown = url; return true; },
+      };
+    });
+    await saved(p); equal(await p.locator('.press-say button').count(), 0, 'no button while choosing');
+    await p.evaluate(() => window.pending.done(null));
+    equal(await p.locator('.press-say button').count(), 0, 'no button after cancelling');
+    await saved(p); await p.evaluate(() => window.pending.done('Water (2).md'));
+    equal(await p.locator('.press-say button').textContent(), 'Water (2).md', 'as saved');
+    await p.focus('.press-say button'); await p.keyboard.press('Enter');
+    ok(await p.evaluate(() => window.shown === window.pending.url && window.shown.startsWith('blob:')), 'the completed download');
+  }),
   () => check('the book lies open at its first chapter, and turns by key, by hand and along its length', async () => {
     const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal(await p.textContent('.press-where'), 'Rain', 'where'); const was = x.at;
     await p.keyboard.press('ArrowRight'); equal((await press(p)).at, was + 1, 'on'); await p.keyboard.press('End'); equal((await press(p)).at, x.count, 'the end'); await p.keyboard.press('Home'); equal((await press(p)).at, 1, 'the start');
@@ -80,9 +119,9 @@ const checks = [
   () => check('you come back to the very chapter you were in, when others have its name or none has one', async () => {
     const names = ['', 'Interlude', 'Rain', 'Interlude', 'Mill', 'Interlude'], { p, a } = await open({ title: 'The Long Water', chapters: names.map((title, i) => ({ n: i + 1, title, text: TEXT + '\n\n' + TEXT })) }), at = path.join(a.dir, 'manuscripts', MS);
     const id = () => p.evaluate(() => { const { at, info } = AX.state.place.press; return info.starts.findLast((s) => s.page <= at)?.files[0]; }), to = async (file) => { await p.focus('.press-hold'); await p.keyboard.press('Home'); for (let i = 0; i < 40 && await id() !== file; i++) await p.keyboard.press('ArrowRight'); equal(await id(), file, 'in it'); };
-    await ready(p, 'pdf'); await p.focus('.press-hold'); await p.keyboard.press('End'); equal(await id(), '06.md', 'in the last'); await p.click('.press-kinds [data-id=epub]'); await ready(p, 'epub'); await to('01.md'); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.press', { state: 'detached' });
+    await ready(p, 'pdf'); await p.focus('.press-hold'); await p.keyboard.press('End'); equal(await id(), '06.md', 'in the last'); await p.click('.press-kinds [data-id=epub]'); await ready(p, 'epub'); equal(await id(), '06.md', 'the third of its name in the e-book'); await to('01.md'); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.press', { state: 'detached' });
     const m = a.meta(); fs.writeFileSync(path.join(at, '07.md'), TEXT); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ ...m, chapters: [{ id: `${MS}/07`, n: 7, title: '', file: '07.md' }, ...m.chapters] }));
-    await p.evaluate((x) => { location.hash = '#export/' + x; }, MS); await ready(p, 'epub'); equal(await id(), '01.md', 'the first that had no name, not the new one'); await p.click('.press-kinds [data-id=pdf]'); await ready(p, 'pdf'); equal(await id(), '06.md', 'the third of its name');
+    await p.evaluate((x) => { location.hash = '#export/' + x; }, MS); await ready(p, 'epub'); equal(await id(), '01.md', 'the first that had no name, not the new one'); await p.click('.press-kinds [data-id=pdf]'); await ready(p, 'pdf'); equal(await id(), '01.md', 'the new place follows into the book');
   }),
   () => check('an essay whose parts share a page: you come back to the part you were in', async () => {
     const { p, a } = await open({ title: 'Notes on Water', kind: 'essay', chapters: ['Alpha', 'Beta', 'Gamma'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 6 }, () => TEXT).join('\n\n') })) }), at = path.join(a.dir, 'manuscripts', MS), where = () => p.textContent('.press-where');

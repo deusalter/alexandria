@@ -48,7 +48,10 @@ try {
   await runner.check('Taking back the move of a note, and a move that cannot be made, leave you at the list', async () => {
     for (const name of ['Cancel', 'Put it here']) {
       await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
-      await press('.nc-top', name); await page.waitForFunction(() => document.activeElement.matches('.nc-find')); ok(!(await page.$('.nc-moving')), name);
+      await press('.nc-top', name);
+      await page.waitForSelector('.nc-find:focus');
+      await page.waitForSelector('.fp-newest, .nt-leaf');
+      ok(await page.$('.nc-find:focus') && !(await page.$('.nc-moving')), name);
     }
   });
 

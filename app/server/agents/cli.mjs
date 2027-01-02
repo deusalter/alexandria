@@ -8,6 +8,7 @@ import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 import { withoutNotes } from '../memory/as-given.mjs';
 import { discoverAgentModels, formatModelLabel, sanitizeModelId } from './models.mjs';
+import { getTodayUsage } from './usage-today.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -299,6 +300,7 @@ async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
 }
 
 export async function resolveAgentBinary(agentId) {
+  if (process.env.ALEXANDRIA_AGENTS === 'none') return null; // a test that brings no stand-in never reaches the ones installed on this computer
   if (agentId === 'claude') {
     if (process.platform === 'win32') {
       const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
@@ -476,9 +478,10 @@ const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) 
   .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
 export async function listAgents(archiveDir = null, { force = false } = {}) {
-  const [results, sensitivity] = await Promise.all([
+  const [results, sensitivity, todayUsage] = await Promise.all([
     probeAllAgents(force),
     archiveDir ? getArchiveSensitivity(archiveDir) : Promise.resolve(null),
+    archiveDir ? getTodayUsage(archiveDir) : Promise.resolve(null),
   ]);
   const allowedList = sensitivity?.allowedUnisolatedAgents || [];
   return results.map(({ id, installed, signedIn = null, version, models = [] }) => {
@@ -492,6 +495,7 @@ export async function listAgents(archiveDir = null, { force = false } = {}) {
       signedIn: installed ? signedIn : false,
       version,
       models: installed ? models : [],
+      today: todayUsage?.[id] || { questions: 0, large: 0, label: '' },
       warning: warned.get(id) || null,
       keepsCopy: id === 'antigravity' && !homeOfItsOwn,
       isolated: iso.isolated,
@@ -730,9 +734,10 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, chosen = [], picture = null, quick = false } = {}
+  { useMcp = true, mcpArgs = [], model = null, effort = null, chosen = [], picture = null, quick = false } = {}
 ) {
   const cleanModel = sanitizeModelId(model);
+  const lowEffort = effort === 'low' || quick;
 
   if (agentId === 'claude') {
     const hasMcp = useMcp && mcpArgs.length > 0;
@@ -751,6 +756,7 @@ export function buildAgentInvocation(
       '--restricted',
       // Without a model the CLI uses the one the person chose in it.
       ...(cleanModel ? ['--model', cleanModel] : []),
+      ...(lowEffort ? ['--effort', 'low'] : []),
       ...(hasMcp ? mcpArgs : ['--strict-mcp-config']),
     ];
     if (picture) {
@@ -770,10 +776,14 @@ export function buildAgentInvocation(
     for (const feat of CODEX_DISABLED_FEATURES) {
       disableArgs.push('--disable', feat);
     }
-    // Strip any config.toml model override when an explicit model is requested.
+    // Strip any config.toml model/effort overrides when explicitly requested.
     const restChosen = [];
     for (let i = 0; i < chosen.length; i++) {
       if (cleanModel && chosen[i] === '-c' && /^model=/.test(String(chosen[i + 1] || ''))) {
+        i++;
+        continue;
+      }
+      if (lowEffort && (chosen[i] === '--effort' || (chosen[i] === '-c' && /^model_reasoning_effort=/.test(String(chosen[i + 1] || ''))))) {
         i++;
         continue;
       }
@@ -798,6 +808,7 @@ export function buildAgentInvocation(
       // It cannot open them, and their names are the person's own.
       '-c', 'skills.include_instructions=false',
       ...(cleanModel ? ['-m', cleanModel] : []),
+      ...(lowEffort ? (bin.flags?.effort ? ['--effort', 'low'] : ['-c', 'model_reasoning_effort="low"']) : []),
       ...restChosen,
       ...mcpArgs,
       // Before another flag: it takes every word that follows for a picture.
@@ -827,7 +838,7 @@ export function buildAgentInvocation(
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
-      ...(quick ? ['--effort', 'low'] : []),
+      ...(lowEffort ? ['--effort', 'low'] : []),
       ...(cleanModel ? ['--model', cleanModel] : []),
       ...restChosen,
       ...mcpArgs,
@@ -1014,6 +1025,7 @@ async function reply({
   runner = null,
   bin = null,
   model = null,
+  effort = null,
   image = null,
   typed = '',
   quick = false,
@@ -1052,6 +1064,7 @@ async function reply({
         onModel: (m) => { const clean = sanitizeModelId(m); if (clean && typeof onModel === 'function') onModel(clean); },
         useMcp,
         ...(cleanModel ? { model: cleanModel } : {}),
+        ...(effort ? { effort } : {}),
         ...(instructions && { instructions }),
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
@@ -1160,6 +1173,7 @@ async function reply({
         useMcp: Boolean(mcpSession?.inlineSupported),
         mcpArgs: mcpSession?.args || [],
         model,
+        effort,
         chosen: theirs,
         picture,
         quick,

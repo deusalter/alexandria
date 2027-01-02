@@ -72,8 +72,8 @@ try {
     await page.locator('.dlg .dl-who [data-agent="claude"]').click();
     await page.waitForSelector('.mdl-list');
     const opts = await page.locator('.mdl-list .mdl-opt .mdl-label').allTextContents();
-    assert.deepEqual(opts, ['As in Claude Code', 'Haiku', 'Sonnet', 'Opus', 'Fable', 'Another model…']);
-    assert.equal(await page.locator('.mdl-list .mdl-opt[aria-checked="true"] .mdl-label').textContent(), 'As in Claude Code');
+    assert.deepEqual(opts, ['Alexandria chooses', 'As in Claude Code', 'Haiku', 'Sonnet', 'Opus', 'Fable', 'Another model…']);
+    assert.equal(await page.locator('.mdl-list .mdl-opt[aria-checked="true"] .mdl-label').textContent(), 'Alexandria chooses');
 
     // Pick Haiku -> shown in active button for reading
     await page.locator('.mdl-list .mdl-opt', { hasText: 'Haiku' }).click();
@@ -175,7 +175,7 @@ try {
     await page.locator('.ag-model[data-agent="codex"]').click();
     await page.waitForSelector('.mdl-list');
     const codexOpts = await page.locator('.mdl-list .mdl-opt .mdl-label').allTextContents();
-    assert.deepEqual(codexOpts, ['As in Codex', 'Another model…']);
+    assert.deepEqual(codexOpts, ['Alexandria chooses', 'As in Codex', 'Another model…']);
     await page.keyboard.press('Escape');
 
     // Picking Opus in Settings updates the row label on the same line

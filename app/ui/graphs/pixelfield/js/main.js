@@ -537,23 +537,23 @@ const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line s
 let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 /** How large the title of a large shape is written, in the window's pixels. */
 const titlePx = (share) => Math.max(22, Math.round(Math.min(Wc, Hc) * share));
-/** What the only book covers on the map, from the tip of its hill to the last ring on the water round it. */
+/** What the hills cover on the map, from the tip of its hill to the last ring on the water round it. */
 let only = null;
-function reachOfOnly() {
+function shoreline() {
   const { D, m, wide } = ground(), r = [Infinity, Infinity, -Infinity, -Infinity];
   for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
     const d = D[y * m + x]; if (d < 0.0041) continue;   // where the swell ends (gl.js)
     const wx = bounds[0] + x * wide, wy = bounds[1] + y * wide;
     r[0] = Math.min(r[0], wx); r[1] = Math.min(r[1], wy - stepOf(1 - Math.exp(-d)) / 6 * high); r[2] = Math.max(r[2], wx); r[3] = Math.max(r[3], wy);
   }
-  return only = r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
+  return r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
 }
 /** One book fills the window by itself: seen whole, with its name on a line of its own between it and what the app covers at the foot. */
 function fitOnly() {
   const top = 12, floor = Math.max(foot(), below) + 4, name = Math.ceil(1.35 * titlePx(0.035)) + 26;
   for (const again of [false, true]) {
     if (again) measureHigh(); else high = 0;
-    const own = reachOfOnly(); if (!own) return false;
+    const own = only = shoreline(); if (!own) return false;
     let [x0, y0, x1, y1] = own, line = name;
     if (notePlot) { x0 = Math.min(x0, world.mx0); y0 = Math.min(y0, world.my0); x1 = Math.max(x1, world.mx1); if (world.my1 > y1) { line = Math.max(0, name - (world.my1 - y1) * z0); y1 = world.my1; } }
     const free = Hc - top - floor - line;
@@ -575,6 +575,20 @@ function fit(snap) {
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
   home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
   if (EMBED && C === 1) fitOnly();
+  else if (EMBED && !snap && C > 1 && Wc >= 1440 && Hc >= 800) {
+    // The layout bounds include empty space around each hill. Fit the visible shore instead.
+    measureHigh();
+    const r = shoreline();
+    if (r) {
+      if (notePlot) {
+        const { x, y, w, h } = notePlot;
+        r[0] = Math.min(r[0], x - w / 2); r[2] = Math.max(r[2], x + w / 2);
+        r[1] = Math.min(r[1], y - h / 2); r[3] = Math.max(r[3], y + h / 2);
+      }
+      z0 = Math.min((Wc - 180) / (r[2] - r[0]), (Hc - 180) / (r[3] - r[1]));
+      home = { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2, z: z0 };
+    }
+  }
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -1140,11 +1154,11 @@ function drawOverlay(v, sem, now) {
       if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: q[0], y0: q[1], x1: q[2], y1: q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
-      // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
-      if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
+      // Measure the final gap after titles move clear of red lines.
+      if (onSheet && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
         const dx = bx - qx, dy = by - qy, dist = Math.hypot(dx, dy);
-        if (dist > rr + 4) {
+        if (dist > rr + 4 && (placed.ci >= 12 || bufToCss(v, dist - rr) > 24)) {
           const ux = dx / dist, uy = dy / dist;
           const s0 = 2, s1 = dist - rr - 2;
           octx.fillStyle = pal().ink;
@@ -1503,7 +1517,7 @@ function pickNode(sx, sy) {
       const [bx, by] = seenAt(v, i);
       const d = Math.hypot(bufToCss(v, bx) - sx, bufToCss(v, by) - sy);
       const lim = Math.max(7, bufToCss(v, s / 2 + 2));
-      if (d < lim && d - (s > 1 ? 2 : 0) < bd) { bd = d; best = i; }
+      if (d < lim && d < bd) { bd = d; best = i; }
     }
   }
   return best;
@@ -1554,19 +1568,7 @@ canvas.addEventListener('wheel', (e) => {
   const now = performance.now();
   lastWheelAt = now;
   const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : 0.0014), -0.22, 0.22);
-  // A single fast flick from 1:4 stops cleanly in 1:2; reaching 1:1 takes a second deliberate gesture
-  if (dz > 0) {
-    if (now - wheelGesture.tLast > 240) {
-      const rNow = ratio();
-      wheelGesture.startLvl = rNow < 1.85 ? 1 : (rNow < 4.85 ? 2 : 3);
-    }
-    wheelGesture.tLast = now;
-  } else {
-    wheelGesture.tLast = 0;
-  }
-  let maxZ = ZMAX();
-  if (dz > 0 && wheelGesture.startLvl <= 1) maxZ = Math.min(maxZ, Math.log(z0 * 2.25));
-  const nextTarget = clamp(cam.tLogZ + dz, Math.max(ZMIN(), cam.logZ - 0.85), Math.min(maxZ, cam.logZ + 0.85));
+  const nextTarget = clamp(cam.tLogZ + dz, Math.max(ZMIN(), cam.logZ - 0.85), Math.min(ZMAX(), cam.logZ + 0.85));
   if (Math.abs(nextTarget - cam.logZ) > 1e-4) {
     cam.tLogZ = nextTarget;
     cam.anchor = { sx: e.clientX, sy: e.clientY };
@@ -1608,18 +1610,75 @@ const letGo = () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; cam.ke
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', () => { letGo(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
-canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
-function click(sx, sy) {
-  if (mine.pressed(sx, sy)) return;
-  if (app) {
-    const i = pickNode(sx, sy);
-    if (i >= 0) { app.pressed(i, sx, sy); return; }
-    if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
-    const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { app.went(); flyCluster(tc); return; }
-    const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { app.went(); flyCluster(c); return; }
-    if (c < 0 && ratio() > 1.25 && ratio() < 2.6) { resetView(); app.home(); }   // pressing land brings you there; pressing the sea around it takes you back
+function pointerTarget(sx, sy) {
+  const own = mine.hit(sx, sy), i = pickNode(sx, sy), v = state.view, sem = state.sem;
+  let nodeDist = Infinity, nodeSize = 0;
+  if (i >= 0 && v && sem) {
+    const [bx, by] = seenAt(v, i);
+    nodeDist = Math.hypot(bufToCss(v, bx) - sx, bufToCss(v, by) - sy);
+    nodeSize = bufToCss(v, sizeOf(i, sem, focusActive()));
+  }
+  if (own && (i < 0 || own.dist <= nodeDist)) return { own: true, hit: own };
+  if (i >= 0) return { node: i, size: nodeSize };
+  const tc = titleAt(sx, sy);
+  if (tc >= 0) return { cluster: tc, book: booksOf[tc]?.length === 1 ? booksOf[tc][0] : -1, named: true, size: Infinity };
+  const c = clusterAt(sx, sy);
+  if (c >= 0) return { cluster: c, book: booksOf[c]?.length === 1 ? booksOf[c][0] : -1, size: 2 * Math.max(CL[c].r, CL[c].core || 20) * zoom() };
+  return {};
+}
+canvas.addEventListener('contextmenu', (e) => {
+  if (!app) return;
+  e.preventDefault();
+  const tgt = pointerTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.inspect(e.clientX, e.clientY);
+  else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
+  else if (tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY);
+  else {
+    const lu = landUnder(e.clientX, e.clientY);
+    if (lu && lu.i >= 0) app.inspect(lu.i, e.clientX, e.clientY);
+    else app.inspect(-1, e.clientX, e.clientY);
+  }
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (!app) {
+    if (mine.opened(e.clientX, e.clientY)) return;
+    const i = pickNode(e.clientX, e.clientY);
+    if (i >= 0) { select(i); openPage(i); }
     return;
   }
+  const tgt = pointerTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.opened(e.clientX, e.clientY);
+  else if (tgt.node !== undefined) app.doublePressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
+  else if (tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+  else app.doublePressed(-1, e.clientX, e.clientY);
+});
+function hasTitle(c) {
+  return Boolean(state.titleHits?.some((t) => t.c === c));
+}
+function click(sx, sy) {
+  if (app) {
+    const tgt = pointerTarget(sx, sy);
+    if (tgt.own) { mine.pressed(sx, sy); return; }
+    // On a crowded or untitled hill from afar (before books separate and get names), pressing brings you nearer to its books.
+    if (tgt.node !== undefined) {
+      const c = comm[tgt.node];
+      if (state.view && state.view.P >= 4 && !focusActive() && (booksOf[c]?.length > 1 || !hasTitle(c))) {
+        app.went(); flyCluster(c); return;
+      }
+      app.pressed(tgt.node, sx, sy, { size: tgt.size }); return;
+    }
+    if (tgt.book >= 0 && (tgt.named || hasTitle(tgt.cluster) || ratio() >= 2.2)) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
+    if (ratio() >= 2.2 && !mine.held && selected < 0 && linkEdge < 0) {
+      const lu = landUnder(sx, sy);
+      if (lu && lu.i >= 0) { app.pressed(lu.i, sx, sy); return; }
+    }
+    if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
+    if (tgt.cluster >= 0 && ratio() < 2.2) { app.went(); flyCluster(tgt.cluster); return; }
+    const lu = landUnder(sx, sy);
+    if (lu && lu.i >= 0 && ratio() < 2.2) { app.went(); flyCluster(comm[lu.i]); return; }
+    return;
+  }
+  if (mine.pressed(sx, sy)) return;
   const tc = titleAt(sx, sy);
   if (tc >= 0 && ratio() < 2.2) { if (selected >= 0) deselect(); flyCluster(tc); return; }
   const i = pickNode(sx, sy);
@@ -3506,8 +3565,12 @@ const joinApp = () => mine.join({
   below: (px, line = 0) => { const was = below; below = px; belowLine = line; lastDeclutter = 0; if (only && px !== was) handleResize(); },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
+  restore: (v) => { cam.brought = false; cam.fly = null; cam.anchor = null; cam.vx = cam.vy = 0; lastFree = null; cam.x = v.x; cam.y = v.y; cam.logZ = cam.tLogZ = v.logZ; },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
   zoom: (times) => { cam.brought = false; zoomBy(Math.log(times)); },
+  zoomAt: (times, sx, sy) => { cam.brought = false; cam.fly = null; cam.tLogZ = clamp(cam.tLogZ + Math.log(times), ZMIN(), ZMAX()); cam.anchor = { sx, sy }; },
+  atMaxZoom: () => cam.logZ >= ZMAX() - 0.08,
+  hovered: () => hover,
   whole: () => { cam.brought = false; lastFree = null; resetView(); },
 });
 

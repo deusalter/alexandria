@@ -103,6 +103,7 @@ try {
     assert.deepEqual(await of('Plain Lines', list + roman.map((n, i) => line(n, side(names[i])) + LONG).join('')), names.map((name, i) => [`Chapter ${i + 1}`, name, 9]), 'with their names, and the list of them is none');
     assert.deepEqual((await of('No Names', roman.map((n) => line(n, '') + LONG).join(''))).map(([, , n]) => n), [9, 9, 9], 'without');
     assert.deepEqual((await of('One Name', line('I', side(names[0])) + LONG + line('II', '') + LONG + line('III', '') + LONG)).map(([, , n]) => n), [10, 9, 9], 'what stands after one of them only is no name');
+    // A gap could mean a missing leaf, but capitals alone cannot confirm it. Leave the printed lines intact when the numbered sequence fails.
     for (const [name, body] of [['A Gap', ['I', 'II', 'IV']], ['Two', ['I', 'II']], ['Not from One', ['II', 'III', 'IV']]].map(([name, ns]) => [name, ns.map((n) => `<p>CHAPTER ${n}</p>${LONG}`).join('')]).concat([['Only a List', list + LONG]])) assert.deepEqual(await of(name, body), [], name);
     assert.deepEqual(await of('A Rule Between', roman.map((n, i) => line(n, '<hr/>' + side(names[i])) + LONG).join('')), names.map((name, i) => [`Chapter ${i + 1}`, name, 9]), 'also where a rule stands over the name');
     assert.equal((await of('Two Parts', [1, 2].map((p) => `<p><b>The ${p === 1 ? 'first' : 'second'} part</b></p>` + roman.map((n) => line(n, '') + LONG).join('')).join(''))).length, 6, 'also where they are counted again in a second part');

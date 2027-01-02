@@ -163,7 +163,7 @@ try {
       await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await got; await page.locator('.see-none').first().waitFor();
       await page.locator('.own-line').waitFor({ state: 'hidden' });
       const shown = await page.locator('.set-agent:not([hidden])').allTextContents();
-      equal(shown, how === 'portable' ? ['Claude CodeUsingAs in Claude Code2.1.4', 'CodexUsingAs in Codex2.1.4'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
+      equal(shown, how === 'portable' ? ['Claude CodeUsingAlexandria chooses2.1.4', 'CodexUsingAlexandria chooses2.1.4'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
     }
   });
 

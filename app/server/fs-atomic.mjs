@@ -3,7 +3,7 @@ import { wordsAt } from '../ui/studio/count.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
+import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, checkSave, saveStamp, weighUnfinished } from './check/files.mjs';
 import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
@@ -630,8 +630,8 @@ export async function cleanupStaleTempFiles(archiveDir, opts = {}) {
       try {
         const found = await weighUnfinished(fullPath, { synced, ageMs });
         if (!found) continue;
-        if (found.kind === 'spare' && processIsGone(found.pid)) {
-          await moveToTrash(base, fullPath);
+        if (found.kind === 'spare') {
+          await moveToTrash(base, fullPath, { lastLook: () => checkSave(base, fullPath, found.target, saveStamp(found.stat), saveStamp(found.targetStat)) });
           moved.push(fullPath);
         } else left.push(fullPath);
       } catch {
