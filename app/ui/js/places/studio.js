@@ -245,17 +245,17 @@ export function mount(main, route, shell) {
   else if (!wantOther && parked && !parked.mutated && !hasTableTyping() && parked.id === wantId && parked.studio.view) {
     // Returning from Dashboard to Write for the same manuscript: unpark the living editor immediately.
     const coming = parked;
+    const deskSeed = now?.studio?.snapshotDesk?.() || null;
     parked = null;
     if (now) close({ keepParked: true });
     now = { host: coming.host, arg: route.arg, studio: coming.studio, page: coming.page, leaving: 0 };
     deskNow = coming.desk;
     main.append(now.host);
-    now.studio.park(false);
+    now.studio.park(false, deskSeed);
     now.studio.show(route, { fromTable: true });
     now.studio.again();
     if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
     now.studio.draft?.check?.(true);
-    now.studio.reloadPlans?.();
     const from = shell.from || document.activeElement;
     const gone = (e) => e && e !== from && !e.contains(now.host);
     if (!searching() && !askOpen() && !gone(document.activeElement)) now.studio.focus();
