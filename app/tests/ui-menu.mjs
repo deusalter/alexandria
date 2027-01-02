@@ -63,6 +63,178 @@ try {
     is(await menus.count(), 0, 'behind Search'); await page.keyboard.press('Escape');
   });
 
+  await runner.check('closing a menu returns focus and caret to contenteditable, textarea, roving tabindex=-1 row, or shelf', async () => {
+    // 1. Non-focusable book on the shelf: right-click -> Escape and chosen row both return focus to .shelf.
+    await page.locator('.shelf [role=option]').first().click({ button: 'right' });
+    await menus.waitFor();
+    await page.keyboard.press('Escape');
+    is(await menus.count(), 0, 'shelf menu open after Esc');
+    is(await page.evaluate(() => Boolean(document.activeElement?.classList?.contains('shelf'))), true, 'shelf focus after Esc');
+
+    await page.evaluate(async () => {
+      const { openMenu } = await import('/ui/js/menu.js');
+      const book = document.querySelector('.shelf [role=option]');
+      window.__shelfActFocused = null;
+      openMenu(book, [{ label: 'Keep place', act: () => { window.__shelfActFocused = document.activeElement?.className || document.activeElement?.tagName; } }], { label: 'Book' });
+    });
+    await menus.waitFor();
+    await page.keyboard.press('Enter');
+    is(await menus.count(), 0, 'shelf menu open after Enter');
+    is(await page.evaluate(() => /\bshelf\b/.test(window.__shelfActFocused || '') && Boolean(document.activeElement?.classList?.contains('shelf'))), true, 'shelf focus on chosen row');
+
+    // 2. Desktop right-click menu on contenteditable (caret + Paste on chosen row by mouse & keyboard, and Escape).
+    await page.evaluate(() => {
+      const ed = document.createElement('div');
+      ed.id = 'test-ce';
+      ed.contentEditable = 'true';
+      ed.textContent = 'Hello world';
+      ed.style.cssText = 'position:fixed;left:40px;top:40px;width:240px;height:40px;z-index:20';
+      document.body.append(ed);
+      const ta = document.createElement('textarea');
+      ta.id = 'test-ta';
+      ta.value = 'Alpha beta';
+      ta.style.cssText = 'position:fixed;left:40px;top:90px;width:240px;height:40px;z-index:20';
+      document.body.append(ta);
+      const list = document.createElement('div');
+      list.id = 'test-rove-host';
+      list.tabIndex = 0;
+      const row = document.createElement('div');
+      row.id = 'test-rove-row';
+      row.tabIndex = -1;
+      row.textContent = 'Roving row';
+      row.style.cssText = 'position:fixed;left:40px;top:140px;width:160px;height:28px;z-index:20';
+      list.append(row);
+      document.body.append(list);
+    });
+
+    const openRight = () => page.evaluate(async () => {
+      const { rightMenu } = await import('/ui/js/right-menu.js');
+      window.__rightPicked = null;
+      rightMenu({ x: 80, y: 60, items: [{ at: 0, label: 'Paste here' }, { at: 1, label: 'Other' }] }, way => {
+        window.__rightPicked = {
+          way,
+          activeId: document.activeElement?.id || document.activeElement?.tagName,
+        };
+        document.execCommand('insertText', false, ' [IN]');
+      });
+    });
+
+    // contenteditable: Escape keeps focus and caret at offset 5
+    await page.evaluate(() => {
+      const ed = document.getElementById('test-ce');
+      ed.focus();
+      const r = document.createRange();
+      r.setStart(ed.firstChild, 5);
+      r.collapse(true);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    await openRight();
+    await menus.waitFor();
+    await page.keyboard.press('Escape');
+    const ceEsc = await page.evaluate(() => ({
+      id: document.activeElement?.id,
+      offset: getSelection()?.anchorOffset,
+    }));
+    is(ceEsc.id, 'test-ce', 'contenteditable focus after Esc');
+    is(ceEsc.offset, 5, 'contenteditable caret after Esc');
+
+    // contenteditable: mouse click on Paste row restores focus + caret before row runs, so Paste lands at offset 5
+    await openRight();
+    await menus.waitFor();
+    await menus.locator('button', { hasText: 'Paste here' }).click();
+    const ceClick = await page.evaluate(() => ({
+      picked: window.__rightPicked?.activeId,
+      id: document.activeElement?.id,
+      text: document.getElementById('test-ce').textContent,
+    }));
+    is(ceClick.picked, 'test-ce', 'contenteditable active inside row act (mouse)');
+    is(ceClick.id, 'test-ce', 'contenteditable active after row act (mouse)');
+    is(ceClick.text, 'Hello [IN] world', 'contenteditable Paste landed at caret (mouse)');
+
+    // contenteditable: keyboard Enter on Paste row also lands at caret
+    await openRight();
+    await menus.waitFor();
+    await page.keyboard.press('Enter');
+    const ceKey = await page.evaluate(() => ({
+      picked: window.__rightPicked?.activeId,
+      id: document.activeElement?.id,
+      text: document.getElementById('test-ce').textContent,
+    }));
+    is(ceKey.picked, 'test-ce', 'contenteditable active inside row act (keyboard)');
+    is(ceKey.id, 'test-ce', 'contenteditable active after row act (keyboard)');
+    is(ceKey.text, 'Hello [IN] [IN] world', 'contenteditable Paste landed at caret (keyboard)');
+
+    // 3. textarea: Escape and chosen row (mouse + keyboard) preserve caret and Paste lands at caret
+    await page.evaluate(() => {
+      const ta = document.getElementById('test-ta');
+      ta.focus();
+      ta.setSelectionRange(5, 5);
+    });
+    await openRight();
+    await menus.waitFor();
+    await page.keyboard.press('Escape');
+    const taEsc = await page.evaluate(() => {
+      const ta = document.getElementById('test-ta');
+      return { id: document.activeElement?.id, start: ta.selectionStart, end: ta.selectionEnd };
+    });
+    is(taEsc.id, 'test-ta', 'textarea focus after Esc');
+    is(taEsc.start, 5, 'textarea caret after Esc');
+
+    await openRight();
+    await menus.waitFor();
+    await menus.locator('button', { hasText: 'Paste here' }).click();
+    const taClick = await page.evaluate(() => ({
+      picked: window.__rightPicked?.activeId,
+      id: document.activeElement?.id,
+      val: document.getElementById('test-ta').value,
+    }));
+    is(taClick.picked, 'test-ta', 'textarea active inside row act (mouse)');
+    is(taClick.id, 'test-ta', 'textarea active after row act (mouse)');
+    is(taClick.val, 'Alpha [IN] beta', 'textarea Paste landed at caret (mouse)');
+
+    await openRight();
+    await menus.waitFor();
+    await page.keyboard.press('Enter');
+    const taKey = await page.evaluate(() => ({
+      picked: window.__rightPicked?.activeId,
+      id: document.activeElement?.id,
+      val: document.getElementById('test-ta').value,
+    }));
+    is(taKey.picked, 'test-ta', 'textarea active inside row act (keyboard)');
+    is(taKey.val, 'Alpha [IN] [IN] beta', 'textarea Paste landed at caret (keyboard)');
+
+    // 4. Roving tabindex="-1" row: Escape and chosen row return focus to the row itself (not its tabindex="0" host)
+    await page.evaluate(async () => {
+      const { openMenu } = await import('/ui/js/menu.js');
+      const row = document.getElementById('test-rove-row');
+      row.focus();
+      openMenu(row, [{ label: 'Action', act() {} }], { label: 'Row menu' });
+    });
+    await menus.waitFor();
+    await page.keyboard.press('Escape');
+    is(await page.evaluate(() => document.activeElement?.id), 'test-rove-row', 'roving row focus after Esc');
+
+    await page.evaluate(async () => {
+      const { openMenu } = await import('/ui/js/menu.js');
+      const row = document.getElementById('test-rove-row');
+      row.focus();
+      window.__roveActFocused = null;
+      openMenu(row, [{ label: 'Action', act: () => { window.__roveActFocused = document.activeElement?.id; } }], { label: 'Row menu' });
+    });
+    await menus.waitFor();
+    await menus.locator('button', { hasText: 'Action' }).click();
+    is(await page.evaluate(() => window.__roveActFocused), 'test-rove-row', 'roving row focus inside act (mouse)');
+    is(await page.evaluate(() => document.activeElement?.id), 'test-rove-row', 'roving row focus after act (mouse)');
+
+    await page.evaluate(() => {
+      document.getElementById('test-ce')?.remove();
+      document.getElementById('test-ta')?.remove();
+      document.getElementById('test-rove-host')?.remove();
+    });
+  });
+
   await runner.check('at any edge, and with more rows than fit, it stays whole inside the window', async () => {
     const out = await page.evaluate(async () => {
       const { openMenu, closeMenu } = await import('/ui/js/menu.js'), wrong = [];

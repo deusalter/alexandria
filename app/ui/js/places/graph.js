@@ -287,7 +287,10 @@ function applyPendingRestore(gid) {
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
 const SOON = 2000; // however slow that is, the graph waits no longer
-const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const painted = () => Promise.race([
+  new Promise(done => requestAnimationFrame(() => setTimeout(done))),
+  new Promise(done => setTimeout(done, 32)),
+]);
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
