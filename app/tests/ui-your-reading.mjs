@@ -291,6 +291,22 @@ await check('the saved place moves pages, time and ribbon both forward and back'
   equal(result, [[220, 6605, 0.14], [253, 7603, 0.01], [255, 7680, 0], [251, 7530, 500 / 25600]], 'saved place wins, even at the beginning');
 });
 
+await check('pages left, pages an hour and the time left are counted in the same pages', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  const said = await p.evaluate(async () => {
+    const { bookRemaining } = await import('/ui/reading/candles-data.js');
+    const model = { total: 300, byId: new Map([['c', { f0: 0, f1: 1 }]]), pageForFraction: f => 1 + Math.floor(f * 299.9999) };
+    const row = { id: '1', book: 'invented', chapter: 'c', from: 0, to: 15000, words: 15000, start: new Date(0).toISOString() };
+    // The sittings were measured in pages of 450 words, and this book has 200 to a page.
+    const at = (chapters, pace) => bookRemaining(chapters, { rows: [row], lastRow: row, pace, placeFrac: 0.25 }, model);
+    const left = at([{ id: 'c', words: 60000 }], { wpm: 250, pph: 33 }), some = at([{ id: 'c', words: 60000 }, { id: 'd' }], { wpm: 250, pph: 33 });
+    return { pages: left.remainingPages, hours: left.remainingSeconds / 3600, pph: left.pace.pph, wpm: left.pace.wpm, unknown: some.pace.pph, none: at([{ id: 'c', words: 60000 }], null).pace };
+  });
+  equal([said.pph, said.wpm, said.unknown, said.none], [75, 250, 0, null], 'an hour is told in the pages of this book, and not at all while its words are unknown');
+  ok(Math.abs(said.pages / said.pph - said.hours) < 0.02, 'pages left divided by pages an hour is the time left: ' + JSON.stringify(said));
+  await p.context().close();
+});
+
 await check('today and pointed candle leaves never cross a flame, header, or (without soft ground) any candle across all 11 themes and sizes', async () => {
   const folder = path.join(t.dir, 'reading', 'sessions');
   fs.mkdirSync(folder, { recursive: true });
