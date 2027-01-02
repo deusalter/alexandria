@@ -192,6 +192,7 @@ try {
     await page.waitForSelector('.sheet', { timeout: 15000 });
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
     await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.locator('#rail-here .nc-crumb[data-dest=""]').click();
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
     assert.ok(recentTexts.includes('Pier Measurements'), `expected Pier Measurements in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);
@@ -322,7 +323,7 @@ try {
     const back = async () => {
       await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
       await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
-      if (!await p.isVisible('#back') || !await p.evaluate(() => document.getElementById('back').getBoundingClientRect().left >= 0)) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
+      if (!await out()) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
       await p.click('#back'); await p.waitForSelector('.writing-page .cm-content'); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'); await p.waitForTimeout(300);
       assert.ok(await out(), 'the bar is still under the pointer');
     };

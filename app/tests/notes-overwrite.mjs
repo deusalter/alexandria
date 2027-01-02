@@ -573,7 +573,7 @@ try {
     await page.route('**/api/events*', (r) => r.abort());
     await page.goto(`${srv.baseUrl}/ui/index.html#human-memory`, { waitUntil: 'load' });
     await page.locator('.nc-dir', { hasText: 'field' }).first().click();
-    await page.locator('.fp-row', { hasText: 'harbour-ui' }).first().click();
+    await page.locator('.nc-note', { hasText: 'harbour-ui' }).first().click();
     await page.waitForSelector('.sheet .md-block', { timeout: 8000 });
     await page.waitForTimeout(250);
 

@@ -47,6 +47,7 @@ export function dialogue(act) {
   let now = { turns: [], agents: null },
     moreOpen = false,
     lastWriting = null,
+    lastEmpty = null,
     footState = null;
   const title = h('p', { class: 'dl-title', hidden: true }),
     said = h('div', { class: 'dl-said' });
@@ -82,10 +83,10 @@ export function dialogue(act) {
     who,
     modelSlot,
     beside,
-    foot,
     notice,
     way,
     get,
+    foot,
   );
 
   const syncState = () => {
@@ -286,14 +287,19 @@ export function dialogue(act) {
     if (!footState) return;
     const { busy, answered, last, others, upLabel, latestAns } = footState;
     const inLeaf = Boolean(el.closest('.at-leaf'));
-    const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
+    const empty = !line.value.trim();
+    const writing = !!now.slip || !empty || !now.turns.length;
     lastWriting = writing;
+    lastEmpty = empty;
     if (busy) {
       moreOpen = false;
       sendOff.hidden = true;
       foot.replaceChildren(...(inLeaf ? [] : [sendOff]), button('Stop', act.stop));
       return;
     }
+    const earlierBtn = !now.turns.length && !now.slip && empty && now.hasEarlier && act.earlier
+      ? button('Earlier', () => { moreOpen = false; act.earlier(); }, { class: 'mbt dl-earlier' })
+      : null;
     const upBtn = upLabel && act.stronger ? button(upLabel, () => { moreOpen = false; act.stronger(latestAns); }, { class: 'mbt dl-stronger' }) : null;
     const workBtn = answered.length && now.canWork ? button('Work on this', () => { moreOpen = false; act.work(last.asked, answered.at(-1)); }, { class: 'mbt dl-work' }) : null;
     const otherBtns = others.map(id => button(plain(id) + ' too', () => { moreOpen = false; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }));
@@ -302,13 +308,13 @@ export function dialogue(act) {
     if (!inLeaf) {
       moreOpen = false;
       sendOff.hidden = !errandReady;
-      foot.replaceChildren(sendOff, ...[upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
+      foot.replaceChildren(sendOff, ...[earlierBtn, upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
+    const all = [earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
     const shown = [];
-    const lead = upBtn || workBtn || otherBtns[0];
+    const lead = earlierBtn || upBtn || workBtn || otherBtns[0];
     if (lead) shown.push(lead);
     if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
     const rest = all.filter(b => !shown.includes(b));
@@ -332,16 +338,18 @@ export function dialogue(act) {
     foot.replaceChildren(...shown, moreBtn, tray);
   }
   function rows() {
-    const writing = !!now.slip || !!line.value.trim() || !now.turns.length;
+    const empty = !line.value.trim();
+    const writing = !!now.slip || !empty || !now.turns.length;
     const inLeaf = Boolean(el.closest('.at-leaf'));
     who.hidden = running() || who.childElementCount < 2 || !writing;
     if (inLeaf) {
-      if (writing !== lastWriting) renderFoot();
+      if (writing !== lastWriting || (!now.turns.length && empty !== lastEmpty)) renderFoot();
       send.hidden = !!now.slip;
       if (now.slip) now.slip.ready();
       foot.hidden = foot.childElementCount === 0 || !!now.slip || (!who.hidden && !!now.turns.length);
       return;
     }
+    if (!now.turns.length && empty !== lastEmpty) renderFoot();
     sendOff.hidden = !sendOff.textContent || !!now.slip || writing || line.disabled;
     send.hidden = !!now.slip;
     if (now.slip) now.slip.ready();
