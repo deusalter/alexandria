@@ -8,6 +8,19 @@ import { longDate } from './dates.js';
 import { ask, b, called, HOME, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
+const marginOpening = raw => {
+  const s = String(raw || '');
+  const lines = s.split('\n');
+  if (lines.length > 1 && lines.some(line => /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[ xX/-]\][ \t]+/.test(line))) {
+    const joined = lines
+      .map(line => opening(line.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX/-]\][ \t]+)?/, '')).trim())
+      .filter(Boolean)
+      .join(' · ');
+    return joined.length > 140 ? joined.slice(0, 137).trimEnd() + '…' : joined;
+  }
+  return opening(s).trim();
+};
+
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
     together where there is room for them. A thread runs from the edge of the page, never over your words.
     written: as in sheet.js, for the line you are writing in. */
@@ -79,7 +92,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       const ways = [l.raw];
       seen.set(path, ways);
       const href = toNote(path),
-        said = opening(l.opening || '').trim(),
+        said = marginOpening(l.opening || ''),
         el = h(
           'a',
           { class: 'mg-to', href },
@@ -473,7 +486,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   };
 }
 /** Renders inline backlinks for narrow viewports and Studio Beside. */
-export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
+export function backlinkList(backlinks = [], days = [], onOpenNote = null, onOpenDay = null) {
   const rows = [];
   const ordered = distinctFirst(backlinks);
   if (ordered.length) {
@@ -505,7 +518,17 @@ export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
       rows.push(
         h(
           'a',
-          { class: 'ns-bl', href: `${HOME}/${d.id}` },
+          {
+            class: 'ns-bl',
+            href: `${HOME}/${d.id}`,
+            onclick: onOpenDay
+              ? e => {
+                  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  onOpenDay(d);
+                }
+              : null,
+          },
           h('span', { class: 'mg-by' }, longDate(d.date)),
           h('span', { class: 'mg-say' }, quoted(d.text, d.start, d.end)),
         ),

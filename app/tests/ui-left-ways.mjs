@@ -191,7 +191,7 @@ try {
     await page.locator('#places .rail-resume[data-resume="human-memory"]').click();
     await page.waitForSelector('.sheet', { timeout: 15000 });
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, null, { timeout: 10000 });
     await page.locator('#rail-here .nc-crumb[data-dest=""]').click();
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
@@ -221,7 +221,7 @@ try {
     const renamedPath = path.join(notesFolder, 'Tide Charts.md');
     fs.unlinkSync(renamedPath);
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
-    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, null, { timeout: 10000 });
     // Pressing Notes now opens newest notes instead of a dead link
     await page.locator('#places .place[href="#human-memory"]').click();
     await page.waitForSelector('.fp-newest .fp-row', { timeout: 15000 });
@@ -359,6 +359,58 @@ try {
     await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300);
     assert.equal(await out(), false, 'docked Back followed by Ctrl \\ must not leave bar peeking');
     await p.close();
+  });
+
+  await runner.check('a note whose title differs from its file name shows its title in the bar, tree, and Morning at once', async () => {
+    const titledPath = path.join(notesFolder, 'tide-tables.md');
+    fs.writeFileSync(
+      titledPath,
+      '---\ntitle: Tide Tables of the North Coast\n---\n\nSpring lows fall two metres below the quay stone at dawn, leaving the outer reef bare.\n',
+    );
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await putState('last.notes', 'Fieldwork/tide-tables.md');
+    await putState('last.note', { path: 'Fieldwork/tide-tables.md', at: 132 });
+
+    // 1. After a fresh start, the bar beside Notes shows the note's own title (not the file stem).
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nav=left&nopharos=1#library`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    await page.waitForFunction(
+      () => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.textContent?.trim() === 'Tide Tables of the North Coast',
+      null,
+      { timeout: 10000 },
+    );
+
+    // 2. Open the note (runs wasIn) -> the tree shows its title.
+    await page.locator('#places .place[href="#human-memory"]').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Fieldwork/tide-tables.md', null, { timeout: 10000 });
+    await page.waitForSelector('#rail-here .nc-list a', { timeout: 10000 });
+    const treeNames = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-list a')].map(a => a.textContent.trim()));
+    assert.ok(treeNames.includes('Tide Tables of the North Coast'), `tree must show note title, got ${JSON.stringify(treeNames)}`);
+    assert.ok(!treeNames.includes('tide-tables'), `tree must not show file stem, got ${JSON.stringify(treeNames)}`);
+
+    // 3. Leave the note to Library -> the bar beside Notes keeps the title at once (never switches to "tide-tables").
+    await page.locator('#places .place[href="#library"]').click();
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    const resumeAfterLeave = await page.evaluate(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.textContent?.trim() || '');
+    assert.equal(resumeAfterLeave, 'Tide Tables of the North Coast', 'left bar beside Notes must keep the note title after opening and leaving');
+
+    // 4. Morning rail and Morning page both show the note's title (not "tide-tables").
+    await page.locator('#head .wordmark').click();
+    await page.waitForSelector('.page.morning', { timeout: 15000 });
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('#rail-here .rh-item')].some(a => a.textContent.trim() === 'Tide Tables of the North Coast'),
+      null,
+      { timeout: 10000 },
+    );
+    const morningInfo = await page.evaluate(() => ({
+      rail: [...document.querySelectorAll('#rail-here .rh-item')].map(a => a.textContent.trim()),
+      writingTitle: document.querySelector('[data-id="morning:writing"] .mn-of b')?.textContent?.trim() || null,
+    }));
+    assert.ok(morningInfo.rail.includes('Tide Tables of the North Coast'), `Morning rail must show note title: ${JSON.stringify(morningInfo)}`);
+    assert.ok(!morningInfo.rail.includes('tide-tables'), `Morning rail must not show file stem: ${JSON.stringify(morningInfo)}`);
+    if (morningInfo.writingTitle) {
+      assert.equal(morningInfo.writingTitle, 'Tide Tables of the North Coast', 'Morning page must show note title instead of file stem');
+    }
   });
 
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {

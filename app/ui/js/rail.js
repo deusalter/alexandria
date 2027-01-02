@@ -271,11 +271,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -1479,10 +1475,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1498,7 +1491,7 @@ function drawReaderRail(host, seq) {
     h('div', { class: 'rh-title', title: work.title }, work.short || work.title),
     h('div', { class: 'rh-links' },
       h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
-      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'Details') : null,
+      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'About') : null,
     ),
   );
 
@@ -1528,20 +1521,21 @@ function drawReaderRail(host, seq) {
           || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
         const hdTitle = displayHeadingTitle(hd.title);
-        const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
+        const target = hd.blockId ? ('#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId)) : ('#reader/' + hd.textId);
         list.append(h('a', {
           href: target,
           class: 'rh-item rh-ch' + (on ? ' on' : ''),
           'data-text': hd.textId,
-          'data-block': hd.blockId,
+          'data-block': hd.blockId || null,
           'data-heading-idx': String(i),
           'aria-current': on ? 'location' : null,
           title: pg ? `${hdTitle}, p.\u00a0${pg}` : hdTitle,
           onclick: (e) => {
             if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
-            if (state.place?.jumpTo) state.place.jumpTo({ textId: hd.textId, block: hd.blockId, at: 0 });
-            else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
+            const dest = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
+            if (state.place?.jumpTo) state.place.jumpTo(dest);
+            else go('#reader/' + hd.textId, hd.blockId ? { state: { block: hd.blockId, at: 0 } } : undefined);
             if (peeking) setPeek(false);
           },
         }, h('span', { class: 'rh-ch-t' }, hdTitle), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
@@ -1675,14 +1669,19 @@ function drawStudioRail(host, seq) {
   }
 
   const openStudioPanel = (which) => {
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
     if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
       emit('studio:panel', which);
     } else {
       const ch = lastChapterOf(ms) || chapters[0];
       const chN = ch?.n || 1;
-      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}`);
+      const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
+      go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
-    if (peeking) leaveAfterPlace();
   };
 
   // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
@@ -2882,7 +2881,9 @@ export function initRail() {
     if (isLeft()) syncPlaceResumes({ forceNotes: true });
   });
   on('notes:place', () => {
-    if (isLeft()) syncPlaceResumes();
+    if (!isLeft()) return;
+    syncPlaceResumes();
+    if (state.route?.surface === 'morning') drawRailContext({ background: true });
   });
   on('state:changed', () => {
     invalidateLastNote();

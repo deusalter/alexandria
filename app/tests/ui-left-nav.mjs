@@ -1228,6 +1228,51 @@ try {
     }
   });
 
+  await runner.check('Unknown addresses such as #search end at #library with Library’s full left bar', async () => {
+    const assertLibraryAndBar = async (p, label) => {
+      await p.waitForFunction(() => {
+        const shelves = [...document.querySelectorAll('#rail-here .rh-item')].map(el => el.textContent.trim());
+        return location.hash === '#library'
+          && document.documentElement.dataset.surface === 'library'
+          && Boolean(document.querySelector('.page.library .shelf'))
+          && shelves.some(t => /^All books\b/i.test(t))
+          && Boolean(document.querySelector('#rail-here .rh-label'));
+      }, null, { timeout: 15000 });
+      const info = await p.evaluate(() => ({
+        hash: location.hash,
+        surface: document.documentElement.dataset.surface,
+        place: document.documentElement.dataset.place,
+        railItems: [...document.querySelectorAll('#rail-here .rh-item')].map(el => el.textContent.trim()),
+      }));
+      assert.equal(info.hash, '#library', `${label}: hash must normalize to #library`);
+      assert.equal(info.surface, 'library', `${label}: surface must be library`);
+      assert.equal(info.place, 'library', `${label}: place must be library`);
+      assert.ok(info.railItems.some(t => /^All books\b/i.test(t)), `${label}: lower rail must show Library shelves, got ${JSON.stringify(info.railItems)}`);
+    };
+
+    // 1. In-app hash navigation from Notes -> #search
+    await page.locator('#places a[href="#human-memory"]').click();
+    await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
+    await page.evaluate(() => { location.hash = '#search'; });
+    await assertLibraryAndBar(page, 'hashchange #search from Notes');
+
+    // 2. Programmatic go() to another unknown surface from Graph
+    await page.locator('#places a[href="#graph"]').click();
+    await page.waitForSelector('#graph-host.on', { timeout: 15000 });
+    await page.evaluate(() => window.AX.go('#no-such-place/sub'));
+    await assertLibraryAndBar(page, 'AX.go unknown surface from Graph');
+
+    // 3. Cold load directly on #search
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', err => errors.push(`pageerror(#search): ${err.message}`));
+    try {
+      await p2.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=mordant&light=day&nopharos=1#search`, { waitUntil: 'domcontentloaded' });
+      await assertLibraryAndBar(p2, 'cold load #search');
+    } finally {
+      await p2.close();
+    }
+  });
+
   await runner.check('Switching back to Top restores top bar cleanly', async () => {
     await page.locator('#to-settings').click();
     await page.waitForSelector('.page.settings .looks', { timeout: 15000 });

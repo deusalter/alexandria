@@ -10,9 +10,11 @@ import { isUtf8 } from 'node:buffer';
 import {
   areSameFile,
   atomicWriteFile,
+  atomicWriteJson,
   contentRevision,
   copyToTrash,
   ensureDir,
+  readJsonIfExists,
   renameWithRetry,
   safeResolve,
 } from '../fs-atomic.mjs';
@@ -103,7 +105,7 @@ export function asTemplateText(content) {
     const mark = /^[ \t]*(`{3,}|~{3,})/.exec(line);
     if (mark && (!fence || mark[1].startsWith(fence))) fence = fence ? null : mark[1];
     if (fence || mark) lines.push(line);
-    else if (!/^[ \t]*\^[A-Za-z0-9-]+[ \t]*\r?\n?$/.test(line)) lines.push(line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*(?=\r?\n?$)/, ''));
+    else if (!/^[ \t]*\^[A-Za-z0-9_-]+[ \t]*\r?\n?$/.test(line)) lines.push(line.replace(/[ \t]+\^[A-Za-z0-9_-]+[ \t]*(?=\r?\n?$)/, ''));
   }
   return bom + front + lines.join('');
 }
@@ -389,6 +391,78 @@ function buildTemplateRecord(relPath, content, stat, rev) {
   };
 }
 
+const OBSIDIAN_MANIFEST_REL = ['imports', 'obsidian.json'];
+
+/** Template paths imported from Obsidian whose `default: true` was never chosen by the person here. */
+async function importedUnchosenTemplates(archiveDir) {
+  const manifest = await readJsonIfExists(safeResolve(archiveDir, ...OBSIDIAN_MANIFEST_REL), null).catch(() => null);
+  const out = new Set();
+  if (!manifest || !manifest.vaults || typeof manifest.vaults !== 'object') return out;
+  const addRel = p => {
+    const rel = String(p || '').replace(/\\/g, '/').replace(/^templates\//i, '');
+    if (rel) out.add(rel.toLowerCase());
+  };
+  for (const vault of Object.values(manifest.vaults)) {
+    const files = vault?.files;
+    if (!files || typeof files !== 'object') continue;
+    for (const rec of Object.values(files)) {
+      if (!rec || rec.action !== 'templates') continue;
+      if (!rec.chosenDefault && rec.destRelPath && rec.destSha256) addRel(rec.destRelPath);
+      const chosenCopies = new Set((rec.chosenConflictDefaults || []).map(x => String(x || '').toLowerCase()));
+      if (rec.lastConflictCopy && !chosenCopies.has(String(rec.lastConflictCopy).toLowerCase())) addRel(rec.lastConflictCopy);
+      for (const copy of rec.conflictCopies || []) {
+        if (copy && !chosenCopies.has(String(copy).toLowerCase())) addRel(copy);
+      }
+    }
+  }
+  return out;
+}
+
+/** Updates the Obsidian import record when the person chooses an imported template as default, renames, or restores it. */
+async function updateImportedTemplateRecord(archiveDir, fromRelPath, { chosenDefault = false, renamedTo = null, addCopy = null } = {}) {
+  const filePath = safeResolve(archiveDir, ...OBSIDIAN_MANIFEST_REL);
+  const manifest = await readJsonIfExists(filePath, null).catch(() => null);
+  if (!manifest || !manifest.vaults || typeof manifest.vaults !== 'object') return;
+  const fromFull = ('templates/' + fromRelPath).toLowerCase();
+  const toFull = renamedTo ? 'templates/' + renamedTo : null;
+  const copyFull = addCopy ? 'templates/' + addCopy : null;
+  let dirty = false;
+  for (const vault of Object.values(manifest.vaults)) {
+    const files = vault?.files;
+    if (!files || typeof files !== 'object') continue;
+    for (const rec of Object.values(files)) {
+      if (!rec || rec.action !== 'templates') continue;
+      if (rec.destRelPath && rec.destRelPath.toLowerCase() === fromFull) {
+        if (chosenDefault && !rec.chosenDefault) { rec.chosenDefault = true; dirty = true; }
+        if (toFull && rec.destRelPath !== toFull) { rec.destRelPath = toFull; dirty = true; }
+        if (copyFull) {
+          rec.conflictCopies = [...new Set([...(rec.conflictCopies || []), copyFull])];
+          dirty = true;
+        }
+      }
+      const matchCopy = p => p && p.toLowerCase() === fromFull;
+      if (matchCopy(rec.lastConflictCopy) || (rec.conflictCopies || []).some(matchCopy)) {
+        if (chosenDefault) {
+          rec.chosenConflictDefaults = [...new Set([...(rec.chosenConflictDefaults || []), toFull || 'templates/' + fromRelPath])];
+          dirty = true;
+        }
+        if (toFull) {
+          if (matchCopy(rec.lastConflictCopy)) { rec.lastConflictCopy = toFull; dirty = true; }
+          if (Array.isArray(rec.conflictCopies)) {
+            rec.conflictCopies = rec.conflictCopies.map(p => (matchCopy(p) ? toFull : p));
+            dirty = true;
+          }
+        }
+        if (copyFull) {
+          rec.conflictCopies = [...new Set([...(rec.conflictCopies || []), copyFull])];
+          dirty = true;
+        }
+      }
+    }
+  }
+  if (dirty) await atomicWriteJson(filePath, manifest);
+}
+
 /** Lists all user templates under `<archive>/templates/`, optionally filtered by `kind`. */
 export async function listTemplates(archiveDir, { kind = null } = {}) {
   const wantKind = kind ? normalizeKind(kind) : null;
@@ -429,9 +503,12 @@ export async function listTemplates(archiveDir, { kind = null } = {}) {
   }
 
   await scan(root, '');
-  // A copy a sync left behind starts nothing and is not edited before you have compared the two.
+  // A copy a sync left behind, or a template brought in from Obsidian that the person has not chosen, starts nothing on its own.
+  const importedUnchosen = await importedUnchosenTemplates(archiveDir);
   const names = items.map(t => path.posix.basename(t.path));
-  for (const t of items) if (t.isDefault && parseConflictFilename(t.path, names)) t.isDefault = false;
+  for (const t of items) {
+    if (t.isDefault && (parseConflictFilename(t.path, names) || importedUnchosen.has(t.path.toLowerCase()))) t.isDefault = false;
+  }
   items.sort((a, b) => {
     if (a.kind !== b.kind) return TEMPLATE_KINDS.indexOf(a.kind) - TEMPLATE_KINDS.indexOf(b.kind);
     if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
@@ -453,7 +530,9 @@ export async function getTemplate(archiveDir, id) {
     }
     throw err;
   }
-  return buildTemplateRecord(relPath, rawBuf.toString('utf8'), stat, contentRevision(rawBuf));
+  const rec = buildTemplateRecord(relPath, rawBuf.toString('utf8'), stat, contentRevision(rawBuf));
+  if (rec.isDefault && (await importedUnchosenTemplates(archiveDir)).has(rec.path.toLowerCase())) rec.isDefault = false;
+  return rec;
 }
 
 function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
@@ -585,7 +664,10 @@ async function createTemplateUnlocked(
   let body = setDefaultFrontMatter(fromPage ? asTemplateText(content) : content, wanted);
   if (closedSource) body = applyControlFrontMatter(body, { startClosed: true });
   await atomicWriteFile(abs, body, 'utf8');
-  if (wanted) await clearOtherDefaults(archiveDir, normKind, relPath);
+  if (wanted) {
+    await updateImportedTemplateRecord(archiveDir, relPath, { chosenDefault: true });
+    await clearOtherDefaults(archiveDir, normKind, relPath);
+  }
   return { ...(await getTemplate(archiveDir, relPath)), ...(replaced ? { replaced } : {}) };
 }
 
@@ -603,6 +685,7 @@ async function saveTemplateUnlocked(
     if (given !== undefined && typeof given !== 'string') throw httpError(400, 'Template content must be a string.');
   }
   let relPath = normalizeRelTemplatePath(id);
+  const origRelPath = relPath;
   let abs = safeResolve(templatesRoot(archiveDir), relPath);
   let curBuf, curStat;
   try {
@@ -631,11 +714,13 @@ async function saveTemplateUnlocked(
     throw httpError(422, 'This template is not UTF-8 text, so it was left as it is.');
   }
   const was = curBuf.toString('utf8');
+  const importedUnchosen = await importedUnchosenTemplates(archiveDir);
+  const wasUnchosen = importedUnchosen.has(relPath.toLowerCase());
   let next = content !== undefined ? content : was;
   if (content === undefined && page !== undefined) {
     // The page as written, under the lines that were the template's own.
     const meta = parseTemplateMeta(was, relPath);
-    const wantDefault = typeof isDefault === 'boolean' ? isDefault : meta.isDefault;
+    const wantDefault = typeof isDefault === 'boolean' ? isDefault : (meta.isDefault && !wasUnchosen);
     const forKind = !relPath.includes('/') && meta.kind !== 'note' ? meta.kind : null;
     next = applyControlFrontMatter(page, { forKind, isDefault: wantDefault, startClosed: meta.startClosed });
   } else if (typeof isDefault === 'boolean') {
@@ -658,6 +743,12 @@ async function saveTemplateUnlocked(
     const seen = (expectedRev ?? null) !== null || (expectedMtimeMs ?? null) !== null;
     if (!seen && next !== was) await copyToTrash(archiveDir, abs);
     await atomicWriteFile(abs, next, 'utf8');
+  }
+  if (isDefault === true || relPath !== origRelPath) {
+    await updateImportedTemplateRecord(archiveDir, origRelPath, {
+      chosenDefault: isDefault === true,
+      renamedTo: relPath !== origRelPath ? relPath : null,
+    });
   }
   const updated = await getTemplate(archiveDir, relPath);
   if (updated.isDefault) await clearOtherDefaults(archiveDir, updated.kind, relPath);
@@ -707,9 +798,11 @@ export async function restoreTemplate(archiveDir, id) {
     const m = TRASHED_RE.exec(file);
     if (!m) throw httpError(400, 'Invalid trash id.');
     let relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
+    const origRelPath = relPath;
     const from = safeResolve(archiveDir, 'trash', 'templates', file), isThere = p => fs.stat(p).then(() => true, () => false);
     let to = safeResolve(templatesRoot(archiveDir), relPath);
     if (!(await isThere(from))) throw httpError(404, 'Template not found.');
+    const wasUnchosen = (await importedUnchosenTemplates(archiveDir)).has(origRelPath.toLowerCase());
     const taken = await isThere(to);
     if (taken) {
       const name = m[3].replace(/\.md$/i, ''), flat = !relPath.includes('/');
@@ -722,6 +815,9 @@ export async function restoreTemplate(archiveDir, id) {
     }
     await ensureDir(path.dirname(to));
     await renameWithRetry(from, to);
+    if (wasUnchosen && relPath !== origRelPath) {
+      await updateImportedTemplateRecord(archiveDir, origRelPath, { addCopy: relPath });
+    }
     const back = await getTemplate(archiveDir, relPath);
     if (!back.isDefault) return back;
     // The one that took its name took "start every … with this" with it, and keeps it.
