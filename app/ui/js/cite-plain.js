@@ -42,7 +42,6 @@ const LOCATOR_LIST_RE = new RegExp(`^(${LOCATOR_UNIT_SRC}(?:\\s*,\\s*${LOCATOR_U
 const BRACKET_KEY_RE = /^([\s\S]*?)(?:^|(?<=[\s(\[]))(-?)@(?:([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.:+#$%&*/<>?~-]*[\p{L}\p{M}\p{N}_]|[\p{L}\p{N}_])|\{([^}\r\n]+)\})([\s\S]*)$/u;
 // Skip inline code spans (`...`), escaped brackets (\[), and wikilinks ([[...]]) before matching bracketed citations.
 const CITE_SCAN_RE = /(`+)[\s\S]*?\1|\\\[|\[\[[^\]]*\]\]|\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/g;
-const PARTICLES = new Set(['de', 'del', 'della', 'di', 'da', 'la', 'le', 'du', 'des', 'van', 'von', 'der', 'den', 'ter', 'ten', 'al', 'el', 'ibn', 'bin']);
 
 let cachedSourcesIndex = null;
 let sourcesInflight = null;
@@ -65,8 +64,8 @@ export function invalidateSourcesIndex() {
 }
 
 /** Load /api/sources once and cache the lookup index for all screens outside the editor. */
-export function loadSourcesIndex(apiFn) {
-  if (cachedSourcesIndex) return Promise.resolve(cachedSourcesIndex);
+export function loadSourcesIndex(apiFn, { force = false } = {}) {
+  if (!force && cachedSourcesIndex && cachedSourcesIndex.size > 0) return Promise.resolve(cachedSourcesIndex);
   if (typeof apiFn !== 'function') return Promise.resolve(null);
   if (!sourcesInflight) {
     sourcesInflight = Promise.resolve(apiFn('GET', '/api/sources'))
@@ -148,40 +147,28 @@ export function buildSourceIndex(sources) {
   return map;
 }
 
-function surnameOfPlain(name) {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return '';
-  let i = parts.length - 1;
-  while (i > 0 && PARTICLES.has(parts[i - 1].toLowerCase())) i--;
-  return parts.slice(i).join(' ');
-}
-
 function familyOf(person) {
-  if (!person) return '';
-  if (typeof person === 'string') {
-    const s = person.trim();
-    if (!s) return '';
-    if (s.includes(',')) return s.split(',')[0].trim();
-    return surnameOfPlain(s);
-  }
+  if (!person || typeof person !== 'object') return '';
   if (person.literal) return String(person.literal).trim();
   const fam = [person['non-dropping-particle'], person.family].filter(Boolean).join(' ').trim();
   if (fam) return fam;
   return String(person.given || '').trim();
 }
 
-function authorFromSource(src) {
-  let names = [];
-  if (typeof src.author === 'string' && src.author.trim()) {
-    names = src.author.split(',').map(surnameOfPlain).filter(Boolean);
-  } else {
-    const people = Array.isArray(src.author) && src.author.length ? src.author
-      : Array.isArray(src.editor) && src.editor.length ? src.editor
-        : Array.isArray(src.translator) && src.translator.length ? src.translator
-          : Array.isArray(src['container-author']) && src['container-author'].length ? src['container-author']
-            : [];
-    names = people.map(familyOf).filter(Boolean);
-  }
+/**
+ * Compute the short citation author name (e.g. "García Márquez", "King", "Vaughan Williams and Thoreau",
+ * "World Health Organization") strictly from structured CSL name objects or a server-computed `authorShort`.
+ * Never guesses or splits a display string.
+ */
+export function authorShortFromSource(src) {
+  if (!src || typeof src !== 'object') return '';
+  if (typeof src.authorShort === 'string') return src.authorShort.trim();
+  const people = Array.isArray(src.author) && src.author.length ? src.author
+    : Array.isArray(src.editor) && src.editor.length ? src.editor
+      : Array.isArray(src.translator) && src.translator.length ? src.translator
+        : Array.isArray(src['container-author']) && src['container-author'].length ? src['container-author']
+          : [];
+  const names = people.map(familyOf).filter(Boolean);
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   if (names.length > 2) return `${names[0]} et al.`;
@@ -191,15 +178,20 @@ function authorFromSource(src) {
 
 function yearFromSource(src) {
   const part = src.issued?.['date-parts']?.[0]?.[0];
-  if (part != null && String(part).trim()) return String(part).trim();
+  if (part != null && String(part).trim()) {
+    const n = Number(part);
+    if (Number.isFinite(n) && n < 0) return `${-n} BC`;
+    return String(part).trim();
+  }
   const raw = String(src.issued?.literal || src.issued?.raw || src.year || '').trim();
   if (!raw) return '';
+  if (/^\d+\s*BC$/i.test(raw)) return raw;
   const m = /\b(\d{4}[a-z]?)\b/i.exec(raw);
   return m ? m[1] : raw;
 }
 
 function formatKnownItem(item, src) {
-  const author = authorFromSource(src);
+  const author = authorShortFromSource(src);
   const year = yearFromSource(src);
   const parts = [];
   if (!item.suppressAuthor && author) parts.push(author);

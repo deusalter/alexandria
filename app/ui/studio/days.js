@@ -168,7 +168,7 @@ export function makeDays(o) {
 
   function shut() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
   const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: () => shut() });
-  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); if (!getCachedSourcesIndex()) loadSourcesIndex(api).then((idx) => { if (idx && open && data) { fill(data.days[on]?.day); choose(on); } }); }
+  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && open && data) { fill(data.days[on]?.day); choose(on); } }); }
   function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(); }
   return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { reg.destroy(); open = false; cancelAnimationFrame(going); el.remove(); } };
 }
