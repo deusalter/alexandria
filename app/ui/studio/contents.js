@@ -259,20 +259,25 @@ export function makeContents(o) {
   function send(t, r) {
     const oldState = st(), at = was ? was.sel.main.head : -1;
     const oldPlacePos = was?.place ? (() => { const ps = sectionOf(oldState, was.place.kind, was.place.n); return ps ? Math.min(ps.end, ps.pos + was.place.at) : -1; })() : -1;
+    // A scene or a heading that comes to stand in another chapter takes along what stands in it. A chapter keeps its number, and so its places.
+    const one = t.goes ? null : r.heading != null ? headings(oldState, section(oldState, r.i))[r.heading] : r.scene != null ? scenes(oldState, section(oldState, r.i))[r.scene] : null;
     mark(r.key);
     view.dispatch({ ...t, scrollIntoView: false });
-    if (was && t.goes) {
-      const now = at >= 0 ? t.goes(at) : null;
+    const goes = t.goes || (one && ((pos) => (pos >= one.from && pos <= one.to ? st().selection.main.head + pos - one.from : null)));
+    if (was && goes) {
+      const now = at >= 0 ? goes(at) : null;
       if (now != null) {
         const clamped = Math.min(now, st().doc.length), ns = section(st(), indexAt(st(), clamped));
         was.sel = EditorSelection.single(clamped);
         if (ns) was.selRef = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos) };
       }
-      const nextPlace = oldPlacePos >= 0 ? t.goes(oldPlacePos) : null;
+      const nextPlace = oldPlacePos >= 0 ? goes(oldPlacePos) : null;
       if (nextPlace != null) {
         const clamped = Math.min(nextPlace, st().doc.length), ns = section(st(), indexAt(st(), clamped));
         if (ns) was.place = { kind: ns.kind, n: ns.n, at: Math.max(0, clamped - ns.pos), off: was.place.off };
       }
+      // The caret went along and the lines that stood round it did not: Esc leads to the caret.
+      if (now != null && now !== at && (nextPlace == null || nextPlace - now !== oldPlacePos - at)) was.place = null;
     }
     mark();
   }
