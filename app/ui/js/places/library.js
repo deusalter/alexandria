@@ -514,7 +514,7 @@ export function mount(main, r, app) {
     flapLock: sameShelf && initialChosen && restoredFlapLock?.theme === state.theme ? restoredFlapLock : null,
     still: true,
     unseen: cameFromBook ? null : unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id, { keepStillPress = false } = {}) {
+    select(id, { keepStillPress = false, keepView = false } = {}) {
       if (!A.get(id)) return;
       if (!keepStillPress) clearStillPress();
       if (id !== named) unname();
@@ -523,7 +523,9 @@ export function mount(main, r, app) {
       ctx.selected = id;
       ctx.cursor = id;
       store.set('libSel', id);
+      ctx.keepView = keepView;
       draw();
+      ctx.keepView = false;
       const w = A.get(id);
       if (openedSame && shelf.contains(document.activeElement)) announce(`${w.title || w.id}, chosen.`);
       else if (other) told(w.title || w.id, linesOf(w).by);
@@ -585,16 +587,16 @@ export function mount(main, r, app) {
     },
     press(id, e) {
       if (!A.get(id)) return;
-      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { clearStillPress(); ctx.select(id); return; }
+      const wasClosed = !ctx.selected;
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { clearStillPress(); ctx.select(id, { keepView: !wasClosed }); return; }
       if (e && e.detail >= 2) { clearStillPress(); ctx.open(id); return; }
       if (ctx.selected === id) {
         clearStillPress();
         ctx.open(id);
         return;
       }
-      const wasClosed = !ctx.selected;
       if (wasClosed) captureFlapOpen(id);
-      ctx.select(id, { keepStillPress: true });
+      ctx.select(id, { keepStillPress: true, keepView: !wasClosed });
       if (come.flap) ctx.anchorY = null;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
         armStillPress(id, e.clientX, e.clientY);
@@ -607,7 +609,7 @@ export function mount(main, r, app) {
       const w = A.get(id);
       if (!w) return;
       e.preventDefault();
-      ctx.select(id);
+      ctx.select(id, { keepView: Boolean(ctx.selected) });
       const anchor = document.getElementById('book-' + id) || e.currentTarget;
       const items = [
         { label: openLabel(w), act: () => ctx.open(id) },

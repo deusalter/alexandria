@@ -612,13 +612,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const glide = smooth && !calm && Math.abs(to - s) < H * 1.5;
     stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(stood, H); // no empty shelf for a moment after a jump
   }
-  function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
+  function draw(first, resized, keepView = false) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const focusId = now.selected || now.cursor;
-    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = keepView ? false : (was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen);
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; pin.hidden = true; }
-    panToBook(focusId, false);
+    if (!keepView) panToBook(focusId, false);
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -627,6 +627,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (r) { fill(r); mark(); } else if (el.isConnected) draw();
   }
   el._update = c => {
+    const keepView = Boolean(c.keepView);
     const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     const focusId = c.selected || c.cursor;
     walk.sync(focusId);
@@ -634,11 +635,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (p.mode === 'case' && same && !c.alone && sizeNow() === size) {
       const r = rowByBook.get(focusId); if (r && !r.done) fill(r);
       mark();
-      bringIn(focusId, true, c.first);
+      if (!keepView) bringIn(focusId, true, c.first);
     } else if (p.mode !== 'case' && same && !c.alone && sizeNow() === size) {
       drawRow();
-      panToBook(focusId, true);
-    } else draw(); // alone: the book beside its details, which change
+      if (!keepView) panToBook(focusId, true);
+    } else draw(false, false, keepView); // alone: the book beside its details, which change
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
