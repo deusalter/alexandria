@@ -25,6 +25,7 @@ import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, pr
 import { livesOf, nameThen } from './lives.mjs';
 import { forgetRenames, isNote, leftSince, readLines, under, wasRenamed } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
+import { noteOwnAppFile } from '../sync/folder-arrival.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { closeAsThen as closeChaptersAsThen, setEntityAgentAccess, wasChapterClosed } from '../notes/privacy.mjs';
 import { bringingBack, forgettableMarks } from '../sync/removed.mjs';
@@ -2688,6 +2689,9 @@ async function restorePageVersionUnlocked(
     const nowClosed = cls.domain === 'memory' ? await closeEntryBeside(base, resolvedPath, loaded.buf) : null;
     await nowClosed?.(extractMemoryId(tryDecodeUtf8(outBuf)));
     await atomicWriteFile(siblingAbs, outBuf);
+    if (createdPath.startsWith('memory/notes/')) {
+      await noteOwnAppFile(base, createdPath.slice('memory/notes/'.length)).catch(() => {});
+    }
     // Those that say no id of their own may have another now, both of them; and the rules learn the files.
     for (const p of [createdPath, resolvedPath]) await nowClosed?.(await idOfEntry(base, p));
     return {
@@ -2736,6 +2740,9 @@ async function restorePageVersionUnlocked(
   });
   if (/^manuscripts\/[^/]+\/manuscript\.json$/i.test(resolvedPath)) await (await import('./restore-privacy.mjs')).withChaptersClosed(base, resolvedPath, back, put);
   else await put();
+  if (resolvedPath.startsWith('memory/notes/')) {
+    await noteOwnAppFile(base, resolvedPath.slice('memory/notes/'.length)).catch(() => {});
+  }
   if (!currentBuf) await isThereAgain(base, itsPath, loaded.meta.at, { to: resolvedPath, as: (asked.page.names && nameThen(asked.page.names, loaded.meta.at)) || itsPath });
   if (page.chapter && !page.chapter.now) {
     try {
