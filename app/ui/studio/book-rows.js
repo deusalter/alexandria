@@ -17,6 +17,23 @@ const gapOf = (count, width) => Math.min(count > 24 ? 5 : count > 12 ? 8 : 12, c
 // The narrowest a chapter is drawn: less than two pixels only where there are more chapters than room.
 const leastOf = (count, width) => Math.min(2, (width - gapOf(count, width) * (count - 1)) / (2 * count));
 const unitsOf = (chapters) => chapters.reduce((sum, c) => sum + (c.words || PLANNED), 0);
+const floorOf = (c, least) => (c.words ? least : least < 2 ? 1.5 * least : 5); // a planned chapter's is wider
+
+/** Pixels to a word at which these chapters, none narrower than it may be, take up no more than `room`. */
+function fitOf(chapters, room, least) {
+  let k = room / unitsOf(chapters);
+  for (;;) {
+    let held = 0, free = 0;
+    for (const c of chapters) {
+      const units = c.words || PLANNED;
+      if (units * k < floorOf(c, least)) held += floorOf(c, least);
+      else free += units;
+    }
+    const next = free ? (room - held) / free : k;
+    if (next >= k - 1e-9) return k;
+    k = next;
+  }
+}
 export const chapterName = (c, i) => `${i + 1} · ${c.title?.trim() || `Chapter ${i + 1}`}`;
 
 /**
@@ -35,7 +52,7 @@ export function bookRows({ api, rows, scroller }) {
     for (const { work } of rows) {
       const chs = work.gatherings || [];
       if (!chs.length) continue;
-      k = Math.min(k, (width - gapOf(chs.length, width) * (chs.length - 1) - leastOf(chs.length, width) * chs.length) / unitsOf(chs));
+      k = Math.min(k, fitOf(chs, width - gapOf(chs.length, width) * (chs.length - 1), leastOf(chs.length, width)));
     }
     return k;
   }
@@ -44,7 +61,7 @@ export function bookRows({ api, rows, scroller }) {
     const chs = work.gatherings || [], gap = gapOf(chs.length, width), least = leastOf(chs.length, width);
     let x = 0;
     return chs.map((c) => {
-      const cw = c.words ? least + c.words * k : Math.max(2.5 * least, Math.min(48, PLANNED * k));
+      const cw = Math.max(floorOf(c, least), c.words ? c.words * k : Math.min(48, PLANNED * k));
       const box = { chapter: c, x, cw, gap };
       x += cw + gap;
       return box;
