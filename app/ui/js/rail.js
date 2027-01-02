@@ -8,14 +8,13 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingIndexAt, headingsOf } from './found-headings.js';
+import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
-import { createBookPageModel } from './places/book-pages-count.js';
 import { readLegend } from './places/graph.js';
 import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
@@ -1370,7 +1369,8 @@ function drawReaderRail(host, seq) {
         : headingIndexAt(work, savedPlace || { textId: activeTextId });
       for (let i = 0; i < found.length; i++) {
         const hd = found[i];
-        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac })
+          || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
         const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
         list.append(h('a', {
@@ -1398,7 +1398,10 @@ function drawReaderRail(host, seq) {
     } else {
       const usePrint = Boolean(store.get('printPages.' + work.id, false));
       const livePages = state.place?.work === work.id && typeof state.place?.pageLabelFor === 'function' ? state.place.pageLabelFor : null;
-      const pageModel = !livePages && chapters.length > 1 ? createBookPageModel(work) : null;
+      const makeModel = !livePages && chapters.length > 1
+        ? loadBookPageModel(() => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); })
+        : null;
+      const pageModel = makeModel ? makeModel(work) : null;
       for (const c of chapters) {
         const label = c.title || c.label || c.id;
         const on = c.id === activeTextId;

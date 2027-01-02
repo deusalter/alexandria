@@ -16,7 +16,7 @@ import { capitals, runs } from '../script.js';
 import { leaveShelf, movedOn } from '../shelf-plan.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { slot } from '../themes.js';
+import { coming, slot } from '../themes.js';
 import { partSheet } from '../loader.js';
 import { scale, textZoom } from '../scale.js';
 
@@ -209,7 +209,13 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
-  slot('shelf', shelf, ctx, plainShelf);
+  const waitShelf = coming('shelf');
+  if (waitShelf) {
+    const theme = state.theme;
+    waitShelf.then(() => { if (shelf.isConnected && state.theme === theme) { slot('shelf', shelf, ctx, plainShelf); hold(); } }, () => { if (shelf.isConnected && state.theme === theme) { plainShelf(shelf, ctx); hold(); } });
+  } else {
+    slot('shelf', shelf, ctx, plainShelf);
+  }
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
