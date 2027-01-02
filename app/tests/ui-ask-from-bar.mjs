@@ -208,7 +208,8 @@ try {
       { label: '1920 Proof night facing', w: 1920, h: 1080, theme: 'proof', light: 'night', full: false, expectMargin: false },
       { label: '1920 Mordant day facing Full', w: 1920, h: 1080, theme: 'mordant', light: 'day', full: true, expectMargin: false },
       { label: '1920 Legenda night facing', w: 1920, h: 1080, theme: 'legenda', light: 'night', full: false, expectMargin: false },
-      { label: '2560 Proof night facing', w: 2560, h: 1440, theme: 'proof', light: 'night', full: false, expectMargin: true },
+      { label: '2560x1440 Proof night facing', w: 2560, h: 1440, theme: 'proof', light: 'night', full: false, expectMargin: false },
+      { label: '2560x1080 Proof night facing', w: 2560, h: 1080, theme: 'proof', light: 'night', full: false, expectMargin: true },
     ]) {
       await openReader({ ...c, mode: 'facing' });
       const before = await snapBook();

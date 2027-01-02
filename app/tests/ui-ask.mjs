@@ -914,7 +914,7 @@ try {
   });
 
   await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
-    await page.locator('.margin.left .gloss').first().click();
+    await page.locator('.margin.left .gloss', { hasText: 'Forget the long chapters' }).first().click();
     await slip.waitFor();
     // It hangs down below the last words of its chapter. The next one leaves it room, however often the margin is laid out.
     for (let i = 0; i < 2; i++) {
