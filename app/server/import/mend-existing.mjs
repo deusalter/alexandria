@@ -13,10 +13,16 @@ import {
 import { notifyArchiveChanged } from '../archive.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../check/files.mjs';
 import { computeSourceHash, withWorkLock } from './common.mjs';
-import { mendScanFaultsInBook } from './mend-scan.mjs';
-import { mendBrokenWordsInBook } from './mend-words.mjs';
-import { wordsOfBook } from './same-words.mjs';
-import { replayFurtherOnChapter, replayOffsetOnChapter, replaySpanOnChapter } from './mend-places.mjs';
+import { mendScanFaultsInBookAsync } from './mend-scan.mjs';
+import { buildBookVocabularyAsync, mendBrokenWordsInBookAsync } from './mend-words.mjs';
+import {
+  buildChapterReplay,
+  mapSpanByDiff,
+  replayFurtherOnChapter,
+  replayOffsetOnChapter,
+  replaySpanOnChapter,
+  reverseNoteOnChapter,
+} from './mend-places.mjs';
 import {
   editJsonlLines,
   makeProposalPlacer,
@@ -455,6 +461,17 @@ function makeNotePlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, un
       ops: chOps,
     };
     if (!ctx.oldBlocksById || !ctx.newBlocksById) return { unchanged: true };
+    // Paragraph-level note without quoted words: keep on its block, or follow the block if joined into an earlier paragraph.
+    if (typeof obj.quote !== 'string' || !obj.quote.trim()) {
+      const mapped = replayOffsetOnChapter(target, 0, ctx);
+      if (!mapped) return null;
+      if (mapped.block === target) return { unchanged: true };
+      const nextObj = { ...obj };
+      if (obj.target) nextObj.target = mapped.block;
+      if (obj.block) nextObj.block = mapped.block;
+      nextObj.was = obj.was || { textId: obj.textId || chId, target };
+      return { obj: nextObj };
+    }
     const placed = Array.isArray(obj.further) && obj.further.length
       ? replayFurtherOnChapter(obj, ctx)
       : replaySpanOnChapter(target, obj.start, obj.end, obj.quote, {
@@ -543,7 +560,12 @@ function applyMetaMerge(curMeta, metaChanges) {
     ...curMeta,
     ...(nextToc ? { toc: nextToc } : {}),
     ...(Object.keys(nextMoved).length ? { moved: nextMoved } : {}),
-    scanMended: { count: metaChanges.count, version: metaChanges.version, planHash: metaChanges.planHash },
+    scanMended: {
+      count: metaChanges.count,
+      ...(Number.isInteger(metaChanges.brokenWords) ? { brokenWords: metaChanges.brokenWords } : {}),
+      version: metaChanges.version,
+      planHash: metaChanges.planHash,
+    },
   };
   delete out.scanMendedDeclined;
   return out;
@@ -852,8 +874,14 @@ export async function recoverPendingMends(archiveDir, { onBeforeStep = null } = 
         await finishPlannedMend(base, ent.name, bookDir, livePlan, backup, { onBeforeStep });
       } else {
         const activeJournal = livePlan || liveLegacy;
-        await applyBackupRestore(base, ent.name, bookDir, backup, { markDeclined: activeJournal.phase === 'undo' });
+        const isUndo = activeJournal.phase === 'undo';
+        await applyBackupRestore(base, ent.name, bookDir, backup, {
+          markDeclined: isUndo,
+          undoPlan: isUndo ? activeJournal : null,
+          onBeforeStep,
+        });
         await fs.rm(livePlan ? planPath : legacyPath, { force: true });
+        if (isUndo) await fs.rm(backupPath, { force: true }).catch(() => {});
       }
       recovered++;
     });
@@ -864,49 +892,163 @@ export async function recoverPendingMends(archiveDir, { onBeforeStep = null } = 
 const anchorKeys = ['target', 'block', 'start', 'end', 'quote', 'to', 'until', 'further', 'was'];
 const conflict = () => Object.assign(new Error('A mark or chapter changed. The book was left alone.'), { statusCode: 409 });
 
-// Keep later annotations and edits to their commentary. Restore only the old
-// coordinates of unchanged marks. New selections must be unique in the old text.
-function undoNotes(current, backup) {
+function noteMatchesBlocks(n, blocksById) {
+  if (!blocksById || typeof n?.quote !== 'string' || !n.quote.trim()) return false;
+  const target = n.target || n.block;
+  if (!target) return false;
+  const chId = target.split(':')[0];
+  if (Array.isArray(n.further) && n.further.length) {
+    const parts = ranges({ ...n, target, textId: n.textId || chId });
+    return Boolean(parts && parts.every((p) => blocksById.get(p.block)?.text?.slice(p.start, p.end) === p.quote));
+  }
+  if (typeof n.to === 'string' && Number.isInteger(n.start) && Number.isInteger(n.until)) {
+    const a = blocksById.get(target)?.text;
+    const b = blocksById.get(n.to)?.text;
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    return n.start >= 0 && n.start <= a.length && n.until >= 0 && n.until <= b.length
+      && n.quote.startsWith(a.slice(n.start)) && n.quote.endsWith(b.slice(0, n.until));
+  }
+  const blk = blocksById.get(target);
+  return Boolean(blk && Number.isInteger(n.start) && Number.isInteger(n.end) && blk.text.slice(n.start, n.end) === n.quote);
+}
+
+/**
+ * Carry all annotations back to the pre-mend book without losing a single mark or word:
+ * - Pre-mend marks whose anchor still matches the mended anchor restore their exact prior coordinates (keeping note edits).
+ * - Marks in untouched paragraphs stay exactly as they are.
+ * - Marks in changed paragraphs are carried back by their exact position in the text, not by searching for words.
+ * - Only when placing an inline span is genuinely impossible is that one mark kept as a note on its paragraph with its words.
+ */
+function undoNotes(current, backup, { chaptersAfterByFile = null } = {}) {
   if (!current || current === backup.notesRawBefore) return current;
-  if (current === backup.notesAfter) return backup.notesRawBefore ?? current;
-  const byId = raw => new Map((raw || '').split('\n').filter(Boolean).map(line => {
-    const note = JSON.parse(line);
-    return [note.id, note];
+  if (backup.notesAfter !== null && backup.notesAfter !== undefined && current === backup.notesAfter) {
+    return backup.notesRawBefore ?? current;
+  }
+  const byId = (raw) => new Map((raw || '').split('\n').filter(Boolean).flatMap((line) => {
+    try { const note = JSON.parse(line); return note?.id ? [[note.id, note]] : []; } catch { return []; }
   }));
-  const before = byId(backup.notesRawBefore), after = byId(backup.notesAfter);
-  const chapters = new Map(Object.values(backup.chaptersBefore).map(raw => {
-    const ch = JSON.parse(raw);
-    return [ch.id, ch.blocks.map(b => ({ id: b.id, textId: ch.id, words: b.text || '' }))];
-  }));
-  return current.split('\n').map(line => {
+  const before = byId(backup.notesRawBefore);
+  const after = byId(backup.notesAfter);
+
+  const chapterCtx = new Map();
+  for (const [filename, raw] of Object.entries(backup.chaptersBefore || {})) {
+    const oldCh = JSON.parse(raw);
+    const oldBlocksById = new Map((oldCh.blocks || []).map((b) => [b.id, b]));
+    const oldFootnotes = new Map((oldCh.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')]));
+    const ops = backup.opsByChapter?.[oldCh.id] || null;
+    const replay = ops ? buildChapterReplay(oldBlocksById, ops) : null;
+    const afterRaw = chaptersAfterByFile?.[filename] || null;
+    const afterCh = afterRaw ? JSON.parse(afterRaw) : null;
+    const newBlocksById = replay?.newBlocksById
+      || (afterCh ? new Map((afterCh.blocks || []).map((b) => [b.id, b])) : null);
+    const fnAfterMap = backup.footnotesAfter?.[oldCh.id]
+      ? new Map(Object.entries(backup.footnotesAfter[oldCh.id]))
+      : (afterCh ? new Map((afterCh.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')])) : oldFootnotes);
+    chapterCtx.set(oldCh.id, {
+      oldBlocksById,
+      newBlocksById,
+      steps: replay?.steps || null,
+      oldFootnotes,
+      newFootnotes: fnAfterMap,
+    });
+  }
+
+  const keepAsParagraphNote = (n) => {
+    delete n.start;
+    delete n.end;
+    delete n.to;
+    delete n.until;
+    delete n.further;
+    delete n.was;
+    if (n.kind === 'mark' && !n.note) n.kind = 'note';
+    return JSON.stringify(n);
+  };
+
+  return current.split('\n').map((line) => {
     if (!line.trim()) return line;
-    const n = JSON.parse(line), prev = before.get(n.id), moved = after.get(n.id);
-    const id = n.target || n.block, parts = chapters.get(id?.split(':')[0]);
-    if (!parts) return line;
-    if (prev && moved && anchorKeys.every(k => JSON.stringify(n[k]) === JSON.stringify(moved[k]))) {
+    let n;
+    try { n = JSON.parse(line); } catch { return line; }
+    const key = n.target ? 'target' : 'block';
+    const id = n[key];
+    const chId = typeof id === 'string' && id.includes(':') ? id.split(':')[0] : null;
+    const ctx = chId ? chapterCtx.get(chId) : null;
+    if (!ctx) return line;
+
+    const prev = n.id ? before.get(n.id) : null;
+    const moved = n.id ? after.get(n.id) : null;
+    if (prev && moved && anchorKeys.every((k) => JSON.stringify(n[k]) === JSON.stringify(moved[k]))) {
       for (const k of anchorKeys) {
         if (k in prev) n[k] = prev[k];
         else delete n[k];
       }
-    } else {
-      if (!n.quote || n.to || n.further) throw conflict();
-      const index = wordsOfBook(parts);
-      if (!index.once(n.quote)) throw conflict();
-      const hit = index.find(n.quote, id);
-      if (!hit || hit.why || !hit.target) throw conflict();
-      n[n.target ? 'target' : 'block'] = hit.target;
-      n.start = hit.start; n.end = hit.end; n.quote = hit.quote;
+      return JSON.stringify(n);
     }
-    return JSON.stringify(n);
+    if (prev && anchorKeys.every((k) => JSON.stringify(n[k]) === JSON.stringify(prev[k]))) {
+      return line;
+    }
+
+    // Footnote marks/notes.
+    if (/:fn\d+$/.test(id)) {
+      const oldText = ctx.oldFootnotes.get(id);
+      const newText = ctx.newFootnotes.get(id);
+      if (typeof oldText !== 'string' || oldText === newText) return line;
+      if (typeof n.quote !== 'string' || !n.quote.trim()) return line;
+      if (Number.isInteger(n.start) && Number.isInteger(n.end)) {
+        if (oldText.slice(n.start, n.end) === n.quote && newText?.slice(n.start, n.end) !== n.quote) return line;
+        if (typeof newText === 'string') {
+          const mapped = mapSpanByDiff(newText, oldText, n.start, n.end);
+          if (mapped) {
+            n.start = mapped.start;
+            n.end = mapped.end;
+            n.quote = mapped.quote;
+            delete n.was;
+            return JSON.stringify(n);
+          }
+        }
+      }
+      return keepAsParagraphNote(n);
+    }
+
+    // Paragraph-level notes without quoted words or inline offsets stay on their paragraph.
+    const hasInlineOffsets = Number.isInteger(n.start) && Number.isInteger(n.end);
+    if ((typeof n.quote !== 'string' || !n.quote.trim()) && !hasInlineOffsets) return line;
+
+    // Idempotency on crash recovery: if a post-mend mark was already carried back to old coordinates, leave it alone.
+    if (ctx.newBlocksById && noteMatchesBlocks(n, ctx.oldBlocksById) && !noteMatchesBlocks(n, ctx.newBlocksById)) {
+      return line;
+    }
+
+    const res = reverseNoteOnChapter(n, ctx);
+    if (res?.unchanged) return line;
+    if (res?.placed) {
+      const p = res.placed;
+      n[p.key] = p.target;
+      if (p.textId && !n.textId) n.textId = p.textId;
+      n.start = p.start;
+      n.end = p.end;
+      n.quote = p.quote;
+      if (p.clearTo) { delete n.to; delete n.until; }
+      else if (p.to) { n.to = p.to; n.until = p.until; }
+      if (p.clearFurther) delete n.further;
+      else if (p.further) n.further = p.further;
+      delete n.was;
+      return JSON.stringify(n);
+    }
+    return keepAsParagraphNote(n);
   }).join('\n');
 }
 
-async function applyBackupRestore(archiveDir, workId, bookDir, backup, { markDeclined = true } = {}) {
+async function applyBackupRestore(archiveDir, workId, bookDir, backup, { markDeclined = true, undoPlan = null, chaptersAfterByFile = null, onBeforeStep = null } = {}) {
   if (backup.workId !== workId || backup.version !== CACHE_VERSION) throw new Error('The backup does not match this book.');
   const textDir = path.join(bookDir, 'text');
   for (const [filename, rawText] of Object.entries(backup.chaptersBefore || {})) {
     if (path.basename(filename) !== filename || !filename.endsWith('.json')) throw new Error('Invalid chapter.');
-    await withLockRetry(() => atomicWriteFile(safeResolve(textDir, filename), rawText, 'utf8'));
+    const abs = safeResolve(textDir, filename);
+    const cur = await readTextOrNull(abs);
+    if (cur !== rawText) {
+      if (onBeforeStep) await onBeforeStep(`undo:chapter:${filename}`);
+      await withLockRetry(() => atomicWriteFile(abs, rawText, 'utf8'));
+    }
   }
 
   const metaPath = path.join(bookDir, 'meta.json');
@@ -915,13 +1057,27 @@ async function applyBackupRestore(archiveDir, workId, bookDir, backup, { markDec
   delete restoredMeta.scanMended;
   if (markDeclined) restoredMeta.scanMendedDeclined = true;
   if (!backup.metaBefore?.moved) delete restoredMeta.moved;
-  await withLockRetry(() => atomicWriteJson(metaPath, restoredMeta));
+  if (JSON.stringify(curMeta) !== JSON.stringify(restoredMeta)) {
+    if (onBeforeStep) await onBeforeStep('undo:meta');
+    await withLockRetry(() => atomicWriteJson(metaPath, restoredMeta));
+  }
 
   const notesPath = safeResolve(archiveDir, 'notes', workId + '.jsonl');
   await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
     const current = await readTextOrNull(notesPath);
-    const restored = undoNotes(current, backup);
-    if (current !== restored) await withLockRetry(() => atomicWriteFile(notesPath, restored, 'utf8'));
+    if (current === null) return;
+    const curHash = computeSourceHash(current);
+    if (undoPlan?.notesAfterHash && curHash === undoPlan.notesAfterHash) return;
+    let restored;
+    if (undoPlan?.notesBeforeHash && curHash === undoPlan.notesBeforeHash && typeof undoPlan.notesRestoredRaw === 'string') {
+      restored = undoPlan.notesRestoredRaw;
+    } else {
+      restored = undoNotes(current, backup, { chaptersAfterByFile });
+    }
+    if (current !== restored) {
+      if (onBeforeStep) await onBeforeStep('undo:notes');
+      await withLockRetry(() => atomicWriteFile(notesPath, restored, 'utf8'));
+    }
   });
 
   if (backup.wordsLines && Object.keys(backup.wordsLines).length) {
@@ -1092,7 +1248,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         if (opsByChapter.has(chId)) {
           const ch = builtTexts.find((t) => t.data.id === chId)?.data;
           const fn = ch?.footnotes?.find((f) => f.id === target);
-          if (!fn || !(fn.paragraphs || []).join('\n').includes(obj.quote)) {
+          if (!fn || (typeof obj.quote === 'string' && obj.quote.trim() && !(fn.paragraphs || []).join('\n').includes(obj.quote))) {
             unplaceableChapters.add(chId);
             notesNotPlaceable++;
           }
@@ -1140,7 +1296,9 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     // Roll back any chapter that had even one unplaceable mark or reference.
     const changedChapters = [];
     const safeOpsByChapter = {};
+    const safeFootnotesAfter = {};
     let safeMendCount = 0;
+    let safeBrokenWords = 0;
     const safeMergedMap = new Map(); // fromId -> final intoId
     for (let i = 0; i < origFiles.length; i++) {
       const chId = origFiles[i].data.id;
@@ -1149,14 +1307,21 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         continue;
       }
       const chOps = opsByChapter.get(chId) || [];
+      const extraBw = report.extraBrokenWords?.get(chId) || 0;
       const newRaw = JSON.stringify(builtTexts[i].data, null, 2) + '\n';
-      if (newRaw !== origFiles[i].raw && chOps.length > 0) {
+      if (newRaw !== origFiles[i].raw && (chOps.length > 0 || extraBw > 0)) {
         changedChapters.push({ filename: origFiles[i].filename, chId, oldRaw: origFiles[i].raw, newRaw, chars: builtTexts[i].data.chars });
         safeOpsByChapter[chId] = chOps;
+        if (JSON.stringify(origFiles[i].data.footnotes || []) !== JSON.stringify(builtTexts[i].data.footnotes || [])) {
+          safeFootnotesAfter[chId] = Object.fromEntries((builtTexts[i].data.footnotes || []).map((f) => [f.id, (f.paragraphs || []).join('\n')]));
+        }
         for (const op of chOps) {
           safeMendCount += op.type === 'edit' ? op.edits.length : 1;
+          if (op.brokenWords) safeBrokenWords += op.brokenWords;
           if (op.type === 'merge') safeMergedMap.set(op.fromId, op.intoId);
         }
+        safeBrokenWords += extraBw;
+        if (chOps.length === 0 && extraBw > 0) safeMendCount += extraBw;
       }
     }
     for (const [k, v] of safeMergedMap) {
@@ -1167,7 +1332,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
 
     if (!changedChapters.length) {
       const whySkipped = notesNotPlaceable ? 'unplaceable' : refs.protectedChapters.size ? 'referenced' : 'clean';
-      return { status: 'skipped', why: whySkipped, count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable };
+      return { status: 'skipped', why: whySkipped, count: 0, brokenWords: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable };
     }
 
     const safeNoteLines = refs.notesRaw !== null ? refs.notesRaw.split('\n') : null;
@@ -1180,7 +1345,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       }
     }
 
-    const result = { status: 'mended', count: safeMendCount, chaptersMended: changedChapters.length, notesMoved, notesNotPlaceable };
+    const result = { status: 'mended', count: safeMendCount, brokenWords: safeBrokenWords, chaptersMended: changedChapters.length, notesMoved, notesNotPlaceable };
     if (dryRun) return result;
 
     // Privacy closure: if either half of a joined paragraph is closed, the surviving joined paragraph MUST be closed.
@@ -1197,7 +1362,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const planHash = computeSourceHash(JSON.stringify(chapterHashes));
     const movedObj = Object.fromEntries([...safeMergedMap].sort(([a], [b]) => a.localeCompare(b)));
     const tocCharsObj = Object.fromEntries(changedChapters.map((c) => [c.chId, c.chars]));
-    const metaChanges = { count: safeMendCount, version: CACHE_VERSION, planHash, moved: movedObj, tocChars: tocCharsObj };
+    const metaChanges = { count: safeMendCount, brokenWords: safeBrokenWords, version: CACHE_VERSION, planHash, moved: movedObj, tocChars: tocCharsObj };
     const nextMeta = applyMetaMerge(meta, metaChanges);
     const nextMetaRaw = JSON.stringify(nextMeta, null, 2) + '\n';
 
@@ -1253,6 +1418,8 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       },
       chaptersBefore: Object.fromEntries(changedChapters.map((c) => [c.filename, c.oldRaw])),
       chapterHashes,
+      opsByChapter: safeOpsByChapter,
+      ...(Object.keys(safeFootnotesAfter).length ? { footnotesAfter: safeFootnotesAfter } : {}),
       notesRawBefore: refs.notesRaw,
       notesAfter: notesAfterRaw,
       ...(wordsEdit.changed ? { wordsLines: wordsEdit.changedLines } : {}),
@@ -1373,7 +1540,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
 }
 
 /** One Step back ("As it was"): restores exact prior chapters, metadata, notes, and places from `as-it-was.json.gz`. */
-export async function restoreBookAsItWas(archiveDir, workId) {
+export async function restoreBookAsItWas(archiveDir, workId, { onBeforeStep = null } = {}) {
   const base = path.resolve(archiveDir);
   const booksRoot = safeResolve(base, 'books');
   const bookDir = safeResolve(booksRoot, String(workId || ''));
@@ -1393,13 +1560,34 @@ export async function restoreBookAsItWas(archiveDir, workId) {
       ? meta?.scanMended?.planHash === backup.planHash
       : meta?.scanMended?.at === backup.at;
     if (!meta?.scanMended || !matches || backup.workId !== workId) throw conflict();
+    const chaptersAfterByFile = {};
     for (const [name, hash] of Object.entries(backup.chapterHashes)) {
       const raw = await readTextOrNull(safeResolve(bookDir, 'text', name));
       if (raw === null || computeSourceHash(raw) !== hash) throw conflict();
+      chaptersAfterByFile[name] = raw;
     }
-    undoNotes(await readTextOrNull(safeResolve(base, 'notes', workId + '.jsonl')), backup);
-    await atomicWriteJson(planPath, { phase: 'undo', workId });
-    await applyBackupRestore(base, workId, bookDir, backup, { markDeclined: true });
+    const notesPath = safeResolve(base, 'notes', workId + '.jsonl');
+    const notesBeforeUndo = await readTextOrNull(notesPath);
+    const notesRestoredRaw = undoNotes(notesBeforeUndo, backup, { chaptersAfterByFile });
+    const undoPlan = {
+      phase: 'undo',
+      workId,
+      ...(notesBeforeUndo !== null && notesBeforeUndo !== notesRestoredRaw
+        ? {
+            notesBeforeHash: computeSourceHash(notesBeforeUndo),
+            notesAfterHash: computeSourceHash(notesRestoredRaw),
+            notesRestoredRaw,
+          }
+        : {}),
+    };
+    await atomicWriteJson(planPath, undoPlan);
+    await applyBackupRestore(base, workId, bookDir, backup, {
+      markDeclined: true,
+      undoPlan,
+      chaptersAfterByFile,
+      onBeforeStep,
+    });
+    if (onBeforeStep) await onBeforeStep('undo:remove-plan');
     await fs.rm(planPath, { force: true });
     await fs.rm(backupPath, { force: true }).catch(() => {});
     await notifyArchiveChanged(base, [

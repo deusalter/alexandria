@@ -427,20 +427,30 @@ function findInlineMathSpans(text) {
 }
 
 /**
- * Mend broken words and stray scan spaces inside a single prose string, returning
- * `{ text, edits, count, mapOffset }`.
+ * Whether a single plain-text line uses runs of spaces or tabs to lay out columns
+ * (e.g. `"Mary      12      Leeds"`, `"Chapter I     14"`), as opposed to an accidental double space in prose.
  */
-export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, bookHyphenated, dict, lineHyphenAt = null, protectedRanges = null }) {
-  if (!text || typeof text !== 'string') return { text: text || '', edits: [], count: 0, mapOffset: (p) => p };
+export function hasColumnSpaces(line) {
+  if (!line || typeof line !== 'string') return false;
+  return /\S(?: {3,}|\t)\S/.test(line);
+}
+
+/**
+ * Mend broken words and stray scan spaces inside a single prose string, returning
+ * `{ text, edits, count, brokenWords, mapOffset }`.
+ */
+export function mendBlockText(text, { isEnglish, keepPunctSpace, keepColumnSpaces = false, bookWords, bookHyphenated, dict, lineHyphenAt = null, protectedRanges = null }) {
+  if (!text || typeof text !== 'string') return { text: text || '', edits: [], count: 0, brokenWords: 0, mapOffset: (p) => p };
 
   const edits = [];
+  let brokenWords = 0;
   let covered = []; // sorted, non-overlapping [start, end] of already-queued edits
   const mathSpans = findInlineMathSpans(text);
   const blockedSpans = protectedRanges?.length
     ? (mathSpans ? mergeSortedSpans(protectedRanges.slice().sort((a, b) => a[0] - b[0]), mathSpans) : protectedRanges.slice().sort((a, b) => a[0] - b[0]))
     : mathSpans;
 
-  const runPass = (collect) => {
+  const runPass = (collect, { isBrokenWord = false } = {}) => {
     const overlaps = makeSpanChecker(covered);
     const protectedCheck = blockedSpans ? makeSpanChecker(blockedSpans) : null;
     const added = [];
@@ -450,6 +460,7 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
       lastEnd = end;
       added.push([start, end]);
       edits.push({ start, end, replace });
+      if (isBrokenWord) brokenWords++;
     };
     collect(pushEdit);
     if (added.length) covered = mergeSortedSpans(covered, added);
@@ -477,7 +488,7 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
         if (action === 'join') pushEdit(sepStart, sepEnd, '');
         else if (action === 'hyphen') pushEdit(sepStart, sepEnd, '-');
       }
-    });
+    }, { isBrokenWord: true });
   }
 
   // 2. Hyphen + space inside a line (never `-- `, never ` - `, allows second half of a compound like `to-mor- row`).
@@ -507,12 +518,26 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
         if (action === 'join') pushEdit(sepStart, sepEnd, '');
         else if (action === 'hyphen') pushEdit(sepStart, sepEnd, '-');
       }
-    });
+    }, { isBrokenWord: true });
   }
 
-  // 3. Double/multiple horizontal spaces in prose.
+  // 3. Double/multiple horizontal spaces in prose (keep runs of spaces used as columns in txt books).
   if (text.includes('  ') || text.includes('\t')) {
     runPass((pushEdit) => {
+      if (keepColumnSpaces) {
+        let offset = 0;
+        for (const line of text.split('\n')) {
+          if (!hasColumnSpaces(line)) {
+            const re = /[ \t]{2,}/g;
+            let m;
+            while ((m = re.exec(line)) !== null) {
+              pushEdit(offset + m.index, offset + m.index + m[0].length, ' ');
+            }
+          }
+          offset += line.length + 1;
+        }
+        return;
+      }
       const re = /[ \t]{2,}/g;
       let m;
       while ((m = re.exec(text)) !== null) {
@@ -546,9 +571,9 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, bookWords, book
     }
   }
 
-  if (!edits.length) return { text, edits: [], count: 0, mapOffset: (p) => p };
+  if (!edits.length) return { text, edits: [], count: 0, brokenWords: 0, mapOffset: (p) => p };
   const { text: nextText, mapOffset } = applyEdits(text, edits);
-  return { text: nextText, edits, count: edits.length, mapOffset };
+  return { text: nextText, edits, count: edits.length, brokenWords, mapOffset };
 }
 
 /** Assemble a chain of cross-block broken-word joins into `chain[0].block` in a single linear pass. */
@@ -711,9 +736,16 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
   // Plain-text importers default missing language metadata to "English"; vocabulary detection overrides that for French books.
   const bookIsFrench = isFrenchLanguage(workMeta.language) || vocab.detectedLang === 'fr';
   const bookIsEnglish = bookIsFrench ? false : (bookExplicitEn !== null ? bookExplicitEn : vocab.detectedLang === 'en');
+  const keepColumnSpaces = ['txt', 'text'].includes(String(workMeta.sourceFormat || '').toLowerCase());
 
   let totalMends = 0;
+  let totalBrokenWords = 0;
   const changedChars = new Map();
+  const addExtraBrokenWords = (chId, n) => {
+    if (!report || !n) return;
+    if (!report.extraBrokenWords) report.extraBrokenWords = new Map();
+    report.extraBrokenWords.set(chId, (report.extraBrokenWords.get(chId) || 0) + n);
+  };
 
   for (const ch of chapters) {
     if (ch.form === 'verse') continue;
@@ -738,6 +770,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         const res = mendBlockText(b.text, {
           isEnglish,
           keepPunctSpace,
+          keepColumnSpaces,
           bookWords: vocab.words,
           bookHyphenated: vocab.hyphenated,
           dict,
@@ -747,8 +780,9 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         if (res.count > 0) {
           b.text = res.text;
           remapBlockRanges(b, res.mapOffset, b.text.length);
-          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits });
+          if (report) report.ops.push({ type: 'edit', chId: ch.id, blockId: b.id, edits: res.edits, ...(res.brokenWords ? { brokenWords: res.brokenWords } : {}) });
           totalMends += res.count;
+          totalBrokenWords += res.brokenWords;
           chapChanged = true;
         }
       }
@@ -761,6 +795,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           const res = mendBlockText(pText, {
             isEnglish,
             keepPunctSpace,
+            keepColumnSpaces,
             bookWords: vocab.words,
             bookHyphenated: vocab.hyphenated,
             dict,
@@ -768,6 +803,8 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           if (res.count > 0) {
             b.paragraphs[pi] = res.text;
             totalMends += res.count;
+            totalBrokenWords += res.brokenWords;
+            addExtraBrokenWords(ch.id, res.brokenWords);
             chapChanged = true;
           }
         }
@@ -783,6 +820,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         const res = mendBlockText(pText, {
           isEnglish: chapIsEnglish,
           keepPunctSpace: chapIsFrench,
+          keepColumnSpaces,
           bookWords: vocab.words,
           bookHyphenated: vocab.hyphenated,
           dict,
@@ -792,6 +830,8 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
           fn.paragraphs[pi] = res.text;
           remapParallelRanges(fn, pi, res.mapOffset, res.text.length);
           totalMends += res.count;
+          totalBrokenWords += res.brokenWords;
+          addExtraBrokenWords(ch.id, res.brokenWords);
           chapChanged = true;
         }
       }
@@ -915,7 +955,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
             report.removed.add(skippedPageNum.id);
             report.ops.push({ type: 'remove', chId: ch.id, blockId: skippedPageNum.id });
           }
-          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: cur.id, offset: baseLen, clampPrev, joinedWord: action === 'join' });
+          report.ops.push({ type: 'merge', chId: ch.id, fromId: next.id, intoId: cur.id, offset: baseLen, clampPrev, joinedWord: action === 'join', brokenWords: 1 });
         }
         chain.push({ block: next, action, sepLen });
         oldIdToNewBlock.set(next.id, cur);
@@ -942,6 +982,7 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
         curEndsSoft = Boolean(next._endsSoftHyphen);
         i = nextIdx;
         totalMends++;
+        totalBrokenWords++;
         anyMerged = true;
         chapChanged = true;
       }
@@ -977,9 +1018,27 @@ export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
     }
   }
 
-  stripTempFlags(builtTexts);
-  if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
-    updateTocChars(workMeta.toc, changedChars);
+  return {
+    runChapter,
+    finish() {
+      stripTempFlags(builtTexts);
+      if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
+        updateTocChars(workMeta.toc, changedChars);
+      }
+      return { changed: totalMends > 0, count: totalMends, brokenWords: totalBrokenWords };
+    },
+  };
+}
+
+/**
+ * Mend broken words and stray spaces across all chapters of a newly imported work (mutating `builtTexts`
+ * and `workMeta.toc` char counts in place). Never touches poetry, plays, verse, tables, or code.
+ */
+export function mendBrokenWordsInBook(workMeta, builtTexts, options = {}) {
+  if (!Array.isArray(builtTexts) || !builtTexts.length) return { changed: false, count: 0 };
+  if (shouldSkipBook(workMeta) || !hasAnyCandidate(builtTexts)) {
+    stripTempFlags(builtTexts);
+    return { changed: false, count: 0 };
   }
   return { changed: totalMends > 0, count: totalMends };
 }
