@@ -24,10 +24,9 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
@@ -1831,7 +1830,7 @@ export class ArchiveIndex extends EventEmitter {
     if (total && this._incoming?.totalNotes) return; // the final report repeats the number copied
     this._incoming = total ? { files: done, total } : null;
     this.emit('reading', this.readingNow());
-    if (!total && this._watchDirtyPaths.size) this._scheduleWatchSync();
+    if (!total && (this._watchDirtyPaths.size || this._watchNeedsFullScan)) this._scheduleWatchSync();
   }
 
   // notes.db holds the folder view and backlinks. It may finish after the
@@ -2689,7 +2688,10 @@ export class ArchiveIndex extends EventEmitter {
     // subsequent HTTP write without its clientId.
     await this._syncQueue;
     if (this.closed) return null;
-    if (this._watchNeedsFullScan) return (this._flushingAll ||= this.sync({ clientId: null }).finally(() => { this._flushingAll = null; }));
+    if (this._watchNeedsFullScan) {
+      if (this._incoming) return null;
+      return (this._flushingAll ||= this.sync({ clientId: null }).finally(() => { this._flushingAll = null; }));
+    }
     const others = [...this._watchDirtyPaths].filter((wp) => !this._isBrought(wp));
     if (others.length < this._watchDirtyPaths.size) this._scheduleWatchSync(); // the rest is taken in by itself
     if (others.length === 0) return null;
@@ -2849,9 +2851,10 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (dirtySet && dirtySet.size > 0) {
-      if (this._coldIndexing.active && !opts.dirtyPaths) {
+      if ((this._coldIndexing.active || this._incoming) && !opts.dirtyPaths) {
         for (const p of [...dirtySet]) {
-          if (p === 'books' || p.startsWith('books/')) dirtySet.delete(p);
+          if (this._coldIndexing.active && (p === 'books' || p.startsWith('books/'))) dirtySet.delete(p);
+          if (this._incoming && (p === 'memory/notes' || p.startsWith('memory/notes/'))) dirtySet.delete(p);
         }
         if (dirtySet.size === 0) {
           return {
@@ -3176,7 +3179,7 @@ export class ArchiveIndex extends EventEmitter {
       for (const { rel: inside } of await walkLinkedNoteFiles(path.join(this.archiveDir, ...rel.split('/')))) touchedLinkedNoteRels.add(`${under}/${inside}`);
       for (const [known, row] of this._rowsUnder(rel)) if (row.kind === 'linked_note') touchedLinkedNoteRels.add(known.slice('memory/notes/'.length));
     }
-    if (scanAllLinkedNotes) {
+    if (scanAllLinkedNotes && !this._incoming) {
       const stats = await this._syncLinkedNotes(existingFiles, null);
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
@@ -3558,12 +3561,14 @@ export class ArchiveIndex extends EventEmitter {
     }
     changes.push(...this._settleEntryIds());
 
-    // 4b. Linked notes (memory/notes/**)
-    const lnSt = await this._syncLinkedNotes(existingFiles, null);
-    filesScanned += lnSt.scanned;
-    filesUpdated += lnSt.updated;
-    filesRemoved += lnSt.removed;
-    changes.push(...lnSt.changes);
+    // 4b. Linked notes (memory/notes/**) — while an import owns memory/notes/, the background worker indexes them.
+    if (!this._incoming) {
+      const lnSt = await this._syncLinkedNotes(existingFiles, null);
+      filesScanned += lnSt.scanned;
+      filesUpdated += lnSt.updated;
+      filesRemoved += lnSt.removed;
+      changes.push(...lnSt.changes);
+    }
 
     // 5. Agent memory
     for (const agentId of AGENT_IDS) {
@@ -6509,8 +6514,8 @@ export class ArchiveIndex extends EventEmitter {
             if (fn && eventType === 'change' && this._wasOnlyOpened(toPosixRel(sub ? `${sub}/${fn}` : String(fn)))) return;
             if (sub === 'memory/notes' || !fn || fn === 'privacy') this.emit('notes-or-rules');
             if (!fn) {
-              if (this._coldIndexing.active) {
-                if (sub === 'books') return;
+              if (this._coldIndexing.active || this._incoming) {
+                if (sub === 'books' && this._coldIndexing.active) return;
                 if (sub) this._watchDirtyPaths.add(sub);
               } else {
                 this._watchNeedsFullScan = true;
@@ -6567,20 +6572,21 @@ export class ArchiveIndex extends EventEmitter {
 
   _scheduleWatchSync() {
     if (this._watchTimer) clearTimeout(this._watchTimer);
+    const isIncomingNote = (wp) => Boolean(this._incoming && (wp === 'memory/notes' || wp.startsWith('memory/notes/')));
     this._watchTimer = setTimeout(() => {
       this._watchTimer = null;
       if (this.closed) return;
-      if (this._watchNeedsFullScan && this._isLeftToRequest()) {
-        this._scheduleWatchSync();
+      if (this._watchNeedsFullScan && (this._isLeftToRequest() || this._incoming)) {
+        if (!this._incoming) this._scheduleWatchSync();
         return;
       }
-      if (this._hasPendingMutations() && !this._watchNeedsFullScan) {
+      if ((this._hasPendingMutations() || this._incoming) && !this._watchNeedsFullScan) {
         // Flush any dirty watcher paths outside active mutation scopes right away so long-running
         // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
         if (this._bringing) return; // it goes on when these are in
         const readyPaths = [];
         for (const wp of [...this._watchDirtyPaths]) {
-          if (this._incoming && (wp === 'memory/notes' || wp.startsWith('memory/notes/'))) continue;
+          if (isIncomingNote(wp)) continue;
           if (readyPaths.length < BROUGHT_AT_ONCE && !this._isLeftToRequest(wp)) {
             readyPaths.push(wp);
             this._watchDirtyPaths.delete(wp);
@@ -6592,9 +6598,9 @@ export class ArchiveIndex extends EventEmitter {
             if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
           }).finally(() => {
             this._bringing = false;
-            if (!this.closed && this._watchDirtyPaths.size > 0) this._scheduleWatchSync();
+            if (!this.closed && [...this._watchDirtyPaths].some((wp) => !isIncomingNote(wp))) this._scheduleWatchSync();
           });
-        } else if (this._watchDirtyPaths.size > 0 && !this._incoming) {
+        } else if ([...this._watchDirtyPaths].some((wp) => !isIncomingNote(wp))) {
           this._scheduleWatchSync();
         }
         return;

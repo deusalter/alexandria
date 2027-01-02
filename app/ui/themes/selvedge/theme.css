@@ -982,8 +982,15 @@ html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inl
 
 /* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
 body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #rail-corner {
+html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #rail-corner {
   left: calc(var(--sv-warp-w) + 10px);
+}
+html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #head .wordmark {
+  margin: calc(40 * var(--u)) 0 0;
+  padding: 0 var(--rail-pad);
+  max-width: 100%;
+  min-height: 0;
+  line-height: 1.3;
 }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }

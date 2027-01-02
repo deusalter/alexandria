@@ -125,7 +125,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -1275,6 +1275,9 @@ html[data-nav="left"] .fd-foot > * {
 html[data-nav="left"] .rail-foot-cut {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+html[data-nav="left"] :is(.read-foot, .fd-foot, .gfoot) :focus-within {
+  transition-duration: 0ms !important;
 }
 
 /* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;
