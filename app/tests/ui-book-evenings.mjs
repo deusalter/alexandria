@@ -31,10 +31,7 @@ await t.runner.check('a twenty-second return after six evenings changes neither 
   await p.evaluate(() => { location.hash = '#reader/t-heart-of-darkness-1'; });
   await p.waitForFunction(() => AX.state.page?.flow?.active?.id === 't-heart-of-darkness-1');
   await p.waitForFunction(() => !document.querySelector('.reading-host')?.classList.contains('has-end-time'));
-  ok(await p.evaluate(() => {
-    const rt = document.querySelector('.read-foot .read-time');
-    return rt && getComputedStyle(rt).display !== 'none';
-  }), 'time left returns when leaving the end of the book');
+  await p.locator('.read-foot .read-time:visible').waitFor({ timeout: 5000 });
 });
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
   const p = await open();

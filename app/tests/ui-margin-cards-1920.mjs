@@ -99,10 +99,20 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
       const pr = plain.getBoundingClientRect();
       const twoCs = getComputedStyle(two);
       const stacked = pr.top > ir.top + 2;
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const col = document.querySelector('.book.turned.spread .column').getBoundingClientRect();
+      const leftBlocks = [...document.querySelectorAll('.book.turned.spread .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const outerMarginW = leftBlocks.length ? Math.round(Math.min(...leftBlocks.map((r) => r.left)) - host.left - 22) : 0;
+      const coversWordPage = lr.left < mid - 2;
       return {
         side: el.dataset.side,
         narrow: el.classList.contains('is-narrow'),
         width: Math.round(lr.width),
+        outerMarginW,
+        coversWordPage,
         ipaLines: [...ipa.getClientRects()].filter((q) => q.width > 1 && q.height > 1).length,
         plainLines: [...plain.getClientRects()].filter((q) => q.width > 1 && q.height > 1).length,
         ipaInCard: ir.left >= lr.left && ir.right <= lr.right + 1,
@@ -118,8 +128,14 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
       };
     });
 
-    equal(info.side, 'margin', `${theme} ${light}: dictionary opens in outer margin (${JSON.stringify(info)})`);
-    equal(info.narrow, true, `${theme} ${light}: dictionary uses narrow margin layout (${JSON.stringify(info)})`);
+    if (info.outerMarginW >= 340) {
+      equal(info.side, 'margin', `${theme} ${light}: wide margin opens dictionary in outer margin (${JSON.stringify(info)})`);
+    } else {
+      ok(['facing', 'clear'].includes(info.side), `${theme} ${light}: 1920 facing dictionary opens on facing page (${JSON.stringify(info)})`);
+      equal(info.coversWordPage, false, `${theme} ${light}: 1920 facing dictionary never covers the word's page (${JSON.stringify(info)})`);
+    }
+    equal(info.narrow, false, `${theme} ${light}: dictionary uses readable 340-420px card, never squeezed (${JSON.stringify(info)})`);
+    ok(info.width >= 336 && info.width <= 424, `${theme} ${light}: dictionary card stays 340-420px wide (${JSON.stringify(info)})`);
     equal(info.ipaLines, 1, `${theme} ${light}: IPA pronunciation stays on one unbroken line (${JSON.stringify(info)})`);
     equal(info.plainLines, 1, `${theme} ${light}: plain pronunciation stays on one unbroken line (${JSON.stringify(info)})`);
     ok(info.ipaInCard && info.plainInCard, `${theme} ${light}: pronunciations stay inside card width (${JSON.stringify(info)})`);
@@ -127,6 +143,30 @@ await check('1920x1080 margin dictionary card keeps pronunciation unbroken and s
     ok(info.twoNotCut, `${theme} ${light}: second sense is not truncated (${JSON.stringify(info)})`);
     ok(info.twoText.endsWith('obvious cause'), `${theme} ${light}: full second sense text is present`);
     ok(info.oneLeftEdge, `${theme} ${light}: head, body, and foot keep one left edge (${JSON.stringify(info)})`);
+
+    // At 2560x1080 facing pages (outer margin >= 340px), the same dictionary card stands in the outer margin off both pages.
+    if (theme === 'proof') {
+      await p.keyboard.press('Escape');
+      await p.setViewportSize({ width: 2560, height: 1080 });
+      await p.waitForSelector('.book.turned.spread');
+      const widePicked = await pickWordRect(p);
+      ok(widePicked, `${theme} ${light} 2560x1080: picked a word on left page`);
+      await p.keyboard.press('w');
+      await p.waitForSelector('.word-leaf:not([hidden]) .lw-two');
+      const wideInfo = await p.evaluate(() => {
+        const el = document.querySelector('.word-leaf:not([hidden])');
+        const lr = el.getBoundingClientRect();
+        const col = document.querySelector('.book.turned.spread .column').getBoundingClientRect();
+        const words = [...document.querySelectorAll('.book.turned.spread .column [data-block]')]
+          .flatMap((b) => [...b.getClientRects()])
+          .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
+        const coversWords = words.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+        return { side: el.dataset.side, width: Math.round(lr.width), coversWords };
+      });
+      equal(wideInfo.side, 'margin', `2560x1080 facing dictionary stands in outer margin >= 340px (${JSON.stringify(wideInfo)})`);
+      equal(wideInfo.coversWords, false, `2560x1080 outer-margin dictionary covers zero prose (${JSON.stringify(wideInfo)})`);
+      ok(wideInfo.width >= 336 && wideInfo.width <= 424, `2560x1080 outer-margin dictionary stays 340-420px wide (${JSON.stringify(wideInfo)})`);
+    }
     await p.close();
   }
 });

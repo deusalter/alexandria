@@ -218,6 +218,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 
 /* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
 .reading-host.turning { --leaf-paper: var(--leaf); overflow: clip; }
+.reading-host.turning:has(> .leaf-bed.leaf-bleed) { background: var(--leaf-paper); }
 html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
 html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
 html[data-theme][data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]).book-pages #main { left: var(--rail-w); }
@@ -404,6 +405,10 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
+.reading-host.type-shifted > :is(.page-run, .leaf-bed, .leaf-stage) { transform: translateX(var(--type-shift, 0px)); transition: transform var(--m-2, 240ms) var(--ease); }
+.reading-host.type-shifted > .page-run { transition: transform var(--m-2, 240ms) var(--ease), --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
+.reading-host.type-shifted > .ribbon { translate: var(--type-shift, 0px) 0; transition: translate var(--m-2, 240ms) var(--ease); }
+@media (prefers-reduced-motion: reduce) { .reading-host.type-shifted > :is(.page-run, .leaf-bed, .leaf-stage, .ribbon) { transition: none; } }
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .reading-host.telling > .page-run { --fade-end: calc(26 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }   /* SOFT in ui/studio/index.js keeps the line you write clear of it */
@@ -711,20 +716,33 @@ html[data-theme] .scan .book .reading-body::after { display: none; }
 /* Reading type. The open book keeps its measure while you adjust it. */
 .reading-host > .type-sheet {
   display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: flex-start; contain: layout style;
-  inset: 0 0 calc(48 * var(--u)) auto; --ov-base: initial; width: max(41%, 450px);
+  inset: 0 0 calc(48 * var(--u)) auto; --ov-base: initial; width: var(--type-w, clamp(380px, 34vw, 520px));
   max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
-  padding: 3.3% 3.3% var(--s-3); gap: var(--s-2); overflow: auto;
+  padding: var(--s-5) var(--s-5) var(--s-3); gap: var(--s-2); overflow: auto;
+}
+@media (max-height: 700px) {
+  .reading-host > .type-sheet { padding: var(--s-4) var(--s-4) var(--s-2); gap: var(--s-1); }
 }
 .reading-host > .type-sheet[hidden] { display: none; }
 .desk-beside .reading-host > .type-sheet { width: 100%; border-left: 0; }
 .reading-host.full-book > .type-sheet { top: var(--bar-h); }
 .type-sheet > * { flex: none; }
-.type-sheet > .faces { flex: 1 1 auto; min-height: calc(220 * var(--u)); }
+.type-sheet > .faces { flex: 1 1 auto; min-height: 0; overflow: visible; }
 .type-group { display: grid; grid-template-columns: calc(84 * var(--u)) minmax(0, 1fr); gap: var(--s-1) var(--s-3); align-items: start; padding-block: var(--s-2); border-top: 1px solid var(--rule); }
+.type-sheet > .type-group { grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--u)); padding-block: var(--s-2) var(--s-1); }
+.type-sheet > .type-group > .type-name { line-height: 1.25; }
 .type-group[hidden] { display: none; }
 .type-name, .type-sheet .faces-head strong { font: var(--t-3)/var(--control-h, 36px) var(--f-label); color: var(--ink-soft); }
-.type-sheet .faces-head { border-top: 1px solid var(--rule); padding-top: var(--s-2); }
-.type-dials .dial { display: grid; grid-template-columns: calc(64 * var(--u)) auto minmax(0, 1fr) auto calc(56 * var(--u)); align-items: center; column-gap: var(--s-1); }
+.type-sheet .faces-head { border-top: 1px solid var(--rule); padding-top: var(--s-2); gap: var(--s-2); }
+.type-sheet .faces-rows { flex: 1 1 auto; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding-inline-end: var(--s-3); }
+.type-sheet .faces .face-option { display: flex; flex-direction: column; align-items: stretch; gap: calc(2 * var(--u)); padding: clamp(7px, 1vh, 14px) 0; }
+.type-sheet .faces .face-option b { order: 0; width: 100%; line-height: 1.45; }
+.type-sheet .faces .face-option span { order: 1; font-family: var(--f-label); font-size: var(--t-1); line-height: 1.3; color: var(--ink-soft); }
+.type-sheet .faces .face-option[aria-pressed=true] span { color: var(--accent-ink); }
+.type-sheet .faces .face-option i { top: calc(clamp(7px, 1vh, 14px) + 0.72em); }
+.type-sheet .type-dials, .type-sheet .type-choices { --control-h: calc(30 * var(--u)); }
+.type-sheet .type-choices .type-group { padding-block: calc(2 * var(--u)); }
+.type-dials .dial { display: grid; grid-template-columns: calc(52 * var(--u)) auto minmax(0, 1fr) auto calc(46 * var(--u)); align-items: center; column-gap: var(--s-1); }
 .type-dials .dial-n { margin: 0; }
 .type-dials .dial-v { min-width: 0; font: var(--t-4)/1 var(--f-text); text-align: end; }
 /* The ring stands round the knob, where it cuts through no number. */

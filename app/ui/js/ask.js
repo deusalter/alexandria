@@ -982,6 +982,7 @@ function leave(o, { soft = false } = {}) {
     }
     o.mark ||= (target?.anchor?.matches?.('mark.hl') ? target.anchor : markWords(wordsIn(P, o.about.block, o.about), o.view.agent)); // closed before its first word came, it had given them back
     if (!P.items.left.includes(target)) P.items.left.push(target);
+    target.rise = undefined;
     target.summons = o.id;
     target.answering = () => !!o.run; // what the archive has of it is behind until then
     target.whole = () => (o.id ? wholeGloss(o.id) : undefined);

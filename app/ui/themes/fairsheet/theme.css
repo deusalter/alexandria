@@ -233,7 +233,8 @@ html[data-theme=fairsheet] body[data-surface="studio"]:has(.desk-host.tight) .fs
 }
 html[data-theme=fairsheet].contents-open .fs-coast-l,
 html[data-theme=fairsheet] body[data-surface="studio"]:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
-html[data-theme=fairsheet] body.has-desk-beside .fs-coast-r { visibility: hidden; }   /* a book stands before it: no stubs of it above and below */
+html[data-theme=fairsheet] body.has-desk-beside .fs-coast-r,
+html[data-theme=fairsheet] body[data-surface="studio"]:has(.desk-then:not([hidden])) .fs-coast-r { visibility: hidden; }   /* a book or an older version stands before it: no stubs of it above and below */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
 .fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }

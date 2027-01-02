@@ -10,6 +10,7 @@ html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-corner, #rail-edge
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(272 * var(--u)), 17rem));
+  --rail-top: var(--s-4);
   --bar-h: 0px;
 }
 /* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> clears #rail-corner at every zoom/type size) when the left bar is folded or peeking. */
@@ -108,7 +109,7 @@ html[data-nav="left"] #head {
   width: var(--rail-w);
   height: 100%;
   container-type: inline-size;
-  padding: var(--s-4) 0 var(--s-3);
+  padding: var(--rail-top) 0 var(--s-3);
   display: grid;
   grid-template:
     auto /* row 1: history + wordmark + fold */
@@ -246,7 +247,7 @@ html[data-nav="left"] body.writing #head:not(:focus-within) {
 /* Edge handle: invisible rest sensor along the left edge (below #rail-corner); a quiet hair-line appears on hover/focus. */
 html[data-nav="left"] #rail-edge {
   position: fixed;
-  top: calc(var(--s-4) + 36 * var(--u));
+  top: calc(var(--rail-top) + 36 * var(--u));
   bottom: 0;
   left: 0;
   z-index: 33;
@@ -314,7 +315,7 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
    whether folded, mid-glide, floating, or kept; the column (#head) slides in behind them (z-index 34 < 36). */
 html[data-nav="left"] #rail-corner {
   position: fixed;
-  top: var(--s-4);
+  top: var(--rail-top);
   left: calc(10 * var(--u));
   z-index: 36;
   display: inline-flex;
@@ -482,6 +483,7 @@ html[data-nav="left"] #head .wordmark {
   text-align: left;
   margin: 0 0 0 calc(108 * var(--u));
   padding: 0 var(--rail-pad) 0 0;
+  height: calc(32 * var(--u));
   min-height: calc(32 * var(--u));
   line-height: calc(32 * var(--u));
   font-size: min(var(--t-4), 6.2cqi);
@@ -513,6 +515,7 @@ html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #head .wordmark {
   margin: 0;
   padding: 0 var(--rail-pad);
   max-width: 100%;
+  height: auto;
   min-height: 0;
   line-height: 1.35;
 }
@@ -1610,7 +1613,8 @@ html[data-nav="left"] #win-drag {
 /* Compact vertical rhythm on laptop heights (e.g. 1280x800, 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room.
    Declared after .rh-group, .rh-item, .rh-foot, and #tools so these overrides win the cascade. */
 @media (max-height: 820px) {
-  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
+  html[data-nav="left"] { --rail-top: var(--s-3); }
+  html[data-nav="left"] #head { padding-bottom: var(--s-2); }
   html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
   html[data-nav="left"] #places .place { height: 100%; }
   html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
@@ -1624,7 +1628,8 @@ html[data-nav="left"] #win-drag {
 }
 
 /* Compact vertical rhythm when interface type size is large relative to window height (e.g. 150%-200% zoom) */
-html.low-window[data-nav="left"] #head { padding: var(--s-2) 0 var(--s-1); }
+html.low-window[data-nav="left"] { --rail-top: var(--s-2); }
+html.low-window[data-nav="left"] #head { padding-bottom: var(--s-1); }
 html.low-window[data-nav="left"] .rail-bar { min-height: calc(30 * var(--u)); }
 html.low-window[data-nav="left"] #places { margin-top: var(--s-1); padding-bottom: var(--s-1); grid-auto-rows: calc(25 * var(--u)); }
 html.low-window[data-nav="left"] #places .place { height: 100%; }
