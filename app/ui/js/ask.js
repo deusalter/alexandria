@@ -2198,7 +2198,12 @@ export function glossOf(s, onOpen = null) {
   const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
   const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', asked: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null, text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }) });
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const alwaysRest = plainText.length > short.length + 1 || turnsOf(s).length > 2;
+  const baseLabel = alwaysRest ? 'Read the rest' : off || now ? 'Open' : 'Reply';
+  const toggle = h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, baseLabel);
+  toggle._baseLabel = baseLabel;
+  toggle._alwaysRest = alwaysRest;
+  el.append(toggle);
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
     const sel = getSelection();

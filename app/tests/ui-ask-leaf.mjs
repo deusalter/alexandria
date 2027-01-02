@@ -548,6 +548,190 @@ try {
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
+  await runner.check('Clamped margin glosses decide Read the rest from real screen overflow across 20/34/35/40/80 words, 1280 & 1920, Mordant/Proof/Selvedge, and type size', async () => {
+    const wordsOf = (n, tag) => {
+      const pool = ['harbour', 'bell', 'lantern', 'breakwater', 'shoal', 'channel', 'tide', 'watch', 'keeper', 'sound', 'signal', 'drift', 'current', 'stone', 'ledger', 'fog'];
+      const out = [tag];
+      for (let i = 1; i < n; i++) out.push(pool[i % pool.length]);
+      return out.join(' ') + '.';
+    };
+
+    const propDir = path.join(root, 'proposals');
+    const sumDir = path.join(root, 'summons');
+    fs.mkdirSync(propDir, { recursive: true });
+    fs.mkdirSync(sumDir, { recursive: true });
+
+    // Seed an untaken two-agent conversation and an Ask answer alongside taken notes of 20, 34, 35, 40, and 80 words
+    // plus a 35-word reading-report claim and a 35-word taken claim from two agents.
+    const twoId = 's-two-clamp-1';
+    fs.writeFileSync(path.join(sumDir, `${twoId}.json`), JSON.stringify({
+      id: twoId,
+      agent: 'claude',
+      two: ['claude', 'codex'],
+      date: '2026-01-02',
+      prompt: 'Do the two soundings agree?',
+      parting: { by: 'claude', against: 'codex', text: wordsOf(35, 'TwoAgent35') },
+      anchor: { workId: work.id, textId, block: `${textId}:8`, quote: '' },
+      turns: [],
+      response: [wordsOf(35, 'TwoAgent35')],
+    }, null, 2));
+
+    const askId = 's-ask-clamp-1';
+    fs.writeFileSync(path.join(sumDir, `${askId}.json`), JSON.stringify({
+      id: askId,
+      agent: 'claude',
+      date: '2026-01-02',
+      prompt: 'What marks the tide?',
+      anchor: { workId: work.id, textId, block: `${textId}:9`, quote: '' },
+      turns: [
+        { id: 'q-c1', by: 'you', text: 'What marks the tide?', status: 'done' },
+        { id: 'a-c1', by: 'claude', text: wordsOf(20, 'Ask20'), status: 'done' },
+      ],
+      response: [wordsOf(20, 'Ask20')],
+    }, null, 2));
+
+    const takenRows = [
+      { id: 'pn-20', block: `${textId}:1`, text: wordsOf(20, 'Taken20') },
+      { id: 'pn-34', block: `${textId}:2`, text: wordsOf(34, 'Taken34') },
+      { id: 'pn-35', block: `${textId}:3`, text: wordsOf(35, 'Taken35') },
+      { id: 'pn-40', block: `${textId}:4`, text: wordsOf(40, 'Taken40') },
+      { id: 'pn-80', block: `${textId}:5`, text: wordsOf(80, 'Taken80') },
+      { id: 'pn-report-35', block: `${textId}:6`, text: wordsOf(35, 'Report35'), reason: 'e-701: reading report claim' },
+      { id: 'pn-two-35', block: `${textId}:7`, text: wordsOf(35, 'FromTwo35'), from: 's-two-other' },
+    ];
+    fs.writeFileSync(
+      path.join(propDir, 'notes.jsonl'),
+      takenRows.map((r) => JSON.stringify({
+        id: r.id,
+        status: 'accepted',
+        by: 'claude',
+        agent: 'claude',
+        target: r.block,
+        note: r.text,
+        ...(r.from ? { from: r.from } : {}),
+        ...(r.reason ? { reason: r.reason } : {}),
+        date: '2026-01-02',
+      })).join('\n') + '\n',
+    );
+
+    const checkAllGlosses = async (label) => {
+      await page.waitForFunction(() => document.querySelectorAll('.book .margin > .gloss[data-taken]').length >= 7);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const rows = await page.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll('.book .margin > .gloss:not(.ex-sign)')) {
+          if (el.hidden || el.classList.contains('folded')) continue;
+          const gx = el.querySelector(':scope > .gx');
+          const gq = el.querySelector(':scope > .gq .mk-asked');
+          const toggle = el.querySelector(':scope > .gloss-toggle');
+          const gxCut = Boolean(gx && gx.clientHeight > 0 && gx.scrollHeight > gx.clientHeight + 2);
+          const gqCut = Boolean(gq && gq.clientHeight > 0 && gq.scrollHeight > gq.clientHeight + 2);
+          const toggleVisible = Boolean(toggle && !toggle.hidden && toggle.getBoundingClientRect().height > 0);
+          out.push({
+            taken: el.dataset.taken || null,
+            two: el.dataset.two || null,
+            expanded: el.classList.contains('is-expanded'),
+            cut: gxCut || gqCut,
+            gxScroll: gx ? gx.scrollHeight : 0,
+            gxClient: gx ? gx.clientHeight : 0,
+            toggleVisible,
+            toggleText: toggle ? toggle.textContent.trim() : '',
+          });
+        }
+        return out;
+      });
+      assert.ok(rows.length >= 9, `${label}: expected all seeded glosses in margin, got ${rows.length}`);
+      for (const r of rows) {
+        if (r.cut) {
+          assert.equal(r.toggleVisible, true, `${label}: cut gloss has no visible way to read the rest: ${JSON.stringify(r)}`);
+          if (r.taken) {
+            assert.equal(r.toggleText, 'Read the rest', `${label}: cut taken note must say Read the rest: ${JSON.stringify(r)}`);
+          } else if (!r.two) {
+            assert.equal(r.toggleText, 'Read the rest', `${label}: cut Ask gloss must say Read the rest: ${JSON.stringify(r)}`);
+          }
+        } else if (r.taken && !r.expanded) {
+          assert.equal(r.toggleVisible, false, `${label}: uncut taken note must not show Read the rest: ${JSON.stringify(r)}`);
+        }
+      }
+      return rows;
+    };
+
+    // Open scrolled reading in Mordant at 1280x800 first.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host:not(.turning) .book .blk');
+    }
+
+    const mordant1280 = await checkAllGlosses('mordant 1280x800');
+    const note35 = mordant1280.find((r) => r.taken === 'pn-35');
+    assert.ok(note35 && note35.cut && note35.toggleVisible && note35.toggleText === 'Read the rest', `35-word taken note at 1280x800 must be cut with Read the rest: ${JSON.stringify(note35)}`);
+
+    // Expanding the 35-word taken note via its button shows every word; Show less folds it back.
+    const taken35 = page.locator('.book .margin > .gloss[data-taken="pn-35"]');
+    await taken35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-35"]')?.classList.contains('is-expanded'));
+    const expanded35 = await taken35.evaluate((el) => {
+      const gx = el.querySelector(':scope > .gx');
+      const btn = el.querySelector(':scope > .gloss-toggle');
+      return {
+        cut: gx.scrollHeight > gx.clientHeight + 2,
+        btnText: btn.textContent.trim(),
+        expanded: btn.getAttribute('aria-expanded'),
+        text: gx.textContent.trim(),
+      };
+    });
+    assert.equal(expanded35.cut, false, `Expanded 35-word taken note must not be cut: ${JSON.stringify(expanded35)}`);
+    assert.equal(expanded35.btnText, 'Show less');
+    assert.equal(expanded35.expanded, 'true');
+    await taken35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-35"]')?.classList.contains('is-expanded'));
+
+    // Clicking the body text of the 35-word reading-report claim opens it too.
+    const report35 = page.locator('.book .margin > .gloss[data-taken="pn-report-35"]');
+    await report35.locator('.gx').click();
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-report-35"]')?.classList.contains('is-expanded'));
+    await report35.locator('.gloss-toggle').click();
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-report-35"]')?.classList.contains('is-expanded'));
+
+    // Keyboard Enter on the 35-word two-agent claim's button opens it.
+    const fromTwo35 = page.locator('.book .margin > .gloss[data-taken="pn-two-35"]');
+    await fromTwo35.locator('.gloss-toggle').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.book .margin > .gloss[data-taken="pn-two-35"]')?.classList.contains('is-expanded'));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.book .margin > .gloss[data-taken="pn-two-35"]')?.classList.contains('is-expanded'));
+
+    // Resize to 1920x1080 and check Mordant, Proof, and Selvedge at both 1920x1080 and 1280x800, plus type size change.
+    for (const theme of ['mordant', 'proof', 'selvedge']) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme);
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(160);
+        await checkAllGlosses(`${theme} ${vp.width}x${vp.height}`);
+      }
+    }
+
+    // Type size bump (largest 24 vs smallest 17 via the real Type dial) re-evaluates which glosses are cut.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.evaluate(() => window.AX.userSetTheme('mordant', { quiet: true }));
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant');
+    await page.keyboard.press('t');
+    await page.waitForSelector('.type-line:not([hidden]) [data-k="size"]');
+    const dial = page.locator('.type-line [data-k="size"]');
+    await dial.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(160);
+    await checkAllGlosses('mordant 1920x1080 size=max');
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(160);
+    await checkAllGlosses('mordant 1920x1080 size=min');
+    await page.keyboard.press('Escape');
+  });
+
   await runner.check('zero uncaught page errors', () => assert.equal(errors.length, 0, errors.join(' | ')));
   await ctx.close();
 } finally {

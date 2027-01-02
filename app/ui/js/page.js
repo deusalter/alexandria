@@ -107,26 +107,41 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 
 /** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
-/** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred }. */
+/** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred, expandable }. */
 export function agentGloss(agent, opts) {
-  const shortHtml = opts.html ?? md(opts.text);
+  const full = opts.fullText || opts.text || '';
+  const shortHtml = opts.html ?? md(opts.text ?? full);
+  const fullHtml = opts.fullText && opts.fullText !== opts.text ? md(opts.fullText) : null;
   const gx = h('div', { class: 'gx', html: shortHtml });
+  const expandable = Boolean(opts.expandable || fullHtml);
   let toggle = null;
-  if (opts.fullText && opts.fullText !== opts.text) {
-    let open = false;
+  let open = false;
+  const setOpen = (next) => {
+    open = next;
+    el.classList.toggle('is-expanded', open);
+    if (fullHtml) gx.innerHTML = open ? fullHtml : shortHtml;
+    if (toggle) {
+      toggle.textContent = open ? 'Show less' : 'Read the rest';
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) toggle.hidden = false;
+    }
+    const P = state.page;
+    if (P?.lay) P.lay();
+    else if (P) layoutMargins(P);
+  };
+  if (expandable) {
     toggle = h('button', {
       type: 'button',
       class: 'gloss-toggle',
       'aria-expanded': 'false',
-      onclick: () => {
-        open = !open;
-        el.classList.toggle('is-expanded', open);
-        gx.innerHTML = open ? md(opts.fullText) : shortHtml;
-        toggle.textContent = open ? 'Show less' : 'Read the rest';
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (state.page) layoutMargins(state.page);
+      hidden: !fullHtml,
+      onclick: (e) => {
+        e.stopPropagation();
+        setOpen(!open);
       },
     }, 'Read the rest');
+    toggle._expandable = true;
+    toggle._alwaysHasRest = Boolean(fullHtml);
   }
   const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
     opts.asked ? h('div', { class: 'gq' }, opts.asked) : null,
@@ -135,7 +150,24 @@ export function agentGloss(agent, opts) {
     gx,
     toggle,
     opts.foot ? h('div', { class: 'gf label' }, opts.foot) : null);
-  el.says = said(agent, opts.title, opts.fullText || opts.text);
+  if (expandable) {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button, a')) return;
+      if (!open && toggle?.hidden) return;
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
+      e.stopPropagation();
+      setOpen(!open);
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target !== el || !['Enter', ' '].includes(e.key)) return;
+      if (!open && toggle?.hidden) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(!open);
+    });
+  }
+  el.says = said(agent, opts.title, full);
   return el;
 }
 
