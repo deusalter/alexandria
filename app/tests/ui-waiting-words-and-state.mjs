@@ -742,6 +742,10 @@ try {
         return r.continue();
       });
 
+      const readerPromptOf = (prompt) => {
+        const m = /<reader-prompt>\s*([\s\S]*?)\s*<\/reader-prompt>/.exec(String(prompt || ''));
+        return m ? m[1].trim() : String(prompt || '').trim();
+      };
       const expireCache = (dropLast = false) => p.evaluate(async (drop) => {
         const { invalidateAgents } = await import('/ui/js/yours.js');
         invalidateAgents();
@@ -829,7 +833,7 @@ try {
       await p.locator('.ex-follow-notice .dl-ask-anyway').click();
       await waitForCondition(() => calls.length === 1, 'Explain Ask anyway did not send');
       assert.equal(calls[0].agent, 'claude', 'Explain follow-up Ask anyway must route to Claude');
-      assert.ok(!/@claude/i.test(calls[0].prompt), 'Explain follow-up must strip @claude handle: ' + calls[0].prompt);
+      assert.equal(readerPromptOf(calls[0].prompt), 'expired explain follow', 'Explain follow-up must strip @claude handle');
       hold.go();
       await p.waitForSelector('.ex-follow');
       await p.keyboard.press('Escape');
@@ -889,7 +893,7 @@ try {
       await p.locator('.dlg .dl-line').press('Enter');
       await waitForCondition(() => calls.length === 1, 'Reader Ask @codex did not send');
       assert.equal(calls[0].agent, 'codex', 'Reader Ask @codex after TTL expiry must route to codex');
-      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in reader ask'), 'Reader Ask must strip @codex: ' + calls[0].prompt);
+      assert.equal(readerPromptOf(calls[0].prompt), 'signed-in reader ask', 'Reader Ask must strip @codex');
       hold.go();
       await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
       await p.keyboard.press('Escape');
@@ -908,7 +912,7 @@ try {
       await p.locator('.qk-leaf .qk-line').press('Enter');
       await waitForCondition(() => calls.length === 1, 'Quick ask @codex did not send');
       assert.equal(calls[0].agent, 'codex', 'Quick ask @codex after TTL expiry must route to codex');
-      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in quick ask'), 'Quick ask must strip @codex: ' + calls[0].prompt);
+      assert.equal(readerPromptOf(calls[0].prompt), 'signed-in quick ask', 'Quick ask must strip @codex');
       hold.go();
       await p.waitForFunction(() => (document.querySelector('.qk-leaf .qk-ans')?.innerText || '').includes('northern swell'));
       await p.keyboard.press('Escape');
@@ -925,7 +929,7 @@ try {
       await p.locator('.ex-follow').press('Enter');
       await waitForCondition(() => calls.length === 1, 'Explain follow-up @codex did not send');
       assert.equal(calls[0].agent, 'codex', 'Explain follow-up @codex after TTL expiry must route to codex');
-      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in explain follow'), 'Explain follow-up must strip @codex: ' + calls[0].prompt);
+      assert.equal(readerPromptOf(calls[0].prompt), 'signed-in explain follow', 'Explain follow-up must strip @codex');
       hold.go();
       await p.waitForSelector('.ex-follow');
       await p.keyboard.press('Escape');
@@ -959,7 +963,7 @@ try {
       await p.locator('.dlg .dl-line').press('Enter');
       await waitForCondition(() => calls.length === 1, 'Notes Ask @codex did not send');
       assert.equal(calls[0].agent, 'codex', 'Notes Ask @codex after TTL expiry must route to codex');
-      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in note ask'), 'Notes Ask must strip @codex: ' + calls[0].prompt);
+      assert.equal(readerPromptOf(calls[0].prompt), 'signed-in note ask', 'Notes Ask must strip @codex');
       hold.go();
       await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
       await p.keyboard.press('Escape');
