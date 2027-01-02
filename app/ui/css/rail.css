@@ -267,6 +267,8 @@ html.desktop-mac[data-nav="left"].desktop-fullscreen #rail-edge {
   bottom: 24px;
 }
 html[data-nav="left"] #rail-edge[hidden] { display: none; }
+/* With the contents of a book open the handle would lie over its lines: the pointer still finds the bar at the edge. */
+html.contents-open[data-nav="left"] #rail-edge { visibility: hidden; }
 /* In facing pages, keep the edge handle compact vertically so the outer left margin still turns the page back.
    When bars wake on a middle tap, brighten the slim handle in the margin without opening the full bar over text. */
 html[data-nav="left"].book-pages #rail-edge {
