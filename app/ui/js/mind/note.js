@@ -1,5 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { dec } from '../address.js';
+import { openAsk } from '../ask.js';
 import { agentName, api, refresh } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
@@ -312,6 +313,9 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
+    ask: !P.beside ? () => openAsk() : null,
+    canAsk: () => !closed && !held && !begun?.startClosed && !templateStartedClosed,
+    tell: toast,
     onChange: (_text, opts) => {
       clearKeepalive();
       names.sync();
@@ -761,6 +765,7 @@ export async function note(P, at) {
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
     held = Boolean(now.agentHeld);
+    body.syncBar?.();
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);

@@ -238,7 +238,7 @@ try {
     // | is where you are, or both ends of what is chosen.
     for (const [was, key, is] of [
       ['One **two th|ree four** five', 'b', 'One two th|ree four five'],
-      ['One **two |three| four** five', 'b', 'One two |three| four five'],
+      ['One **two |three| four** five', 'b', 'One **two** |three| **four** five'],
       ['One *two th|ree four* five', 'i', 'One two th|ree four five'],
       ['One ***two th|ree*** four', 'b', 'One *two th|ree* four'],
       ['One ***two th|ree*** four', 'i', 'One **two th|ree** four'],

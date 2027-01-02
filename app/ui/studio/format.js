@@ -15,7 +15,7 @@ export const FORMATS = [
 // ---- token scanner: single source of truth for protected inline syntax ----
 // Escapes, comments, inline code, real math (not money), images, links, footnotes, bare URLs, non-<u> HTML tags, table pipes.
 const TOKEN_RE = /\\.|<!--[\s\S]*?-->|(`+)(?!`)(?:(?!\1)[^\n])+?\1(?!`)|%%(?:(?!%%)[^\n])+?%%|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\|\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\^[^\]\s]+\]|https?:\/\/[^\s<>\]]+|<\/?(?!u>)[a-z][^>\n]*>|(?<!\\)\|/gi;
-const divider = /^\s*(?:\|\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?|:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?)\s*$/;
+const divider = /^\s*(?:={3,}|-{3,}|\|\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?|:?-+:?\s*\|\s*(?::?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)?)\s*$/;
 
 function scanTokens(text, base = 0, out = []) {
   for (const m of text.matchAll(TOKEN_RE)) {
@@ -140,6 +140,9 @@ function parsePaired(text, kind, openAny = false) {
 
 const isStar = (kind) => kind === 'em' || kind === 'strong';
 const sameFamily = (a, b) => a === b || (isStar(a) && isStar(b));
+const enclosingSpan = (text, pos, kind) => allSpansOf(text)
+  .filter((s) => s.kind === kind && pos >= s.openEnd && pos <= s.closeStart)
+  .sort((a, b) => (a.closeStart - a.openEnd) - (b.closeStart - b.openEnd))[0] || null;
 
 // Check whether every editable non-whitespace content char in [a, b] on a line has `kind`.
 function lineHas(text, a, b, kind) {
@@ -786,14 +789,13 @@ function segments(st, from, to) {
 // Normalize any cross-line spans (*a\nb*, **a\nb**, <u>a\nb</u>, ==a\nb==, or unclosed openers)
 // touched by `segs` into per-line closed pairs so every line can be inspected and rewritten cleanly.
 // Returns { segs: mappedSegs, extraLines: Map<lineNumber, { contentFrom, origContent, normContent }> }.
-function expandCrossLine(st, segs) {
+function expandCrossLine(doc, segs) {
   const mapped = segs.map((s) => ({ ...s, origContent: s.content, origToNorm: (pos) => pos, normalized: false }));
   const extraLines = new Map();
   if (!segs.length) return { segs: mapped, extraLines };
 
-  const doc = st.doc;
   const hasPipe = (s) => scanTokens(s).some((tok) => tok.kind === 'pipe');
-  const okLine = (l) => !divider.test(l.text) && !hasPipe(l.text) && /\S/.test(l.text) && !/^(?:#{1,3}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text);
+  const okLine = (l) => !divider.test(l.text) && !hasPipe(l.text) && /\S/.test(l.text) && !/^(?:#{1,6}\s|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l.text);
   const visited = new Set();
 
   for (let idx = 0; idx < mapped.length; idx++) {
@@ -811,7 +813,7 @@ function expandCrossLine(st, segs) {
     const para = [];
     for (let n = top; n <= bot; n++) {
       const l = doc.line(n);
-      const lead = qMode ? (/^>\s?/.exec(l.text)?.[0].length || 0) : (LEAD.li.exec(l.text)?.[0].length || 0);
+      const lead = qMode ? (/^>\s?/.exec(l.text)?.[0].length || 0) : (TEXT_LEAD.exec(l.text)?.[0].length || 0);
       para.push({ line: l, contentFrom: l.from + lead, content: l.text.slice(lead) });
     }
     const parts = across(para.map((p) => p.content));
@@ -923,6 +925,259 @@ function expandCrossLine(st, segs) {
   return { segs: mapped, extraLines };
 }
 
+// Shared line-rewrite driver for both CodeMirror (Studio) and plain Markdown text (Notes).
+function computeFormatEdits(doc, rawSegs, kind, { wasEmpty, origCaret }) {
+  const { segs, extraLines } = expandCrossLine(doc, rawSegs);
+  const allOn = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
+  const want = !allOn;
+
+  // Collect every line touched (both selected segments and companion lines normalized from a cross-line span)
+  // in document order so edits are disjoint and selection offsets stay exact.
+  const entries = [];
+  for (const [lineNo, extra] of extraLines) {
+    entries.push({ lineNo, extra });
+  }
+  for (const s of segs) {
+    entries.push({ lineNo: s.x.line.number, s, res: rewriteLine(s.content, s.a, s.b, kind, want) });
+  }
+  entries.sort((a, b) => a.lineNo - b.lineNo);
+
+  const specs = [];
+  let delta = 0, firstSel = null, lastSel = null, caretSel = null;
+
+  for (const entry of entries) {
+    if (entry.extra) {
+      const { contentFrom, origContent, normContent } = entry.extra;
+      if (normContent !== origContent) {
+        specs.push({ from: contentFrom, to: contentFrom + origContent.length, insert: normContent });
+        delta += normContent.length - origContent.length;
+      }
+      continue;
+    }
+    const { s, res } = entry;
+    const base = s.contentFrom + delta;
+    if (s.normalized) {
+      const finalContent = res
+        ? s.content.slice(0, res.from) + res.insert + s.content.slice(res.to)
+        : s.content;
+      if (wasEmpty) {
+        const normCaret = s.origToNorm(origCaret - s.contentFrom, 1);
+        caretSel = base + (res ? res.mapCaret(normCaret) : normCaret);
+      } else {
+        if (firstSel === null) firstSel = base + (res ? res.selFrom : s.a);
+        lastSel = base + (res ? res.selTo : s.b);
+      }
+      if (finalContent !== s.origContent) {
+        specs.push({ from: s.contentFrom, to: s.contentFrom + s.origContent.length, insert: finalContent });
+        delta += finalContent.length - s.origContent.length;
+      }
+    } else if (res) {
+      const changed = res.insert !== s.content.slice(res.from, res.to);
+      if (wasEmpty) {
+        caretSel = base + res.mapCaret(origCaret - s.contentFrom);
+      } else {
+        if (firstSel === null) firstSel = base + res.selFrom;
+        lastSel = base + res.selTo;
+      }
+      if (changed) {
+        specs.push({ from: s.contentFrom + res.from, to: s.contentFrom + res.to, insert: res.insert });
+        delta += res.insert.length - (res.to - res.from);
+      }
+    }
+  }
+  return { specs, firstSel, lastSel, caretSel };
+}
+
+// ---- plain Markdown text adapter (shared by Notes / Daybook) ----
+const TEXT_LEAD = /^(?:(?:\s*>\s?)+(?:\[![^\]\n]+\][+-]?[ \t]*)?|\s*#{1,6}[ \t]+|\s*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX/\-><?!*"lbiSIpcfkwud]\][ \t]+)?)/;
+const FENCE_LINE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const RULE_LINE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+
+function parseTextDoc(text) {
+  const rows = [];
+  let pos = 0, number = 1;
+  while (pos <= text.length) {
+    const nl = text.indexOf('\n', pos);
+    const to = nl < 0 ? text.length : nl;
+    rows.push({ number, from: pos, to, text: text.slice(pos, to) });
+    if (nl < 0) break;
+    pos = nl + 1;
+    number++;
+  }
+  const skip = new Uint8Array(rows.length);
+  let i = 0;
+  // Skip YAML frontmatter when line 1 opens with `---`.
+  if (rows[0]?.text === '---') {
+    const end = rows.findIndex((r, k) => k > 0 && /^(?:---|\.\.\.)\s*$/.test(r.text));
+    if (end > 0) {
+      for (let k = 0; k <= end; k++) skip[k] = 1;
+      i = end + 1;
+    }
+  }
+  let fence = null, inMath = false;
+  for (; i < rows.length; i++) {
+    const t = rows[i].text;
+    if (fence) {
+      skip[i] = 1;
+      if (t.trim().startsWith(fence) && !t.trim().slice(fence.length).replaceAll(fence[0], '').trim()) fence = null;
+      continue;
+    }
+    if (inMath) {
+      skip[i] = 1;
+      if (/^\s*\$\$\s*$/.test(t)) inMath = false;
+      continue;
+    }
+    const fm = FENCE_LINE.exec(t);
+    if (fm) { fence = fm[1]; skip[i] = 1; continue; }
+    if (/^\s*\$\$\s*$/.test(t)) { inMath = true; skip[i] = 1; continue; }
+    if (!t.trim() || RULE_LINE.test(t) || /^\[\^[^\]\s]+\]:/.test(t)) skip[i] = 1;
+  }
+  const doc = {
+    lines: rows.length,
+    line: (n) => rows[n - 1],
+    lineAt: (p) => {
+      let lo = 0, hi = rows.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].to < p) lo = mid + 1; else hi = mid;
+      }
+      return rows[lo];
+    },
+  };
+  return { doc, rows, skip };
+}
+
+function segmentsInText(text, from, to) {
+  const { doc, rows, skip } = parseTextDoc(text);
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (skip[i] || r.to < from || r.from > to) continue;
+    const lead = TEXT_LEAD.exec(r.text)?.[0].length || 0;
+    const contentFrom = r.from + lead;
+    const content = r.text.slice(lead);
+    let la = Math.max(0, Math.max(from, contentFrom) - contentFrom);
+    let lb = Math.min(content.length, Math.min(to, r.to) - contentFrom);
+    while (la < lb && /\s/.test(content[la])) la++;
+    while (lb > la && /\s/.test(content[lb - 1])) lb--;
+    if (la >= lb) continue;
+    const kind = /^\s*>/.test(r.text) ? 'q' : /^\s*#{1,6}\s/.test(r.text) ? 'h' : 'p';
+    prose(out, { kind, line: r }, contentFrom, content, la, lb);
+  }
+  return { doc, segs: out };
+}
+
+/** Which format a keydown event asks for ('em' | 'strong' | 'underline' | 'mark'), or null. */
+export function formatKeyKind(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.ctrlKey && e.metaKey)) return null;
+  const k = e.key.toLowerCase();
+  if (!e.shiftKey) {
+    if (k === 'i') return 'em';
+    if (k === 'b') return 'strong';
+    if (k === 'u') return 'underline';
+  } else if (k === 'h') {
+    return 'mark';
+  }
+  return null;
+}
+
+/** Which formats are currently active across [from, to] in plain Markdown text. */
+export function activeFormatsInText(text, from, to) {
+  const out = { em: false, strong: false, underline: false, mark: false };
+  if (from >= to) return out;
+  const { doc, segs: rawSegs } = segmentsInText(text, from, to);
+  if (!rawSegs.length) return out;
+  const { segs } = expandCrossLine(doc, rawSegs);
+  for (const { kind } of FORMATS) {
+    out[kind] = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
+  }
+  return out;
+}
+
+/** Toggles a format ('em' | 'strong' | 'underline' | 'mark') on [from, to] in plain Markdown text.
+ *  Returns { text, from, to, editFrom, editTo, insert, changed } or null when nothing applies. */
+export function toggleFormatInText(text, from, to, kind) {
+  const def = FORMATS.find((f) => f.kind === kind);
+  if (!def) return null;
+  const wasEmpty = from === to;
+  const origCaret = from;
+  let selectWord = false;
+
+  if (wasEmpty) {
+    const { doc, skip } = parseTextDoc(text);
+    const l = doc.lineAt(from);
+    const lead = TEXT_LEAD.exec(l.text)?.[0].length || 0;
+    const isCodeOrSkipped = skip[l.number - 1] && !!l.text.trim();
+    if (protectedCaret(l.text, from - l.from) || isCodeOrSkipped || from < l.from + lead) return null;
+    const contentFrom = l.from + lead;
+    const content = l.text.slice(lead);
+    const rel = from - contentFrom;
+    const before = content.slice(0, rel);
+    const after = content.slice(rel);
+    const e = isStar(kind)
+      ? ended(l.text.slice(0, from - l.from), after, kind === 'strong' ? 2 : 1)
+      : endedPaired(before, after, kind);
+    if (e) {
+      const changed = e.back > 0 || (e.ahead > 0 && e.insert !== after.slice(0, e.ahead));
+      const editFrom = from - e.back, editTo = from + e.ahead;
+      const nextText = changed ? text.slice(0, editFrom) + e.insert + text.slice(editTo) : text;
+      const caret = from + e.caret;
+      return { text: nextText, from: caret, to: caret, editFrom, editTo, insert: e.insert, changed };
+    }
+    const enc = enclosingSpan(content, rel, kind);
+    if (enc) {
+      // At a caret remove the existing pair as a unit so inline code inside it never splits unmatched delimiters.
+      const interior = content.slice(enc.openEnd, enc.closeStart);
+      if (scanTokens(interior).some((tok) => tok.kind !== 'escape')) {
+        const editFrom = contentFrom + enc.openStart, editTo = contentFrom + enc.closeEnd;
+        const caret = from - (enc.openEnd - enc.openStart);
+        return {
+          text: text.slice(0, editFrom) + interior + text.slice(editTo),
+          from: caret,
+          to: caret,
+          editFrom,
+          editTo,
+          insert: interior,
+          changed: true,
+        };
+      }
+      from = contentFrom + enc.openEnd;
+      to = contentFrom + enc.closeStart;
+    } else {
+      const leftWord = /[\p{L}\p{N}\p{M}'’]*$/u.exec(before)[0];
+      const rightWord = /^[\p{L}\p{N}\p{M}'’]*/u.exec(after)[0];
+      if (leftWord.length + rightWord.length > 0) {
+        from -= leftWord.length;
+        to += rightWord.length;
+        selectWord = true;
+      } else {
+        const ins = def.open + def.close;
+        const nextText = text.slice(0, from) + ins + text.slice(from);
+        const caret = from + def.open.length;
+        return { text: nextText, from: caret, to: caret, editFrom: from, editTo: from, insert: ins, changed: true };
+      }
+    }
+  }
+
+  const { doc, segs: rawSegs } = segmentsInText(text, from, to);
+  if (!rawSegs.length) return null;
+  const { specs, firstSel, lastSel, caretSel } = computeFormatEdits(doc, rawSegs, kind, { wasEmpty: wasEmpty && !selectWord, origCaret });
+  if (!specs.length) return null;
+
+  // Merge disjoint specs into one contiguous [editFrom, editTo] slice for minimal textarea/sheet replacement.
+  const editFrom = specs[0].from, editTo = specs.at(-1).to;
+  let insert = '', cur = editFrom;
+  for (const sp of specs) {
+    insert += text.slice(cur, sp.from) + sp.insert;
+    cur = sp.to;
+  }
+  insert += text.slice(cur, editTo);
+  const nextText = text.slice(0, editFrom) + insert + text.slice(editTo);
+  const selFrom = wasEmpty && !selectWord ? caretSel : firstSel;
+  const selTo = wasEmpty && !selectWord ? caretSel : lastSel;
+  return { text: nextText, from: selFrom, to: selTo, editFrom, editTo, insert, changed: true };
+}
+
 /** Which formats are currently active across the whole selection. */
 export function activeFormats(st) {
   const { from, to } = st.selection.main;
@@ -930,7 +1185,7 @@ export function activeFormats(st) {
   if (from === to) return out;
   const rawSegs = segments(st, from, to);
   if (!rawSegs.length) return out;
-  const { segs } = expandCrossLine(st, rawSegs);
+  const { segs } = expandCrossLine(st.doc, rawSegs);
   for (const { kind } of FORMATS) {
     out[kind] = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
   }
@@ -987,64 +1242,7 @@ export function toggleFormat(kind) {
     const rawSegs = segments(st, from, to);
     if (!rawSegs.length) return true;
 
-    const { segs, extraLines } = expandCrossLine(st, rawSegs);
-    const allOn = segs.every((s) => lineHas(s.content, s.a, s.b, kind));
-    const want = !allOn;
-
-    // Collect every line touched (both selected segments and companion lines normalized from a cross-line span)
-    // in document order so edits are disjoint and selection offsets stay exact.
-    const entries = [];
-    for (const [lineNo, extra] of extraLines) {
-      entries.push({ lineNo, extra });
-    }
-    for (const s of segs) {
-      entries.push({ lineNo: s.x.line.number, s, res: rewriteLine(s.content, s.a, s.b, kind, want) });
-    }
-    entries.sort((a, b) => a.lineNo - b.lineNo);
-
-    const specs = [];
-    let delta = 0, firstSel = null, lastSel = null, caretSel = null;
-
-    for (const entry of entries) {
-      if (entry.extra) {
-        const { contentFrom, origContent, normContent } = entry.extra;
-        if (normContent !== origContent) {
-          specs.push({ from: contentFrom, to: contentFrom + origContent.length, insert: normContent });
-          delta += normContent.length - origContent.length;
-        }
-        continue;
-      }
-      const { s, res } = entry;
-      const base = s.contentFrom + delta;
-      if (s.normalized) {
-        const finalContent = res
-          ? s.content.slice(0, res.from) + res.insert + s.content.slice(res.to)
-          : s.content;
-        if (wasEmpty) {
-          const normCaret = s.origToNorm(origCaret - s.contentFrom, 1);
-          caretSel = base + (res ? res.mapCaret(normCaret) : normCaret);
-        } else {
-          if (firstSel === null) firstSel = base + (res ? res.selFrom : s.a);
-          lastSel = base + (res ? res.selTo : s.b);
-        }
-        if (finalContent !== s.origContent) {
-          specs.push({ from: s.contentFrom, to: s.contentFrom + s.origContent.length, insert: finalContent });
-          delta += finalContent.length - s.origContent.length;
-        }
-      } else if (res) {
-        const changed = res.insert !== s.content.slice(res.from, res.to);
-        if (wasEmpty) {
-          caretSel = base + res.mapCaret(origCaret - s.contentFrom);
-        } else {
-          if (firstSel === null) firstSel = base + res.selFrom;
-          lastSel = base + res.selTo;
-        }
-        if (changed) {
-          specs.push({ from: s.contentFrom + res.from, to: s.contentFrom + res.to, insert: res.insert });
-          delta += res.insert.length - (res.to - res.from);
-        }
-      }
-    }
+    const { specs, firstSel, lastSel, caretSel } = computeFormatEdits(st.doc, rawSegs, kind, { wasEmpty, origCaret });
     if (!specs.length) return true;
 
     const selection = wasEmpty

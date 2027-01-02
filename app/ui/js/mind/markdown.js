@@ -454,7 +454,8 @@ export function inline(text, ctx, top = false) {
     else if (g.embed) out.push(ctx.embed(g.embed));
     else if (g.wiki) {
       const [target, ...shown] = g.wiki.split('|');
-      out.push(ctx.link(target.trim(), shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
+      const alias = shown.join('|');
+      out.push(ctx.link(target.trim(), (shown.length && /[*_=]|<u>/i.test(alias) ? inline(alias, ctx) : alias) || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
     } else if (g.img != null) out.push(ctx.embed(led(g.img), g.alt));
     else if (g.href) {
       const to = led(g.href);
