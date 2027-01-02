@@ -1103,6 +1103,46 @@ try {
     }
   }
 
+  // =========================================================================
+  // Case 12: New open note at a moved closed folder's path in different letter case stays open
+  // =========================================================================
+  {
+    const { setFoldersAgentAccess } = await import('../server/notes/privacy.mjs');
+    const { recordOutbound } = await import('../server/memory/privacy.mjs');
+    const { filterPriorTurnsForPrivacy } = await import('../server/agents/threads.mjs');
+    const { createMcpDispatcher } = await import('../server/mcp/server.mjs');
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-case-reopen-'));
+    try {
+      await ensureArchiveLayout(tmpDir);
+      const putNote = async (rel, text) => {
+        const p = path.join(tmpDir, 'memory', 'notes', ...rel.split('/'));
+        await fs.mkdir(path.dirname(p), { recursive: true });
+        await fs.writeFile(p, text, 'utf8');
+      };
+      await putNote('Shut/Deep/Quincewood.md', 'The orchard behind the house. '.repeat(6));
+      await setFoldersAgentAccess(tmpDir, [{ folder: 'Shut', allowAgents: false }]);
+      const mcp = createMcpDispatcher({ archiveDir: tmpDir, agent: 'claude' });
+      const call = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content[0].text;
+      await call('list_notes', { folder: 'Shut' });
+      await fs.rename(path.join(tmpDir, 'memory', 'notes', 'Shut'), path.join(tmpDir, 'memory', 'notes', 'Later'));
+      await call('list_notes', { folder: 'Later' });
+      await putNote('Shut/deep/QUINCEWOOD.md', 'Open, and written later.');
+      await call('read_passage', { ref: 'note:Shut/deep/QUINCEWOOD.md' });
+      const { id } = await recordOutbound(tmpDir, {
+        agent: 'claude',
+        items: [{ kind: 'linked-note', ref: 'note:Shut/Deep/Quincewood.md', title: 'Quincewood', text: 'The orchard behind the house.' }],
+      });
+      const turn = { id: `turn-${id}`, by: 'claude', text: 'There seem to be fruit trees.', at: new Date().toISOString(), outboundId: id };
+      const res = await filterPriorTurnsForPrivacy(tmpDir, { id: 'c-1' }, [turn]);
+      await mcp.close();
+      assert.equal(res.allowed.length, 1, `expected new open note turn allowed, excluded=${JSON.stringify(res.excluded)}`);
+    } finally {
+      try { closeArchiveIndex(tmpDir); } catch {}
+      try { await closeNoteIndex(tmpDir); } catch {}
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   console.log('All flat turn-sources checks passed');
 } finally {
   if (origAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
