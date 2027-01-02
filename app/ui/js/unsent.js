@@ -5,6 +5,7 @@ import { A, api, putNote, refresh } from './archive.js';
 import { announce } from './pieces.js';
 import { state } from './state.js';
 import { allEntries } from '../reader/unsaved.js';
+import { planKeeper } from '../studio/plan-keeper.js';
 
 const MANUSCRIPT = 'alexandria.unsaved.', NOTES = 'alexandria.unsaved-notes', AGAIN = [2000, 5000, 15000, 30000];
 const local = window.localStorage, told = () => dispatchEvent(new Event('ax:unsaved'));
@@ -20,11 +21,26 @@ function left() {
     const raw = local.getItem(key); let it = null; try { it = JSON.parse(raw); } catch { /* cut short */ }
     if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length).split(' ')[0]; out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
   }
+  for (const p of planKeeper.storedPendingEntries(local)) {
+    out.push({
+      key: p.key,
+      raw: p.raw,
+      plan: true,
+      id: p.msId,
+      to: `#studio/${p.msId}/${String(p.n).padStart(2, '0')}?panel=plan`,
+      name: A.manuscripts.find(m => m.id === p.msId)?.title,
+    });
+  }
   return out;
 }
 // A book on the page, in the Reader or beside a draft, sends the notes that are left itself, and says so when it cannot.
 const reading = () => state.route?.surface === 'reader' || (state.route?.surface === 'studio' && !!document.querySelector('.desk-beside:not([hidden]) .book'));
-const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? reading() : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
+const isOpen = x => {
+  const { surface, arg } = state.route || {};
+  if (x.notes) return reading();
+  if (surface !== 'studio' || String(arg || '').split('/')[0] !== x.id) return false;
+  return x.plan ? !/^[^/]+\/(?:home|table|letters)(?:\/|$)/.test(String(arg || '')) : true;
+};
 
 let said = '', saying = 0;
 /** The same aloud: once, not at every attempt, after the name of the place you came to; and once more when all of it has arrived. */
@@ -50,6 +66,7 @@ function draw() {
 export function drawUnsent() { draw(); if (!timer && left().some(x => !isOpen(x) && !tried.has(x.key))) timer = setTimeout(send, 1500); }
 
 async function one(x) {
+  if (x.plan) return planKeeper.recoverStoredPending(x.key, { api, local });
   if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.key, { api, local, onKept: told });
   if (reading()) return { how: 'open' };
   const { makeKeep } = await import('../reader/keep.js');
