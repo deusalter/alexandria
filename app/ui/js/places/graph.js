@@ -635,13 +635,14 @@ function forwardKeys(win) {
 G.show = function (gid) {
   ensureHost();
   G.shown = true; cover(searching());
+  place();
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
     host.dataset.state = 'loading';
     going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
-  requestAnimationFrame(place); place();
+  requestAnimationFrame(place);
   if (G.ready) {
     room(gid);
     if (gid === 'atlas') G.post({ type: 'graph.control', op: 'shown' }, gid);
