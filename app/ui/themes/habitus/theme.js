@@ -1,7 +1,5 @@
 /* Habitus: theme manifest and slots. What stands in its Library is drawn in specimens.js. */
 import * as kit from '../../js/theme-kit.js';
-import { headSpace } from '../../js/head-space.js';
-import { manuscript, specimen } from './specimens.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const r1 = v => Math.round(v * 10) / 10;
@@ -37,15 +35,6 @@ const HB_NIGHT = [
 ];
 const HB_MS = { day: { bg: '#731B2E', ink: '#F9F3F4', slip: '#EFEEE8' }, night: { bg: '#5A1626', ink: '#F6EAEB', slip: '#191E24' } };
 const hbCloth = (w, night) => (String(w.id || '').startsWith('ms-') ? HB_MS[night ? 'night' : 'day'] : (night ? HB_NIGHT : HB_DAY)[hash(w.kind || w.id) % HB_DAY.length]);
-
-/* ---------- the drawings of books and manuscripts, each made once ---------- */
-const drawn = new Map();
-export function drawing(w, mine, high) {
-  const days = (Date.now() - Math.max(Date.parse(w.lastOpened) || 0, kit.store.when('place.' + w.id), kit.store.when('last.' + w.id))) / 864e5, chapters = kit.chapterCount(w);
-  const key = mine ? [w.id, high, ...mine.chapters.map(c => c.status + (c.words || 0))].join() : [w.id, high, w.offered, w.kind, w.year, w.pages, chapters, w.annotationCount, w.progress, days <= 21].join();
-  if (!drawn.has(key)) { if (drawn.size > 600) drawn.clear(); drawn.set(key, mine ? manuscript(mine, high) : specimen(w, { high, chapters, days })); }
-  return drawn.get(key);
-}
 
 /* Deterministic cut-paper edge polygon per slip (from 02-tafel/js/slips.js) */
 function cutOf(agent, key) {
@@ -94,7 +83,7 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. SHELF: THE CABINET — lithographic monograph bindings ---------- */
-    shelf(el, ctx) {
+    shelf: kit.later(() => import('./drawing.js').then(({ drawing }) => (el, ctx) => {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
       kit.stand(el, ctx, {
         spine: { font: '400 "Old Standard TT"' }, cover: { font: 'italic 400 "Old Standard TT"' }, air: 60,
@@ -124,7 +113,7 @@ kit.registerTheme({
         },
         row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'hb-shelf-rule', style: { top: floor + 'px' } })); },
       });
-    },
+    })),
 
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
@@ -134,7 +123,7 @@ kit.registerTheme({
     },
 
     /* ---------- 3. FURNITURE: INSET READING LEAF + CHAETOCEROS POLYP CHAIN ---------- */
-    furniture(el, ctx) {
+    furniture: kit.later(() => import('../../js/head-space.js').then(({ headSpace }) => (el, ctx) => {
       const P = ctx.page;
       if (!P || !P.col || !P.right) return;
       const pageR = P.page.getBoundingClientRect();
@@ -226,7 +215,7 @@ kit.registerTheme({
       const show = on => cellEls.forEach((g, i) => g.classList.toggle('on', on[i]));
       show(first);
       P.onProgress = () => show(inSight());
-    },
+    })),
   },
 
   /* ---------- DECORATE: deterministic cut-paper jitter + specimen figures in Core & Dark Field ---------- */
