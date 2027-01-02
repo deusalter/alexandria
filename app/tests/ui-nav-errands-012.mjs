@@ -133,7 +133,7 @@ try {
       await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=proof&light=night&nopharos=1&nohint#studio/${MS}/home`, { waitUntil: 'load' });
       await page.waitForSelector('.page.studio-table .tb-write-btn');
       await page.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
-      const short = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item')]
+      const short = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item:not([hidden])')]
         .map((el) => ({ label: el.textContent.trim(), h: Math.round(el.getBoundingClientRect().height * 10) / 10 }))
         .filter((x) => x.h < 23.5));
       assert.deepEqual(short, [], `${width}x${height}: Studio rail buttons must be >= 24px tall`);

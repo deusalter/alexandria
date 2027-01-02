@@ -291,8 +291,8 @@ try {
     await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.writing-page .cm-content');
     await ensureRailOpen();
-    await page.waitForSelector('#rail-here .pp-book-home');
-    await page.locator('#rail-here .pp-book-home').click();
+    const bookName = page.locator('#rail-here :is(.rh-title-link, .pp-book-home)').filter({ visible: true }).first();
+    await bookName.click();
     await page.waitForSelector('.page.studio-table .tb-write-btn');
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf');

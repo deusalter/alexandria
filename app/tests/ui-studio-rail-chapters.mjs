@@ -27,7 +27,7 @@ for (const [width, height, desk, write] of [[1280, 800, 11, 7], [1920, 1080, 11,
           pane: Math.round(pane.height), links: Math.round(pr.height), row: Math.round(rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top),
           seen: rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top >= pane.top - 1 && b.bottom <= pane.bottom + 1; }).length,
           paneOver: pane.height / Math.max(1, pr.height),
-          cut: [...pinned.querySelectorAll('.rh-item')].filter((x) => { const b = x.getBoundingClientRect(); return b.height < 23.5 || b.bottom > pr.bottom + 1 || b.right > pr.right + 1 || x.querySelector('.rh-name').scrollWidth > x.querySelector('.rh-name').clientWidth + 1; }).map((x) => x.textContent),
+          cut: [...pinned.querySelectorAll('.rh-item:not([hidden])')].filter((x) => { const b = x.getBoundingClientRect(); return b.height < 23.5 || b.bottom > pr.bottom + 1 || b.right > pr.right + 1 || x.querySelector('.rh-name').scrollWidth > x.querySelector('.rh-name').clientWidth + 1; }).map((x) => x.textContent),
           scrolls: pinned.scrollHeight - pinned.clientHeight,
         };
       });

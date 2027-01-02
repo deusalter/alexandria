@@ -2180,7 +2180,7 @@ function drawStudioRail(host, seq) {
     }
   };
   if (cached) paintExtras(cached);
-  if (!cached || Date.now() - cached.at >= 30000) {
+  if (!cached || Date.now() - cached.at >= 2000) {
     Promise.resolve(state.place?.arriving).catch(() => {}).then(async () => {
       if (seq !== contextSeq || !notesLink.isConnected) return;
       const id = encodeURIComponent(ms.id);

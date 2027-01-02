@@ -114,7 +114,7 @@ await check('long names stay whole or end in dots, and small buttons can be pres
     await p.waitForSelector('.tb-open-sheet');
     wrong.push(...await p.evaluate(size => {
       const out = [], inRail = document.documentElement.dataset.nav === 'left' && document.documentElement.dataset.railFolded !== 'true';
-      const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item' : '.tb-ways .tb-way')];
+      const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item:not([hidden])' : '.tb-ways .tb-way')];
       const notes = inRail ? 'Notes' : 'Note folder';
       if (!ways.some(x => x.textContent.trim() === notes)) out.push(size + ' has no ' + notes);
       for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent.trim()} is ${Math.round(high)}px high`); }
