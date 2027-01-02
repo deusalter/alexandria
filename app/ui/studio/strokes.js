@@ -47,34 +47,28 @@ export function drawPlanned(g, { x, cw, baselineY, height, colour, width = 1 }) 
   g.restore();
 }
 
+/** One scale for a whole row, set by its longest chapter: lines `lh` apart, and where that is not enough, one line for every so many sentences. */
+export function scaleOf(room, longest, baseLh, strokeH) {
+  const lh = Math.min(baseLh, Math.max(strokeH + 0.5, room / Math.max(1, longest)));
+  return { lh, every: Math.max(1, longest / Math.max(1, Math.floor(room / lh))) };
+}
+
 /**
- * The sentences of one chapter, standing on the baseline. sents: [[at, words], ...]. With column { lh, every } it is one
- * column as wide as the chapter: lines lh apart, one for every so many sentences, the same for a whole row. Without it
- * there are as many columns as the width holds. sample: never past the baseline. Answers where each stroke lies.
+ * The sentences of one chapter, [[at, words], ...], in one column as wide as the chapter, standing on the baseline, at the
+ * row's scale { lh, every }. Answers where each stroke lies.
  */
-export function drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, refWords, strokeH, isNow = false, isFocused = false, hit = -1, sample = false, column = null }) {
+export function drawStrokes(g, pen, sents, { x, cw, baselineY, lh, every, refWords, strokeH, isNow = false, isFocused = false, hit = -1 }) {
   const { theme, ink, accent, rule } = pen;
-  const room = baselineY - rowTop;
-  const perBase = Math.max(6, Math.floor(room / baseLh));
-  const maxCols = column ? 1 : Math.max(1, Math.floor((cw + 4) / 14));
-  const most = sample ? maxCols * Math.max(1, Math.floor(room / Math.max(1.4, strokeH + 0.5))) : Infinity;
-  const count = column ? Math.ceil(sents.length / column.every - 1e-9) : Math.min(sents.length, most);
-  const step = column ? column.every : sents.length / Math.max(1, count); // sentences to a stroke
-  const cols = column ? 1 : Math.min(maxCols, Math.max(1, Math.ceil(count / perBase)));
-  const per = column ? Math.max(1, count) : Math.max(perBase, Math.ceil(count / cols));
-  const lh = column ? column.lh : count > perBase * maxCols ? Math.max(1.4, room / per) : baseLh;
-  const colGap = cols > 1 ? 5 : 0;
-  const subW = Math.max(sample ? 2 : 6, (cw - (cols - 1) * colGap) / cols);
-  const topY = cols > 1 ? rowTop : baselineY - Math.min(per, Math.max(count, 4)) * lh;
+  const count = Math.ceil(sents.length / every - 1e-9);
+  const topY = baselineY - Math.max(count, 4) * lh;
   const rects = [];
 
   for (let i = 0; i < count; i++) {
-    const j = Math.floor(i * step), after = Math.max(j + 1, Math.floor((i + 1) * step));
+    const j = Math.floor(i * every), after = Math.max(j + 1, Math.floor((i + 1) * every));
     const [at, words] = sents[j];
     const frac = Math.min(1, Math.max(0.06, Math.sqrt(words / refWords)));
-    const cx = x + Math.floor(i / per) * (subW + colGap);
-    const y = topY + (i % per) * lh;
-    const sw = Math.max(2, frac * subW);
+    const cx = x, y = topY + i * lh;
+    const sw = Math.max(Math.min(2, cw), frac * cw);
     const isHit = isFocused && hit >= j && hit < after;
 
     g.save();
@@ -99,7 +93,7 @@ export function drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, r
       const prevAlpha = g.globalAlpha;
       g.fillStyle = ink;
       g.globalAlpha = 0.09;
-      g.fillRect(cx, y + hDraw * 0.35, subW, 0.75);
+      g.fillRect(cx, y + hDraw * 0.35, cw, 0.75);
       g.fillStyle = isHit || isNow ? accent : ink;
       g.globalAlpha = prevAlpha;
       g.fillRect(cx, y - (isHit ? 0.35 : 0), sw, hDraw);
@@ -132,7 +126,7 @@ export function drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, r
     }
     g.restore();
 
-    rects.push({ j, at, x: cx, y, w: subW, h: lh });
+    rects.push({ j, at, x: cx, y, w: cw, h: lh });
   }
   return rects;
 }

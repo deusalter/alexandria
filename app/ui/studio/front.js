@@ -13,7 +13,7 @@ import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
 import { pieces } from './inline.js';
 import { placeIn } from './laid.js';
-import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, strokeWeight } from './strokes.js';
+import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, scaleOf, strokeWeight } from './strokes.js';
 import { makeStudioSwitcher } from './switcher.js';
 import { renderFormattedInline } from './table-plan.js';
 
@@ -920,9 +920,7 @@ export function mountFront(host, route, ctx) {
     const baseLh = rows === 2 ? 2.5 : (H_avail < 210 ? 2.8 : 3.5);
     const strokeH = strokeWeight(theme, rows === 2);
     // One scale for the whole row: the longest chapter sets it, and each chapter is one column as wide as the others.
-    const room = strokeAreaH - 2, longest = Math.max(1, ...allSents.map((s) => s.length));
-    const lh = Math.min(baseLh, Math.max(strokeH + 0.5, room / longest));
-    const column = { lh, every: Math.max(1, longest / Math.max(1, Math.floor(room / lh))) };
+    const scale = scaleOf(strokeAreaH - 2, Math.max(0, ...allSents.map((s) => s.length)), baseLh, strokeH);
 
     const activeHit = hoverHit || (document.activeElement === gaitStage && focusChIdx >= 0 ? { chIdx: focusChIdx, sentIdx: focusSentIdx } : null);
     layoutBoxes = [];
@@ -944,7 +942,7 @@ export function mountFront(host, route, ctx) {
         // Planned or empty chapter: quiet dotted outline sitting on the baseline.
         drawPlanned(g, { x, cw, baselineY, height: strokeAreaH, colour: isFocusedCh ? accent : rule, width: isFocusedCh ? 1.5 : 1 });
       } else {
-        strokeRects = drawStrokes(g, pen, sents, { x, cw, rowTop, baselineY, baseLh, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx, column });
+        strokeRects = drawStrokes(g, pen, sents, { x, cw, baselineY, ...scale, refWords, strokeH, isNow, isFocused: isFocusedCh, hit: activeHit?.sentIdx });
         drawMarks(g, pen, marks, { n: ch.n, sents, rects: strokeRects, x });
       }
 

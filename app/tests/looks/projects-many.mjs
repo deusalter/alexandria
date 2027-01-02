@@ -3,7 +3,7 @@
 //   node scripts/look-on-github.mjs studio/projects proof night 1280x800 1920x1080 2560x1440 empty do=tests/looks/projects-12.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { placeIn } from '../../server/readers/material.mjs';
+import { anchor } from '../../ui/desk/passage.js';
 
 const BEATS = ['Wait.', 'The furnace cooled slowly.', 'There were eight.', 'Cold iron remembers every blow.', 'I listened at the vent until the dust settled.',
   'Nobody touched the brass key beside the lintel until the rain stopped drumming on the lead roof.',
@@ -47,7 +47,7 @@ export function library(count) {
       if (p === 0) {
         const remarks = [2, 5, 8].filter((n) => n <= many - planned).map((n, i) => {
           const raw = fs.readFileSync(path.join(dir, `manuscripts/${id}/${chapters[n - 1].file}`), 'utf8');
-          return { id: `r${i + 1}`, kind: 'fails', state: 'open', says: 'The counting stops too soon.', n, place: placeIn(raw, { from: raw.length >> 1, to: raw.length }, 'slowly') };
+          return { id: `r${i + 1}`, kind: 'fails', state: 'open', says: 'The counting stops too soon.', n, place: anchor(raw, raw.length >> 1, (raw.length >> 1) + 6, false) };
         });
         put(dir, `manuscripts/${id}/letters/l-${day(1)}-7f3a9c.json`, { id: `l-${day(1)}-7f3a9c`, date: day(1), at: new Date().toISOString(), ended: new Date().toISOString(), agent: 'claude', state: 'done', about: { chapters: [2, 5, 8] }, cold: false, seen: true, letter: 'The river is in this chapter from the first page.', read: {}, reading: { remarks, laws: [], dropped: [] } }, 1);
       }

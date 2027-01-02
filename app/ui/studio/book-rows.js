@@ -2,11 +2,11 @@
 // they are long, so a novel is visibly long and an essay short. The sentences are the front page's (GET …/gait) and are
 // asked for only as a row comes into view.
 import { marksOf } from './letter-card.js';
-import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, strokeWeight } from './strokes.js';
+import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, scaleOf, strokeWeight } from './strokes.js';
 
 const BESIDE = 12; // room at the left for a remark's mark beside the first chapter
 const PLANNED = 1200; // how many words a chapter not yet written takes up
-const FILLS = 12000; // from this many words on, the longest work fills the width; shorter ones do not spread over the page
+const FILLS = 6000; // from this many words on, the longest work fills the width; shorter ones do not spread over the page
 const AT_ONCE = 4;
 
 const kept = new Map(); // work id -> { stamp, sentences: Map<n, [[at, words]]>, marks }
@@ -63,13 +63,16 @@ export function bookRows({ api, rows, scroller }) {
     const refWords = data ? refWordsOf([...data.sentences.values()]) : 28;
     const strokeH = strokeWeight(pen.theme, H < 100);
     row.boxes = layout(work, k);
+    row.strokes = [];
+    const scale = scaleOf(baselineY - 2, Math.max(0, ...[...(data?.sentences.values() || [])].map((s) => s.length)), H < 100 ? 2.8 : 3.5, strokeH);
     for (const [i, box] of row.boxes.entries()) {
       const { chapter, x, cw, gap } = box, n = Number(chapter.n);
       const isNow = n === Number(work.stoppedN), chosen = row.chosen === i;
       if (!chapter.words) drawPlanned(g, { x, cw, baselineY, height: H - 14, colour: chosen ? pen.accent : pen.soft });
       const sents = data?.sentences.get(n) || [];
       if (sents.length) {
-        const rects = drawStrokes(g, pen, sents, { x, cw, rowTop: 2, baselineY, baseLh: H < 100 ? 2.8 : 3.5, refWords, strokeH, isNow, isFocused: chosen, sample: true });
+        const rects = drawStrokes(g, pen, sents, { x, cw, baselineY, ...scale, refWords, strokeH, isNow, isFocused: chosen });
+        row.strokes[i] = rects;
         drawMarks(g, pen, data.marks, { n, sents, rects, x, back: Math.min(9, gap), wide: Math.min(5, gap - 1) });
       } else if (chapter.words) {
         // Still being counted: the chapter's length, on the baseline.
@@ -127,11 +130,11 @@ export function bookRows({ api, rows, scroller }) {
     const r = row.canvas.getBoundingClientRect(), px = clientX - r.left - BESIDE, py = clientY - r.top;
     const i = (row.boxes || []).findIndex((b) => px >= b.x - b.gap / 2 && px <= b.x + b.cw + b.gap / 2);
     if (i < 0) return null;
-    const { chapter, x, cw } = row.boxes[i];
+    const { chapter } = row.boxes[i];
     const sents = dataOf(row.work)?.sentences.get(Number(chapter.n)) || [];
-    // Down each column and on to the next, as they are read: near enough to the sentence that is pointed at.
-    const along = Math.max(0, Math.min(0.999, ((px - x) / Math.max(1, cw) + py / Math.max(1, r.height) / Math.max(1, Math.floor(cw / 14))) ));
-    return { i, at: sents.length ? sents[Math.floor(along * sents.length)][0] : 0 };
+    // The stroke at that height; above the chapter its first sentence, below it its last.
+    const under = (row.strokes?.[i] || []).findLast((s) => s.y <= py) || row.strokes?.[i]?.[0];
+    return { i, at: under ? under.at : sents[0]?.[0] || 0 };
   }
 
   return {
