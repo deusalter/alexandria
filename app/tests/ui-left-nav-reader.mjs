@@ -137,6 +137,9 @@ try {
       assert.ok(scrollBar.top >= 0 && scrollBar.bottom <= scrollBar.vh, `scrolled .selbar offscreen (${c.theme} ${c.width}): ${JSON.stringify(scrollBar)}`);
       assert.ok(scrollBar.left >= scrollBar.headR, `scrolled .selbar under open bar (${c.theme} ${c.width}): ${JSON.stringify(scrollBar)}`);
       await page.keyboard.press('Escape');
+      // Release the kept Reader bar so the next case starts folded cleanly
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     }
   });
 
@@ -201,6 +204,10 @@ try {
       await page.keyboard.press('Escape');
       await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
     }
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    }
   });
 
   await runner.check('Habitus red cells light up via shared headSpace() with left bar open and folded', async () => {
@@ -218,6 +225,8 @@ try {
     await page.waitForTimeout(150);
     const openOn = await page.evaluate(() => document.querySelectorAll('.hb-chain .cell.on').length);
     assert.ok(openOn > 0, `Habitus cells should stay lit when left bar is open, got ${openOn}`);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('PDF Original (O) in Facing Pages keeps the left bar away until asked for, and docks cleanly without cutting text when opened', async () => {
@@ -269,7 +278,9 @@ try {
       assert.ok(askedBar.mainL >= askedBar.headR - 1, `#main must dock beside bar with Original open (${c.theme} ${c.width}): ${JSON.stringify(askedBar)}`);
       assert.ok(askedBar.colL >= askedBar.headR - 1, `Reading column must not lie under bar with Original open (${c.theme} ${c.width}): ${JSON.stringify(askedBar)}`);
 
-      // Close Original again so next case starts clean
+      // Release kept bar and close Original so next case starts clean
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
       await page.keyboard.press('o');
       await page.waitForSelector('.reading-host .original', { state: 'hidden', timeout: 5000 });
     }

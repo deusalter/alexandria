@@ -78,35 +78,35 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  await runner.check('Folded left bar shows quiet unfold cue clearing macOS traffic lights, opens bar on click, and hides in facing pages', async () => {
+  await runner.check('Folded left bar shows quiet corner controls clearing macOS traffic lights, opens bar on click, and hides while reading quietly', async () => {
     await page.evaluate(() => document.documentElement.classList.add('desktop-mac'));
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const cue = await page.evaluate(() => {
-      const svg = document.querySelector('#rail-edge svg');
-      const r = svg?.getBoundingClientRect();
-      const st = svg ? getComputedStyle(svg) : null;
+      const corner = document.getElementById('rail-corner');
+      const fold = document.getElementById('rail-fold');
+      const r = fold?.getBoundingClientRect();
+      const st = corner ? getComputedStyle(corner) : null;
       return {
-        visible: Boolean(svg && r.width >= 20 && r.height >= 20 && st.display !== 'none' && parseFloat(st.opacity) >= 0.4),
+        visible: Boolean(fold && r.width >= 20 && r.height >= 20 && st.display !== 'none' && parseFloat(st.opacity) >= 0.4),
         top: r ? Math.round(r.top) : 0,
         left: r ? Math.round(r.left) : 0,
       };
     });
-    assert.equal(cue.visible, true, `Unfold cue must be visible when folded on Scrolled Reader: ${JSON.stringify(cue)}`);
-    assert.ok(cue.top >= 40, `Unfold cue must sit below macOS traffic lights (y >= 40), got ${cue.top}`);
+    assert.equal(cue.visible, true, `Unfold sign must be visible when folded on Scrolled Reader: ${JSON.stringify(cue)}`);
+    assert.ok(cue.left >= 92 || cue.top >= 40, `Unfold sign must clear macOS traffic lights (left >= 92 or top >= 40), got ${JSON.stringify(cue)}`);
 
-    // The first press on the sign lets the bar float over the page, the next one keeps it open
-    await page.locator('#rail-fold').click();
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 4000 });
+    // Clicking the unfold sign keeps the left bar open
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 4000 });
 
-    // Refold and switch to Facing pages -> cue hides so left margin stays a clean page turner
+    // Refold and enter Full mode -> corner hides cleanly so reading stays pure paper
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    await page.locator('.read-foot button:text-is("Pages")').click();
-    await page.waitForSelector('.book.turned', { timeout: 6000 });
-    const facingDisplay = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
-    assert.equal(facingDisplay, 'none', 'Top-left unfold cue must stay hidden in facing pages');
+    await page.keyboard.press('Shift+F');
+    await page.waitForFunction(() => document.documentElement.classList.contains('reader-full'), null, { timeout: 6000 });
+    const fullDisplay = await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
+    assert.equal(fullDisplay, 'none', 'Top-left corner controls must stay hidden in Full mode');
+    await page.keyboard.press('Shift+F');
     await page.evaluate(() => document.documentElement.classList.remove('desktop-mac'));
   });
 
@@ -117,7 +117,7 @@ try {
       titlePh: document.querySelector('.blank-title')?.getAttribute('placeholder'),
       textPh: document.querySelector('.blank-text')?.getAttribute('placeholder'),
       activeCls: document.activeElement?.className || '',
-      cueVisible: getComputedStyle(document.querySelector('#rail-edge svg')).display !== 'none',
+      cueVisible: getComputedStyle(document.getElementById('rail-corner')).display !== 'none',
     }));
     assert.equal(info.titlePh, 'Title');
     assert.equal(info.textPh, 'Write');
