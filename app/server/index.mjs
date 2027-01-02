@@ -650,6 +650,15 @@ export async function startServer({
         if (typeof warmRestTimer.unref === 'function') warmRestTimer.unref();
       }
     }
+    await nextTurn();
+    if (releasedIndex || archiveIndex.isColdIndexing()) return;
+    try {
+      const { warmAtlasGraphInBackground } = await import('./graph-cache.mjs');
+      if (releasedIndex) return;
+      await warmAtlasGraphInBackground(resolvedArchiveDir, {
+        shouldPause: () => releasedIndex || archiveIndex.closed || archiveIndex.isColdIndexing(),
+      });
+    } catch {}
   };
   const runPostListen = async () => {
     postListenTimer = null;

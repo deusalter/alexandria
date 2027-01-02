@@ -32,6 +32,7 @@ import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
+import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
 
 export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
 
@@ -859,10 +860,11 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+    const siblingLookup = siblingNames.length > 1 ? buildSiblingLookup(siblingNames) : siblingNames;
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingNames, { peers })))) {
+      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })))) {
         continue;
       }
       const abs = path.join(absDir, ent.name);
@@ -1221,6 +1223,17 @@ CREATE TABLE IF NOT EXISTS graph_cache (
   value_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS graph_terms (
+  text_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  dir_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mtime_ms REAL NOT NULL,
+  size INTEGER NOT NULL,
+  terms_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_graph_terms_work ON graph_terms(work_id);
+
 CREATE TABLE IF NOT EXISTS linked_notes (
   id TEXT PRIMARY KEY,
   rel_path TEXT NOT NULL UNIQUE,
@@ -1442,6 +1455,11 @@ export class ArchiveIndex extends EventEmitter {
           String(SCHEMA_VERSION)
         );
         db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('revision', '0')").run();
+        if (!hasMeta) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('graph_cache_version', ?)").run(
+            String(GRAPH_CACHE_VERSION)
+          );
+        }
         if (db.prepare(`SELECT 1 FROM summons WHERE data_json NOT LIKE '%"answeredAt":%' LIMIT 1`).get()) {
           db.exec("UPDATE files SET size = -1 WHERE kind = 'summons'");
         }
@@ -1590,6 +1608,12 @@ export class ArchiveIndex extends EventEmitter {
       getTextWorkById: db.prepare('SELECT work_id FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1'),
       deleteTextByDirFile: db.prepare('DELETE FROM texts WHERE dir_name = ? AND file_name = ?'),
       deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
+      upsertGraphTerms: db.prepare(`
+        INSERT OR REPLACE INTO graph_terms (text_id, work_id, dir_name, file_name, mtime_ms, size, terms_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `),
+      deleteGraphTermsByDirFile: db.prepare('DELETE FROM graph_terms WHERE dir_name = ? AND file_name = ?'),
+      deleteGraphTermsByDir: db.prepare('DELETE FROM graph_terms WHERE dir_name = ?'),
       sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
       listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
       listTextMetaForDir: db.prepare('SELECT id, file_name, title, short, label, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC'),
@@ -1838,19 +1862,10 @@ export class ArchiveIndex extends EventEmitter {
   startFolderList(sync) {
     if (!this._largeFolder || this.folderList) return;
     this.setMeta('notes_list_pending', 'folder');
-    // Two parsers competing with the first page cost more than the work
-    // they save. Give the archive a head start. A save still runs at once.
-    const headStart = new Promise(resolve => {
-      const check = () => {
-        const notes = this._coldIndexing.notes;
-        if (this.isColdIndexing() && !(notes && notes.indexedNotes * 3 >= notes.totalNotes)) return;
-        this.off('reading', check);
-        resolve();
-      };
-      this.on('reading', check);
-      this.waitForColdIndex().then(check);
-      check();
-    });
+    // Two parsers competing with the first page and the graph cost more than the work
+    // they save. Let the cold archive worker finish before scanning all notes a second time.
+    // Opening Notes or saving still runs at once.
+    const headStart = this.waitForColdIndex();
     this.folderList = headStart.then(sync).then(() => {
       if (!this.closed) this.setMeta('notes_list_pending', '');
     }).catch(err => {
@@ -2006,11 +2021,9 @@ export class ArchiveIndex extends EventEmitter {
         worker.on('exit', () => {
           if (!this.closed && this.db && !this.inMemory && doneMsg) {
             if (!doneMsg.walTruncated) {
-              try {
-                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-                this.db.exec('PRAGMA incremental_vacuum(2000);');
-                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-              } catch {}
+              // Never run blocking TRUNCATE/incremental_vacuum synchronously on the main HTTP thread;
+              // PASSIVE checkpoints what is free without stalling concurrent requests.
+              try { this.db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
             }
             this.emit('change', {
               changed: true,
@@ -3690,6 +3703,7 @@ export class ArchiveIndex extends EventEmitter {
       removed++;
     }
     this._stmts.deleteTextsByDir.run(dirName);
+    this._stmts.deleteGraphTermsByDir.run(dirName);
     this._stmts.deleteTargetRefsByDir.run(dirName);
     this._stmts.deleteBookHeadingsByDir.run(dirName);
 
@@ -3943,6 +3957,7 @@ export class ArchiveIndex extends EventEmitter {
             this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
             this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
             this._stmts.deleteTextByDirFile.run(dirName, fileName);
+            this._stmts.deleteGraphTermsByDirFile.run(dirName, fileName);
             changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
           }
           this._stmts.deleteFile.run(rel);
@@ -4057,6 +4072,19 @@ export class ArchiveIndex extends EventEmitter {
             sqlStr(rec.title),
             sqlStr(workYearLabel),
             sqlStr(plainText)
+          );
+
+          // Extract chapter terms while blocks are already parsed in memory so building the graph
+          // never has to re-read and re-parse every chapter JSON file from disk.
+          const terms = extractChapterTerms(rec.blocks, rec.id);
+          this._stmts.upsertGraphTerms.run(
+            sqlStr(rec.id),
+            sqlStr(rec.workId),
+            sqlStr(rec.dirName),
+            sqlStr(rec.fileName),
+            sqlReal(st.mtimeMs),
+            sqlInt(st.size),
+            JSON.stringify(terms)
           );
 
           this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
@@ -5564,11 +5592,13 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    const NOTE_BATCH = 12;
+    const NOTE_BATCH = progress ? 64 : 24;
+    const READ_CONC = progress ? 32 : 12;
+    const coldEmptyNotes = isFullScan && !this.db.prepare('SELECT 1 FROM linked_notes LIMIT 1').get();
     for (let i = 0; i < toUpdate.length; i += NOTE_BATCH) {
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
       const batch = toUpdate.slice(i, i + NOTE_BATCH);
-      const parsedBatch = await mapConcurrent(batch, 12, async (item) => {
+      const parsedBatch = await mapConcurrent(batch, READ_CONC, async (item) => {
         const raw = (await safeReadText(item.abs)) || '';
         const parsed = parseLinkedNoteContent(item.rel, item.ext, raw, item.st.mtimeMs);
         return { item, parsed };
@@ -5580,14 +5610,16 @@ export class ArchiveIndex extends EventEmitter {
         this._runTx(() => {
           for (const { item, parsed } of parsedBatch) {
             if (changedSince(item)) continue;
-            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const old = coldEmptyNotes ? null : this._stmts.getLinkedNoteByRel.get(item.rel);
             const existed = Boolean(old);
             if (!existed) noteSetChanged = true;
             else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
             if (old) renamed.push(old);
             const nextMeta = { id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) };
-            renamed.push(nextMeta);
-            const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
+            if (!coldEmptyNotes) renamed.push(nextMeta);
+            const led = coldEmptyNotes
+              ? null
+              : new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
 
             this._stmts.upsertLinkedNote.run(
               sqlStr(parsed.id),
@@ -5615,9 +5647,9 @@ export class ArchiveIndex extends EventEmitter {
               this._removeSrcLinksFromCache(liveCache, parsed.id);
             }
 
-            this._stmts.deleteNoteLinksBySrc.run(parsed.id);
+            if (!coldEmptyNotes) this._stmts.deleteNoteLinksBySrc.run(parsed.id);
             for (const lnk of parsed.rawLinks) {
-              const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
+              const before = lnk.external || !led ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
               if (!lnk.external && !before) resolveLinks = true;
               const ins = this._stmts.insertNoteLink.run(
                 sqlStr(parsed.id),
