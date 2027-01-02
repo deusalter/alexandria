@@ -294,6 +294,7 @@ function openNode(hash, id, message = {}) {
     gid: G.gid,
     view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
     away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
+    size: message.size !== undefined ? message.size : (pre ? pre.size : (G.api()?.size?.() ?? null)),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
@@ -425,7 +426,7 @@ function applyPendingRestore(gid) {
   if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
   const rs = pendingRestore;
   pendingRestore = null;
-  tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected || null, flashId: rs.flashId || null });
+  tell({ op: 'restore', view: rs.view, away: rs.away, size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null });
 }
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
@@ -832,7 +833,7 @@ async function finishShadow(sh) {
     sh.url = GRAPHS[gid].url();
   }
   if (curView != null) {
-    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway });
+    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway, size: G.api()?.size?.() ?? null });
   }
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
@@ -1058,14 +1059,14 @@ export function mount(main, route, app) {
     onKey([' '], () => days.play());
   }
   const sameGraph = !rs?.gid || rs.gid === gid;
-  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
     if (pendingRestore && pendingRestore.gid === gid) {
       const r0 = pendingRestore;
       pendingRestore = null;
-      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected, flashId: r0.flashId }); });
+      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, size: r0.size || null, selected: r0.selected, flashId: r0.flashId }); });
     }
   }
   const slash = slashTo(() => find);
@@ -1080,7 +1081,7 @@ export function mount(main, route, app) {
         return { state: snap };
       }
       const api = G.ready ? G.api() : null;
-      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), selected: state.about?.ref || null, day: days ? days.now() : null } };
+      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), size: api?.size?.() ?? null, selected: state.about?.ref || null, day: days ? days.now() : null } };
     },
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
