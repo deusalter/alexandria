@@ -249,8 +249,8 @@ html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w)
 .reading-host.turning.full-book > .turner:hover { opacity: 0; background: none; }
 .reading-host.turning.full-book > .turner.edge-off { pointer-events: none; cursor: default !important; }
 .book.turned.full-book:not(.narrow) .margin { position: absolute; top: var(--book-top, 0px); width: var(--overlay-m, 180px); z-index: 5; pointer-events: none; }
-.book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 26 * var(--ax-scale, 1) * 1px); }
-.book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 26 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
+.book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); }
+.book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.left { position: absolute; left: calc(32 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
