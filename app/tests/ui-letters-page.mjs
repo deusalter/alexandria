@@ -239,6 +239,146 @@ try {
     equal(await p.evaluate(() => { const s = document.querySelector('.said-spot[data-sign]'), c = getComputedStyle(s), e = document.createElement('i'); e.style.color = 'var(--v-' + (s.dataset.agent || 'claude') + ')'; s.append(e); return c.color === getComputedStyle(e).color; }), true, 'on the leaf its sign has the ink for the leaf');
     equal(few, []); await p.context().close();
   });
+  await check('the letter page dresses sources, footnotes, links, highlights, comments, blocks and pictures without colliding with remarks or breaking quotes', async () => {
+    const id = 'ms-dressed';
+    fs.mkdirSync(path.join(dir, 'scholar', 'sources'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'scholar', 'sources', 'thoreau-1854.json'), JSON.stringify({
+      id: 'thoreau-1854',
+      type: 'book',
+      title: 'Walden; or, Life in the Woods',
+      author: [{ family: 'Thoreau', given: 'Henry David' }],
+      issued: { 'date-parts': [[1854]] },
+    }));
+    const picDir = path.join(dir, 'manuscripts', id, 'pictures');
+    fs.mkdirSync(picDir, { recursive: true });
+    // Minimal 1x1 PNG
+    fs.writeFileSync(path.join(picDir, 'rim.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'));
+    const DRESSED = [
+      '## The Pit',
+      'My father kept his measurements in a narrow calfskin book that never left his coat [@thoreau-1854, 31].[^n1] He trusted numbers only when he had cut them himself into the wooden [[Foundry/Bell#Mould]] and [gauge-stick](https://example.com).',
+      'The lime mortar turned ==pale grey==, never ~~wrong~~, always <u>kept</u> and <span class="sc">eight</span> vents with `vent` marks.<!-- check the draught --> %% private aside %%',
+      '#### Lower Yard Ledger',
+      '| Metal | Measure |\n| --- | ---: |\n| *Tin* | 22 |\n| Copper | 78 |',
+      '```text\nheat = 1080\nvent = 8\n```',
+      'An unclosed aside starts here <!-- hidden until paragraph break',
+      'The paragraph after an unclosed comment still stands whole.',
+      '> Cold iron remembers every blow.',
+      '> [!note] Measure twice\n> Listen once before the pour.',
+      '- oak patterns\n- ash coal',
+      '***',
+      '![Bell rim](pictures/rim.png)',
+      '[^n1]: Measured with a *brass* rod.',
+    ].join('\n\n');
+    const prevSays = { ...says };
+    const SPAN_RAW = 'never left his coat [@thoreau-1854, 31].[^n1] He trusted numbers';
+    const SPAN_QUOTE = 'never left his coat. He trusted numbers';
+    says.reading = () => ({
+      seen: [{ quote: 'oak patterns', what: 'Concrete objects anchor the room right away.' }],
+      bet: 'The chapter trusts craft and physical detail over alarm.',
+      laws: [{ law: 'Stay close to the iron and the tools.', quote: 'Cold iron remembers every blow.' }],
+      standing: 'Won, with clear rhythm across the whole yard.',
+      remarks: [
+        { p: 2, quote: SPAN_RAW, kind: 'works', says: 'The cadence holds across the reference cleanly.', against: '', rests_on: 'page' },
+        { p: 3, quote: 'The lime mortar turned ==pale grey==', kind: 'more', says: 'Stay on the mortar a beat longer before turning away.', against: '', rests_on: 'page' },
+      ],
+      chief: 'The craft carries the scene without strain.',
+      possibility: { says: 'Stay with the mortar longer.', cost: 'One extra beat.' },
+      kin: null,
+      question: 'What did the mortar smell like?',
+    });
+    says.doubting = () => ({ remarks: [1, 2].map((rid) => ({ id: rid, verdict: 'stands', why: 'Rests squarely on the page.' })) });
+    says.writing = () => `You let the work of the foundry do the speaking, and it holds. The detail of “${SPAN_QUOTE}” works cleanly right through the measure.\n\nKeep “Cold iron remembers every blow” where it stands, and stay on the lime mortar a beat longer before turning away.`;
+    try {
+      draft(id, { texts: [DRESSED, CART] });
+      const letter = await ask(id, 1, false);
+      equal((await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`)).letter.state, 'done', 'dressed letter finished cleanly');
+      const p = await open(`${id}/letters/${letter.id}`);
+      await p.waitForSelector('.lt-text .ed-cite.as-note');
+
+      const sheetText = await p.locator('.lt-text').innerText();
+      for (const raw of ['[@thoreau-1854', '[^n1]', '[[Foundry', '==pale', '<!--', '%%', '[!note]', '![Bell', 'private aside', '####', '```', '| Metal', '| ---', 'hidden until paragraph break']) {
+        ok(!sheetText.includes(raw), `raw syntax leaked into letter page: ${raw}`);
+      }
+      ok(sheetText.includes('The paragraph after an unclosed comment still stands whole.'), 'paragraph after unclosed <!-- stays visible');
+
+      // Citation raised number stands after the period, followed by comma-joined footnote number
+      const dressed = await p.evaluate(() => ({
+        citeNo: document.querySelector('.lt-text .ed-cite.as-note .cite-no')?.textContent,
+        refNo: document.querySelector('.lt-text .ed-ref')?.textContent,
+        refJoined: document.querySelector('.lt-text .ed-ref')?.classList.contains('ed-and'),
+        wikiSub: document.querySelector('.lt-text .ed-link .ed-sub')?.textContent,
+        mark: document.querySelector('.lt-text mark')?.textContent,
+        strike: document.querySelector('.lt-text s')?.textContent,
+        underline: document.querySelector('.lt-text u')?.textContent,
+        sc: document.querySelector('.lt-text .sc')?.textContent,
+        hasNoteBtn: Boolean(document.querySelector('.lt-text button.ed-mark')),
+        headings: [...document.querySelectorAll('.lt-text .lt-h')].map((h2) => h2.textContent),
+        tableCells: [...document.querySelectorAll('.lt-text .lt-table :is(th, td)')].map((c) => c.textContent),
+        tableEm: document.querySelector('.lt-text .lt-table em')?.textContent,
+        codeBlock: document.querySelector('.lt-text .lt-codeblock code')?.textContent,
+        quote: document.querySelector('.lt-text .lt-q:not(.lt-callout)')?.textContent,
+        calloutHead: document.querySelector('.lt-text .lt-callout-head')?.textContent,
+        listItems: document.querySelectorAll('.lt-text .lt-li').length,
+        hasBreak: Boolean(document.querySelector('.lt-text .lt-break')),
+        picCaption: document.querySelector('.lt-text .lt-picture .lt-caption')?.textContent,
+        worksText: document.querySelector('.lt-text .lt-works')?.innerText || '',
+      }));
+      equal(dressed.citeNo, '1', 'citation raised number');
+      equal(dressed.refNo, '2', 'footnote jointly numbered after citation');
+      equal(dressed.refJoined, true, 'adjacent footnote gets comma');
+      equal(dressed.wikiSub, ' › ', 'wiki heading separator dressed');
+      equal(dressed.mark, 'pale grey', 'highlight dressed');
+      equal(dressed.strike, 'wrong', 'strikethrough dressed');
+      equal(dressed.underline, 'kept', 'underline dressed');
+      equal(dressed.sc, 'eight', 'small caps dressed');
+      equal(dressed.hasNoteBtn, true, 'note to self diamond button rendered');
+      equal(dressed.headings, ['The Pit', 'Lower Yard Ledger'], 'h2 and h4 headings dressed without # signs');
+      equal(dressed.tableCells, ['Metal', 'Measure', 'Tin', '22', 'Copper', '78'], 'table cells rendered without pipe signs');
+      equal(dressed.tableEm, 'Tin', 'inline emphasis dressed inside table cell');
+      equal(dressed.codeBlock, 'heat = 1080\nvent = 8', 'fenced code block holds code words without backticks');
+      equal(dressed.quote, 'Cold iron remembers every blow.', 'blockquote dressed');
+      equal(dressed.calloutHead, 'Measure twice', 'callout head dressed without [!note]');
+      equal(dressed.listItems, 2, 'list items dressed');
+      equal(dressed.hasBreak, true, 'scene break dressed');
+      equal(dressed.picCaption, 'Bell rim', 'picture caption dressed');
+      ok(/Thoreau/.test(dressed.worksText) && /Walden/.test(dressed.worksText), 'Bibliography stands at foot of text');
+
+      // Clicking raised citation reveals source slip without colliding with .lt-margin remarks
+      await p.click('.lt-text .ed-cite.as-note');
+      await p.waitForSelector('.lt-note-slip.lt-note-cite');
+      ok(/Thoreau/.test(await text(p, '.lt-note-slip')), 'citation slip shows formatted source');
+      ok(await apart(p), 'remarks stay apart with citation slip open');
+      const noCollide = await p.evaluate(() => {
+        const slip = document.querySelector('.lt-note-slip').getBoundingClientRect();
+        return [...document.querySelectorAll('.lt-margin .lt-r:not([hidden])')].every((r) => {
+          const b = r.getBoundingClientRect();
+          return slip.right <= b.left + 1 || b.right <= slip.left + 1 || slip.bottom <= b.top + 1 || b.bottom <= slip.top + 1;
+        });
+      });
+      equal(noCollide, true, 'source slip does not collide with margin remarks');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.lt-note-slip', { state: 'detached' });
+      ok(await p.evaluate(() => document.activeElement?.matches('.ed-cite.as-note')), 'Escape returns focus to citation number');
+
+      // Footnote & note-to-self slips reveal their text cleanly
+      await p.click('.lt-text .ed-ref');
+      await p.waitForSelector('.lt-note-slip.lt-note-foot');
+      ok(/Measured with a brass rod/.test(await text(p, '.lt-note-slip')), 'footnote slip shows formatted definition');
+      await p.click('.lt-text button.ed-mark');
+      await p.waitForSelector('.lt-note-slip.lt-note-self');
+      ok(/check the draught/.test(await text(p, '.lt-note-slip')), 'note-to-self slip shows note');
+      await p.keyboard.press('Escape');
+
+      // Remark AND letter quotation spanning the citation + footnote still match and jump!
+      ok(await p.locator('.lt-w[data-kind="works"]').count() >= 1, 'remark spanning citation+footnote is marked');
+      await p.click('.lt-letter .lt-q >> nth=0');
+      const litQuote = await p.locator('.lt-here').allInnerTexts();
+      ok(litQuote.join('').includes('never left his coat') && litQuote.join('').includes('He trusted numbers'), `letter quote spanning citation highlights prose: ${JSON.stringify(litQuote)}`);
+      await p.context().close();
+    } finally {
+      Object.assign(says, prevSays);
+    }
+  });
   await check('the pages raised no errors', () => equal(errors, []));
 } finally {
   await browser.close(); resetConversationRunner(); await raw.close(); fs.rmSync(dir, { recursive: true, force: true });

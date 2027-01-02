@@ -132,7 +132,7 @@ export function mount(host, route, ctx) {
     let wide = room; const narrow = W - 2 * edge < wide + 2 * (gutter + 188 * scale); if (narrow) wide = Math.max(120, Math.min(wide, W - 2 * edge - 24));
     const prev = geo;
     const textChanged = !prev || prev.write !== write || prev.line !== line || prev.measure !== wide || prev.gutter !== gutter || prev.narrow !== narrow || prev.scale !== scale;
-    geo = { W, H, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
+    geo = { W, H, scale, write, line, measure: wide, wide: room, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
     for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) {
       const next = v + 'px';
       if (pageVars[k] !== next) { pageVars[k] = next; page.style.setProperty('--' + k, next); }
@@ -687,7 +687,31 @@ export function mount(host, route, ctx) {
   const press = (b, yes) => b?.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
   // The panels at the left leave free the mark that hangs before a quotation (.ed-from), also where a scroll bar moves the page a little. The foot stands beside them (--panel).
   let rootPanel = null, rootWidth = 0;
-  const leftRoom = () => { const g = geo, W = (rootWidth = root.clientWidth || g.W), w = Math.round(Math.min(340 * g.scale, Math.max(260 * g.scale, W * 0.24))); if (rootPanel !== w) { rootPanel = w; root.style.setProperty('--panel', w + 'px'); } return w; }; let contents = null, people = null, find = null, versions = null; const syncDrawer = () => { const shift = Boolean(contents?.open && !contents?.embedded && geo && (rootWidth || root.clientWidth) >= 900 * geo.scale); if (root.classList.contains('contents-open') !== shift) root.classList.toggle('contents-open', shift); }; const panelWidth = () => { rootWidth = root.clientWidth; contents?.resize(); syncDrawer(); people?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); };
+  const leftRoom = () => { const g = geo, W = (rootWidth = root.clientWidth || g.W), w = Math.round(Math.min(340 * g.scale, Math.max(260 * g.scale, W * 0.24))); if (rootPanel !== w) { rootPanel = w; root.style.setProperty('--panel', w + 'px'); } return w; }; let contents = null, people = null, find = null, versions = null;
+  // One rule for every left sheet of the writing page (Contents, History, Find, Sources):
+  // - free margin: (W - M) / 2 >= P + GAP -> sheet stands clear of the words; no shift, full light.
+  // - beside: otherwise, if W - P >= MIN_BESIDE -> column moves beside the sheet; full light.
+  // - narrow: W - P < MIN_BESIDE -> sheet lies over the page, and the theme's veil dims it.
+  const syncPanels = () => {
+    const g = geo;
+    const openLeft = Boolean((contents?.open && !contents?.embedded) || versions?.open || find?.open || desk?.sources?.open);
+    if (!openLeft || !g) {
+      root.classList.remove('panel-beside', 'panel-over', 'contents-open');
+      return;
+    }
+    const W = root.clientWidth || rootWidth || g.W;
+    const P = leftRoom();
+    const M = (g.wide || g.measure || 640) + 12;
+    const GAP = Math.round(24 * g.scale);
+    const MIN_BESIDE = Math.round(420 * g.scale);
+    const freeMargin = (W - M) / 2 >= P + GAP;
+    const canBeside = !freeMargin && W - P >= MIN_BESIDE;
+    const mustOver = !freeMargin && !canBeside;
+    root.classList.toggle('panel-beside', canBeside);
+    root.classList.toggle('panel-over', mustOver);
+    root.classList.toggle('contents-open', Boolean(contents?.open && !contents?.embedded && canBeside));
+  };
+  const panelWidth = () => { rootWidth = root.clientWidth; contents?.resize(); people?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); syncPanels(); };
   let exportBox = null, exportPress = null, exportGen = 0;
   function closeExport(quiet) {
     exportGen++;
@@ -771,7 +795,7 @@ export function mount(host, route, ctx) {
       if (but !== line) line.close();
       if (but !== desk?.sources) desk?.sources.close();
       if (but !== desk?.suggest) desk?.suggest.close();
-    } finally { closingPanels = was; }
+    } finally { closingPanels = was; syncPanels(); }
   };
   const work = draft => { if (desk) { returnHome = null; ctx.letGo?.(); shut(null); wake(); onPage(() => draft ? desk.asked.draft(draft) : desk.asked.begin()); } };
   const uncover = () => { returnHome = null; asked = null; pendingKeys = []; const was = closingPanels; closingPanels = true; try { people?.close(true); versions?.close(); } finally { closingPanels = was; } }, onPage = (fn) => { uncover(); fn(); };
@@ -840,7 +864,7 @@ export function mount(host, route, ctx) {
     if (isCover) switchingCover = true;
     shut(x);
     switchingCover = false;
-    wake(); x.show(by, more); press(buttons[what], true);
+    wake(); x.show(by, more); press(buttons[what], true); syncPanels();
   }
 
   // ---- a page with nothing on it but your lines ----
@@ -1105,7 +1129,7 @@ export function mount(host, route, ctx) {
   }
   async function start() {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, editingTitle: (state) => { if (!view || document.activeElement !== view.contentDOM) return null; const { head } = state.selection.main, s = section(state, indexAt(state, head)); return s && head >= s.pos && head <= s.head ? { kind: s.kind, n: s.n } : null; }, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaving: () => { resetHandIfNewDay(); savingHand = handAdded; }, onSaved: () => { savedHand = savingHand; noteDay(150); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
-    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources', opts) => { press(buttons[what], false); if (opts?.stay) { returnHome = null; } else if (leaveToHome(what)) return; refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { const label = 'Ask' + (n ? ' ' + n : ''); if (buttons.ask.textContent !== label) { buttons.ask.textContent = label; roomy(); } }, to: (pos) => { sides?.still(); onPage(() => go(pos)); }, told: (n) => { const hide = !n, label = n === 1 ? '1 edit' : `${n} edits`; if (buttons.suggest.hidden !== hide || buttons.suggest.textContent !== label) { buttons.suggest.hidden = hide; buttons.suggest.textContent = label; roomy(); } } }); await desk?.pictures.learn(draft.doc); if (dead) return;
+    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources', opts) => { press(buttons[what], false); syncPanels(); if (opts?.stay) { returnHome = null; } else if (leaveToHome(what)) return; refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { const label = 'Ask' + (n ? ' ' + n : ''); if (buttons.ask.textContent !== label) { buttons.ask.textContent = label; roomy(); } }, to: (pos) => { sides?.still(); onPage(() => go(pos)); }, told: (n) => { const hide = !n, label = n === 1 ? '1 edit' : `${n} edits`; if (buttons.suggest.hidden !== hide || buttons.suggest.textContent !== label) { buttons.suggest.hidden = hide; buttons.suggest.textContent = label; roomy(); } } }); await desk?.pictures.learn(draft.doc); if (dead) return;
     plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); cancelAnimationFrame(dressFrame); dressFrame = 0; dressing = false; aimed = null; anchored = null; }, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => { contents?.later(); if (/[?&]panel=plan(?:&|$)/.test(location.hash)) tell(); }, onReturnFocus: () => view?.focus() });
     class ChapterTail extends WidgetType {
       constructor(nextN, label) { super(); this.nextN = nextN; this.label = label; }
@@ -1185,11 +1209,12 @@ export function mount(host, route, ctx) {
       bringDraft: ctx.bring,
       bringNotes: '#human-memory/movein',
       triggers: () => [buttons.contents, status],
-      onLayout: syncDrawer,
-      onClose: (from, info) => { press(buttons.contents, false); if (info?.restoreFocus !== false) refocus(from); },
-    }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
+      onLayout: syncPanels,
+      onClose: (from, info) => { press(buttons.contents, false); syncPanels(); if (info?.restoreFocus !== false) refocus(from); },
+    }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); syncPanels(); refocus(from); } });
     const out = (what) => (from, opts) => {
       press(buttons[what], false);
+      syncPanels();
       if (opts?.stay) { returnHome = null; coverSpot = null; }
       else if (leaveToHome(what)) { coverSpot = null; return; }
       if (what === 'versions' && inHistory() && !dead && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`);
@@ -1209,7 +1234,7 @@ export function mount(host, route, ctx) {
       const fromHome = route.query?.get?.('from') === 'home';
       if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
       else if (wantPanel === 'plan') { const s = now(); if (s?.kind === 'chapter') plans?.open?.(s.n, true); }
-      else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
+      else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); syncPanels(); }
       else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
       else if (wantPanel && ['contents', 'people', 'versions', 'sources', 'suggest'].includes(wantPanel)) {
         returnHome = fromHome && ['people', 'versions', 'sources'].includes(wantPanel) ? { panel: wantPanel, hash: `#studio/${ms.id}/home` } : null;

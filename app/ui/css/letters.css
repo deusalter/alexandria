@@ -34,9 +34,65 @@ html[data-theme=zwischenraum][data-light=day] :is(.lt-sheet, .desk-dock > .lt-ne
 .lt-flow { position: relative; display: grid; grid-template-columns: minmax(0, 37em) minmax(220px, 1fr); column-gap: clamp(26px, 2.4vw, 46px); padding: clamp(30px, 4.4vh, 52px) clamp(20px, 1.8vw, 34px) 18vh clamp(44px, 3.6vw, 68px); font-family: var(--f-you, var(--f-text)); font-size: clamp(16px, var(--write, var(--text-size, 20px)), 21px); line-height: var(--leading, 1.56); }
 .lt-text { min-width: 0; font-variant-numeric: oldstyle-nums; }
 .lt-text .sf-p { text-indent: 1.35em; }
+.lt-text .sf-p:not(.ind), .lt-text :is(.lt-h, .lt-q, .lt-li, .lt-caption, .lt-codeblock, .lt-table) { text-indent: 0; }
 .lt-ch { display: flex; flex-direction: column; gap: 2px; margin: 0 0 1em; font-weight: 400; }
-.sf-p + .lt-ch { margin-top: 3em; }
+.sf-p + .lt-ch, .lt-picture + .lt-ch, .lt-break + .lt-ch { margin-top: 3em; }
 .lt-ch + .sf-p { text-indent: 0 !important; }
+
+/* Inline and block dressing on your pages: same reading signs as the writing page, never colliding with .lt-margin. */
+.lt-sheet mark { background: var(--mark-bg); color: inherit; padding: .04em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.lt-sheet u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+.lt-sheet s { text-decoration: line-through; text-decoration-thickness: 1px; }
+.lt-sheet .sc { font-variant-caps: small-caps; }
+.lt-sheet .lt-code { font-family: var(--f-mono, var(--f-label)); font-size: .88em; }
+.lt-sheet .ed-link { text-decoration: underline color-mix(in srgb, currentColor 32%, transparent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+.lt-sheet .ed-sub { color: var(--ink-soft); }
+.lt-sheet .ed-cite { font-variant-numeric: oldstyle-nums; }
+.lt-sheet .ed-cite.missing { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+.page.studio-front .lt-sheet button.ed-cite.as-note, .page.studio-front .lt-sheet button.ed-ref { display: inline-block; padding: 0 .18em; margin: 0; font-family: var(--f-label); font-size: .68em; line-height: 1.1; vertical-align: .42em; color: var(--accent-ink, var(--accent)); font-variant-numeric: lining-nums; cursor: pointer; }
+.page.studio-front .lt-sheet button.ed-cite.as-note:hover, .page.studio-front .lt-sheet button.ed-ref:hover,
+.page.studio-front .lt-sheet button.ed-cite.as-note[aria-expanded="true"], .page.studio-front .lt-sheet button.ed-ref[aria-expanded="true"] { background: var(--wash-1); }
+.lt-sheet :is(.ed-cite.and .cite-no, .ed-and)::before { content: ','; }
+.lt-sheet .ed-cite.and { padding-inline-start: 0; margin-inline-start: -.08em; }
+.page.studio-front .lt-sheet button.ed-mark { display: inline-block; position: relative; width: .85em; height: .85em; margin-inline: .18em 0; padding: 0; vertical-align: .08em; cursor: pointer; }
+.page.studio-front .lt-sheet button.ed-mark::before { content: ''; position: absolute; inset: .17em; background: var(--p-you, var(--accent)); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.page.studio-front .lt-sheet button.ed-mark[aria-expanded="true"]::before { inset: .1em; }
+.lt-sheet .lt-h { margin: 1.5em 0 .45em; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: 1.24em; line-height: 1.25; }
+.lt-sheet .lt-h.lt-h-sub { font-size: 1.08em; }
+.lt-sheet .lt-codeblock { margin: .85em 0; padding: .55em 1.1em; border-inline-start: 1px solid var(--rule); font-family: var(--f-mono, var(--f-label)); font-size: .84em; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lt-sheet .lt-codeblock code { font: inherit; }
+.lt-sheet .lt-table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: .92em; line-height: 1.42; }
+.lt-sheet .lt-table :is(th, td) { padding: .35em .6em; border-bottom: 1px solid var(--rule); text-align: start; vertical-align: top; }
+.lt-sheet .lt-table th { font-family: var(--f-label); font-size: .86em; font-weight: 500; color: var(--ink-soft); border-bottom-width: 1.5px; }
+.lt-sheet .lt-table :is(th, td):first-child { padding-inline-start: 0; }
+.lt-sheet .lt-table :is(th, td):last-child { padding-inline-end: 0; }
+.lt-sheet .lt-break { margin: 1.1em 0; text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); }
+.lt-sheet .lt-q { margin: .85em 0; padding-inline: 1.5em; font-size: .95em; }
+.lt-sheet .lt-callout { padding-inline: 1.1em .6em; border-inline-start: 2px solid color-mix(in srgb, var(--p-you, var(--accent)) 60%, transparent); }
+.lt-sheet .lt-callout-head { font-weight: 600; margin-bottom: .2em; }
+.lt-sheet .lt-li { margin: .25em 0; padding-inline-start: calc(1.5em * var(--deep, 0) + 1.5em); text-indent: -1.5em; }
+.lt-sheet .lt-li.deep1 { --deep: 1; } .lt-sheet .lt-li.deep2 { --deep: 2; } .lt-sheet .lt-li.deep3 { --deep: 3; }
+.lt-sheet .lt-li .ed-before { display: inline-block; min-width: 1.5em; text-indent: 0; font-variant-numeric: lining-nums; }
+.lt-sheet .lt-li .ed-dot { color: var(--ink-soft); }
+.lt-sheet .lt-picture { margin: 1.2em 0; text-align: center; }
+.lt-sheet .lt-picture img { display: block; max-width: 100%; max-height: 28em; margin: 0 auto .5em; }
+.lt-sheet .lt-caption { font-size: .88em; line-height: 1.45; color: var(--ink-soft); }
+
+/* Quiet inline note slip under its paragraph when you press a citation, footnote or note-to-self mark. */
+.lt-note-slip { display: flex; align-items: flex-start; gap: .55em; margin: .45em 0 1em; padding: .55em .6em .6em .95em; border-left: 2px solid var(--rule); font-family: var(--f-you, var(--f-text)); font-size: var(--lt-small); line-height: 1.48; color: var(--ink); font-variant-numeric: oldstyle-nums; }
+.lt-note-slip .fnmark { flex: none; font-family: var(--f-label); font-size: .86em; color: var(--accent-ink, var(--accent)); font-variant-numeric: lining-nums; padding-top: .08em; }
+.lt-note-slip .lt-note-body { flex: 1; min-width: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.lt-note-slip .lt-note-italic { font-style: italic; }
+.lt-note-slip .word-signed { display: block; margin-top: .25em; font: 400 .82em/1.3 var(--f-label); color: var(--ink-soft); }
+.lt-note-slip.missing .lt-note-body { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+.lt-note-slip .lt-x { flex: none; margin-top: -2px; }
+
+/* Bibliography / Works at the foot of the text column (never colliding with .lt-margin). */
+.lt-works { margin-top: 2.6em; padding-top: 1.4em; border-top: 1px solid var(--rule); font-size: .92em; line-height: 1.5; color: var(--ink); }
+.lt-works .works-head { margin-bottom: .55em; }
+.lt-works .works-head h2 { margin: 0; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: 1.3em; line-height: 1.25; }
+.lt-works .work { margin: 0 0 .35em; padding-inline-start: 1.5em; text-indent: -1.5em; overflow-wrap: anywhere; text-wrap: pretty; }
+.lt-works .works-missing { margin: .8em 0 0; font-size: var(--lt-small); color: var(--ink-soft); }
 
 /* The signs of a proof, under the words they are about. */
 .lt-w { --by: color-mix(in srgb, var(--lt-v) 78%, transparent); cursor: pointer; text-decoration: underline solid var(--by); text-decoration-thickness: 1.5px; text-underline-offset: .24em; text-decoration-skip-ink: none; transition: background-color var(--m-1, 140ms); }

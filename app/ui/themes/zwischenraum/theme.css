@@ -913,7 +913,7 @@ html[data-theme=zwischenraum] :is(.reading-host > .type-sheet, .reading-host > .
 html[data-theme=zwischenraum][data-light=night] :is(.reading-host > .type-sheet, .reading-host > .faces) {
   box-shadow: calc(-20 * var(--u)) 0 calc(52 * var(--u)) rgba(0, 0, 0, .52);
 }
-html[data-theme=zwischenraum] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=zwischenraum] :is(.reading-host:not(.desk-host):has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host.panel-over:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
 html[data-theme=zwischenraum] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;

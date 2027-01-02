@@ -4,21 +4,357 @@
 // should stand, a wave under words that do not come off, a stroke where less would do, a caret where more would. At the very left
 // runs a thread: how a stranger went through these pages who had been told nothing. At the right the letter, and under it the talk.
 import { curly, h, shape } from '../js/dom.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { openMenu } from '../js/menu.js';
-import { proseBlocksOf } from './front.js';
+import { longDate } from '../js/mind/dates.js';
+import { headingFor } from '../desk/find-source.js';
+import { closed, NOTES, placesOf } from '../desk/withheld.js';
 import { nn, UNTITLED } from './basics.js';
+import { CALL, DEF, item, LEAD, LI, pieces, UNDER } from './inline.js';
 import { placeIn } from './laid.js';
-import { renderFormattedInline } from './table-plan.js';
+import { pictureIn } from './picture.js';
+import { signedNote } from './word-note.js';
 import { aboutOf, act, around, beginning, doing, drawn, KIND, nameOf, paragraphs, pressed, remarkParts, SETTLED, shortName, standing, UNSAID, whenOf } from './letter-words.js';
 
 const FELT = { held: 'held', lost: 'lost', drifting: 'drifting', struck: 'struck', doubting: 'in doubt' };
 const WIDE = 1120, GAP = 14;
+const HAS_CITE = /@[\p{L}\p{N}_{]/u;
+const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+const SCENE_BREAK_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
+const DEF_LINE_RE = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
+const DEF_BLOCK_RE = /^\[\^[^\]\s]+\]:[^\n]*(?:\n(?:[ \t]*\n)*[ \t]+(?=\S)[^\n]*)*/gm;
+const REF_GLOBAL_RE = /\[\^([^\]\s]+)\]/g;
+const TRAILING_PUNCT_RE = /^[.,;:!?”’)]+/;
+const AX_QUOTE_RE = /^<!-- ax-quote [^\n]*?-->/;
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/;
+const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?\s*$|^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+const wholeYear = (html) => String(html || '').replace(/\b\d+ BC\b(?![^<]*>)/g, '<span class="cite-year">$&</span>');
+const escHtml = (s) => String(s || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/** Collect inline code spans (`...`) with exact offsets in `text` without altering string length. */
+function codeSpansIn(text) {
+  const spans = [];
+  if (!text.includes('`')) return spans;
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('`', i);
+    if (open < 0) break;
+    if (open > 0 && text[open - 1] === '\\') { i = open + 1; continue; }
+    let n = 1;
+    while (text[open + n] === '`') n++;
+    const ticks = '`'.repeat(n);
+    let pos = open + n, close = -1;
+    while (pos < text.length) {
+      const idx = text.indexOf(ticks, pos);
+      if (idx < 0) break;
+      if (text[idx - 1] !== '`' && text[idx + n] !== '`') {
+        if (!text.slice(open + n, idx).includes('\n')) close = idx;
+        break;
+      }
+      pos = idx + 1;
+    }
+    if (close < 0) { i = open + n; continue; }
+    let inner = text.slice(open + n, close);
+    if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && inner.trim()) inner = inner.slice(1, -1);
+    spans.push({ from: open, to: close + n, inner });
+    i = close + n;
+  }
+  return spans;
+}
+
+/** Mask %%...%% comments, multi-line <!--...--> comments, unclosed <!-- comments (up to end of their paragraph only),
+ *  and footnote definition blocks with \0 of identical UTF-16 length so raw offsets remain exact. */
+function maskLetterNotes(raw, { keepSingleLineHtml = true } = {}) {
+  let out = '', at = 0;
+  while (at < raw.length) {
+    const tail = raw.slice(at);
+    const spans = placesOf(tail, NOTES);
+    if (!spans.length) { out += tail; break; }
+    let restarted = false, cur = 0;
+    for (const [from, to] of spans) {
+      const slice = tail.slice(from, to);
+      if (slice.startsWith('<!--') && !slice.endsWith('-->')) {
+        const paraEnd = tail.slice(from).search(/\r?\n[ \t]*\r?\n/);
+        const end = paraEnd >= 0 ? from + paraEnd : to;
+        out += tail.slice(cur, from) + '\0'.repeat(end - from);
+        at += end;
+        restarted = true;
+        break;
+      }
+      if (!keepSingleLineHtml || slice.startsWith('%%') || slice.includes('\n')) {
+        out += tail.slice(cur, from) + '\0'.repeat(to - from);
+        cur = to;
+      }
+    }
+    if (!restarted) { out += tail.slice(cur); break; }
+  }
+  return out.replace(DEF_BLOCK_RE, (m) => '\0'.repeat(m.length));
+}
+
+function isFenceOpen(line) {
+  const m = FENCE_OPEN_RE.exec(line);
+  if (!m) return null;
+  if (m[1][0] === '`' && m[2].includes('`')) return null;
+  return { ch: m[1][0], len: m[1].length };
+}
+
+function tableCellsOf(rawLine, lineFrom) {
+  let s = rawLine, off = 0;
+  const lead = /^[ \t]*\|/.exec(s);
+  if (lead) { off += lead[0].length; s = s.slice(lead[0].length); }
+  const trail = /\|[ \t]*$/.exec(s);
+  if (trail && (trail.index === 0 || s[trail.index - 1] !== '\\')) s = s.slice(0, trail.index);
+  const cells = [];
+  let start = 0, inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === '\\' && k + 1 < s.length) { k++; continue; }
+    if (ch === '`') { inCode = !inCode; continue; }
+    if (ch === '|' && !inCode) {
+      const chunk = s.slice(start, k);
+      const trimL = chunk.length - chunk.trimStart().length;
+      cells.push({ raw: chunk.trim().replace(/\\\|/g, '|'), from: lineFrom + off + start + trimL });
+      start = k + 1;
+    }
+  }
+  const chunk = s.slice(start);
+  const trimL = chunk.length - chunk.trimStart().length;
+  cells.push({ raw: chunk.trim().replace(/\\\|/g, '|'), from: lineFrom + off + start + trimL });
+  return cells;
+}
+
+function tableAlignsOf(sepLine) {
+  return tableCellsOf(sepLine, 0).map(({ raw }) => {
+    const left = raw.startsWith(':'), right = raw.endsWith(':');
+    return left && right ? 'center' : right ? 'end' : '';
+  });
+}
+
+/** Parse a chapter's raw text into styled blocks matching the writing page, keeping exact offsets in `raw`. */
+function chapterBlocksOf(raw) {
+  const fm = FRONTMATTER_RE.exec(raw);
+  const start = fm ? fm[0].length : 0;
+  const masked = maskLetterNotes(raw, { keepSingleLineHtml: true });
+
+  const rawLines = [];
+  let pos = start;
+  for (const part of masked.slice(start).split('\n')) {
+    rawLines.push({ text: part, from: pos, to: pos + part.length });
+    pos += part.length + 1;
+  }
+
+  const blocks = [];
+  let i = 0, prevKind = '';
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    const clean = closed(line.text);
+    if (!clean.trim()) { i++; continue; }
+
+    const fence = isFenceOpen(clean);
+    if (fence) {
+      const firstFrom = line.from;
+      const closeRe = new RegExp(`^[ \\t]{0,3}${fence.ch}{${fence.len},}[ \\t]*$`);
+      const codeLines = [];
+      let lastTo = line.to;
+      i++;
+      while (i < rawLines.length) {
+        const cur = closed(rawLines[i].text);
+        lastTo = rawLines[i].to;
+        if (closeRe.test(cur)) { i++; break; }
+        codeLines.push(cur);
+        i++;
+      }
+      blocks.push({ kind: 'code', code: codeLines.join('\n'), rawFrom: firstFrom, rawTo: lastTo });
+      prevKind = 'code';
+      continue;
+    }
+
+    const pic = pictureIn(clean);
+    if (pic) {
+      const capAt = line.text.indexOf(pic.caption);
+      blocks.push({ kind: 'picture', pic, rawFrom: line.from, rawTo: line.to, captionFrom: capAt >= 0 ? line.from + capAt : line.from + pic.a });
+      prevKind = 'picture';
+      i++;
+      continue;
+    }
+
+    if (SCENE_BREAK_RE.test(clean)) {
+      blocks.push({ kind: 'break', rawFrom: line.from, rawTo: line.to });
+      prevKind = 'break';
+      i++;
+      continue;
+    }
+
+    const hm = /^(#{1,6})\s+/.exec(clean);
+    if (hm) {
+      const leadLen = /^\s*#{1,6}\s+/.exec(line.text)?.[0].length ?? hm[0].length;
+      blocks.push({ kind: 'h', level: hm[1].length, lines: [{ raw: line.text.slice(leadLen), from: line.from + leadLen }], rawFrom: line.from, rawTo: line.to });
+      prevKind = 'h';
+      i++;
+      continue;
+    }
+
+    if (clean.includes('|') && i + 1 < rawLines.length && TABLE_SEP_RE.test(closed(rawLines[i + 1].text))) {
+      const firstFrom = line.from;
+      const head = tableCellsOf(line.text, line.from);
+      const align = tableAlignsOf(closed(rawLines[i + 1].text));
+      let lastTo = rawLines[i + 1].to;
+      i += 2;
+      const rows = [];
+      while (i < rawLines.length) {
+        const nc = closed(rawLines[i].text);
+        if (!nc.trim() || !nc.includes('|') || isFenceOpen(nc) || SCENE_BREAK_RE.test(nc) || /^#{1,6}\s+/.test(nc) || /^>\s?/.test(nc)) break;
+        rows.push(tableCellsOf(rawLines[i].text, rawLines[i].from));
+        lastTo = rawLines[i].to;
+        i++;
+      }
+      blocks.push({ kind: 'table', head, align, rows, rawFrom: firstFrom, rawTo: lastTo });
+      prevKind = 'table';
+      continue;
+    }
+
+    if (/^>\s?/.test(clean)) {
+      const group = [];
+      const firstFrom = line.from;
+      while (i < rawLines.length && /^>\s?/.test(closed(rawLines[i].text))) {
+        group.push(rawLines[i]);
+        i++;
+      }
+      const lastTo = group.at(-1).to;
+      const cm = CALL.exec(closed(group[0].text));
+      if (cm) {
+        const callLead = CALL.exec(group[0].text)?.[0].length ?? cm[0].length;
+        const headRaw = group[0].text.slice(callLead);
+        const bodyLines = group.slice(1).map((l) => {
+          const ql = LEAD.q.exec(l.text)?.[0].length || 0;
+          return { raw: l.text.slice(ql), from: l.from + ql };
+        });
+        blocks.push({ kind: 'callout', callType: cm[1], headLine: { raw: headRaw, from: group[0].from + callLead }, lines: bodyLines, rawFrom: firstFrom, rawTo: lastTo });
+      } else {
+        const qLines = group.map((l) => {
+          const ql = LEAD.q.exec(l.text)?.[0].length || 0;
+          return { raw: l.text.slice(ql), from: l.from + ql };
+        });
+        blocks.push({ kind: 'q', lines: qLines, rawFrom: firstFrom, rawTo: lastTo });
+      }
+      prevKind = 'q';
+      continue;
+    }
+
+    if (item(clean, false, prevKind === 'li')) {
+      const lm = LI.exec(line.text) || LI.exec(clean);
+      const leadLen = lm ? lm[0].length : 0;
+      const indent = line.text.slice(0, Math.max(0, line.text.search(/\S/))).replace(/\t/g, '  ').length;
+      const deep = Math.min(3, indent >> 1);
+      const dot = Boolean(lm?.[1]);
+      const sign = dot ? '•' : `${lm?.[2] || '1'}.`;
+      const items = [{ raw: line.text.slice(leadLen), from: line.from + leadLen }];
+      const firstFrom = line.from;
+      let lastTo = line.to;
+      i++;
+      while (i < rawLines.length) {
+        const nc = closed(rawLines[i].text);
+        if (!nc.trim() || item(nc, false, true) || !UNDER.test(nc)) break;
+        const pad = rawLines[i].text.search(/\S/);
+        const skip = pad >= 0 ? pad : 0;
+        items.push({ raw: rawLines[i].text.slice(skip), from: rawLines[i].from + skip });
+        lastTo = rawLines[i].to;
+        i++;
+      }
+      blocks.push({ kind: 'li', sign, dot, deep, lines: items, rawFrom: firstFrom, rawTo: lastTo });
+      prevKind = 'li';
+      continue;
+    }
+
+    const pLines = [{ raw: line.text, from: line.from }];
+    const firstFrom = line.from;
+    let lastTo = line.to;
+    i++;
+    while (i < rawLines.length) {
+      const nc = closed(rawLines[i].text);
+      if (!nc.trim() || isFenceOpen(nc) || pictureIn(nc) || SCENE_BREAK_RE.test(nc) || /^#{1,6}\s+/.test(nc) || /^>\s?/.test(nc) || item(nc, true, false) || (nc.includes('|') && i + 1 < rawLines.length && TABLE_SEP_RE.test(closed(rawLines[i + 1].text)))) break;
+      pLines.push({ raw: rawLines[i].text, from: rawLines[i].from });
+      lastTo = rawLines[i].to;
+      i++;
+    }
+    blocks.push({ kind: 'p', ind: prevKind === 'p', lines: pLines, rawFrom: firstFrom, rawTo: lastTo });
+    prevKind = 'p';
+  }
+  return blocks;
+}
+
+/** Collect footnote definitions and joint footnote/note-citation numbering for one chapter (matches sides.js). */
+function prepareChapterNotes(n, raw, rawCites = []) {
+  const defs = new Map();
+  const lines = raw.split('\n');
+  let at = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], m = DEF_LINE_RE.exec(line);
+    if (m && !defs.has(m[1])) {
+      const start = at + line.length - m[2].length;
+      let text = m[2];
+      let j = i + 1, adv = at + line.length + 1;
+      while (j < lines.length) {
+        if (!lines[j].trim()) {
+          if (j + 1 < lines.length && /^[ \t]+\S/.test(lines[j + 1])) { text += '\n'; adv += lines[j].length + 1; j++; continue; }
+          break;
+        }
+        if (/^[ \t]+\S/.test(lines[j])) { text += '\n' + lines[j].trim(); adv += lines[j].length + 1; j++; continue; }
+        break;
+      }
+      defs.set(m[1], { text: text.trim(), start });
+      at = adv;
+      i = j - 1;
+      continue;
+    }
+    at += line.length + 1;
+  }
+
+  const cites = (rawCites || []).map((c) => {
+    const hasNote = c.note != null;
+    const alone = hasNote && c.noteNumber == null;
+    const isNote = hasNote && !alone;
+    return {
+      from: c.from,
+      to: c.to,
+      isNote,
+      alone,
+      no: isNote ? c.noteNumber : 0,
+      name: isNote && /^\D/.test(c.text || '') ? String(c.text).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '',
+      html: wholeYear(hasNote ? (c.noteHtml || escHtml(c.note)) : (c.html || escHtml(c.text))),
+      plain: c.note || c.text || '',
+      missing: Boolean(c.missing),
+    };
+  }).sort((a, b) => a.from - b.from);
+
+  const noteCites = cites.filter((c) => c.isNote);
+  const refNo = new Map(), citeNo = new Map();
+  let count = 0, next = 0;
+  const upTo = (pos) => { while (next < noteCites.length && noteCites[next].from < pos) citeNo.set(noteCites[next++].from, ++count); };
+
+  const visible = maskLetterNotes(raw, { keepSingleLineHtml: false });
+  let offset = 0;
+  for (const line of visible.split('\n')) {
+    if (!DEF.test(line) && line.includes('[^')) {
+      for (const m of line.matchAll(REF_GLOBAL_RE)) {
+        if (!refNo.has(m[1])) {
+          upTo(offset + m.index);
+          refNo.set(m[1], ++count);
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+  upTo(Infinity);
+  return { n, defs, cites, refNo, citeNo };
+}
 
 export function mountLetters(host, route, ctx) {
   const [id, , rest = '', spoken = ''] = String(route.arg || '').split('/'), at = `/api/manuscripts/${encodeURIComponent(id)}`;
   const reads = new AbortController(), get = (url) => ctx.api('GET', url, null, { signal: reads.signal }), agents = ctx.agents;
   let dead = false, draft = null, letters = [], it = null, entries = [], here = null, tab = rest === 'after' ? 'after' : 'letter', asking = null;
   let open = null, spot = null, shown = null, toCome = '', behind = false, answering = null, unsent = '', timer = 0, problem = '', laid = 0;
+  let cited = { key: '', chapters: {}, works: [], missing: [], style: '' }, noteItems = new Map(), openNote = null, citeLoading = '';
 
   const sheet = h('section', { class: 'lt-sheet', 'aria-label': 'Your pages', tabindex: '0' }), side = h('section', { class: 'lt-side' }), head = h('header', { class: 'sf-head lt-head' });
   const body = h('div', { class: 'lt-body' }, sheet, side), root = h('div', { class: 'page studio studio-front studio-letters even', tabindex: '-1', 'data-ms': id }, head, body);
@@ -37,22 +373,328 @@ export function mountLetters(host, route, ctx) {
 
   // ---------- your pages ----------
 
+  const visibleNs = () => (tab === 'after' ? [shown && byN(shown) ? shown : nowN()] : asking ? asking.chapters : it?.about.chapters || [nowN()]).filter((x) => byN(x));
+
+  const citeRequestFor = (ns) => {
+    const style = draft?.manuscript?.style || 'chicago-note-bibliography';
+    const texts = {};
+    for (const n of ns) {
+      const raw = textOf(n);
+      if (HAS_CITE.test(raw)) texts[nn(n)] = raw;
+    }
+    const keys = Object.keys(texts);
+    return { style, texts, keys, sig: keys.length ? style + '\0' + keys.map((k) => k + ':' + texts[k]).join('\0') : '' };
+  };
+
+  async function loadCitations(ns = visibleNs()) {
+    const { style, texts, keys, sig } = citeRequestFor(ns);
+    if (!keys.length) { cited = { key: '', chapters: {}, works: [], missing: [], style }; return false; }
+    if (cited.key === sig || citeLoading === sig) return false;
+    citeLoading = sig;
+    try {
+      const r = await ctx.api('POST', `${at}/citations`, { texts, style }, { signal: reads.signal });
+      if (dead || citeLoading !== sig) return false;
+      cited = { key: sig, chapters: r?.chapters || {}, works: r?.works || [], missing: r?.missing || [], style: r?.style || style };
+      return true;
+    } catch {
+      if (dead) return false;
+      if (!getCachedSourcesIndex()?.size) await loadSourcesIndex(ctx.api).catch(() => {});
+      cited = { key: sig, chapters: {}, works: [], missing: [], style };
+      return false;
+    } finally {
+      if (citeLoading === sig) citeLoading = '';
+    }
+  }
+
+  function renderNoteSlip(item2) {
+    const closeSlip = () => {
+      const was = openNote;
+      openNote = null;
+      syncNoteSlip();
+      if (was) sheet.querySelector(`[data-note-key="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
+    };
+    const xBtn = h('button', { type: 'button', class: 'lt-x', 'aria-label': 'Close note', onclick: (e) => { e.stopPropagation(); closeSlip(); } }, '×');
+    if (item2.kind === 'cite') {
+      return h('div', { class: 'lt-note-slip lt-note-cite' + (item2.missing ? ' missing' : ''), role: 'region', 'aria-label': `Citation ${item2.no}` },
+        h('span', { class: 'fnmark', 'aria-hidden': 'true' }, String(item2.no)),
+        h('div', { class: 'lt-note-body', html: item2.html }),
+        xBtn);
+    }
+    if (item2.kind === 'foot') {
+      const body2 = h('div', { class: 'lt-note-body' });
+      if (item2.defText) body2.append(renderLineInline(item2.defText, item2.defStart, item2.chap, false, { allowNotes: false }));
+      else body2.textContent = 'No footnote text.';
+      return h('div', { class: 'lt-note-slip lt-note-foot', role: 'region', 'aria-label': `Footnote ${item2.no}` },
+        h('span', { class: 'fnmark', 'aria-hidden': 'true' }, String(item2.no)),
+        body2,
+        xBtn);
+    }
+    const by = item2.signed ? [item2.signed.author, item2.signed.date && longDate(item2.signed.date)].filter(Boolean).join(', ') : '';
+    return h('div', { class: 'lt-note-slip lt-note-self', role: 'region', 'aria-label': item2.signed ? 'Comment' : 'Note to self' },
+      h('div', { class: 'lt-note-body' }, h('span', { class: 'lt-note-italic' }, item2.text), by ? h('small', { class: 'word-signed' }, by) : null),
+      xBtn);
+  }
+
+  function syncNoteSlip() {
+    for (const old of sheet.querySelectorAll('.lt-note-slip')) old.remove();
+    for (const b of sheet.querySelectorAll('[data-note-key]')) b.setAttribute('aria-expanded', String(b.dataset.noteKey === openNote));
+    if (!openNote) { lay(); return; }
+    const item2 = noteItems.get(openNote);
+    const trigger = sheet.querySelector(`[data-note-key="${CSS.escape(openNote)}"]`);
+    const hostBlock = trigger?.closest('.sf-p, .lt-picture');
+    if (!item2 || !hostBlock) { openNote = null; lay(); return; }
+    hostBlock.after(renderNoteSlip(item2));
+    lay();
+  }
+
+  function toggleNote(key) {
+    openNote = openNote === key ? null : key;
+    syncNoteSlip();
+  }
+
+  /** Render one line of chapter prose with every inline sign the writing page dresses. */
+  function renderLineInline(rawStr, absFrom, chap, isOpen, { allowNotes = true } = {}) {
+    const frag = document.createDocumentFragment();
+    const codes = codeSpansIn(rawStr);
+    const lineEnd = absFrom + rawStr.length;
+    const lineCites = chap && absFrom >= 0 ? chap.cites.filter((c) => c.from >= absFrom && c.to <= lineEnd) : [];
+    let lastWasRaised = false;
+
+    const trimTrailingSpace = (parent) => {
+      const last = parent.lastChild;
+      if (last && last.nodeType === 3 && last.data.endsWith(' ')) last.data = last.data.slice(0, -1);
+    };
+
+    const appendPlain = (parent, s) => {
+      const clean = closed(s);
+      if (!clean) return;
+      parent.append(document.createTextNode(clean));
+      if (/\S/.test(clean)) lastWasRaised = false;
+    };
+
+    const walk = (parent, str, baseLocal, openHere) => {
+      const localCites = lineCites
+        .map((c) => ({ ...c, lFrom: c.from - absFrom - baseLocal, lTo: c.to - absFrom - baseLocal }))
+        .filter((c) => c.lFrom >= 0 && c.lTo <= str.length);
+      const localCodes = codes
+        .map((c) => ({ ...c, lFrom: c.from - baseLocal, lTo: c.to - baseLocal }))
+        .filter((c) => c.lFrom >= 0 && c.lTo <= str.length);
+
+      // Collect non-overlapping top-level tokens: code spans, server citations, and pieces() tokens.
+      const events = [];
+      for (const c of localCodes) events.push({ kind: '_code', from: c.lFrom, to: c.lTo, inner: c.inner, prio: 0 });
+      for (const c of localCites) {
+        if (localCodes.some((cd) => cd.lFrom < c.lTo && cd.lTo > c.lFrom)) continue;
+        events.push({ kind: '_cite', from: c.lFrom, to: c.lTo, cite: c, prio: 1 });
+      }
+      for (const p of pieces(str, 0, [], { open: openHere })) {
+        if (localCodes.some((cd) => cd.lFrom < p.to && cd.lTo > p.from)) continue;
+        if (p.kind === 'cite' && localCites.some((c) => c.lFrom <= p.from && c.lTo >= p.to)) continue;
+        if (localCites.some((c) => c.lFrom < p.to && c.lTo > p.from && !(p.from < c.lFrom && p.to > c.lTo))) continue;
+        events.push({ ...p, prio: 2 });
+      }
+      events.sort((a, b) => a.from - b.from || a.prio - b.prio || b.to - a.to);
+
+      let i = 0;
+      for (const ev of events) {
+        if (ev.from < i) continue;
+        if (ev.from > i) appendPlain(parent, str.slice(i, ev.from));
+        i = ev.to;
+
+        if (ev.kind === '_code') {
+          parent.append(h('code', { class: 'lt-code' }, ev.inner));
+          lastWasRaised = false;
+          continue;
+        }
+        if (ev.kind === '_cite') {
+          const c = ev.cite;
+          if (c.isNote && allowNotes) {
+            if (!c.name) trimTrailingSpace(parent);
+            else { parent.append(document.createTextNode(c.name)); lastWasRaised = false; }
+            let after = 0;
+            const tail = str.slice(i);
+            const qm = AX_QUOTE_RE.exec(tail);
+            if (qm) after += qm[0].length;
+            const pm = TRAILING_PUNCT_RE.exec(tail.slice(after));
+            if (pm) {
+              parent.append(document.createTextNode(pm[0]));
+              after += pm[0].length;
+            }
+            i += after;
+            const no = chap.citeNo.get(c.from) || c.no;
+            const key = `c:${chap.n}:${c.from}`;
+            noteItems.set(key, { key, kind: 'cite', no, html: c.html, plain: c.plain, missing: c.missing });
+            const adj = !c.name && lastWasRaised;
+            parent.append(h('button', {
+              type: 'button',
+              class: 'ed-cite as-note' + (c.missing ? ' missing' : '') + (adj ? ' and' : ''),
+              'data-lt-skip': '1',
+              'data-note-key': key,
+              'aria-expanded': String(openNote === key),
+              'aria-label': `Citation ${no}: ${c.plain}`,
+              onclick: (e) => { e.stopPropagation(); toggleNote(key); },
+            }, h('span', { class: 'cite-no' }, String(no))));
+            lastWasRaised = true;
+          } else {
+            parent.append(h('span', { class: 'ed-cite' + (c.missing ? ' missing' : ''), html: c.html }));
+            lastWasRaised = false;
+          }
+          continue;
+        }
+        if (ev.kind === 'esc') {
+          appendPlain(parent, str.slice(ev.from + 1, ev.to));
+          continue;
+        }
+        if (ev.kind === 'cite') {
+          appendPlain(parent, formatCitationText(ev.text, getCachedSourcesIndex()));
+          continue;
+        }
+        if (ev.kind === 'ref') {
+          if (!allowNotes || !chap) continue;
+          const no = chap.refNo.get(ev.id) || ev.id;
+          const def = chap.defs.get(ev.id);
+          const key = `f:${chap.n}:${ev.id}`;
+          noteItems.set(key, { key, kind: 'foot', no, defText: def?.text || '', defStart: def?.start ?? -1, chap });
+          parent.append(h('button', {
+            type: 'button',
+            class: 'ed-ref' + (lastWasRaised ? ' ed-and' : ''),
+            'data-lt-skip': '1',
+            'data-note-key': key,
+            'aria-expanded': String(openNote === key),
+            'aria-label': `Footnote ${no}`,
+            onclick: (e) => { e.stopPropagation(); toggleNote(key); },
+          }, String(no)));
+          lastWasRaised = true;
+          continue;
+        }
+        if (ev.kind === 'note') {
+          if (!allowNotes || ev.text.startsWith('ax-')) continue;
+          const signed = ev.text.startsWith('Word') ? signedNote(ev.text, str.slice(ev.to)) : null;
+          if (signed?.parent != null) continue;
+          const key = `n:${chap?.n ?? 0}:${absFrom + baseLocal + ev.from}`;
+          noteItems.set(key, { key, kind: 'note', text: signed?.text ?? ev.text, signed });
+          parent.append(h('button', {
+            type: 'button',
+            class: 'ed-mark',
+            'data-lt-skip': '1',
+            'data-note-key': key,
+            'aria-expanded': String(openNote === key),
+            'aria-label': signed ? 'Comment' : 'Note to self',
+            onclick: (e) => { e.stopPropagation(); toggleNote(key); },
+          }));
+          continue;
+        }
+        if (ev.kind === 'link') {
+          const inner = str.slice(ev.from + ev.a, ev.to - ev.b);
+          const span = h('span', { class: 'ed-link wl' });
+          const isWiki = str.slice(ev.from, ev.from + 2) === '[[';
+          const hashAt = isWiki ? inner.indexOf('#') : -1;
+          if (hashAt > 0) {
+            const skip = inner[hashAt + 1] === '^' ? 2 : 1;
+            walk(span, inner.slice(0, hashAt), baseLocal + ev.from + ev.a, false);
+            span.append(h('span', { class: 'ed-sub', 'data-lt-skip': '1' }, ' › '));
+            walk(span, inner.slice(hashAt + skip), baseLocal + ev.from + ev.a + hashAt + skip, false);
+          } else {
+            walk(span, inner, baseLocal + ev.from + ev.a, false);
+          }
+          parent.append(span);
+          lastWasRaised = false;
+          continue;
+        }
+        const inner = str.slice(ev.from + ev.a, ev.to - ev.b);
+        const box = document.createDocumentFragment();
+        walk(box, inner, baseLocal + ev.from + ev.a, false);
+        if (ev.kind === 'both') parent.append(h('strong', null, h('em', null, box)));
+        else if (ev.kind === 'sc') parent.append(h('span', { class: 'sc' }, box));
+        else {
+          const tag = { em: 'em', strong: 'strong', u: 'u', mark: 'mark', strike: 's' }[ev.kind];
+          parent.append(tag ? h(tag, null, box) : box);
+        }
+        lastWasRaised = false;
+      }
+      if (i < str.length) appendPlain(parent, str.slice(i));
+    };
+
+    walk(frag, rawStr, 0, isOpen);
+    return frag;
+  }
+
+  function renderLinesInto(el, lines, chap, isOpen) {
+    lines.forEach((l, idx) => {
+      if (idx > 0) el.append(h('br'));
+      el.append(renderLineInline(l.raw, l.from, chap, isOpen && idx === 0));
+    });
+    return el;
+  }
+
   const remarks = () => (it?.reading?.remarks || []).filter((r) => r.there), moments = () => (it?.moments || []).filter((m) => m.there);
   let marks = new Map(); // id -> { els, el (beside the page), what }
   function drawSheet() {
-    const keep = sheet.scrollTop, ns = tab === 'after' ? [shown && byN(shown) ? shown : nowN()] : asking ? [asking.chapters[0] || nowN()] : it?.about.chapters || [nowN()], flow = h('div', { class: 'lt-flow' }), text = h('div', { class: 'lt-text' }), margin = h('div', { class: 'lt-margin' });
-    const at2 = sheet.contains(document.activeElement) ? document.activeElement.closest('[data-id], [data-of]') : null, held = at2?.dataset.of || at2?.dataset.id, knot = at2?.matches('.lt-knot'); // drawn anew, the place you are at stays
-    marks = new Map(); sheet.dataset.agent = agentNow();
-    for (const n of (asking ? asking.chapters : ns).filter((x) => byN(x))) {
+    const keep = sheet.scrollTop, ns = visibleNs(), flow = h('div', { class: 'lt-flow' }), text = h('div', { class: 'lt-text' }), margin = h('div', { class: 'lt-margin' });
+    const at2 = sheet.contains(document.activeElement) ? document.activeElement.closest('[data-id], [data-of], [data-note-key]') : null, held = at2?.dataset.of || at2?.dataset.id, heldNote = at2?.dataset.noteKey, knot = at2?.matches('.lt-knot'); // drawn anew, the place you are at stays
+    marks = new Map(); noteItems = new Map(); sheet.dataset.agent = agentNow();
+    const wantCiteSig = citeRequestFor(ns).sig;
+    const needsCites = Boolean(wantCiteSig && cited.key !== wantCiteSig && citeLoading !== wantCiteSig);
+    for (const n of ns) {
       const c = byN(n), i = chapters().indexOf(c), raw = textOf(n);
+      const chap = prepareChapterNotes(n, raw, cited.chapters[nn(n)] || []);
       text.append(h('h2', { class: 'lt-ch' }, h('span', { class: 'sf-ch-no' }, String(i + 1)), h('span', { class: 'sf-ch-title' }, c.title?.trim() || `Chapter ${i + 1}`)));
-      for (const b of proseBlocksOf(raw).blocks) text.append(h('p', { class: 'sf-p', 'data-n': n, 'data-from': b.rawFrom, 'data-to': b.rawTo }, renderFormattedInline(b.raw)));
+      for (const b of chapterBlocksOf(raw)) {
+        const attrs = { 'data-n': n, 'data-from': b.rawFrom, 'data-to': b.rawTo };
+        if (b.kind === 'break') {
+          text.append(h('p', { class: 'lt-break', 'aria-hidden': 'true' }, '* * *'));
+        } else if (b.kind === 'picture') {
+          const fig = h('figure', { class: 'lt-picture' },
+            h('img', { src: `${at}/pictures/${encodeURIComponent(b.pic.name)}`, alt: b.pic.caption || '', loading: 'lazy' }),
+            b.pic.caption ? h('figcaption', { class: 'sf-p lt-caption', ...attrs }, renderLineInline(b.pic.caption, b.captionFrom, chap, false)) : null);
+          text.append(fig);
+        } else if (b.kind === 'h') {
+          text.append(renderLinesInto(h('h3', { class: 'sf-p lt-h' + (b.level >= 4 ? ' lt-h-sub' : ''), ...attrs }), b.lines, chap, false));
+        } else if (b.kind === 'code') {
+          text.append(h('pre', { class: 'sf-p lt-codeblock', ...attrs }, h('code', null, b.code)));
+        } else if (b.kind === 'table') {
+          const thead = h('thead', null, h('tr', null, b.head.map((cell, ci) =>
+            h('th', { ...(b.align[ci] && { style: `text-align:${b.align[ci]}` }) }, renderLineInline(cell.raw, cell.from, chap, false)))));
+          const tbody = b.rows.length ? h('tbody', null, b.rows.map((row) =>
+            h('tr', null, b.head.map((_, ci) => {
+              const cell = row[ci] || { raw: '', from: -1 };
+              return h('td', { ...(b.align[ci] && { style: `text-align:${b.align[ci]}` }) }, renderLineInline(cell.raw, cell.from, chap, false));
+            })))) : null;
+          text.append(h('table', { class: 'sf-p lt-table', ...attrs }, thead, tbody));
+        } else if (b.kind === 'callout') {
+          const headText = b.headLine.raw.trim()
+            ? renderLineInline(b.headLine.raw, b.headLine.from, chap, false)
+            : b.callType.slice(0, 1).toUpperCase() + b.callType.slice(1);
+          const q = h('blockquote', { class: 'sf-p lt-q lt-callout', ...attrs }, h('div', { class: 'lt-callout-head' }, headText));
+          if (b.lines.length) q.append(renderLinesInto(h('div', { class: 'lt-callout-body' }), b.lines, chap, false));
+          text.append(q);
+        } else if (b.kind === 'q') {
+          text.append(renderLinesInto(h('blockquote', { class: 'sf-p lt-q', ...attrs }), b.lines, chap, true));
+        } else if (b.kind === 'li') {
+          const li = h('div', { class: 'sf-p lt-li' + (b.deep ? ' deep' + b.deep : ''), ...attrs },
+            h('span', { class: 'ed-before' + (b.dot ? ' ed-dot' : ''), 'data-lt-skip': '1' }, b.sign));
+          renderLinesInto(li, b.lines, chap, true);
+          text.append(li);
+        } else {
+          text.append(renderLinesInto(h('p', { class: 'sf-p' + (b.ind ? ' ind' : ''), ...attrs }), b.lines, chap, true));
+        }
+      }
+    }
+    if (cited.works.length || cited.missing.length) {
+      const style = cited.style || draft?.manuscript?.style || 'chicago-note-bibliography';
+      text.append(h('section', { class: 'works lt-works even', 'aria-label': headingFor(style) },
+        h('div', { class: 'works-head' }, h('h2', null, headingFor(style))),
+        cited.works.length ? h('div', { class: 'works-list' + (/note|mla|chicago|apa|author-date/.test(style) ? '' : ' plain') },
+          cited.works.map((w) => h('p', { class: 'work', 'data-id': w.id, html: wholeYear(w.html) }))) : null,
+        cited.missing.length ? h('p', { class: 'works-missing' }, 'Not among your sources: ', cited.missing.map((k) => '@' + k).join(', ')) : null));
     }
     flow.append(text, margin); sheet.replaceChildren(flow);
     if (tab === 'letter' && !asking && it) for (const [x, kind] of [...remarks().map((r) => [r, 'r']), ...moments().map((m) => [m, 'm'])].sort(([a], [b]) => ns.indexOf(a.n) - ns.indexOf(b.n) || a.place.at - b.place.at)) mark(text, margin, x, kind); // in the order of the page, for whoever goes by keys
     if (tab === 'after') for (const e of entries.filter((y) => y.place && ns.includes(y.n))) mark(text, margin, { id: e.id, n: e.n, place: e.place, kind: 'works', state: 'meant' }, 'e');
-    sheet.scrollTop = keep; lay(); if (held) { if (knot) knotOf(held)?.focus({ preventScroll: true }); else focusOn(held); }
+    if (openNote) syncNoteSlip();
+    sheet.scrollTop = keep; lay(); if (heldNote) sheet.querySelector(`[data-note-key="${CSS.escape(heldNote)}"]`)?.focus({ preventScroll: true }); else if (held) { if (knot) knotOf(held)?.focus({ preventScroll: true }); else focusOn(held); }
     requestAnimationFrame(() => { if (!dead) lay(); });
+    if (needsCites) loadCitations(ns).then((ok) => { if (ok && !dead) drawSheet(); });
   }
   const paragraphAt = (text, n, where) => [...text.querySelectorAll(`.sf-p[data-n="${n}"]`)].find((p) => where >= Number(p.dataset.from) && where < Number(p.dataset.to) + 1);
   function mark(text, margin, x, kind) {
@@ -254,6 +896,8 @@ export function mountLetters(host, route, ctx) {
     if (wanted) it = await get(`${at}/letters/${wanted}`).then((r) => r.letter).catch(() => null);
     if (dead) return;
     if (tab === 'letter' && (!it || route.query?.has?.('ask'))) asking = begun();
+    await loadCitations();
+    if (dead) return;
     drawAll(); seen(); watch(); if (asking) plan();
     // From beside your words, where you write, to the answer you want to give it.
     if (it?.state === 'done' && it.reading?.remarks.some((r) => r.id === spoken)) { answering = { remark: spoken }; if (marks.has(spoken)) show(spoken, true); drawSide(); side.querySelector('.lt-answer')?.focus({ preventScroll: true }); side.querySelector('.lt-answer')?.scrollIntoView({ block: 'nearest' }); }
@@ -263,6 +907,7 @@ export function mountLetters(host, route, ctx) {
   const onKey = (e) => {
     if (dead || e.defaultPrevented || ctx.over?.(e) || e.target.closest?.('textarea, input, .menu-list, #hand, #finder, .dlg')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape' && openNote) { e.preventDefault(); e.stopImmediatePropagation(); const was = openNote; openNote = null; syncNoteSlip(); sheet.querySelector(`[data-note-key="${CSS.escape(was)}"]`)?.focus({ preventScroll: true }); return; }
     if (e.key === 'Escape' && open) { e.preventDefault(); e.stopImmediatePropagation(); show(null); return; }
     const word = e.target.closest?.('.lt-w[role="button"]'); if (word && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); show(word.dataset.of); return; }
     const inMargin = word || e.target.closest?.('.lt-r, .lt-knot'); if (!inMargin || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
@@ -276,7 +921,7 @@ export function mountLetters(host, route, ctx) {
   return {
     home: true, letters: true, id, ready,
     again() { drawAll(); },
-    follow() { get(`${at}/draft`).then((d) => { if (!dead && d) { draft = d; follow(); drawAll(); } }).catch(() => {}); },
+    follow() { get(`${at}/draft`).then(async (d) => { if (!dead && d) { draft = d; await loadCitations(); if (!dead) { follow(); drawAll(); } } }).catch(() => {}); },
     followLetters() { follow(); }, followProjects() {}, followNotes() {},
     focus() { (asking ? side.querySelector('.lt-begin') : root)?.focus({ preventScroll: true }); },
     save: () => null, leave() {},

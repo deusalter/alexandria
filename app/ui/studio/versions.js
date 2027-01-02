@@ -15,12 +15,31 @@ const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', m
 // o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), announce(words), undo(), onClose(from) }
 export function makeVersions(o) {
   const { view, draft } = o, st = () => view.state; let open = false, list = [], strip = null, on = null, from = null, wanted = null, asked = 0, turn = 0, plain = false; const got = new Map();
+  const heading = h('h2', { class: 'ht-head' }, 'History');
+  const keepTrigger = h('button', { type: 'button', class: 'pp-keep-trigger', 'aria-expanded': 'false', onclick: () => openKeep() }, 'Keep this version');
+  const headBar = h('div', { class: 'pp-top ht-top' }, heading, keepTrigger);
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
+  const newRow = h('div', { class: 'pp-new', hidden: true }, name, keep);
   const box = h('div', { class: 'vs-days' });
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('All of it', () => bring(true)); all.setAttribute('aria-label', 'Bring back all of it');
   marks.setAttribute('aria-pressed', 'true'); marks.title = 'Off: the words as they were'; const foot = h('div', { class: 'pp-foot', hidden: true }, marks, h('span', { class: 'pp-gapx' }), one, all);
   const closeBtn = closeButton(() => { const back = wanted?.back; close(); back?.(); }, { label: 'Close' });
-  const el = calm(h('aside', { class: 'page-panel even desk-panel history', 'aria-label': 'History', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep), box, foot, closeBtn), { from: 'left' }), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
+  const el = calm(h('aside', { class: 'page-panel even desk-panel history', 'aria-label': 'History', tabindex: '-1', hidden: true }, headBar, newRow, box, foot, closeBtn), { from: 'left' }), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
+
+  function openKeep() {
+    keepTrigger.hidden = true;
+    keepTrigger.setAttribute('aria-expanded', 'true');
+    newRow.hidden = false;
+    name.value = '';
+    name.focus({ preventScroll: true });
+  }
+  function closeKeep(refocus = false) {
+    newRow.hidden = true;
+    keepTrigger.hidden = false;
+    keepTrigger.setAttribute('aria-expanded', 'false');
+    name.value = '';
+    if (refocus && open) keepTrigger.focus({ preventScroll: true });
+  }
 
   // ---- what differs from the present ----
   function differ(v) {
@@ -34,7 +53,7 @@ export function makeVersions(o) {
   const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
   async function load(key) {
     const mine = ++asked; await draft.save(); let l, wrote; try { [l, wrote] = await Promise.all([draft.versions(), draft.days().catch(() => null)]); } catch { if (open) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); } return; } if (mine !== asked || !open) return; list = l; const waiting = document.activeElement === el;
-    if (!list.length && !wrote?.days?.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) name.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
+    if (!list.length && !wrote?.days?.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) keepTrigger.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
     const day = wanted?.day && !key ? 'd:' + wanted.day : null, want = day || [key, on].find((k) => list.some((v) => v.id === k)) || list[0]?.id; if (wanted) wanted.day = null;
     if (!strip) { strip = makeTimeline({ choose: (k) => see(k), num: o.num }); box.replaceChildren(strip.el); }
     strip.set(list, wrote?.days); const id = want ? strip.choose(want) : strip.choose('d:' + wrote.days.at(-1).day); if (!list.length) { foot.hidden = true; page(null); strip.beneath(h('p', { class: 'vs-same' }, 'No versions yet')); } if (waiting) line().focus({ preventScroll: true }); see(id, day ? wanted.n : undefined);   /* on the chapter you wrote first that day */
@@ -82,7 +101,20 @@ export function makeVersions(o) {
   }
 
   // ---- keeping and bringing back ----
-  async function make() { keep.disabled = true; try { const v = await draft.keep(name.value.trim()); name.value = ''; o.say('Kept.'); await load(v?.id); } catch { o.say('It could not be kept.'); } keep.disabled = false; if (open && document.activeElement === document.body) name.focus(); }
+  async function make() {
+    keep.disabled = true;
+    try {
+      const v = await draft.keep(name.value.trim());
+      closeKeep(false);
+      o.say('Kept.');
+      await load(v?.id);
+      if (open && (document.activeElement === document.body || !el.contains(document.activeElement))) (line() || keepTrigger).focus({ preventScroll: true });
+    } catch {
+      o.say('It could not be kept.');
+      if (open && !newRow.hidden) name.focus({ preventScroll: true });
+    }
+    keep.disabled = false;
+  }
   async function bring(whole) {
     const { full, c } = shown || {}; if (!full || (!whole && !c?.w)) return; one.disabled = all.disabled = true;
     try { await draft.keep('Before bringing back', { before: full.version.id, ...(!whole && { n: c.n }) }); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
@@ -94,7 +126,15 @@ export function makeVersions(o) {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
   // From the line you chose, Enter goes to its chapters, and from a chapter into its text; Escape comes back the same way.
   const keys = (e) => {
-    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else if (at.matches?.('.vs-ch')) line().focus({ preventScroll: true }); else { const back = wanted?.back; close(); back?.(); } return; }
+    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); };
+    if (k === 'Escape') {
+      done();
+      if (!newRow.hidden && (newRow.contains(at) || at === el)) { closeKeep(true); return; }
+      if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line())?.focus({ preventScroll: true });
+      else if (at.matches?.('.vs-ch')) line()?.focus({ preventScroll: true });
+      else { const back = wanted?.back; close(); back?.(); }
+      return;
+    }
     if (!at.matches?.('.vs-ch')) return; if (k === 'Enter' && at.getAttribute('aria-pressed') === 'true') { done(); then.focus({ preventScroll: true }); } else if (k === 'ArrowDown' || k === 'ArrowUp') { done(); const to = k === 'ArrowDown' ? at.nextElementSibling : at.previousElementSibling; if (to?.matches('.vs-ch')) { to.focus(); to.click(); } }
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
@@ -107,7 +147,7 @@ export function makeVersions(o) {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos != null) clickedPos = pos;
     }
-    open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null;
+    open = false; asked++; turn++; closeKeep(false); strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null;
     const outside = reason === 'outside-control' || reason === 'outside-page' || reason === 'replace';
     o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack, stay: Boolean(stay || outside || clickedPos != null) });
     if (clickedPos != null) {
@@ -117,7 +157,7 @@ export function makeVersions(o) {
   }
   const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason, event }) => { const opts = closeOpts; closeOpts = null; shut(reason !== 'outside-control', { reason, event, ...opts }); } });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && open && shown?.c) page(shown.c); }); }
+  function show(by, more = null) { from = by || null; wanted = more; open = true; closeKeep(false); el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && open && shown?.c) page(shown.c); }); }
   function close(opts) { if (!open) return; closeOpts = opts || null; if (!reg.close({ reason: 'program' })) { const o2 = closeOpts; closeOpts = null; shut(true, o2 || undefined); } }
   function dismiss() { const back = wanted?.back; close(); back?.(); }
   return { el, then, show, close, dismiss, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };

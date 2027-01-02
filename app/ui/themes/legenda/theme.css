@@ -925,7 +925,7 @@ html[data-theme=legenda][data-light=night] .selbar {
   border-color: var(--lg-edge);
   box-shadow: 0 10px 30px var(--lg-shadow), 0 2px 8px var(--lg-shadow);
 }
-html[data-theme=legenda] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=legenda] :is(.reading-host:not(.desk-host):has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host.panel-over:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
 html[data-theme=legenda] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;

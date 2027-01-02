@@ -51,12 +51,31 @@ export function standsIn(text, words, near = 0) {
   const i = all.reduce((x, y) => (Math.abs(y / a.s.length - near) < Math.abs(x / a.s.length - near) ? y : x));
   return { from: a.at[i], to: a.at[i + b.length - 1] + 1 };
 }
-export const standing = (el, words, near = 0) => standsIn(el.textContent, words, near);
+const proseNodes = (el) => {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+  let at = 0;
+  for (let n; (n = walk.nextNode());) {
+    if (n.parentElement?.closest?.('[data-lt-skip]')) continue;
+    nodes.push([n, at]);
+    at += n.data.length;
+  }
+  return nodes;
+};
+const stripRawSigns = (s) => String(s || '')
+  .replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/%{2,}[\s\S]*?%{2,}/g, ' ')
+  .replace(/\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\]/g, ' ')
+  .replace(/\[\^[^\]\s]+\]/g, ' ')
+  .replace(/\[\[[^\[\]|#]+(?:#[^\[\]|]+)?\|([^\[\]]+)\]\]/g, '$1')
+  .replace(/\[\[(?:[^\[\]/#]+\/)*([^\[\]#]+?)(?:#\^?[^\[\]]+)?\]\]/g, '$1')
+  .replace(/\[([^\[\]]+)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1');
+export const standing = (el, words, near = 0) => {
+  const prose = proseNodes(el).map(([n]) => n.data).join('');
+  return standsIn(prose, words, near) || standsIn(prose, stripRawSigns(words), near);
+};
 /** Puts an element around part of a text, one for each piece of writing it runs through, and says which. */
 export function around(el, { from, to }, make) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let at = 0;
-  for (let n; (n = walk.nextNode());) { nodes.push([n, at]); at += n.data.length; }
-  const made = [];
+  const nodes = proseNodes(el), made = [];
   for (const [n, start] of nodes) {
     const a = Math.max(0, from - start), b = Math.min(n.data.length, to - start);
     if (a >= b) continue;
