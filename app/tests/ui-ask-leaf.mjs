@@ -561,8 +561,7 @@ try {
     fs.mkdirSync(propDir, { recursive: true });
     fs.mkdirSync(sumDir, { recursive: true });
 
-    const chapterData = await (await fetch(`${base}/api/texts/${textId}`, { headers })).json();
-    const blockIds = (chapterData.blocks || []).map((b) => b.id);
+    const blockIds = await page.evaluate(() => [...document.querySelectorAll('.book [data-block]')].map((b) => b.dataset.block));
     assert.ok(blockIds.length >= 18, `Expected >= 18 blocks in chapter, got ${blockIds.length}`);
 
     // Seed an untaken two-agent conversation and an Ask answer alongside taken notes of 20, 34, 35, 40, and 80 words
