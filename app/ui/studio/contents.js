@@ -82,15 +82,11 @@ export function makeContents(o) {
   };
   const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
-  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el); list.append(endBar, gap);
+  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, endBar, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el); list.append(gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -104,7 +100,7 @@ export function makeContents(o) {
   function setTab(next, focus = false) {
     tab = next === 'notes' ? 'notes' : 'chapters'; const isNotes = tab === 'notes';
     chaptersTabBtn.setAttribute('aria-selected', String(!isNotes)); notesTabBtn.setAttribute('aria-selected', String(isNotes));
-    list.hidden = isNotes;
+    list.hidden = endBar.hidden = isNotes;
     if (isNotes) notes.show(focus); else { notes.hide(); if (focus) list.focus({ preventScroll: true }); }
   }
   function syncDrawerFoot() {
@@ -178,7 +174,7 @@ export function makeContents(o) {
     }
     const kids = [];
     for (const elRow of out) { kids.push(elRow); if (editingKey && elRow._r?.key === editingKey && !card.hidden) kids.push(card); }
-    lay(list, [...kids, endBar, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
+    lay(list, [...kids, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
   }
   function sums() {
     const bookTitle = o.meta().title || UNTITLED;

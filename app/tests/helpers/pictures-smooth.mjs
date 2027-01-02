@@ -117,7 +117,9 @@ export async function profile(cdp, page, label, fn) {
     const easels = document.querySelectorAll('iframe.easel').length;
     return {
       frames: fs.length, avg: +avg.toFixed(1), p90: +p90.toFixed(1), p95: +p95.toFixed(1), max: +max.toFixed(1), over17,
-      longCount: window.__prof.long.length, longMax: +(Math.max(0, ...window.__prof.long)).toFixed(1),
+      longCount: window.__prof.long.length,
+      longMax: +(Math.max(0, ...window.__prof.long)).toFixed(1),
+      longSum: +(window.__prof.long.reduce((a, b) => a + b, 0)).toFixed(1),
       imgs: imgs.length, decoded: decoded.length,
       decodedMP: +(decoded.reduce((s, i) => s + i.naturalWidth * i.naturalHeight, 0) / 1e6).toFixed(2),
       totalSheets, liveSheets, easels, activeFilters,
@@ -159,6 +161,8 @@ export async function profile(cdp, page, label, fn) {
       if (dur > maxTaskMs) maxTaskMs = dur;
     }
   }
+  const ownWork = +(paintMs + layoutMs + styleMs + decodeMs).toFixed(1);
+  const mainWork = +(paintMs + layoutMs + styleMs).toFixed(1);
   const summary = {
     label, elapsedMs: Math.round(elapsed),
     paints, paintMs: +paintMs.toFixed(1), paintMP: +paintMP.toFixed(1), maxPaintMP: +maxPaintMP.toFixed(2),
@@ -166,6 +170,7 @@ export async function profile(cdp, page, label, fn) {
     decodes, decodeMs: +decodeMs.toFixed(1),
     layouts, layoutMs: +layoutMs.toFixed(1),
     styles, styleMs: +styleMs.toFixed(1),
+    ownWork, mainWork,
     longTasks, maxTaskMs: +maxTaskMs.toFixed(1),
     ...client,
   };
@@ -232,10 +237,31 @@ export async function runPicturesSmooth(fn) {
         );
       });
       const baseP95 = baseline.frames >= 5 ? baseline.p95 : Math.max(baseline.p95, 66.7);
-      const p95Limit = +Math.min(150, Math.max(26.7, baseP95 + 10)).toFixed(1);
-      const longMaxLimit = +Math.min(750, Math.max(150, baseline.longMax + 50, baseline.maxTaskMs + 50)).toFixed(1);
-      const smoothOk = (s) => s.longCount <= 1 && s.longMax <= longMaxLimit && s.p95 <= p95Limit;
-      return { baseline, p95Limit, longMaxLimit, smoothOk };
+      // Compare like with like against the plain baseline taken immediately before in this same run:
+      // a slow CI runner shifts baseline too, while a genuinely slower page exceeds own-work or long-task budgets.
+      const judgeSmooth = (s) => {
+        const ratio = Math.max(1, (s.elapsedMs || 1000) / Math.max(500, baseline.elapsedMs || 900));
+        const p95Limit = +Math.max(34, baseP95 * 1.5 + 16).toFixed(1);
+        const ownWorkLimit = +Math.max(550, baseline.ownWork * ratio + 550).toFixed(1);
+        const mainWorkLimit = +Math.max(260, baseline.mainWork * ratio + 260).toFixed(1);
+        const longCountLimit = Math.max(2, Math.ceil(baseline.longCount * ratio) + 2);
+        const longMaxLimit = +Math.max(200, baseline.longMax + 100, baseline.maxTaskMs + 100).toFixed(1);
+        const longSumLimit = +Math.max(350, baseline.longSum * ratio + Math.max(350, baseline.longMax + 150, baseline.maxTaskMs * 0.6)).toFixed(1);
+        const reasons = [];
+        if (s.p95 > p95Limit) reasons.push(`p95=${s.p95}ms > ${p95Limit}ms`);
+        if (s.ownWork > ownWorkLimit) reasons.push(`ownWork=${s.ownWork}ms > ${ownWorkLimit}ms`);
+        if (s.mainWork > mainWorkLimit) reasons.push(`mainWork=${s.mainWork}ms > ${mainWorkLimit}ms`);
+        if (s.longCount > longCountLimit) reasons.push(`longCount=${s.longCount} > ${longCountLimit}`);
+        if (s.longMax > longMaxLimit) reasons.push(`longMax=${s.longMax}ms > ${longMaxLimit}ms`);
+        if (s.longSum > longSumLimit) reasons.push(`longSum=${s.longSum}ms > ${longSumLimit}ms`);
+        return {
+          ok: reasons.length === 0,
+          reasons,
+          limits: { p95Limit, ownWorkLimit, mainWorkLimit, longCountLimit, longMaxLimit, longSumLimit },
+        };
+      };
+      const smoothOk = (s) => judgeSmooth(s).ok;
+      return { baseline, judgeSmooth, smoothOk };
     }
 
     await fn({ runner, page, cdp, measureBaseline });

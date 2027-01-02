@@ -183,6 +183,7 @@ export function mount(host, route, ctx) {
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
+    if (textChanged && coverSpot) coverSpot.resized = true;
     if (aimed && textChanged) { dressing = false; return again(); }
     const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
     if (textChanged) {
@@ -207,7 +208,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -458,7 +459,7 @@ export function mount(host, route, ctx) {
     return s.end;
   }
   function go(pos, { focus = true, to = pos, markTo = null, y, jumpFrom = null, immediate = false } = {}) {
-    coverTop = null;
+    coverSpot = null;
     pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos && markTo == null ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
     const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
     const effects = [EditorView.scrollIntoView(a.pos, a.how)];
@@ -582,17 +583,17 @@ export function mount(host, route, ctx) {
     at.setSelectionRange(end + queued.length, end + queued.length);
     at.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  let coverTop = null, switchingCover = false;
+  let coverSpot = null, switchingCover = false;
   const COVER_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
-  const onCoverWheel = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverTouch = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverPointer = (e) => { if (coverTop != null && view && (e.target === view.scrollDOM || e.target === page)) coverTop = null; };
+  const onCoverWheel = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverTouch = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverPointer = (e) => { if (coverSpot && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
   const onCoverKey = (e) => {
-    if (coverTop == null || !view || !COVER_NAV_KEYS.has(e.key)) return;
+    if (!coverSpot || !view || !COVER_NAV_KEYS.has(e.key)) return;
     if (e.target?.closest?.('input, textarea')) return;
     const inPanel = e.target?.closest?.('.desk-panel, .people-page, .desk-days');
     if (inPanel && !(e.ctrlKey || e.metaKey)) return;
-    coverTop = null;
+    coverSpot = null;
   };
   document.addEventListener('wheel', onCoverWheel, { capture: true, passive: true });
   document.addEventListener('touchstart', onCoverTouch, { capture: true, passive: true });
@@ -600,10 +601,12 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointerdown', onCoverPointer, { capture: true, passive: true });
   document.addEventListener('mousedown', onCoverPointer, { capture: true, passive: true });
   document.addEventListener('keydown', onCoverKey, { capture: true });
-  function toggle(what, by, more) {
+  function toggle(what, by, more, opts) {
     if (!view) return; asked = null; pendingKeys = [];
     const isCover = what === 'people' || what === 'versions' || what === 'days';
-    if (isCover && coverTop == null && !people?.open && !versions?.open && !days?.open) coverTop = view.scrollDOM.scrollTop;
+    if (isCover && !coverSpot && !people?.open && !versions?.open && !days?.open) {
+      coverSpot = { top: view.scrollDOM.scrollTop, ...stood(), w: page.clientWidth, h: page.clientHeight, resized: false };
+    }
     if (later[what] && !{ people, versions, days }[what]) {
       if (view.hasFocus) view.contentDOM.blur();
       else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
@@ -611,11 +614,11 @@ export function mount(host, route, ctx) {
       later[what]().then(() => {
         if (!still(mine)) return;
         const queued = pendingKeys.splice(0);
-        toggle(what, by, more);
+        toggle(what, by, more, opts);
         flushPending(queued);
       }, () => {
         if (!still(mine)) return;
-        asked = null; pendingKeys = []; coverTop = null;
+        asked = null; pendingKeys = []; coverSpot = null;
         say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
         if (document.activeElement === document.body) view.focus();
       });
@@ -623,7 +626,10 @@ export function mount(host, route, ctx) {
     }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
     if (what === 'contents' && contents.embedded) { wake(); ctx.reveal?.(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
-    if (x.open && !more) return x.close();
+    if (x.open && !more) {
+      if (opts?.open) { wake(); x.el?.focus?.({ preventScroll: true }); return; }
+      return x.close();
+    }
     if (isCover) switchingCover = true;
     shut(x);
     switchingCover = false;
@@ -797,6 +803,13 @@ export function mount(host, route, ctx) {
       return false;
     }
     if (k === 'alt+arrowleft' && !optionWrites(e) && !history.state?.besideNote && goBack()) return true;
+    if (k === 'alt+o' || k === 'alt+j' || k === 'alt+v' || k === 'alt+s') {
+      const ownPanel = { 'alt+o': people, 'alt+j': days, 'alt+v': versions, 'alt+s': desk?.sources }[k];
+      const inOwnPanel = Boolean(ownPanel?.open && (ownPanel.el?.contains(e.target) || ownPanel.then?.contains(e.target)));
+      const menuUp = Boolean(e.target?.closest?.('.menu, [role="menu"]') || document.querySelector('.menu:not([hidden]), [role="menu"]:not([hidden])'));
+      if (menuUp) return false;
+      if (!inOwnPanel && e.target?.closest?.('input, textarea, select')) return false;
+    }
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back) || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   let tabbed = false; const onKey = (e) => { if (parked) return; tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
@@ -855,7 +868,7 @@ export function mount(host, route, ctx) {
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
-    if (u.docChanged) { anchored = null; trackToday(u); }
+    if (u.docChanged) { anchored = null; coverSpot = null; trackToday(u); }
     draft.changed(u); checkEmptiedChapters(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
     if (u.docChanged) {
       const orderChanged = u.startState.field(places).map((e) => e.kind + e.n).join(',') !== u.state.field(places).map((e) => e.kind + e.n).join(',');
@@ -961,12 +974,18 @@ export function mount(host, route, ctx) {
     const out = (what) => (from, opts) => {
       press(buttons[what], false);
       const isCover = what === 'people' || what === 'versions' || what === 'days';
-      const keepTop = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverTop : null;
-      if (keepTop != null) coverTop = null;
+      const keep = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverSpot : null;
+      if (keep) coverSpot = null;
       if (opts?.focus !== false) refocus(from);
-      if (keepTop != null && view) {
+      if (keep && view) {
         cancelAnimationFrame(aiming); aimed = null;
-        if (Math.abs(view.scrollDOM.scrollTop - keepTop) >= 1) view.scrollDOM.scrollTop = keepTop;
+        const sameSize = !keep.resized && page.clientWidth === keep.w && page.clientHeight === keep.h;
+        const target = sameSize
+          ? keep.top
+          : keep.from <= st().doc.length
+            ? view.lineBlockAt(keep.from).top + inset() + keep.off * geo.line
+            : null;
+        if (target != null && Math.abs(view.scrollDOM.scrollTop - target) >= 1) view.scrollDOM.scrollTop = target;
         anchored = null;
         anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       }
@@ -1014,7 +1033,8 @@ export function mount(host, route, ctx) {
     if (parked || !geo || !shown()) return;
     const w = page.clientWidth, h = page.clientHeight;
     if (w === geo.W && h === geo.H) return;
-    if (!resizeAnchor && view) resizeAnchor = stood();
+    if (coverSpot) coverSpot.resized = true;
+    if (!resizeAnchor && view) resizeAnchor = coverSpot ? { from: coverSpot.from, off: coverSpot.off } : stood();
     if (making) resizeUncut = true;
     resizeLastW = w; resizeLastH = h;
     if (resizeFrame) return;
@@ -1099,7 +1119,7 @@ export function mount(host, route, ctx) {
   let drawerRef = null;
   const drawer = () => (contents ? (drawerRef ||= { el: contents.el, placeIn: (target) => contents.placeIn(target), setTab: (t, f) => contents.setTab(t, f), refreshNotes: () => contents.refreshNotes(), get open() { return contents.open; }, get embedded() { return contents.embedded; } }) : null);
   return {
-    ready, key, entitle, park, snapshotDraft, panel: (what) => toggle(what, buttons[what]), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
+    ready, key, entitle, park, snapshotDraft, panel: (what, opts) => toggle(what, buttons[what], undefined, opts), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     snapshot() { const s = view ? stateAt() : null; return s ? { state: s.state } : null; },
     show(r, opts = {}) {
       const fromTable = Boolean(opts?.fromTable);

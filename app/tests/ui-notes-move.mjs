@@ -350,6 +350,49 @@ try {
     }
   });
 
+  await runner.check('moving a note two levels down by keyboard keeps focus on subfolders until a leaf folder, then focuses Put it here', async () => {
+    put('Tides.md', '# Tides\n\nOne hour.\n');
+    put('Harbours/First/Pier.md', '# Pier\n\nStone.\n');
+    put('Harbours/Old/Deeper/Lantern.md', '# Lantern\n\nOil.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/n/Tides.md`);
+    await page.waitForSelector('.ns-title, .nt-leaf h1');
+    await page.getByRole('button', { name: 'This note' }).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.nc-moving');
+
+    // Enter Harbours (has two subfolders: First and Old) -> focus lands on First, announcement names Put it here
+    await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus();
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/First'), 'focus should land on first subfolder Harbours/First, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
+    const say1 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(say1.includes('Put it here'), 'announcement in Harbours should name Put it here: ' + JSON.stringify(say1));
+
+    // Walk to Old with ArrowDown and descend into Old (has subfolder Deeper) -> focus lands on Deeper
+    await page.keyboard.press('ArrowDown');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old'), 'ArrowDown should move to Harbours/Old');
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old/Deeper'), 'focus should land on subfolder Harbours/Old/Deeper, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
+    const say2 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(say2.includes('Put it here'), 'announcement in Old should name Put it here: ' + JSON.stringify(say2));
+
+    // Backspace returns to Harbours on Old, then Enter -> Enter reaches Deeper (no subfolders) -> focuses Put it here
+    await page.keyboard.press('Backspace');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old'), 'Backspace should return to Harbours/Old');
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old/Deeper'), 're-entering Old should focus Deeper');
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'leaf folder Deeper should focus Put it here, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
+
+    // Pressing Enter on Put it here files the note in Harbours/Old/Deeper
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => has('Harbours/Old/Deeper/Tides.md') && !has('Tides.md'), 'note was not filed in Harbours/Old/Deeper');
+    await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)).endsWith('Harbours/Old/Deeper/Tides.md'), 'hash did not update to Harbours/Old/Deeper/Tides.md');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

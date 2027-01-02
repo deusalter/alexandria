@@ -26,7 +26,7 @@ try {
   // While there is only this book: a draft that another window writes in would be the one that is chosen.
   await runner.check('a book opens out of the place where it stands', async () => {
     const at = BOOK + '[aria-selected=true]';
-    const p = await open(); await p.waitForSelector(at); await rests(p); await p.waitForFunction((at) => !document.querySelector(at).getAnimations().length, at); const book = await p.evaluate((at) => { const r = document.querySelector(at).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }, at);
+    const p = await open(); await p.waitForSelector(BOOK); await p.click(BOOK); await p.waitForSelector(at); await rests(p); await p.waitForFunction((at) => !document.querySelector(at).getAnimations().length, at); const book = await p.evaluate((at) => { const r = document.querySelector(at).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }, at);
     await p.click(at); await p.waitForSelector('.reader .blk'); await rests(p); const said = await p.evaluate(() => window.moved); assert.equal(said.length, 1, `${said}`); assert.match(said[0], /^book /); said[0].slice(5).split(' ').forEach((x, i) => assert.ok(Math.abs(parseFloat(x) - book[i]) < 40, `${said[0]} for a book at ${book}`)); assert.equal(await p.evaluate(() => document.documentElement.style.viewTransitionName), ''); await p.context().close();
   });
   const ms = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Lamp' }) })).json(), id = ms.manuscript?.id || ms.id;
@@ -53,7 +53,7 @@ try {
     }),
     runner.check('with less motion it just happens, and so it does over the Graph', async () => {
       const p = await open('#library', true); assert.equal(await p.evaluate(() => { window.AX.go('#human-memory'); return document.querySelectorAll('.comes').length; }), 0); assert.equal(await p.evaluate(() => { window.AX.toggleLight(); return document.documentElement.dataset.light; }), 'night', 'not at once');
-      await p.evaluate(() => window.AX.go('#library')); await p.click(BOOK); await p.waitForSelector('.reader .blk'); assert.deepEqual(await p.evaluate(() => window.moved), []); await p.context().close();
+      await p.evaluate(() => window.AX.go('#library')); await p.waitForSelector(BOOK); await p.click(BOOK); await p.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open'); await p.click('.lib-flap .lib-flap-open'); await p.waitForSelector('.reader .blk'); assert.deepEqual(await p.evaluate(() => window.moved), []); await p.context().close();
       const g = await open('#graph'); await g.evaluate(() => window.AX.toggleLight()); await g.waitForTimeout(100); assert.deepEqual(await g.evaluate(() => window.moved), []); await g.context().close();
     }),
     runner.check('every theme has a manner of its own, that begins with nothing and ends with all of it', async () => {

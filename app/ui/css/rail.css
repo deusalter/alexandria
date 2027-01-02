@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -212,7 +212,9 @@ html[data-nav="left"][data-rail-peek="true"] #head {
   }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
+html[data-theme][data-nav="left"].book-pages #head,
 html[data-nav="left"].book-pages #head {
+  background: var(--ground);
   background-color: var(--ground);
   backdrop-filter: none;
 }
@@ -431,7 +433,7 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(36 * var(--u)) 0 0;
+    margin: calc(40 * var(--u)) 0 0;
     padding: 0 var(--rail-pad);
     max-width: 100%;
     min-height: 0;
@@ -440,7 +442,7 @@ html[data-nav="left"] #head .wordmark {
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(36 * var(--u)) 0 0;
+  margin: calc(40 * var(--u)) 0 0;
   padding: 0 var(--rail-pad);
   max-width: 100%;
   min-height: 0;
@@ -728,7 +730,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs 
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list {
   flex: 1 1 0;
   min-height: 0;
-  padding: var(--s-1) 0 var(--s-3);
+  padding: var(--s-1) 0 var(--s-2);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
   padding: calc(4 * var(--u)) var(--rail-pad);
@@ -799,7 +801,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit 
   margin-inline-end: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
-  padding: var(--s-2) var(--rail-pad) 0;
+  flex: none;
+  padding: var(--s-1) calc(var(--rail-pad) - var(--s-2));
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-pane {
   flex: 1 1 0;
@@ -842,13 +845,20 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(calc(26 * var(--u)), auto);
+  align-items: stretch;
   gap: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
-  display: block;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding-block: 0;
+  line-height: 1.25;
   overflow: hidden;
-  text-overflow: ellipsis;
   padding-inline: calc(var(--rail-pad) - var(--s-2)) var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
@@ -1196,6 +1206,20 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .desk-host > .read-foot > .
   display: none;
 }
 
+/* While the bar floats over the page, foot controls or slips it would slice fade out softly in place (0 px shift) and return with it. */
+html[data-nav="left"] .read-foot > .acts > :not(.ocr-foot),
+html[data-nav="left"] .read-foot > .acts > .ocr-foot > *,
+html[data-nav="left"] .read-foot > .middle > .read-place,
+html[data-nav="left"] .read-foot > .middle > .read-status,
+html[data-nav="left"] .page.graph .gfoot,
+html[data-nav="left"] .fd-foot > * {
+  transition: opacity 200ms var(--ease);
+}
+html[data-nav="left"] .rail-foot-cut {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;
    keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
@@ -1361,6 +1385,8 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item { min-height: max(26px, calc(26 * var(--u))); line-height: max(26px, calc(26 * var(--u))); }
+  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid { grid-auto-rows: minmax(max(26px, calc(26 * var(--u))), auto); }
+  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item { line-height: 1.25; }
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
@@ -1399,5 +1425,11 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
   html[data-nav="left"] #head,
   html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
   html[data-nav="left"][data-rail-peek="true"] #head,
-  html[data-nav="left"] #rail-edge::after { transition: none; }
+  html[data-nav="left"] #rail-edge::after,
+  html[data-nav="left"] .read-foot > .acts > :not(.ocr-foot),
+  html[data-nav="left"] .read-foot > .acts > .ocr-foot > *,
+  html[data-nav="left"] .read-foot > .middle > .read-place,
+  html[data-nav="left"] .read-foot > .middle > .read-status,
+  html[data-nav="left"] .page.graph .gfoot,
+  html[data-nav="left"] .fd-foot > * { transition: none; }
 }

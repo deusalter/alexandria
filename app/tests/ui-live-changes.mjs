@@ -37,6 +37,9 @@ await liveChanges(async (t) => {
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
     await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
     await page.mouse.up();
+    await page.waitForSelector(`#${id}[aria-selected=true]`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+    await page.locator('.lib-flap .lib-flap-open').click();
     await page.waitForSelector('.page.reader .blk');
     equal(await page.evaluate(() => window.AX.state.page.id), chapter, 'the chapter of the pressed book');
     await page.keyboard.press('Alt+ArrowLeft');
