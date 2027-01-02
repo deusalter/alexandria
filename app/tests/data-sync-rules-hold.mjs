@@ -27,7 +27,7 @@ import {
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { filterOutboundItems, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { settingsPending, writeArchiveSettingsMark } from '../server/sync/archive-meta.mjs';
+import { settingsPending } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { mergeRulesSources, settleRules } from '../server/sync/rules.mjs';
 import {
@@ -1994,8 +1994,16 @@ try {
       for (const [d, peer] of [[dirA, 'compB'], [dirB, 'compA']]) {
         await atomicWriteJson(path.join(d, '.alexandria', 'peers', `${peer}.json`), { computer: peer });
         await atomicWriteFile(path.join(d, 'memory', 'notes', 'Plain', 'entry.md'), '# Entry\n\nShared folder words.\n', 'utf8');
-        await writeArchiveSettingsMark(d, 0);
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Other', 'note.md'), '# Other\n\nUnrelated folder.\n', 'utf8');
       }
+
+      // Both computers start settled with an unrelated rule (Plain has no rule of its own).
+      process.env.ALEXANDRIA_APP_DATA = appB;
+      await setFolderAgentAccess(dirB, 'Other', false);
+      await fs.mkdir(path.join(dirA, 'privacy'), { recursive: true });
+      await fs.copyFile(path.join(dirB, 'privacy', 'exclusions.json'), path.join(dirA, 'privacy', 'exclusions.json'));
+      process.env.ALEXANDRIA_APP_DATA = appA;
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
 
       // B sets Plain (earlier stamp), while A has no rule on Plain and renames Plain -> Renamed.
       process.env.ALEXANDRIA_APP_DATA = appB;
@@ -2021,6 +2029,31 @@ try {
       closeNoteIndex(dirA);
       closeNoteIndex(dirB);
     }
+
+    // Also when A has no rules file yet (settings still arriving), rename is kept in A's local
+    // journal without writing a premature exclusions.json, and still follows once B's file arrives.
+    const pendA = path.join(root, 'open-ren-pending-a');
+    const pendB = path.join(root, 'open-ren-pending-b');
+    const appPendA = path.join(root, 'open-ren-pending-appA');
+    const appPendB = path.join(root, 'open-ren-pending-appB');
+    await ensureArchiveLayout(pendA);
+    await ensureArchiveLayout(pendB);
+    for (const [d, peer] of [[pendA, 'compB'], [pendB, 'compA']]) {
+      await atomicWriteJson(path.join(d, '.alexandria', 'peers', `${peer}.json`), { computer: peer });
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'Plain', 'entry.md'), '# Entry\n\nPending rename words.\n', 'utf8');
+    }
+    process.env.ALEXANDRIA_APP_DATA = appPendB;
+    await setFolderAgentAccess(pendB, 'Plain', false);
+    const pendBText = await fs.readFile(path.join(pendB, 'privacy', 'exclusions.json'), 'utf8');
+    await new Promise((r) => setTimeout(r, 15));
+    process.env.ALEXANDRIA_APP_DATA = appPendA;
+    await moveNoteOrFolder(pendA, 'Plain', 'Renamed');
+    assert.equal(await fs.stat(path.join(pendA, 'privacy', 'exclusions.json')).then(() => true, () => false), false, 'pending archive must not create premature exclusions.json');
+    await atomicWriteFile(path.join(pendA, 'privacy', 'exclusions.json'), pendBText, 'utf8');
+    await reconcileSyncArchive(pendA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(pendA, 'Renamed'), false, 'pending archive still applies local rename press once rules arrive');
+    closeNoteIndex(pendA);
+    closeNoteIndex(pendB);
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
