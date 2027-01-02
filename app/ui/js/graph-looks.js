@@ -1,6 +1,7 @@
 /* The limits every arrangement of a graph must keep, whoever asks for it. */
 // Each standalone graph's preferred agent string in its own directive list.
 export const AGENT_KEY = {
+  atlas:       { claude: 'claude',      codex: 'codex', antigravity: 'antigravity' },
   celestial:   { claude: 'claude',      codex: 'codex', antigravity: 'antigravity' },
   cloisonne:   { claude: 'claude-code', codex: 'codex', antigravity: 'antigravity' },
   murmuration: { claude: 'claude-code', codex: 'codex', antigravity: 'antigravity' },
@@ -57,8 +58,8 @@ function validateList(gid, list) {
       return;
     }
 
-    // 3. A person's own notes keep their place: no drawing can move them yet, and none may take another thing for them.
-    if (namesNote(d.target) || namesNote(p)) {
+    // 3. On the five older drawings, a person's own notes keep their place; the Atlas arranges notes and lands directly.
+    if (gid !== 'atlas' && (namesNote(d.target) || namesNote(p))) {
       refused.push({ index, verb, reason: 'Your notes keep their place in the graph; only the books can be arranged.' });
       return;
     }

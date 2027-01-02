@@ -7,10 +7,51 @@ const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
+/** Syncs soft top/bottom scroll-fade markers on a brimmed (scrolling) margin. */
+function syncBrimFade(m) {
+  if (!m) return;
+  const brim = m.classList.contains('brim');
+  const can = brim && m.scrollHeight > m.clientHeight + 2;
+  m.toggleAttribute('data-scroll-top', can && m.scrollTop > 2);
+  m.toggleAttribute('data-scroll-bottom', can && m.scrollHeight - m.clientHeight - m.scrollTop > 2);
+}
+
 /** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
-export function bring(el) {
-  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
-  m.scrollTop += (over || Math.min(under, r.top - b.top)) / z;   // the whole of it, or as much as there is room for from its first line
+export function bring(el, { caret = false, onlyIfOut = false } = {}) {
+  const m = el.parentElement; if (!m?.classList.contains('brim')) return;
+  const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */;
+  const r = el.getBoundingClientRect(), b = m.getBoundingClientRect();
+  const pad = Math.round(14 * z);
+  if (onlyIfOut) {
+    const sel = getSelection();
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
+    const hasCaret = Boolean(cr && (cr.height > 0 || cr.bottom > 0));
+    if (!hasCaret) return;
+    if (cr.top >= b.top && cr.bottom <= b.bottom) return;
+    const over = Math.min(0, cr.top - (b.top + pad));
+    const under = Math.max(0, cr.bottom - (b.bottom - pad));
+    if (over || under) m.scrollTop += (over || under) / z;
+    syncBrimFade(m);
+    return;
+  }
+  if (caret && r.height > b.height - 2 * pad) {
+    const sel = getSelection();
+    const range = sel && sel.rangeCount && el.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+    const cr = range ? (range.getClientRects()[0] || range.getBoundingClientRect()) : null;
+    const hasCaret = Boolean(cr && (cr.height || cr.bottom));
+    const nearEnd = !hasCaret || (r.bottom - cr.bottom) < 64 * z;
+    const targetTop = hasCaret ? cr.top : r.bottom - 24 * z;
+    const targetBot = nearEnd ? r.bottom : cr.bottom;
+    const over = Math.min(0, targetTop - (b.top + pad));
+    const under = Math.max(0, targetBot - (b.bottom - pad));
+    if (over || under) m.scrollTop += (over || under) / z;
+  } else {
+    const over = Math.min(0, r.top - (b.top + (caret ? pad : 0)));
+    const under = Math.max(0, r.bottom - (b.bottom - (caret ? pad : 0)));
+    m.scrollTop += (over || (caret ? under : Math.min(under, r.top - b.top))) / z;   // while typing keep the end and Remove in sight; otherwise as much as fits from its first line
+  }
+  syncBrimFade(m);
 }
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
@@ -125,6 +166,9 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     .filter(({ r }) => r && (!view?.spread || (r.left < view.middle) === (side === 'left')))
     .map(({ it, r }) => ({ y: r.top - body.top, order: it.order || 0, at: P.items.right.indexOf(it) }));
   for (const side of ['left', 'right']) {
+    clearActsShift(P[side]);
+    P[side]._hoverPage = P;
+    if (!P[side]._hoverActs) bindHoverActs(P[side]);
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); it._covered = false; it.el.classList.remove('under-ask'); });
     const z = grown(items), allShown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
@@ -132,7 +176,7 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const floating = side === 'left' && allShown.some((it) => it.over) ? allShown.filter((it) => it.over || it.under) : [];
     const shown = floating.length ? allShown.filter((it) => !it.over && !it.under) : allShown;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
-    shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
+    shown.forEach((it) => { if (it.el.style.getPropertyValue('--lines')) it.el.style.removeProperty('--lines'); }); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // Beside its own lines a note needs no sign; signs stay where a narrow page keeps notes in a leaf, or if an item is forced across the spread.
     for (const it of items) if (!it._shown) { if (it.el.dataset.no) delete it.el.dataset.no; const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
@@ -186,11 +230,15 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
         const covered = floating.some((f) => it._top < f._top + f._h + gap && it._top + it._h + gap > f._top);
         if (covered) { it._covered = true; it.el.classList.add('under-ask'); }
       }
-      for (const it of floating) it.el.style.top = Math.round(it._top - off) / z + 'px';
+      for (const it of floating) { const nextTop = Math.round(it._top - off) / z + 'px'; if (it.el.style.top !== nextTop) it.el.style.top = nextTop; }
     }
-    for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
-    if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => P[side].classList.contains('brim') && P._drawn?.(), { passive: true }); }
+    for (const it of shown) { const nextTop = Math.round(it._top - off) / z + 'px'; if (it.el.style.top !== nextTop) it.el.style.top = nextTop; }
+    if (brim && !P[side]._draws) { P[side]._draws = true; P[side].addEventListener('scroll', () => { syncBrimFade(P[side]); if (P[side].classList.contains('brim')) P._drawn?.(); }, { passive: true }); }
+    syncBrimFade(P[side]);
     P[side].classList.toggle('empty', !allShown.length);
+    if (P[side]._hoverActive?.isConnected && P[side]._hoverActive.parentElement === P[side] && P[side]._hoverActive.matches(':hover')) {
+      syncHoverActs(P[side], P[side]._hoverActive, { redraw: false });
+    }
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 64;
@@ -239,7 +287,7 @@ function drawTethers(P, body, col, view, z) {
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
-  const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
+  const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top + (it.el._actsShift || 0)), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
   for (const it of P.items.right) {
     if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     const side = it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : null;
@@ -284,6 +332,94 @@ function drawTethers(P, body, col, view, z) {
       }
     }
   }
+}
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function clearActsShift(margin) {
+  const shifted = margin._actsShifted;
+  if (!shifted || !shifted.size) return false;
+  for (const el of shifted) {
+    el.style.translate = '';
+    el.style.transition = '';
+    el._actsShift = 0;
+  }
+  shifted.clear();
+  return true;
+}
+
+function syncHoverActs(margin, hovered, { redraw = true } = {}) {
+  const heldShift = hovered && !hovered.hidden ? (hovered._actsShift || 0) : 0;
+  const shifted = margin._actsShifted || (margin._actsShifted = new Set());
+  const motion = reducedMotion() ? '' : 'translate var(--m-1, 140ms) var(--ease, ease)';
+  // When moving the pointer down onto an already-shifted note, hold its current shift so it stays still under the pointer.
+  if (!hovered || hovered.hidden) {
+    const had = clearActsShift(margin);
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const prevShifted = new Map([...shifted].map((el) => [el, el._actsShift || 0]));
+  const had = clearActsShift(margin);
+  const z = hovered.currentCSSZoom || 1;
+  if (heldShift > 0) {
+    hovered._actsShift = heldShift;
+    hovered.style.transition = '';
+    hovered.style.translate = `0 ${Math.ceil(heldShift / z)}px`;
+    shifted.add(hovered);
+  }
+  const hr = hovered.getBoundingClientRect();
+  const hTop = hr.top;
+  const acts = !hovered.classList.contains('folded') && !hovered.matches(':focus-within, .held')
+    ? hovered.querySelector(':scope > .note-acts, :scope > .cf-acts')
+    : null;
+  const cs = acts ? getComputedStyle(acts) : null;
+  const ar = acts && cs.display !== 'none' && cs.position === 'absolute' ? acts.getBoundingClientRect() : null;
+  const hasActs = Boolean(ar && ar.height >= 1 && ar.width >= 1);
+  if (!hasActs && heldShift <= 0) {
+    if (had && redraw) margin._hoverPage?._drawn?.();
+    return;
+  }
+  const gap = Math.round(6 * z);
+  const sibGap = Math.round(GAP * z);
+  const sibs = [...margin.children]
+    .filter((el) => el !== hovered && !el.hidden)
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, top: r.top, bottom: r.bottom, height: r.height, prev: prevShifted.get(el) || 0 };
+    })
+    .filter((s) => s.height > 0 && s.top >= hTop - heldShift - 1)
+    .sort((a, b) => a.top - b.top);
+  let floor = hasActs ? Math.max(ar.bottom + gap, hr.bottom + sibGap) : hr.bottom + sibGap;
+  for (const s of sibs) {
+    const need = Math.max(s.top < floor ? floor - s.top : 0, heldShift > 0 ? Math.min(s.prev, heldShift) : 0);
+    if (need > 0.5) {
+      s.el._actsShift = need;
+      if (motion) s.el.style.transition = motion;
+      s.el.style.translate = `0 ${Math.ceil(need / (s.el.currentCSSZoom || 1))}px`;
+      shifted.add(s.el);
+      floor = Math.max(floor, s.bottom + need + sibGap);
+    } else if (!heldShift) {
+      break;
+    }
+  }
+  if ((had || shifted.size) && redraw) margin._hoverPage?._drawn?.();
+}
+
+function bindHoverActs(margin) {
+  if (margin._hoverActs) return;
+  margin._hoverActs = true;
+  margin.addEventListener('pointerover', (e) => {
+    const item = e.target.closest?.('.note, .cf');
+    const hit = item && item.parentElement === margin ? item : null;
+    if (hit === margin._hoverActive) return;
+    margin._hoverActive = hit;
+    syncHoverActs(margin, hit);
+  });
+  margin.addEventListener('pointerleave', () => {
+    if (!margin._hoverActive) return;
+    margin._hoverActive = null;
+    if (clearActsShift(margin)) margin._hoverPage?._drawn?.();
+  });
 }
 
 /** Moves what stands beside the text without taking it off the page: a note you are writing in is not left by it, and keeps the caret. */

@@ -1,7 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
@@ -44,7 +44,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
+export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The note', prompt = '' }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -74,9 +74,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     const cur = liveSrc();
     return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
-  const change = () => {
+  const change = opts => {
     told = src;
-    onChange(words());
+    onChange(words(), opts);
   };
   const remember = () => {
     if (before.at(-1)?.src !== src) before.push({ src, ends });
@@ -92,7 +92,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
     if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
-    change();
+    change({ immediate: true });
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
@@ -129,7 +129,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       mine = held(),
       reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
       known = new Map(), // the number of a block → the element it was
-      kids = [...el.children].filter(d => d !== end);
+      kids = [...el.children].filter(d => d !== end && d !== commentCue);
     let top = 0,
       low = 0;
     while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
@@ -165,6 +165,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     });
     if (open && !want.includes(mine)) want.push(mine);
     direct(want);
+    const onlyHiddenComments = !open && want.length > 0 && want.every(d => d.hidden) && want.some(d => d.classList.contains('md-obs-comment'));
+    commentCue.hidden = !onlyHiddenComments;
+    if (onlyHiddenComments) want.push(commentCue);
     want.push(end);
     const wide = [...el.children].find(d => d.reads === null), // a table you were in
       left = wide?.scrollLeft;
@@ -192,6 +195,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
     el.classList.toggle('is-empty', Boolean(prompt && !blocks.length && !open));
   }
+  const commentCue = h(
+    'button',
+    {
+      type: 'button',
+      class: 'md-comment-cue',
+      hidden: true,
+      onclick: () => {
+        const idx = blocks.findIndex((b, i) => b.kind === 'comment' || el.children[i]?.classList.contains('md-obs-comment'));
+        if (idx >= 0) {
+          close();
+          edit(blocks[idx], 0, el.children[idx]);
+        }
+      },
+    },
+    'Comment',
+  );
   const end = h('button', {
     type: 'button',
     class: 'sheet-end',
@@ -304,15 +323,31 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     open = null;
     hide();
     paint();
-    if (a !== null && blocks.length) {
-      const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
-      if (b.kind === 'table' && kind !== 'table') {
-        cells.enter(i, within(a));
-        const to = cellAt(src.slice(b.start, b.end), within(z ?? a)), { r, c } = open.cell;
-        if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+    if (a !== null) {
+      const clamped = Math.max(0, Math.min(a, src.length));
+      const i = blocks.findLastIndex(b => b.start <= clamped), b = blocks[i];
+      if (b && clamped <= b.end) {
+        const within = x => Math.max(0, Math.min(x, b.end) - b.start);
+        if (b.kind === 'table' && kind !== 'table') {
+          cells.enter(i, within(clamped));
+          const to = cellAt(src.slice(b.start, b.end), within(z ?? clamped)), { r, c } = open.cell;
+          if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+        } else {
+          edit(b, within(clamped), el.children[i]);
+          open.box.setSelectionRange(within(clamped), within(z ?? clamped));
+        }
+      } else if (b && !src.slice(b.end, clamped).includes('\n')) {
+        const to = Math.max(clamped, z != null && z <= src.length && !src.slice(b.end, z).includes('\n') ? z : clamped);
+        edit({ ...b, end: to }, clamped - b.start, el.children[i]);
+        open.box.setSelectionRange(clamped - b.start, to - b.start);
       } else {
-        edit(b, within(a), el.children[i]);
-        open.box.setSelectionRange(within(a), within(z ?? a));
+        // The caret stands on a blank line that belongs to no block: keep it in its own room between blocks.
+        const nextBlock = blocks[i + 1];
+        const to = z != null && z >= clamped && z <= src.length && (!nextBlock || z <= nextBlock.start) ? z : clamped;
+        const room = h('div');
+        el.insertBefore(room, el.children[i + 1] || null);
+        edit({ start: clamped, end: to, kind: 'text' }, 0, room);
+        open.box.setSelectionRange(0, to - clamped);
       }
     } else el.focus({ preventScroll: true });
     back();
@@ -496,6 +531,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
   }
   function undo(from, to) {
+    clearToast('sheet-choose');
     if (!from.length) return;
     let was = from.pop();
     while (was.src === src && from.length) was = from.pop();
@@ -666,6 +702,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     el,
     close,
     replace,
+    raw: words,
+    onRemove,
     write: at => write(at),
     paint: () => stale && paint(),
     get src() {
@@ -1186,13 +1224,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       hide();
       paint();
     },
+    apply(t) {
+      close();
+      remember();
+      src = plain(t);
+      ends = endsOf(t);
+      paint();
+      change();
+    },
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
-    follow(t) {
+    follow(t, moveCaret = null) {
       if (pressing || activeProp) return false;
       const now = plain(t),
-        moves = samePlace(bare() ? open.was : src, now);
+        moves = moveCaret || samePlace(bare() ? open.was : src, now);
       let next = now;
+      let inPlace = null;
       if (bare()) {
         open.was = now;
         open.gap = gap(now);
@@ -1200,21 +1247,53 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         open.start = open.end = next.length;
       } else if (open) {
         const mine = placeIn(now);
-        if (!mine) return !composing && (reopen(now, endsOf(t), moves), true);
-        if (open.was != null) {
-          // begun at the end: this is the page again when you take your words out
-          const above = now.slice(0, mine.start),
-            below = now.slice(mine.end);
-          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        if (!mine) {
+          if (composing) return false;
+          if (moveCaret && !open.cell) {
+            const { box, start } = open;
+            const a = moves(box.selectionStart + start), z = moves(box.selectionEnd + start);
+            const nextBlocks = blocksOf(now);
+            const bi = a == null ? -1 : nextBlocks.findIndex(b => b.end >= a);
+            const nb = bi >= 0 ? nextBlocks[bi] : null;
+            if (nb && nb.kind === open.kind && a >= nb.start && a <= nb.end && (z == null || (z >= nb.start && z <= nb.end))) {
+              inPlace = { nb, a, z: z ?? a };
+            }
+          }
+          if (!inPlace) return (reopen(now, endsOf(t), moves), true);
+        } else {
+          if (open.was != null) {
+            // begun at the end: this is the page again when you take your words out
+            const above = now.slice(0, mine.start),
+              below = now.slice(mine.end);
+            open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+          }
+          open.start = mine.start;
+          open.end = mine.end;
         }
-        open.start = mine.start;
-        open.end = mine.end;
       }
       const back = steady(moves);
       src = told = now;
       ends = endsOf(t);
       say(next);
       before.length = after.length = 0; // going back would take away what the other wrote
+      if (inPlace) {
+        const { nb, a, z } = inPlace;
+        if (open.was != null) {
+          const above = now.slice(0, nb.start),
+            below = now.slice(nb.end);
+          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        }
+        const val = src.slice(nb.start, nb.end);
+        open.start = nb.start;
+        open.end = nb.end;
+        open.block = val;
+        open.first = val;
+        open.steps = stepsOf(val);
+        open.box.value = val;
+        open.box.setSelectionRange(Math.max(0, a - nb.start), Math.max(0, z - nb.start));
+        open.box.style.height = '0';
+        open.box.style.height = open.box.scrollHeight + 'px';
+      }
       if (open) {
         open.had = new Map([[src.slice(open.start, open.end), ends]]);
         editedAt = open.start;
@@ -1226,6 +1305,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       return true;
     },
     destroy() {
+      pressing = false;
+      composing = false;
       hide();
       chosen.destroy();
       removeEventListener('pointerup', released);

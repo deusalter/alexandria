@@ -55,21 +55,25 @@ function showChoice() {
   const actions = [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }];
   const inLine = () => toast(question, 20000, actions);
   if (state.route?.surface !== 'library' || /details$|^(?:calibre|classics|waiting)$/.test(state.route.arg || '')) return inLine();
-  let strip = document.querySelector('#main .page.library > .lib-hand');
-  // Reserve a row between shelf and title, including when a long title takes the whole strip.
+  let strip = document.querySelector('#main .page.library > .lib-hand, #main .page.library > .lib-body');
+  const place = target => {
+    if (!target) return;
+    if (target.classList.contains('lib-body')) target.after(row);
+    else target.before(row);
+  };
   const row = h('div', { class: 'lib-backup' }, question, actions.map(a => h('button', {
     type: 'button', class: 'word', onclick: e => {
       stop();
       row.remove();
-      if (e.detail === 0) strip.querySelector('.primary')?.focus({ preventScroll: true });
+      if (e.detail === 0) (strip?.querySelector('.primary, .shelf') || document.querySelector('.shelf'))?.focus({ preventScroll: true });
       a.run();
     },
   }, a.label)));
   // The import can redraw the shelf again when the index catches up.
-  const off = on('library:strip', next => { strip = next; strip.before(row); });
+  const off = on('library:strip', next => { strip = next; place(strip); });
   const leave = on('route', () => { if (state.route?.surface !== 'library') stop(); });
   function stop() { off(); leave(); }
-  strip?.before(row);
+  place(strip);
   // A page of the Library without the strip of a book has no place for the row: then it is said in the line at the foot.
   if (!strip) setTimeout(() => { if (!row.isConnected && !strip) { stop(); inLine(); } }, 1500);
   announce(question + ' Choose a folder. Close.');
