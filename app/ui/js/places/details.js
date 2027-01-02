@@ -217,15 +217,15 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     drawForm(); onUpdated();
   }
   const dye = c => (c === '__auto__'
-    ? set({ spineColorEdited: false }, () => markChoice(cloth, '__auto__'))
-    : set({ spineColor: c, spineColorEdited: true }, () => markChoice(cloth, c)));
+    ? set({ spineColorEdited: false }, () => { delete w.spineColorEdited; markChoice(cloth, '__auto__'); })
+    : set({ spineColor: c, spineColorEdited: true }, () => { w.spineColorEdited = true; markChoice(cloth, c); }));
   const cloth = h('div', { class: 'det-cloth', role: 'radiogroup', 'aria-label': 'Cloth' }); roam(cloth, dye);
   let cameKey = null;
   function dyes() {
     const hasPic = Boolean(w.cover && w.binding !== 'cloth');
     const known = CLOTHS.find(([c]) => same(c, w.spineColor));
     const autoColor = w.coverSpineColor || (!w.spineColorEdited && w.spineColor) || (!known && w.spineColor) || '#7a6a58';
-    const showAuto = hasPic || (!known && Boolean(w.spineColor));
+    const showAuto = hasPic || Boolean(w.spineColorEdited) || (!known && Boolean(w.spineColor));
     const nextKey = showAuto ? `1|${autoColor}` : '0';
     if (!cloth.firstChild || nextKey !== cameKey) {
       cameKey = nextKey;
@@ -233,9 +233,9 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
       cloth.replaceChildren(...opts.map(([id, name, swatch]) =>
         h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-label': name, title: name, style: { '--dye': swatch }, onclick: () => dye(id) })));
     }
-    const activeId = hasPic
-      ? (w.spineColorEdited && known ? known[0] : '__auto__')
-      : (known ? known[0] : showAuto ? '__auto__' : null);
+    const activeId = w.spineColorEdited && known
+      ? known[0]
+      : (showAuto ? '__auto__' : (known ? known[0] : null));
     markChoice(cloth, activeId);
     if (!activeId && cloth.firstChild) cloth.firstChild.tabIndex = 0;
   }

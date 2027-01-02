@@ -631,9 +631,12 @@ export function shelf(el, ctx) {
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
+    const anchorId = now.selected || now.cursor;
+    const sameAnchorRow = !anchorId || was?.rows?.findIndex(r => r.books.some(b => b.id === anchorId)) === rowByBook.get(anchorId)?.i;
     const sameGrid = was
       && p.rows.length === was.rows.length
       && Math.abs(p.rowH - was.rowH) < 1
+      && sameAnchorRow
       && p.rows[0]?.books?.length === was.rows[0]?.books?.length
       && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
     let top = sameGrid ? s : standAgain(p, was, s);

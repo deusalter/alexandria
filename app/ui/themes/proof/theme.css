@@ -252,17 +252,25 @@ html[data-theme=proof] .st-book { display: flex; align-items: flex-end; justify-
 }
 @media (prefers-reduced-motion: reduce) { .p-vol, .p-pages, .p-head, .p-cast { transition: none !important; } }
 
-/* Front cover board: razor-sharp whole-device-pixel halftone plate + crisp outer board hairline */
+/* Front cover board: razor-sharp whole-device-pixel halftone plate + fine outer edge on top so Black at night and Ivory by day stand off the page */
 .p-face {
   position: relative;
   z-index: 3;
   width: var(--pf-w);
   height: var(--pf-h);
   box-sizing: border-box;
-  box-shadow: inset 0 0 0 1px var(--pf-board-dim);
   overflow: hidden;
 }
+.p-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 1px solid var(--pf-board-dim);
+  pointer-events: none;
+}
 .p-plate { display: block; flex: none; image-rendering: pixelated; }
+.cover-only .p-plate { box-shadow: 0 0 0 1px var(--pf-board-dim); }
 
 /* Printed typographic cover plate (bare dither covers) and letterpress bellyband (pictured covers):
    carries title & author directly on the volume — whole words, never cut with an ellipsis. */
@@ -623,6 +631,12 @@ html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .too
 html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#rail-here .rh-label, #rail-here .rh-tabs button) {
   font-size: var(--pf-t1, 13px);
   font-size-adjust: none;
+}
+html[data-theme=proof][data-nav=left] #rail-here .rh-tabs {
+  gap: calc(2 * var(--u)) clamp(4px, 1.8cqi, 9px);
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-tabs button {
+  font-size: min(var(--pf-t1, 13px), 4.5cqi);
 }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {

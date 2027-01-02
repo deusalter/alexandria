@@ -244,9 +244,9 @@ html[data-theme=legenda][data-light=night] .st-bound { --bk-tone: #181722; --bk-
 .lg-head { inset: 0 0 auto; height: calc(9 * var(--u)); border-bottom: 1px solid var(--ink-soft); }
 /* However it is divided, 18 units of a spine are not for its title: stand.js counts on that. */
 html[data-theme=legenda] .st-spine { inset: max(calc(12 * var(--u)), 4.6%) 0 0; grid-template-rows: 100%; font-family: var(--f-text); font-weight: 500; }
-html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
+html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); color: var(--ink); border-bottom: 1px solid var(--ink-soft); }
 html[data-theme=legenda] [data-mode=case] .st-spine { inset: max(calc(9 * var(--u)), 4.6%) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
-html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
+html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); color: var(--ink); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
 .lg-beast { position: relative; flex: 1 1 0; min-height: 0; margin: calc(10 * var(--u)) 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; } .lg-beast svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
 html[data-theme=legenda] .st-book.face:has(.lg-beast) .st-author { margin-top: 0; flex: none; }
 html[data-theme=legenda] .st-book.face:has(.lib-ink) .lg-beast, html[data-theme=legenda] .lib-pocket .lg-beast { display: none; }

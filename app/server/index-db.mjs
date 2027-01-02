@@ -490,6 +490,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
+  if (extraMeta.spineColorEdited === undefined && meta.fieldEdits?.spineColor) extraMeta.spineColorEdited = true;
 
   return {
     id: workId,

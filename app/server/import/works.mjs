@@ -333,6 +333,9 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
         if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
           throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
         }
+        if (userEdit && !existing.spineColorEdited && !next.coverSpineColor && typeof existing.spineColor === 'string' && HEX_COLOR_RE.test(existing.spineColor)) {
+          next.coverSpineColor = existing.spineColor.toLowerCase();
+        }
         next.spineColor = patch.spineColor.trim().toLowerCase();
         if (userEdit) next.spineColorEdited = true;
         markEdited('spineColor');

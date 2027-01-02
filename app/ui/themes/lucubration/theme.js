@@ -55,22 +55,31 @@ function shadeSpine(baseHex, dx, day) {
   const seen = day ? 1 : clamp(0.44 + I * 0.95, 0.44, 1);
   const lz = 280;
   const stops = [];
-  let mid = alb;
-  for (let k = 0; k <= 4; k++) {
+  const sampleAt = (k, boost = 1) => {
     const a = (k / 4 - 0.5) * 2.35;
     const nx = Math.sin(a), nz = Math.cos(a);
     const ll = Math.hypot(-dx, lz);
     const lam = Math.max(0, (nx * (-dx) + nz * lz) / ll);
-    const e = (day ? 0.62 : 0.28) + I * (0.24 + 0.76 * lam);
-    const c = alb.map((v, j) => {
+    const e = ((day ? 0.62 : 0.28) + I * (0.24 + 0.76 * lam)) * boost;
+    return alb.map((v, j) => {
       const cool = lum * [0.76, 0.88, 1.24][j];
       return lerp(cool, v, seen) * e;
     });
-    if (k === 2) mid = c;
+  };
+  let boost = 1;
+  let mid = sampleAt(2, 1);
+  let midY = Math.min(1, 0.2126 * mid[0] + 0.7152 * mid[1] + 0.0722 * mid[2]);
+  // Keep shaded midpoint clear of the WCAG contrast dead zone so title ink always reaches >= 4.5:1
+  if (midY > 0.148 && midY < 0.225) {
+    boost = midY <= 0.184 ? (0.140 / midY) : (0.232 / midY);
+    mid = sampleAt(2, boost);
+    midY = Math.min(1, 0.2126 * mid[0] + 0.7152 * mid[1] + 0.0722 * mid[2]);
+  }
+  for (let k = 0; k <= 4; k++) {
+    const c = sampleAt(k, boost);
     stops.push(`rgb(${toSrgb(c[0])},${toSrgb(c[1])},${toSrgb(c[2])}) ${k * 25}%`);
   }
-  const midY = Math.min(1, 0.2126 * mid[0] + 0.7152 * mid[1] + 0.0722 * mid[2]);
-  const ink = midY > 0.176 ? '#18130E' : '#F3EBDA';
+  const ink = midY > 0.184 ? '#12100D' : '#FAF7F0';
   const titleAlpha = day ? 0.95 : clamp(0.78 + I * 0.22, 0.78, 1);
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
