@@ -145,7 +145,7 @@ export function mayRead(host, changed = () => {}) {
       days = here.length > MANY ? here : [];
       if (days.length && most) for (const r of shut) if (!turned.has(low(r))) seen.delete(low(r));
       daysMay = shut.length ? (shut.length < here.length ? null : false) : true;
-      refs = [...seen].filter(r => !isIts({ ref: r })).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
+      refs = [...seen].filter(r => !isIts({ ref: r }) && (turned.has(r) || !said.get(r)?.fromRename)).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
       const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
       refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : (A.get(y.ref)?.date || '').localeCompare(A.get(x.ref)?.date || '') || x.name.localeCompare(y.name)));
       const num = n => n.toLocaleString('en');

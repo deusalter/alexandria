@@ -3,7 +3,7 @@
    A comes without the words of your books. Until openChapter has brought a chapter, its blocks are empty. */
 import { emit } from './bus.js';
 
-export const A = window.ALEXANDRIA;
+export const A = typeof window !== 'undefined' ? window.ALEXANDRIA : null;
 /** A file that names no author has none: nobody is called Unknown. */
 export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
 if (A) A.works.forEach(nameless);

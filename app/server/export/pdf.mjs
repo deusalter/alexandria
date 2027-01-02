@@ -19,6 +19,7 @@ import {
 } from './markdown-ast.mjs';
 import { isPartHeading } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
+import { printedLetters } from './pdf-letters.mjs';
 import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
@@ -2345,7 +2346,7 @@ li.cont-li {
   list-style: none;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 span.lead-in,
 span.sc {
   font-variant-caps: small-caps;
@@ -3394,7 +3395,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       trimSize: trimId,
       font: fontFamily,
       engine,
-      buffer,
+      buffer: printedLetters(buffer),
       pageCount: stats?.totalPages || (buffer.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length,
       chapterStarts: stats?.chapterStarts || [],
       overflowSheets: stats?.overflowSheets ?? 0,

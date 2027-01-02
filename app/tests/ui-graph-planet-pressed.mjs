@@ -28,7 +28,7 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
     await rest();
     const after = (await names()).find(n => n.text === summit.text);
     must(after && Math.hypot(after.x - summit.x, after.y - summit.y) < 1.5, `${summit.text} moved away from under the pointer`);
-    await page.mouse.click(...at);
+    await page.mouse.click(...at, { button: 'right' });
     await page.waitForSelector('.gc');
     must((await page.locator('.gc').innerText()).includes(summit.text), `not the card of ${summit.text}`);
     await page.keyboard.press('Escape');

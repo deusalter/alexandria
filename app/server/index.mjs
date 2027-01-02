@@ -50,6 +50,7 @@ const { shutdownAllOcrWorkers } = await import('./import/ocr.mjs');
 const { resumeImportQueueIfPending, closeImportQueue } = await import('./import/queue.mjs');
 const { closePdfWorkers } = await import('./export/pdf.mjs');
 const { notePeerActivity, startSyncMonitor, stopSyncMonitor } = await import('./sync/engine.mjs');
+const { clearArchiveOpening, noteArchiveOpening } = await import('./sync/archive-meta.mjs');
 const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
 
 await nextTurn();
@@ -249,6 +250,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/book-pages' &&
             parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== '/api/studio/notes' &&
@@ -365,6 +367,7 @@ export async function startServer({
   await recoverPendingMends(resolvedArchiveDir).catch(() => {});
   await finishAllRenames(resolvedArchiveDir).catch(() => {});
   await finishMove(resolvedArchiveDir).catch(() => {});
+  await noteArchiveOpening(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -394,7 +397,7 @@ export async function startServer({
   }
   ensureBackupScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  await startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
@@ -459,6 +462,7 @@ export async function startServer({
           }
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
+      clearArchiveOpening(resolvedArchiveDir);
           await archiveIndex.stopColdWorker().catch(() => {});
           folder.abort();
           await archiveIndex.folderList;

@@ -430,20 +430,15 @@ canvas.addEventListener('wheel', (e) => {
   if (dtW < 220 && (Math.abs(e.deltaY) >= 180 || wheelBurst > 300)) wheelFast = true;
   const dz = -raw * (e.deltaMode === 1 ? 0.045 : 0.00145);
   const rawD = C.toGround(e.clientX, e.clientY, true);
-  const regFloor = regionFloorFor(rawD || C.T);
-  // Any wheel-in gesture that began above region height holds firmly at region height however fast the wheel moves;
-  // a deliberate second gesture after pausing once already at region scale descends to the leaning ground landscape.
-  const holdRegion = dz > 0 && wheelGestureStartD > regFloor * 1.08;
-  const minD = holdRegion ? Math.max(C.Dmin, regFloor) : C.Dmin;
-  S.tLogD = Math.max(Math.log(minD), Math.min(Math.log(C.Dmax), S.tLogD - dz));
-  const d = dz > 0 ? steerAnchorToLand(rawD, Math.exp(S.tLogD), holdRegion) : rawD;
+  S.tLogD = Math.max(Math.log(C.Dmin), Math.min(Math.log(C.Dmax), S.tLogD - dz));
+  const d = dz > 0 ? steerAnchorToLand(rawD, Math.exp(S.tLogD), false) : rawD;
   S.anchor = d ? { sx: e.clientX, sy: e.clientY, d } : null;
 }, { passive: false });
 let downAt = null;
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button) return;   // the first button takes hold, and no other
   userInput(); S.fly = null; S.spin = null; setHover({}); S.hoverDirty = false;
-  downAt = [e.clientX, e.clientY, performance.now()];
+  downAt = { x: e.clientX, y: e.clientY, moved: false };
   const d = C.toGround(e.clientX, e.clientY, true);
   S.drag = { d, last: [e.clientX, e.clientY], w: 0, axis: [0, 0, 1] };
   canvas.setPointerCapture(e.pointerId); canvas.classList.add('grab');
@@ -452,6 +447,8 @@ canvas.addEventListener('pointermove', (e) => {
   userInput(e); S.mx = e.clientX; S.my = e.clientY;
   if (S.drag && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!S.drag) { S.hoverDirty = true; return; }
+  if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) downAt.moved = true;
+  if (downAt && !downAt.moved) return;
   const g = S.drag; const dt = Math.max(1 / 240, S.frameDt || 1 / 60);
   let d1 = g.d ? C.toGround(e.clientX, e.clientY, true) : null;
   let axis, a;
@@ -472,15 +469,31 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   if (e.button) return;
   const g = S.drag; S.drag = null; canvas.classList.remove('grab');
-  if (g && performance.now() - (g.lastT || 0) < 80 && Math.abs(g.w) > 1e-3) S.spin = { axis: g.axis, w: Math.max(-6, Math.min(6, g.w)) };
-  if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
+  if (g && downAt?.moved && performance.now() - (g.lastT || 0) < 80 && Math.abs(g.w) > 1e-3) S.spin = { axis: g.axis, w: Math.max(-6, Math.min(6, g.w)) };
+  if (downAt && !downAt.moved) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
 const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', letGo);
-canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); const i = p.node ?? p.book; if (app && i !== undefined) app.opened(i); });
+canvas.addEventListener('contextmenu', (e) => {
+  if (!app) return;
+  e.preventDefault();
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.inspect(e.clientX, e.clientY);
+  else if (tgt.book !== undefined) app.inspect(tgt.book, e.clientX, e.clientY);
+  else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
+  else app.inspect(-1, e.clientX, e.clientY);
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (!app) return;
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.opened(e.clientX, e.clientY);
+  else if (tgt.book !== undefined) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+  else if (tgt.node !== undefined) app.doublePressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
+  else app.doublePressed(-1, e.clientX, e.clientY);
+});
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
 // ------------------------------------------------------------------ zoom bands
@@ -1016,13 +1029,47 @@ function kindsLine(kinds, max = 4) { return [...kinds].map((c, k) => [c, k]).fil
 function routeTip(r) { return `<b>${esc(W.massifs[r.a].name)}</b> <i>to</i> <b>${esc(W.massifs[r.b].name)}</b><span>${fmt(manyOf(r))} relations cross between them${r.pass ? ', over a pass at ' + Math.round(r.pass.e * 1000) : ''}</span><span class="k">${kindsLine(r.kinds)}</span>`; }
 function massifTip(c) { const m = W.massifs[c], rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(manyOf(m))} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
 function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">click to inspect</span>`; }
+function resolveTarget(sx, sy) {
+  const own = mine.hit(sx, sy), p = pickAt(sx, sy);
+  let nodeDist = Infinity;
+  if (p.node !== undefined) {
+    const q = recP(p.node);
+    nodeDist = p.named ? 0 : Math.hypot(q[0] - sx, q[1] - sy);
+  }
+  if (own && (p.book === undefined && (p.node === undefined || own.dist <= nodeDist))) return { own: true, hit: own };
+  if (p.book !== undefined) return { book: p.book, size: Infinity, p };
+  if (p.node !== undefined) return { node: p.node, size: p.named ? Infinity : (S.wGround > 0.3 ? 10 : S.wRegion > 0.3 ? 7 : 4), p };
+  if (p.massif !== undefined) {
+    const m = W.massifs[p.massif];
+    if (m && m.book && !m.several) return { book: m.top.node, massif: p.massif, size: 2 * m.rho * C.fpx / Math.max(0.1, C.dist), p };
+    return { massif: p.massif, p };
+  }
+  return { p };
+}
 function clickAt(sx, sy) {
+  if (app) {
+    const tgt = resolveTarget(sx, sy), p = tgt.p || {};
+    if (tgt.own) { mine.pressed(sx, sy); return; }
+    if (tgt.book !== undefined) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
+    if (tgt.node !== undefined) { app.pressed(tgt.node, sx, sy, { size: tgt.size }); return; }
+    if (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
+    app.went();
+    if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
+    if (p.route !== undefined) {
+      const r = W.routes[p.route];
+      const ma = W.massifs[r.a], mb = W.massifs[r.b];
+      const span = angle(ma.dir, mb.dir);
+      const passOnLand = r.pass && eFast(W, r.pass.d) >= W.seaLevel;
+      const tgtDir = r.pass ? r.pass.d : norm(add(ma.dir, mb.dir, 1));
+      const dist = passOnLand ? Math.max(0.32, Math.min(C.D, Math.max(0.36, span * 0.9))) : Math.max(0.78, Math.min(C.orbitD() * 0.85, span * 1.45));
+      flyTo(tgtDir, dist, null);
+      return;
+    }
+    return;
+  }
   if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
-  if (p.book !== undefined) { app.pressed(p.book, sx, sy); return; }
-  if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
-  if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
-  app?.went();
+  if (p.node !== undefined) { select(p.node, false); return; }
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
   if (p.route !== undefined) {
     const r = W.routes[p.route];
@@ -1127,8 +1174,23 @@ const joinApp = () => mine.join({
   at(i) { if (came?.on && came.there(i) < 0.5) return null; const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
   giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
+  restore: (v) => {
+    S.free = null; S.fly = null; S.spin = null; S.anchor = null;
+    C.T = v.T.slice(); C.N = v.N.slice(); C.D = v.D; S.logD = S.tLogD = Math.log(v.D);
+    C.ok = false; C.update(0); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2);
+  },
   move(dx, dy) { S.fly = null; C.turn(C.N, dx * C.D); C.turn(cross(C.N, C.T), dy * C.D); dirty = true; },
   zoom: (times) => zoomBy(Math.log(times)),
+  zoomAt: (times, sx, sy) => {
+    S.fly = null;
+    const rawD = C.toGround(sx, sy, true);
+    S.tLogD = Math.max(Math.log(C.Dmin), Math.min(Math.log(C.Dmax), S.tLogD - Math.log(times)));
+    const d = times > 1 ? steerAnchorToLand(rawD, Math.exp(S.tLogD), false) : rawD;
+    S.anchor = d ? { sx, sy, d } : null;
+    dirty = true;
+  },
+  atMaxZoom: () => C.D <= C.Dmin * 1.08,
+  hovered: () => S.hover,
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
 let footBottom = HOSTED ? 64 : 0, footLine = HOSTED ? 440 : 0;
