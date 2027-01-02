@@ -552,15 +552,19 @@ function hayMatchesTerm(hay, term) {
   return false;
 }
 
-/** Score how strongly an earlier thread matches the chosen passage AND typed question equally. */
-function scoreThreadTopic(hay, searchTerms, promptNames, promptTerms) {
+/** Score how strongly an earlier thread matches the chosen passage AND typed question equally, with a bonus when the thread's own question or quote matches. */
+function scoreThreadTopic(hay, searchTerms, promptNames, promptTerms, askHay = '') {
   let topicScore = 0;
   for (const term of searchTerms.allLower) {
     if (!hayMatchesTerm(hay, term)) continue;
-    if (promptNames.has(term) || searchTerms.focusNamesLower?.has(term)) topicScore += 10;
+    const isFocusName = promptNames.has(term) || searchTerms.focusNamesLower?.has(term);
+    if (isFocusName) topicScore += 10;
     else if (searchTerms.namesLower?.has(term)) topicScore += 7;
     else if (promptTerms.has(term) || searchTerms.focusLower?.has(term)) topicScore += 6;
     else topicScore += 2;
+    if (askHay && hayMatchesTerm(askHay, term)) {
+      topicScore += isFocusName ? 5 : 3;
+    }
   }
   return topicScore;
 }
@@ -748,7 +752,8 @@ async function loadPartB(archiveDir, {
       : (chapDist === 1 ? 2.5 : (chapDist <= 3 ? 1 : 0));
 
     const hay = `${rawPrompt} ${row.anchor_quote || ''} ${rawResp} ${followupText}`.toLowerCase();
-    const topicScore = scoreThreadTopic(hay, searchTerms, promptNames, promptTerms);
+    const askHay = `${rawPrompt} ${row.anchor_quote || ''}`.toLowerCase();
+    const topicScore = scoreThreadTopic(hay, searchTerms, promptNames, promptTerms, askHay);
 
     const agentId = row.agent || data.agent || 'claude';
     const agentLabel = Array.isArray(data.two) && data.two.length > 0
@@ -756,6 +761,7 @@ async function loadPartB(archiveDir, {
       : (AGENT_DISPLAY_NAME[agentId] || agentId);
     const chTitle = titleById.get(textId) || textId;
     const place = `${chTitle} · ¶${bIdx + 1}`;
+    const fullResp = [rawResp, followupText].filter(Boolean).join(' ');
 
     candidates.push({
       id: row.id,
@@ -773,7 +779,7 @@ async function loadPartB(archiveDir, {
       chTitle,
       quote: clipText(row.anchor_quote || '', 90),
       question: rawPrompt || (data.kind === 'explain' ? 'Explain this passage' : ''),
-      rawAnswer: rawResp || data.residue?.gloss || '',
+      rawAnswer: fullResp || data.residue?.gloss || '',
       answer: answerText,
       score: topicScore * 2 + proximityScore,
       topicScore,
