@@ -1,6 +1,6 @@
 /* All Projects desk (#studio/projects): several manuscripts lying open on one desk,
    no card grids or forms, tailored through each theme's paper and rule tokens. */
-html:has(.studio-projects) { --sp-leaf-ink: var(--ink); --sp-leaf-soft: var(--ink-soft); }
+html[data-surface="studio"] { --sp-leaf-ink: var(--ink); --sp-leaf-soft: var(--ink-soft); }
 .page.studio-projects {
   --ink: var(--ground-ink); --ink-soft: var(--ground-soft);
   --sp-draft-paper: color-mix(in srgb, var(--leaf) 64%, #ffffff);

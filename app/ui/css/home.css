@@ -2,7 +2,7 @@
    Geometry and typography only; every ink, paper, face and rule comes from the active theme.
    Square corners throughout, nothing under 13 px, no all-caps labels, no coloured left-edge boxes. */
 
-html:has(.studio-home) {
+html[data-surface="studio"] {
   --sh-leaf-ink: var(--ink);
   --sh-leaf-soft: var(--ink-soft);
 }

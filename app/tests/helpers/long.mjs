@@ -15,15 +15,11 @@ export async function openLong(paragraphs = 2300) {
   fs.writeFileSync(path.join(dir, at), JSON.stringify(long));
   const none = files.find((f) => read(f).id === EMPTY); fs.writeFileSync(path.join(dir, none), JSON.stringify({ ...read(none), blocks: [], footnotes: [] }));
   // How many elements the browser styled while something was done, and who made it.
-  let n = 0; async function styled(p, doing, { inv = false } = {}) {
+  let n = 0; async function styled(p, doing) {
     const file = path.join(t.dir, `trace-${++n}.json`);
-    const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack'];
-    if (inv) cats.push('disabled-by-default-devtools.timeline.invalidationTracking');
-    await t.browser.startTracing(p, { path: file, categories: cats }); await doing(); await t.browser.stopTracing();
-    const evs = JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents;
-    const all = evs.filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X').map((e) => ({ n: e.args.elementCount || 0, by: (e.args.beginData?.stackTrace || []).slice(0, 2).map((f) => `${f.functionName}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') })), sum = all.reduce((a, x) => a + x.n, 0);
-    const invNote = inv ? ' [inv: ' + evs.filter((e) => e.name === 'StyleRecalcInvalidationTracking' || e.name === 'ScheduleStyleInvalidationTracking').slice(0, 25).map((e) => `${e.name[0]}:${e.args?.data?.reason || ''}:${e.args?.data?.nodeName || ''}:${e.args?.data?.extraData || e.args?.data?.changedClass || e.args?.data?.changedAttribute || e.args?.data?.changedPseudo || ''}`).join(' ; ') + ']' : '';
-    return { sum, why: `${sum} styled; most by ` + all.sort((a, b) => b.n - a.n).slice(0, 4).map((x) => `${x.n} ${x.by}`).join(' | ') + invNote };
+    await t.browser.startTracing(p, { path: file, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack'] }); await doing(); await t.browser.stopTracing();
+    const all = JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X').map((e) => ({ n: e.args.elementCount || 0, by: (e.args.beginData?.stackTrace || []).slice(0, 2).map((f) => `${f.functionName}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') })), sum = all.reduce((a, x) => a + x.n, 0);
+    return { sum, why: `${sum} styled; most by ` + all.sort((a, b) => b.n - a.n).slice(0, 4).map((x) => `${x.n} ${x.by}`).join(' | ') };
   }
   return { t, styled };
 }

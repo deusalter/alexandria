@@ -31,25 +31,7 @@ await check('in every theme a list opened and closed, words chosen and marked, a
       await less('a list', all / 2 + list * 2, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
       // Wake the page and reset the rest timer before hovering the margin, so an earlier timer does not fire mid-check.
       await p.mouse.move(60, 120); await still(p);
-      await p.evaluate(() => {
-        window.__muts = [];
-        window.__mo?.disconnect();
-        const tag = (n) => n?.nodeType === 1 ? `${n.tagName.toLowerCase()}${n.id ? '#' + n.id : ''}${typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}` : '#text';
-        window.__mo = new MutationObserver((list) => {
-          for (const m of list) {
-            if (window.__muts.length < 40) window.__muts.push(`${m.type}:${tag(m.target)}:${m.attributeName || ''}+${m.addedNodes.length}-${m.removedNodes.length}`);
-          }
-        });
-        window.__mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
-      });
-      const rMargin = await styled(p, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } }, { inv: true });
-      const diag = await p.evaluate(() => {
-        window.__mo?.disconnect();
-        const hit = (x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}.${String(e.className || '').trim().split(/\s+/).slice(0, 2).join('.')}` : 'none'; };
-        const P = window.AX?.state?.page?.flow?.active;
-        return { muts: window.__muts, hits: [[60,200],[60,400],[60,600],[1200,200]].map(([x,y]) => `${x},${y}=${hit(x,y)}`), bandsComplete: P?._bandsComplete, liveBands: P?._bands?.filter((b) => b.live).length, bookCount: document.querySelectorAll('.book').length };
-      });
-      if (rMargin.sum >= all / 20) wrong.push(`${theme}, the margin (all=${all}): ${rMargin.why} | diag=${JSON.stringify(diag)}`);
+      await less('the margin', all / 20, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } });
       await less('words', all / 8, async () => { await p.mouse.move(520, 400); await p.mouse.down(); await p.mouse.move(640, 430, { steps: 4 }); await p.mouse.up(); await still(p); await p.keyboard.press('Escape'); await p.mouse.click(600, 300); await still(p); });
       // One paragraph is set again then, and the others need not know: a rule that begins at any element ("* + *", "p + p") would have all of them asked.
       // What a theme draws beside the page is drawn anew each time, and is not counted against it.
