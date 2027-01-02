@@ -89,30 +89,31 @@ export const unquoted = (t) => t.replace(/\\[nrt"]/g, ' ');
 /** The manuscript and what agents may read of it, at this moment. */
 async function look(archiveDir, ms) {
   const [draft, allow] = await Promise.all([getDraft(archiveDir, ms), bookAllowance(archiveDir, ms)]), list = draft.manuscript.chapters;
-  const may = await filterOutboundItems(archiveDir, list.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '' }))), open = new Set(may.allowed.map((x) => x.ref));
+  const its = { ...afterIt(ms), manuscriptId: ms, text: '' }, may = await filterOutboundItems(archiveDir, [its, ...list.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '' }))]), open = new Set(may.allowed.map((x) => x.ref));
   const readable = (c) => open.has(formatChapterId(ms, c.n)) && allow.mayGo(formatChapterId(ms, c.n), 'chapter'), text = (c) => plain(draft.texts[formatChapterKey(c.n)]?.text);
+  // tells: whether what the work is after may go out. Of a work that is closed but for a chapter it may not.
   // names: what the work and its chapters are called, which is nobody's secret while they are called so.
-  return { draft, allow, list, may, open, readable, text, names: [draft.manuscript.title, ...list.filter(readable).map((c) => c.title)].map((t) => line(given(t))).filter(Boolean), all: list.map((c) => ({ n: c.n, raw: text(c), open: readable(c) })) };
+  return { tells: open.has(its.ref) && allow.mayGo(its.ref, 'after'), draft, allow, list, may, open, readable, text, names: [draft.manuscript.title, ...list.filter(readable).map((c) => c.title)].map((t) => line(given(t))).filter(Boolean), all: list.map((c) => ({ n: c.n, raw: text(c), open: readable(c) })) };
 }
 
-/** Whether words stand in a text only within a note to yourself. */
-const hiddenIn = (raw, words) => { const w = line(words); return !!w && line(raw).includes(w) && !line(openIn(raw).replaceAll('\0', ' ')).includes(w); };
+/** Whether words stand in a text only within a note to yourself, or with one among them. */
+const hiddenIn = (raw, words) => { const w = line(words); return !!w && line(raw.replace(/<!--|-->|%%/g, ' ')).includes(w) && !line(openIn(raw).replaceAll('\0', ' ')).includes(w); };
 
 /**
  * What you said the work is after, as it may be told at this moment: [{ n?, says }]. at: see look; entries: those to go through.
  * Nothing of a chapter that is closed or has another number since, and nothing that says what you have closed.
  */
 function meantNow(ms, at, hits, entries) {
-  if (!at.allow.mayGo(afterIt(ms).ref, 'after')) return [];
+  if (!at.tells) return [];
   const { draft, list, readable, all } = at, today = momentOf(all.filter((c) => c.open)).open, out = [];
   for (const e of entries) {
     const c = e.n && list.find((x) => x.n === e.n);
     if (e.kind !== MEANT || (e.n && !(c && sameNumbers(draft.manuscript, e) && readable(c)))) continue;
     const plain = line(given(e.says)); if (!plain) continue;   // a note to yourself in it stays with you
     const words = e.n && line(given(e.place?.words || '')); if (words && hiddenIn(at.text(c), words)) continue;
-    const says = `- ${c ? `Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words && line(openIn(at.text(c))).includes(words) ? `, at “${cut(words, 200)}”` : ''}: ` : ''}${plain}`;
+    const rest = c ? `: ${plain}` : plain, says = c ? `- Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words && line(openIn(at.text(c))).includes(words) ? `, at “${cut(words, 200)}”` : ''}${rest}` : `- ${rest}`;
     if (hits(says).size || (words && standing(closedSince(momentOf([{ raw: words, open: true }]), momentOf(all.filter((x) => x.open && x.n === e.n)), today), says, today).length)) continue;
-    out.push({ ...(c && { n: c.n }), says });
+    out.push({ ...(c && { n: c.n }), says, rest });
   }
   return out;
 }
@@ -127,31 +128,38 @@ async function saidAfter(archiveDir, ms, n) {
   const meant = entries.filter((e) => e.kind === MEANT && (!e.n || e.n === n)).reverse().sort((a, b) => Boolean(b.n) - Boolean(a.n)), left = letters.flatMap((l) => (l.state === 'done' && l.reading?.remarks || []).filter((r) => r.state === 'left' && r.n === n).map((r) => ({ l, r })));
   if (!meant.length && !left.length) return null;
   const at = await look(archiveDir, ms), c = at.list.find((x) => x.n === n);
-  if (!at.allow.mayGo(afterIt(ms).ref, 'after') || (n && !(c && at.readable(c)))) return null;
+  if (!at.tells || (n && !(c && at.readable(c)))) return null;
   const raw = c ? at.text(c) : '', open = c ? openIn(raw) : '';
   // Words that stand in the chapter today, where agents may read them.
   const words = [...new Set(left.filter(({ l }) => sameNumbers(at.draft.manuscript, l)).map(({ r }) => { const i = locate(raw, r.place), its = i < 0 ? '' : open.slice(i, i + r.place.words.length); return its && !its.includes('\0') ? cut(line(its), 160) : ''; }).filter(Boolean))];
   const says = meant.length ? meantNow(ms, at, await closedNow(archiveDir, ms, [], at.allow), meant).map((m) => m.says) : [];
   return says.length || words.length ? { says, left: words } : null;
 }
+const ASIDE = 'Set aside:'; // from here on a line is words of the chapter, and not what the writer said
 /** The same as one thing that goes along, as far as there is room for it: whole statements only. -> { ref, kind, title, says, setAside, text, … } or null */
 export async function afterNow(archiveDir, ms, n, room) {
   const got = await saidAfter(archiveDir, ms, n).catch(() => null); if (!got) return null;
   const fits = (s) => { if (s.length + 1 > room) return false; room -= s.length + 1; return true; };
   const says = got.says.filter(fits), setAside = got.left.map((s) => `- “${s}”`).slice(0, 8).filter(fits);
-  return says.length || setAside.length ? { ref: afterIt(ms).ref, manuscriptId: ms, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...setAside].join('\n') } : null;
+  return says.length || setAside.length ? { ref: afterIt(ms).ref, manuscriptId: ms, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...(setAside.length ? [ASIDE, ...setAside] : [])].join('\n') } : null;
 }
 
 /**
  * Whether an answer that was told this (the text of what went along, as it was written down then) may still go out: only while each
- * statement would be told today word for word, and the words you kept are in no note to yourself and closed nowhere. That you have
- * written over those since is no reason to hold it back.
+ * statement would be told today word for word, and the words it is about, those you kept, and what a chapter was called are in no
+ * note to yourself and closed nowhere. That you have written over them since, or named the chapter anew, is no reason to hold it back.
  */
 export async function afterStands(archiveDir, ms, told) {
   const lines = String(told || '').split('\n').filter(Boolean); if (!lines.length) return true;
-  const [entries, at] = await Promise.all([getPoetics(archiveDir, ms), look(archiveDir, ms)]); if (!at.allow.mayGo(afterIt(ms).ref, 'after')) return false;
-  const hits = await closedNow(archiveDir, ms, [], at.allow), today = new Set(meantNow(ms, at, hits, entries).map((m) => m.says)), texts = [...at.all.map((c) => c.raw), ...entries.map((e) => e.says || '')];
-  return lines.every((l) => { if (today.has(l)) return true; const words = /^- “(.*)”$/.exec(l)?.[1].replace(/ …$/, ''); return !!words && !hits(words).size && !texts.some((t) => hiddenIn(t, words)); });
+  const [entries, at] = await Promise.all([getPoetics(archiveDir, ms), look(archiveDir, ms)]); if (!at.tells) return false;
+  const hits = await closedNow(archiveDir, ms, [], at.allow), today = meantNow(ms, at, hits, entries), texts = [...at.all.map((c) => c.raw), ...entries.map((e) => e.says || '')];
+  const open = (quoted) => { const words = quoted?.replace(/ …$/, ''); return !!words && !hits(words).size && !texts.some((t) => hiddenIn(t, words)); };
+  const same = (l, m) => {
+    const head = `- Of chapter ${m.n}`; if (!m.n || !l.startsWith(head) || !l.endsWith(m.rest)) return false;
+    return /^(?: \(“(.*?)”\))?(?:, at “(.*)”)?$/.exec(l.slice(head.length, -m.rest.length))?.slice(1).every((w) => w === undefined || open(w)) ?? false;
+  };
+  const from = lines.includes(ASIDE) ? lines.indexOf(ASIDE) : lines.length;
+  return lines.every((l, i) => (i < from ? today.some((m) => m.says === l || same(l, m)) : i === from || open(/^- “(.*)”$/.exec(l)?.[1])));
 }
 
 /**
