@@ -458,5 +458,86 @@ await Promise.all([
       equal(got, { large: true, seen: true }, `at ${w}, turned ${turned}`); await p.close();
     }
   }),
+  t.runner.check('preparing a long chapter never resizes its container or leaves measuring boxes, and splitting text mid-pass never throws', async () => {
+    const p = await t.page({ w: 1920, h: 1080, body: HOST });
+    const got = await p.evaluate(async ([cs, id]) => {
+      const { makeFlow } = await import('/ui/reader/flow.js');
+      const { makeLines } = await import('/ui/reader/lines.js');
+      const scroller = document.querySelector('.page-run');
+      const by = new Map(cs.map((c) => [c.id, c]));
+      let resizes = 0, first = true;
+      const ro = new ResizeObserver(() => { if (first) { first = false; return; } resizes++; });
+      ro.observe(scroller);
+      const flow = makeFlow(scroller, { chapters: cs.map((c) => ({ id: c.id, title: c.title, chars: JSON.stringify(c.blocks).length })), load: async (k) => by.get(k), type: { turned: true } });
+      await document.fonts.ready;
+      await flow.go(id);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      ro.disconnect();
+      const P = flow.active, prose = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote'));
+      const prepared = {
+        resizes,
+        settingReady: P.setting === flow.geo.letters + flow.geo.measure,
+        allHeld: prose.every((el) => Array.isArray(el._held)),
+        boxesLeft: P.col.querySelectorAll(':scope > [data-x]').length,
+      };
+      // Stopping lines.steps() while measuring boxes are attached cleans up every box and restores every paragraph.
+      const L = makeLines();
+      const snap = () => prose.map((el) => el.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
+      const orig = snap();
+      const realNow = performance.now.bind(performance);
+      let fakeNow = realNow();
+      performance.now = () => (fakeNow += 20);
+      let sawBoxes = false;
+      try {
+        const g1 = L.steps(P.col, prose, 'abort-check-' + Math.random());
+        for (let i = 0; i < 500; i++) {
+          const s = g1.next();
+          if (P.col.querySelectorAll(':scope > [data-x]').length > 0) { sawBoxes = true; g1.return(); break; }
+          if (s.done) break;
+        }
+      } finally {
+        performance.now = realNow;
+      }
+      const aborted = {
+        sawBoxes,
+        boxesAfterReturn: P.col.querySelectorAll(':scope > [data-x]').length,
+        allFreed: prose.every((el) => el._held === null),
+        wordsKept: snap().every((s, i) => s === orig[i]),
+      };
+      // Splitting a text node while lines.steps() is paused never throws IndexSizeError and keeps every letter intact.
+      const g2 = L.steps(P.col, prose, 'split-check-' + Math.random());
+      let splitDone = false, threw = '';
+      try {
+        for (let step = 0; step < 500; step++) {
+          const s = g2.next();
+          if (!splitDone && step === 2) {
+            const target = prose.find((el) => el._text.length > 200);
+            const tn = [...target.childNodes].find((n) => n.nodeType === 3 && n.data.length > 80);
+            if (tn) {
+              const r = document.createRange();
+              r.setStart(tn, 10); r.setEnd(tn, 40);
+              r.surroundContents(Object.assign(document.createElement('span'), { className: 'asked' }));
+              splitDone = true;
+            }
+          }
+          if (s.done) break;
+        }
+      } catch (e) { threw = e.name + ': ' + e.message; }
+      for (const m of P.col.querySelectorAll('.asked')) { const par = m.parentNode; m.replaceWith(...m.childNodes); par.normalize(); }
+      L.free(prose);
+      const splitResult = {
+        splitDone,
+        threw,
+        boxesAfterSplit: P.col.querySelectorAll(':scope > [data-x]').length,
+        wordsKept: snap().every((s, i) => s === orig[i]),
+      };
+      flow.destroy();
+      return { prepared, aborted, splitResult };
+    }, [whale, whale[2].id]);
+    equal(got.prepared, { resizes: 0, settingReady: true, allHeld: true, boxesLeft: 0 }, 'prepare');
+    equal(got.aborted, { sawBoxes: true, boxesAfterReturn: 0, allFreed: true, wordsKept: true }, 'abort cleanup');
+    equal(got.splitResult, { splitDone: true, threw: '', boxesAfterSplit: 0, wordsKept: true }, 'text split safety');
+    await p.close();
+  }),
 ]);
 await t.finish();
