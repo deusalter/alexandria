@@ -298,6 +298,7 @@ try {
           const nt = [...document.querySelectorAll('.book[data-text="t-brim-typing-2"] .margin .note .nt')].find((el) => el.getBoundingClientRect().height > 0);
           const m = nt?.closest('.margin');
           if (m && m.classList.contains('brim')) m.scrollTop = Math.round((m.scrollHeight - m.clientHeight) * frac);
+          else if (nt && nt.scrollHeight > nt.clientHeight + 2) nt.scrollTop = Math.round((nt.scrollHeight - nt.clientHeight) * frac);
           else {
             const sc = document.querySelector('.page-run');
             if (sc && nt) {

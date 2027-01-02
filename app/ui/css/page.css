@@ -522,6 +522,9 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 /* Your notes: written where they stand. */
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; } .book .margin > .folded { cursor: pointer; }
 .book .note .nt { position: relative; display: block; width: 100%; outline: none; white-space: pre-wrap; min-height: 1.45em; min-height: 1lh; min-width: 1ch; cursor: text; }
+.book.scrolled .margin > .note.is-open { display: flex; flex-direction: column; box-sizing: border-box; max-height: var(--note-max); }
+.book.scrolled .margin > .note.is-open > .nt { flex: 0 1 auto; min-height: 1lh; overflow-y: auto; scrollbar-width: thin; }
+.book.scrolled .margin > .note.is-open > :is(.note-acts, .note-conflict) { flex: none; }
 .book .note .nt[data-empty]::before { content: attr(data-placeholder) / ""; position: absolute; inset-block-start: 0; inset-inline-start: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; pointer-events: none; user-select: none; color: var(--ink-soft); opacity: .72; white-space: nowrap; }
 .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */

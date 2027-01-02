@@ -271,6 +271,12 @@ try {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
     await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
+    // Scroll past the tall Proof chapter opening so paragraphs 1 through 6 all sit inside the visible scroll box above the foot.
+    await p.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      const p1 = document.querySelector('[data-block="t-walk-small-1:1"]');
+      if (sc && p1) sc.scrollTop = Math.max(0, sc.scrollTop + p1.getBoundingClientRect().top - 120);
+    });
     await select(p, 't-walk-small-1:6', 'cheerless');
     await p.waitForSelector('.selbar:not([hidden])');
     await p.locator('.selbar button:text-is("Look up")').click();
@@ -333,7 +339,8 @@ try {
     ok(rightCard.side !== 'margin' || rightCard.onOwnSide, 'right-half word opens in the right margin, not left: ' + JSON.stringify(rightCard));
     await p.close();
 
-    // 5c. In 1280x800 facing pages (no wide outer margin), an upper-page word with room beneath opens directly under it.
+    // 5c. In 1280x800 facing pages (outer margin < 340px), the card stands on the facing page off the word's own page;
+    // in single-page scrolled reading without a wide margin, an upper-page word with room beneath opens directly under it.
     const pf = await t.page('#reader/' + C + '1', { w: 1280, h: 800, query: '?theme=mordant&light=day' });
     if (!(await pf.locator('.book.turned.spread').count())) await pf.click('.read-foot button:text-is("Pages")');
     await pf.waitForSelector('.book.turned.spread');
@@ -357,15 +364,72 @@ try {
     await pf.waitForSelector('.selbar:not([hidden])');
     await pf.locator('.selbar button:text-is("Look up")').click();
     await pf.waitForSelector('.word-leaf:not([hidden]) .lw-entry');
-    const underInfo = await pf.evaluate(() => ({ side: document.querySelector('.word-leaf:not([hidden])')?.dataset.side }));
-    equal(underInfo.side, 'below', 'upper-page word with room beneath opens directly under the word: ' + JSON.stringify(underInfo));
+    const facingInfo = await pf.evaluate(async ({ block, word }) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${block}"]`);
+      const s = blk._text.indexOf(word);
+      const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      const lr = el.getBoundingClientRect();
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const col = document.querySelector('.book.turned.spread:not(.off) .column').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const wordOnRight = (wr.left + wr.right) / 2 > mid;
+      const ownProse = [...document.querySelectorAll('.book.turned.spread:not(.off) .column [data-block]')]
+        .flatMap((b) => [...b.getClientRects()])
+        .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom && (((r.left + r.right) / 2 > mid) === wordOnRight));
+      const coversOwnProse = ownProse.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      const coversWord = lr.left < wr.right - 1 && lr.right > wr.left + 1 && lr.top < wr.bottom - 1 && lr.bottom > wr.top + 1;
+      return { side: el.dataset.side, width: Math.round(lr.width), coversOwnProse, coversWord };
+    }, highWord);
+    ok(['facing', 'clear'].includes(facingInfo.side), '1280x800 facing-page word opens on the facing page or free space, off the prose being read: ' + JSON.stringify(facingInfo));
+    equal(facingInfo.coversWord, false, '1280x800 facing-page word card never covers the word: ' + JSON.stringify(facingInfo));
+    equal(facingInfo.coversOwnProse, false, '1280x800 facing-page word card covers zero prose on the word page: ' + JSON.stringify(facingInfo));
     await pf.close();
+
+    // 5d. On a narrow single-column scrolled page (no wide margin and no facing page), an upper-page word opens directly beneath it.
+    const pn = await t.page('#reader/' + C + '1', { w: 960, h: 800, query: '?theme=mordant&light=day' });
+    await pn.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    await pn.waitForSelector('.book.scrolled [data-block]');
+    await pn.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      if (sc) sc.scrollTop = 320;
+    });
+    const narrowHigh = await pn.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const col = document.querySelector('.book.scrolled .column').getBoundingClientRect();
+      for (const blk of document.querySelectorAll('.book.scrolled [data-block]')) {
+        const text = blk._text || '';
+        for (const m of text.matchAll(/\b([a-z]{5,})\b/g)) {
+          if (text.indexOf(m[1]) !== m.index) continue;
+          const r = rangeOf(blk, m.index, m.index + m[1].length).getBoundingClientRect();
+          if (r.width && r.left >= col.left && r.right <= col.right && r.top >= 80 && r.bottom <= 360) {
+            return { block: blk.dataset.block, word: m[1] };
+          }
+        }
+      }
+      return null;
+    });
+    ok(narrowHigh, 'found an upper-page word in narrow scrolled reading');
+    await select(pn, narrowHigh.block, narrowHigh.word);
+    await pn.waitForSelector('.selbar:not([hidden])');
+    await pn.locator('.selbar button:text-is("Look up")').click();
+    await pn.waitForSelector('.word-leaf:not([hidden]) .lw-entry');
+    const underInfo = await pn.evaluate(() => ({ side: document.querySelector('.word-leaf:not([hidden])')?.dataset.side }));
+    equal(underInfo.side, 'below', 'narrow scrolled upper-page word with room beneath opens directly under the word: ' + JSON.stringify(underInfo));
+    await pn.close();
   });
 
   await check('6. First press on a mark, a note, or a drag over text works directly while Explain (scrolled) or Ask (wide margin) is open', async () => {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
     await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
+    // Scroll past the tall Proof chapter opening so paragraphs 1 through 6 all sit inside the visible scroll box above the foot.
+    await p.evaluate(() => {
+      const sc = document.querySelector('.reading-host > .page-run');
+      const p1 = document.querySelector('[data-block="t-walk-small-1:1"]');
+      if (sc && p1) sc.scrollTop = Math.max(0, sc.scrollTop + p1.getBoundingClientRect().top - 120);
+    });
 
     // Create a fresh highlight in paragraph 5 and a fresh margin note in paragraph 6.
     await select(p, 't-walk-small-1:5', 'signal station');
