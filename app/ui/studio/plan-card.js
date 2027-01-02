@@ -6,6 +6,7 @@ import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js
 import { h } from '../reader/set.js';
 import { headSpace } from '../js/head-space.js';
 import { planKeeper } from './plan-keeper.js';
+import { shownName } from './inline.js';
 import { sectionOf, sections } from './text.js';
 
 const EXPLICIT_HEADING_RE = /^##[ \t]+(scenes|lines|open)[ \t]*#*[ \t]*$/i;
@@ -83,7 +84,7 @@ export function planSnippet(plan, fallbackSummary = '', maxLen = 78) {
     (Array.isArray(plan?.questions) && plan.questions[0]) ||
     String(fallbackSummary || '').trim() ||
     '';
-  const clean = first.replace(/\s+/g, ' ').trim();
+  const clean = shownName(first).replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   if (clean.length <= maxLen) return clean;
   const cut = clean.slice(0, maxLen);

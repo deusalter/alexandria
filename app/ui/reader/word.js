@@ -124,11 +124,16 @@ function headOf(entry, fallbackWord = '') {
   const said = ipaOf(entry);
   const plain = entry.plain || '';
   const word = entry.contraction ? capWord(entry.word) : entry.word;
+  const pron = (said || plain)
+    ? h('span', { class: 'lw-pron' },
+        said ? h('span', { class: 'lw-ipa' }, '/' + said + '/') : null,
+        plain ? h('span', { class: 'lw-plain' }, h('span', { class: 'lw-dot' }, ' · '), plain) : null)
+    : null;
   return h('h3', { class: 'lw-head' },
     entry.form && !entry.contraction && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    word,
-    said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
-    plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
+    h('span', { class: 'lw-term' }, word),
+    pron ? ' ' : null,
+    pron);
 }
 
 /** First entry for each distinct headword (case- and diacritic-insensitive), keeping the dictionary's order. */
@@ -435,6 +440,19 @@ export function makeWord(o) {
     return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
   }
 
+  function syncPronWrap() {
+    if (!leaf) return;
+    for (const pron of leaf.el.querySelectorAll('.lw-pron')) {
+      const ipa = pron.querySelector('.lw-ipa');
+      const plain = pron.querySelector('.lw-plain');
+      if (!ipa || !plain) { pron.classList.remove('is-stacked'); continue; }
+      pron.classList.remove('is-stacked');
+      const ir = ipa.getBoundingClientRect();
+      const pr = plain.getBoundingClientRect();
+      pron.classList.toggle('is-stacked', pr.top > ir.top + 2);
+    }
+  }
+
   function renderHead(answer) {
     if (!leaf) return;
     const langText = !answer || answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
@@ -545,6 +563,7 @@ export function makeWord(o) {
 
     list.scrollTop = held;
     leaf.place();
+    syncPronWrap();
     if (pendingRestore) {
       const restore = pendingRestore;
       pendingRestore = null;
@@ -703,6 +722,7 @@ export function makeWord(o) {
       bounds,
       preferMargin: Boolean(o.preferMargin),
       preferFacing: Boolean(o.preferFacing),
+      nearAnchor: true,
       marginRects: o.marginRects || null,
       label: 'Look up',
       className: 'word-panel word-leaf',
@@ -789,7 +809,7 @@ export function makeWord(o) {
     close,
     get open() { return Boolean(leaf?.open); },
     get word() { return current; },
-    resize() { leaf?.place(); },
+    resize() { leaf?.place({ refit: true }); syncPronWrap(); },
     destroy() { leaf?.destroy(); leaf = null; },
   };
 }

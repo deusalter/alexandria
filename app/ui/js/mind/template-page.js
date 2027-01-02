@@ -145,6 +145,8 @@ async function one(P, path, naming) {
     }
   }
   // It was written elsewhere. While all you wrote is saved, the page follows; what is not saved yet meets it in write().
+  let knownIds = null;
+  api('GET', '/api/templates').then(r => { knownIds = new Set((r?.templates || []).map(x => x.id)); }, () => {});
   let waits = false;
   const wait = () => {
     if (waits) return;
@@ -153,8 +155,36 @@ async function one(P, path, naming) {
   };
   async function catchUp() {
     if (left || !P.page.isConnected || body.text() !== saved) return;
-    const now = (await api('GET', file(t.id)).catch(() => null))?.template; // gone: yours stays on the page, and is kept when you write in it
-    if (!now || left || body.text() !== saved || now.rev === t.rev) return;
+    const got = await api('GET', file(t.id)).catch(e => ({ err: e }));
+    if (left || !P.page.isConnected || body.text() !== saved) return;
+    const now = got?.template || null;
+    if (!now) {
+      if (got?.err?.status !== 404) return;
+      const list = (await api('GET', '/api/templates').catch(() => null))?.templates;
+      if (!list || left || !P.page.isConnected || body.text() !== saved) return;
+      const fresh = knownIds ? list.filter(c => !knownIds.has(c.id)) : list.filter(c => c.id !== t.id);
+      const pick = listBy => (listBy.length === 1 ? listBy[0] : null);
+      const moved =
+        pick(fresh.filter(c => c.rev === t.rev && c.kind === t.kind))
+        || pick(fresh.filter(c => c.rev === t.rev))
+        || (knownIds && pick(fresh.filter(c => c.kind === t.kind && c.page === saved)));
+      knownIds = new Set(list.map(x => x.id));
+      if (!moved) return;
+      const wasId = t.id, wasName = t.name;
+      called.delete(moved.id);
+      called.set(wasId, moved.id);
+      renamed(place => (place === file(wasId) ? file(moved.id) : null));
+      t = moved;
+      title.placeholder = t.name;
+      if (document.activeElement !== title && title.value.trim() === wasName) {
+        title.value = t.name;
+        fit();
+      }
+      if (nowOpen() === P) replace(toTemplate(t.id));
+      return;
+    }
+    knownIds?.add(now.id);
+    if (now.rev === t.rev) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
     if (now.page !== saved && (chosen || !body.follow(now.page))) return wait();
@@ -178,9 +208,15 @@ async function one(P, path, naming) {
         }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
-      if (t.id !== was) (called.delete(t.id), called.set(was, t.id));
+      if (t.id !== was) {
+        called.delete(t.id);
+        called.set(was, t.id);
+        knownIds?.delete(was);
+        knownIds?.add(t.id);
+      }
       renamed(place => (place === file(was) ? file(t.id) : null));
       title.value = t.name;
+      title.placeholder = t.name;
       fit();
       if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
     });

@@ -1,10 +1,11 @@
 // The built-in English dictionary (english.bin, packed by scripts/build-dictionary.mjs). It is read from disk at the
 // first word looked up, not before, and let go again after ten quiet minutes.
 import fs from 'node:fs';
-import { unpack } from './packed.mjs';
+import fsp from 'node:fs/promises';
+import { unpack, unpackAsync } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
-import { afterFrame, inferPos, isProgressiveBe } from './context.mjs';
+import { afterFrame, inferPos, isProgressiveBe, verbSlot } from './context.mjs';
 import { borrowIpa, hasUndifferentiatedHeteronymIpa, plainForEntry } from './pronounce.mjs';
 import { WEBSTER_EXTRA } from './webster-extra.mjs';
 
@@ -12,20 +13,38 @@ const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
 const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' };
 let held = null;
+let warming = null;
 let timer = null;
 
-function book() {
-  held ||= unpack(fs.readFileSync(FILE));
+function touchIdle() {
   clearTimeout(timer);
   timer = setTimeout(() => { held = null; }, IDLE);
   timer.unref();
+}
+
+function book() {
+  held ||= unpack(fs.readFileSync(FILE));
+  touchIdle();
   return held;
+}
+
+/** Loads and unpacks the built-in English dictionary off the main event loop. */
+export async function warmBook() {
+  if (held) { touchIdle(); return held; }
+  if (!warming) {
+    warming = fsp.readFile(FILE)
+      .then((buf) => unpackAsync(buf))
+      .then((dict) => { held = dict; touchIdle(); return dict; })
+      .finally(() => { warming = null; });
+  }
+  return warming;
 }
 
 /** Forgets what was read, as the idle timer does. */
 export function release() {
   clearTimeout(timer);
   held = null;
+  warming = null;
 }
 
 export const sources = () => book().meta.sources;
@@ -504,6 +523,9 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
   if (self === 'cleave' && pos === 'verb' && nextWord === 'to') {
     if (promoteMatching(/stick or hold together/i)) return true;
   }
+  if (self === 'bound' && pos === 'adjective' && (nextWord === 'for' || beforeWords.some((w) => /^(?:whither|where|homeward|eastward|westward|northward|southward|outward|inward|seaward|landward|upward|downward)$/.test(w)))) {
+    if (promoteMatching(/headed or intending to head/i)) return true;
+  }
 
   if (!near.length && !nextWord) return false;
 
@@ -575,6 +597,66 @@ function refsIn(dict, texts, selfKey) {
   return out;
 }
 
+const EXAMPLE_TOKEN_RE = /\p{L}[\p{L}\p{M}'’\-]*\p{L}|\p{L}/gu;
+
+function tokenMatchesWord(dict, rawTok, target) {
+  const tok = fold(rawTok);
+  if (!tok) return false;
+  const bare = tok.replace(/^'+|'+$/g, '') || tok;
+  if (tok === target || bare === target) return true;
+  if (formsOf(dict, tok).includes(target)) return true;
+  if (bare !== tok && formsOf(dict, bare).includes(target)) return true;
+  if (guesses(bare, false).some((g) => g.base === target)) return true;
+  const parts = contraction(bare);
+  if (parts && parts.some((p) => p === target || formsOf(dict, p).includes(target))) return true;
+  if (target.length >= 4) {
+    if (bare === `${target}ness` || bare === `${target}ly`) return true;
+    if (target.endsWith('y') && (bare === `${target.slice(0, -1)}iness` || bare === `${target.slice(0, -1)}ily`)) return true;
+  }
+  return false;
+}
+
+/** True when a synset example uses the headword or an inflected/derived form of it, not merely a synonym. */
+function exampleHasWord(dict, example, word, spelled = null) {
+  const raw = String(example || '');
+  if (!raw.trim()) return false;
+  const targets = [fold(word), spelled ? fold(spelled) : ''].filter((t, i, a) => t && a.indexOf(t) === i);
+  if (!targets.length) return false;
+  const tokens = [];
+  for (const m of raw.matchAll(EXAMPLE_TOKEN_RE)) tokens.push(m[0]);
+  if (!tokens.length) return false;
+  for (const target of targets) {
+    if (target.includes(' ')) {
+      const parts = target.split(/\s+/).filter(Boolean);
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (!tokenMatchesWord(dict, tokens[i], parts[0])) continue;
+        let idx = i;
+        let matched = true;
+        for (let p = 1; p < parts.length; p += 1) {
+          let found = -1;
+          const limit = Math.min(tokens.length - 1, idx + 4);
+          for (let j = idx + 1; j <= limit; j += 1) {
+            if (tokenMatchesWord(dict, tokens[j], parts[p])) { found = j; break; }
+          }
+          if (found < 0) { matched = false; break; }
+          idx = found;
+        }
+        if (matched) return true;
+      }
+      continue;
+    }
+    for (const tok of tokens) {
+      if (tokenMatchesWord(dict, tok, target)) return true;
+      if (!target.includes('-') && tok.includes('-')) {
+        for (const sub of tok.split('-')) {
+          if (sub && tokenMatchesWord(dict, sub, target)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled, form = null) {
   const { wordnet, webster } = dict.meta.sources;
@@ -594,7 +676,7 @@ function entriesAt(dict, key, spelled, form = null) {
         const tag = senseTag(definition);
         return {
           definition,
-          examples: examples ? examples.split('\n') : [],
+          examples: examples ? examples.split('\n').filter((ex) => exampleHasWord(dict, ex, word, form || spelled)) : [],
           synonyms: members.split('\n').filter((m) => m && m !== word),
           ...(tag ? { tag } : {}),
         };
@@ -725,25 +807,56 @@ export function lookup(spelled, opts = null) {
     }
   }
 
-  // Cross-entry POS disambiguation for participles/past tenses whose own entry is adjective-only ("wrought",
-  // Webster-only "disseminated" (Min.)) while a competing `form` lemma is a verb ("work", "disseminate").
-  if (hasContext && ordered.length > 1 && !ordered[0].compound && !ordered[0].contraction) {
+  // Cross-entry POS disambiguation for inflected verb forms (regular "-ed" / "'d" like "stopped", "disseminated",
+  // and irregular past/participles like "left", "found", "bound", "saw", "rose", "lay", "felt", "ground", "wound",
+  // "bore", "spoke", "fell", "wrought") when a competing `form` lemma is a verb.
+  if (ordered.length > 1 && !ordered[0].form && !ordered[0].compound && !ordered[0].contraction) {
     const e0 = ordered[0];
-    const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
-    const allowCrossVerb = !e0.groups || e0.word.toLowerCase() === 'wrought';
-    if (e0Pos === 'adjective' && allowCrossVerb) {
-      const verbIdx = ordered.findIndex((e, i) => i > 0 && e.form && e.groups?.some((g) => g.pos === 'verb'));
-      if (verbIdx > 0) {
-        const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos);
+    const verbIdx = ordered.findIndex((e, i) => i > 0 && e.form && e.groups?.some((g) => g.pos === 'verb'));
+    if (verbIdx > 0) {
+      const verbEntry = ordered[verbIdx];
+      const promoteVerbLemma = () => {
+        const [picked] = ordered.splice(verbIdx, 1);
+        const vGroupIdx = picked.groups.findIndex((g) => g.pos === 'verb');
+        if (vGroupIdx > 0) {
+          const [vg] = picked.groups.splice(vGroupIdx, 1);
+          picked.groups.unshift(vg);
+        }
+        picked.matchedPos = 'verb';
+        ordered.unshift(picked);
+      };
+      const e0Pos = e0.groups?.length === 1 ? e0.groups[0].pos : (!e0.groups && e0.pos ? e0.pos : null);
+      const isEdForm = /(?:ed|'d)$/.test(foldedSpelled);
+      const isIrregularForm = formsOf(dict, foldedSpelled).includes(fold(verbEntry.word));
+      const participle = isEdForm || isIrregularForm;
+      const lemmaVerbSenses = verbEntry.groups.find((g) => g.pos === 'verb')?.senses?.length || 0;
+      const e0VerbSenses = e0.groups?.find((g) => g.pos === 'verb')?.senses?.length || 0;
+
+      if (e0Pos === 'adjective' && (isEdForm || !e0.groups || e0.word.toLowerCase() === 'wrought')) {
+        // Regular "-ed" inflected form whose own entry is adjective-only (e.g. "stopped" = "(of a nose) blocked"):
+        // lead with the base verb unless sentence context clearly calls for the adjective.
+        const e0Senses = e0.groups?.[0]?.senses || [];
+        const narrowAdj = !e0.groups || (e0Senses.length <= 2 && lemmaVerbSenses >= 5 && (lemmaVerbSenses >= 8 || e0Senses.every((s) => /^\(of\b/i.test(s.definition || ''))));
+        if (hasContext) {
+          const { pos } = inferPos(spelled, before, after, new Set(['adjective', 'verb']), hasPos, { inflectedVerb: true, participle: true, ownAdj: true });
+          if (pos === 'verb' || (pos !== 'adjective' && isEdForm && narrowAdj)) promoteVerbLemma();
+        } else if (isEdForm && narrowAdj) {
+          promoteVerbLemma();
+        }
+      } else if (hasContext && isIrregularForm && !isEdForm && e0Pos !== 'adjective') {
+        const allCan = new Set([...(e0.groups || []).map((g) => g.pos), 'verb']);
+        const { pos } = inferPos(spelled, before, after, allCan, hasPos, { inflectedVerb: true, participle: true });
         if (pos === 'verb') {
-          const [verbEntry] = ordered.splice(verbIdx, 1);
-          const vGroupIdx = verbEntry.groups.findIndex((g) => g.pos === 'verb');
-          if (vGroupIdx > 0) {
-            const [vg] = verbEntry.groups.splice(vGroupIdx, 1);
-            verbEntry.groups.unshift(vg);
+          const slot = verbSlot(before, after, hasPos);
+          if (!slot.baseOnly) {
+            if (foldedSpelled === 'lay' && fold(verbEntry.word) === 'lie') {
+              if (slot.intransitiveAfter) promoteVerbLemma();
+            } else if (!e0VerbSenses) {
+              promoteVerbLemma();
+            } else if (slot.participleSlot || slot.singularThirdSubj || lemmaVerbSenses >= e0VerbSenses * 2) {
+              promoteVerbLemma();
+            }
           }
-          verbEntry.matchedPos = 'verb';
-          ordered.unshift(verbEntry);
         }
       }
     }

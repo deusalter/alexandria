@@ -75,6 +75,7 @@ export function makeSides(o) {
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
     if (x.signed) {
+      el.classList.add('word-note');
       const by = [x.signed.author, x.signed.date && longDate(x.signed.date)].filter(Boolean).join(', ');
       words.setAttribute('aria-label', by ? 'Comment by ' + by : 'Comment');
       if (by) el.append(h('small', { class: 'word-signed' }, by));
@@ -142,9 +143,10 @@ export function makeSides(o) {
 
   // ---- laying it out ----
   function place({ deferOpenings = false } = {}) {
-    cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
-    for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
-    for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
+    cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(), kept = new Set(), next = [];
+    for (const it of mine) if (!old.has(it.key)) old.set(it.key, it);
+    for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); kept.add(it); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
+    for (const it of mine) { if (kept.has(it)) continue; if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place({ defer: deferOpenings });
     // The dock displays one item. Keep a comment and its replies together
     // while the keyboard moves between them, then restore their margin places.
@@ -171,7 +173,7 @@ export function makeSides(o) {
     for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } const foot = [...o.dock.children], fresh = foot.filter((e) => !came.includes(e)), on = document.activeElement, none = on === document.body || foot.some((e) => e.hidden && e.contains(on)), here = foot.find((e) => !e.hidden && e.contains(on)) || (none && foot.find((e) => !e.hidden && came.includes(e) && e.matches('.note, .fnote, .dlg, .thr-asking'))) || null, asked = fresh.includes(here) && here.matches('.note, .fnote, .dlg, .thr-asking') ? null : fresh.findLast((e) => e.matches('.note, .fnote, .dlg, .thr-asking')); came = [...came.filter((e) => foot.includes(e)), ...fresh]; const top = asked || here || what() || came.at(-1); if (open?.el.parentNode === o.dock && open.el !== top && top.matches('.sug')) queueMicrotask(() => { if (!dead && open.el.hidden) o.letGo?.(); }); for (const e of foot) e.hidden = e !== top; o.dock.hidden = !foot.length;   // one thing at a time: what you have just opened, what you are in (also while the keyboard is on its way there), or the newest; a question you left for an edit is closed, and its words are kept. An edit that has only just been drawn is not something you have opened, also with the keyboard on it
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
-    spot(narrow); if (open) talked = named(open) || true; else if (talked) { const b = spots.get(talked); talked = null; if (document.activeElement === document.body) (b || view).focus({ preventScroll: true }); }   // it is closed: you are back where you opened it
+    spot(narrow); if (open) talked = named(open) || true; else if (talked) { const b = spots.get(talked); talked = null; if (document.activeElement === document.body) (b && b === spots.get(pressed) ? b : view).focus({ preventScroll: true }); pressed = null; }   // it is closed: you are back where you opened it, its mark or your words
     if (narrow) tethers.replaceChildren(); else { lay(); body.style.minHeight = ''; } makeRoom(narrow); seat(); P.onNotes?.();
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight); o.placed?.();
   }
@@ -191,7 +193,7 @@ export function makeSides(o) {
     if (moved) P._drawn?.();
   }
   // In a window too narrow for margins a mark stands beside the words an agent spoke about. Pressed, what it said stands at the foot.
-  const spots = new Map(), marks = h('div', { class: 'said-spots' }), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null, under = new Set(), came = [], seated = null, size = '', stood = 0; // talked: the conversation that stands open; under: what stood at the foot before; came: what stands there, in the order it came; stood: where the foot began
+  const spots = new Map(), marks = h('div', { class: 'said-spots' }), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null, pressed = null, under = new Set(), came = [], seated = null, size = '', stood = 0; // talked: the conversation that stands open; under: what stood at the foot before; came: what stands there, in the order it came; stood: where the foot began
   function tell(id) { if (id) { const here = document.activeElement; if (talked) o.letGo?.(); o.clear?.(); if (here?.matches('.said-spot')) here.focus({ preventScroll: true }); under = new Set(o.dock.children); } told = id; place(); }
   // The foot begins between two lines of the page, and the words it is about stand above it: when it opens, when it grows with an answer, and in a window of another size.
   const grown = new ResizeObserver(() => { if (!dead) seat(); });
@@ -209,7 +211,7 @@ export function makeSides(o) {
     const here = narrow ? P.items.left.filter((it) => named(it) && it.from != null && !talk(it)).sort((a, b) => a.from - b.from) : [], rows = []; for (const [id, b] of spots) if (!here.some((it) => named(it) === id)) { b.remove(); spots.delete(id); } if (!here.length) return;
     const from = body.getBoundingClientRect(), x = col.getBoundingClientRect().left - from.left;
     for (const it of here) {
-      const id = named(it); let b = spots.get(id); if (!b) { b = h('button', { type: 'button', class: 'said-spot', 'data-agent': it.agent, 'aria-label': `What ${agentName(it.agent)} said`, onclick: () => tell(told === id ? null : id), onkeydown: (e) => { const to = e.key === 'Tab' && !e.shiftKey && told === id && first(); if (to) { e.preventDefault(); to.focus(); } } }); spots.set(id, b); }
+      const id = named(it); let b = spots.get(id); if (!b) { b = h('button', { type: 'button', class: 'said-spot', 'data-agent': it.agent, 'aria-label': `What ${agentName(it.agent)} said`, onclick: () => { pressed = id; tell(told === id ? null : id); }, onkeydown: (e) => { const to = e.key === 'Tab' && !e.shiftKey && told === id && first(); if (to) { e.preventDefault(); to.focus(); } } }); spots.set(id, b); }
       b.setAttribute('aria-expanded', String(told === id)); const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); b.hidden = !r; if (!r) continue;
       const tall = r.bottom - r.top, mid = Math.round(r.top + tall / 2 - from.top); rows.push({ b, half: tall / 2, mid: Math.max(mid, rows.length ? rows.at(-1).mid + Math.max(18, tall * .6) : mid) });   // two about the same line stand one under the other
     }
@@ -264,8 +266,13 @@ export function makeSides(o) {
     const f = footnotes(st, s, o.printed); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
     view.dispatch({ changes: [{ from: pos, insert: ref }, { from: s.end, insert: defLine(st, s, id, '') }], selection: { anchor: pos + ref.length }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'foot' && x.from === pos); if (it) focus(it);
   }
-  // Pressing a mark in the text goes to its words.
-  view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
+  // Pressing a mark in the text goes to its words. Intercept in capture phase before CodeMirror starts a selection drag that would steal focus back on mouseup when the dock scrolls the page.
+  view.dom.addEventListener('mousedown', (e) => {
+    const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m || !view.contentDOM.contains(m)) return;
+    const pos = view.posAtDOM(m), find = () => mine.find((x) => x.from === pos);
+    const it = find() || (place(), find()) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot');
+    if (it) { e.preventDefault(); e.stopPropagation(); focus(it); }
+  }, true);
   remarks();
   return { P, place, soon, tell, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); openings?.clear(); openings?.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }

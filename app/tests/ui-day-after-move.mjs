@@ -120,7 +120,7 @@ try {
     });
     must(said.includes('Night came') && !/type: chapter|^---$/m.test(said), said);
     await page.getByRole('button', { name: 'Contents' }).click();
-    await page.waitForSelector('#desk-list [role=option]');
+    await page.waitForSelector('#desk-list [role=row]');
     await waitForCondition(async () => (await page.locator('#desk-list').innerText()).includes('Night came'), 'no scenes listed');
     const listed = await page.locator('#desk-list').innerText();
     must(!/type: chapter|---/.test(listed), listed);

@@ -39,6 +39,10 @@ try {
         const url = server.baseUrl + '/ui/index.html?theme=' + theme + '&light=' + light + '&nohint';
         await page.goto(url + '#reader/t-v-1');
         await page.waitForSelector('.book [data-block="t-v-1:1"]');
+        if (await page.locator('.reading-host.turning').count()) {
+          await page.keyboard.press('p');
+          await page.waitForSelector('.reading-host:not(.turning)');
+        }
         await page.locator('.read-left').first().waitFor({ state: 'attached' });
         assert.equal(await page.locator('.text-head:visible').count(), 0);
         assert.equal(await page.locator('.read-left:visible').count(), 0);
