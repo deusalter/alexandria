@@ -7,10 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, getActiveArchiveIndex } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { closeAllNoteIndexes, ensureNoteIndexReady } from '../server/notes/index-db.mjs';
-import { listNotes, searchNotes } from '../server/notes/store.mjs';
+import { closeAllNoteIndexes, ensureNoteIndexReady, knownIndexedNotePaths, syncNoteIndex } from '../server/notes/index-db.mjs';
+import { createNote, listNotes, moveNoteOrFolder, searchNotes } from '../server/notes/store.mjs';
+import { listAllowedLinkedNotes } from '../server/memory/linked-notes.mjs';
 import { searchArchive } from '../server/search.mjs';
-import { createWaitingCopyChecker } from '../server/sync/identical-hold.mjs';
+import { createWaitingCopyChecker, isWaitingIdenticalCopy } from '../server/sync/identical-hold.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -103,7 +104,10 @@ await check('searchNotes, searchArchive, and listNotes hide identical copies whi
       readdirCalls = 0;
       const archiveHits = await searchArchive(dir, { q: 'harbour', limit: 100 });
       assert.ok(archiveHits.hits.length >= 20, 'expected archive hits');
-      assert.ok(!archiveHits.hits.some((h) => String(h.entityId || '').includes('sync-conflict')), 'identical copy hidden in archive search');
+      assert.ok(
+        !archiveHits.hits.some((h) => String(h.relPath || h.id || '').includes('sync-conflict')),
+        'identical copy hidden in archive search',
+      );
       assert.ok(readdirCalls <= 1, `searchArchive read Coast ${readdirCalls} times`);
 
       readdirCalls = 0;
@@ -114,6 +118,98 @@ await check('searchNotes, searchArchive, and listNotes hide identical copies whi
     } finally {
       fs.readdir = origReaddir;
     }
+  } finally {
+    if (srv) await srv.close();
+    await closeAllNoteIndexes();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+await check('already-indexed ambiguous note stays visible in list, search, archive search, and agent list when identical partner arrives', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-wait-seen-'));
+  let srv = null;
+  try {
+    await ensureArchiveLayout(dir);
+    const notesDir = path.join(dir, 'memory', 'notes');
+    await fs.mkdir(notesDir, { recursive: true });
+    const setupBody = '# Setup\n\nChronometer lantern calibration checklist for the observatory.\n';
+    await fs.writeFile(path.join(notesDir, 'Setup-iMac.md'), setupBody, 'utf8');
+
+    srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+    await getActiveArchiveIndex(dir).waitForColdIndex();
+    await ensureNoteIndexReady(dir);
+
+    // Setup-iMac.md is indexed first; now an identical Setup.md arrives on disk.
+    await fs.writeFile(path.join(notesDir, 'Setup.md'), setupBody, 'utf8');
+    await syncNoteIndex(dir, { force: true });
+    await getActiveArchiveIndex(dir).sync();
+
+    // Also create a note in the app directly and another by renaming beside identical partners.
+    const createdBody = '# Created\n\nChronometer lantern calibration notes created in the app.\n';
+    await createNote(dir, { path: 'Created.md', content: createdBody });
+    await createNote(dir, { path: 'Created-iMac.md', content: createdBody });
+
+    const benchBody = '# Bench\n\nChronometer lantern calibration notes from the bench.\n';
+    await createNote(dir, { path: 'Bench.md', content: benchBody });
+    await createNote(dir, { path: 'Bench-Temp.md', content: benchBody });
+    await syncNoteIndex(dir);
+    await moveNoteOrFolder(dir, 'Bench-Temp.md', 'Bench-iMac.md');
+    await syncNoteIndex(dir);
+    await getActiveArchiveIndex(dir).sync();
+
+    // And a brand-new unindexed Pair-iMac.md arriving beside an already-indexed Pair.md must still be hidden.
+    const pairBody = '# Pair\n\nChronometer lantern pairing log for harbor buoys.\n';
+    await fs.writeFile(path.join(notesDir, 'Pair.md'), pairBody, 'utf8');
+    await syncNoteIndex(dir);
+    await fs.writeFile(path.join(notesDir, 'Pair-iMac.md'), pairBody, 'utf8');
+
+    const isWaiting = createWaitingCopyChecker(dir);
+    assert.equal(await isWaiting('memory/notes/Setup-iMac.md', { checkSiblings: true }), false);
+    assert.equal(await isWaiting('memory/notes/Setup.md', { checkSiblings: true }), false);
+    assert.equal(await isWaiting('memory/notes/Created-iMac.md', { checkSiblings: true }), false);
+    assert.equal(await isWaiting('memory/notes/Created.md', { checkSiblings: true }), false);
+    assert.equal(
+      await isWaiting('memory/notes/Bench-iMac.md', { checkSiblings: true }),
+      false,
+      `Bench-iMac.md should not be waiting; seen=${JSON.stringify([...knownIndexedNotePaths(dir)])}`,
+    );
+    assert.equal(await isWaiting('memory/notes/Bench.md', { checkSiblings: true }), false);
+    assert.equal(await isWaiting('memory/notes/Pair-iMac.md', { checkSiblings: true }), true);
+    assert.equal(
+      await isWaiting('memory/notes/Setup-iMac.md', { checkSiblings: true }),
+      await isWaitingIdenticalCopy(dir, 'memory/notes/Setup-iMac.md', { checkSiblings: true }),
+    );
+    assert.equal(
+      await isWaiting('memory/notes/Pair-iMac.md', { checkSiblings: true }),
+      await isWaitingIdenticalCopy(dir, 'memory/notes/Pair-iMac.md', { checkSiblings: true }),
+    );
+
+    const listed = (await listNotes(dir, { limit: 100 })).notes.map((n) => n.path).sort();
+    for (const keep of ['Setup-iMac.md', 'Setup.md', 'Created-iMac.md', 'Created.md', 'Bench-iMac.md', 'Bench.md']) {
+      assert.ok(listed.includes(keep), `listNotes must keep ${keep}: ${JSON.stringify(listed)}`);
+    }
+    assert.ok(!listed.includes('Pair-iMac.md'), `listNotes must hide unindexed identical Pair-iMac.md: ${JSON.stringify(listed)}`);
+
+    const noteSearch = (await searchNotes(dir, 'chronometer', { limit: 100 })).results.map((r) => r.path).sort();
+    for (const keep of ['Setup-iMac.md', 'Setup.md', 'Created-iMac.md', 'Created.md', 'Bench-iMac.md', 'Bench.md']) {
+      assert.ok(noteSearch.includes(keep), `searchNotes must keep ${keep}: ${JSON.stringify(noteSearch)}`);
+    }
+    assert.ok(!noteSearch.includes('Pair-iMac.md'), `searchNotes must hide unindexed Pair-iMac.md: ${JSON.stringify(noteSearch)}`);
+
+    const archiveSearch = (await searchArchive(dir, { q: 'chronometer', limit: 100 })).hits
+      .filter((h) => h.subkind === 'note-doc' || String(h.id || '').startsWith('note:'))
+      .map((h) => String(h.relPath || String(h.id || '').replace(/^note:/, '')))
+      .sort();
+    for (const keep of ['Setup-iMac.md', 'Setup.md', 'Created-iMac.md', 'Created.md', 'Bench-iMac.md', 'Bench.md']) {
+      assert.ok(archiveSearch.includes(keep), `searchArchive must keep ${keep}: ${JSON.stringify(archiveSearch)}`);
+    }
+    assert.ok(!archiveSearch.includes('Pair-iMac.md'), `searchArchive must hide unindexed Pair-iMac.md: ${JSON.stringify(archiveSearch)}`);
+
+    const agentList = (await listAllowedLinkedNotes(dir, [], null, { limit: 100 })).notes.map((n) => n.path).sort();
+    for (const keep of ['Setup-iMac.md', 'Setup.md', 'Created-iMac.md', 'Created.md', 'Bench-iMac.md', 'Bench.md']) {
+      assert.ok(agentList.includes(keep), `listAllowedLinkedNotes must keep ${keep}: ${JSON.stringify(agentList)}`);
+    }
+    assert.ok(!agentList.includes('Pair-iMac.md'), `listAllowedLinkedNotes must hide unindexed Pair-iMac.md: ${JSON.stringify(agentList)}`);
   } finally {
     if (srv) await srv.close();
     await closeAllNoteIndexes();

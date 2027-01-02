@@ -496,13 +496,15 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
 
 /**
  * Batch checker for `isWaitingIdenticalCopy` inside per-row loops (search hits, note lists,
- * agent note scans): reads the waiting ledger once, known peer names once, and each touched
- * folder's listing once instead of repeating `stat`/`readdir`/Map builds for every result.
+ * agent note scans): reads the waiting ledger once, known peer names once, known indexed note
+ * paths once, and each touched folder's listing once instead of repeating `stat`/`readdir`/Map
+ * builds for every result.
  */
 export function createWaitingCopyChecker(archiveDir) {
   const base = archiveDir ? path.resolve(archiveDir) : '';
   let waitingPromise = null;
   let peersPromise = null;
+  let seenNotesPromise = null;
   const dirCache = new Map();
 
   const loadWaiting = () => {
@@ -512,6 +514,12 @@ export function createWaitingCopyChecker(archiveDir) {
   const loadPeers = () => {
     if (!peersPromise) peersPromise = knownComputerNames(base);
     return peersPromise;
+  };
+  const loadSeenNotes = () => {
+    if (!seenNotesPromise) {
+      seenNotesPromise = import('../notes/index-db.mjs').then((m) => m.knownIndexedNotePaths(base));
+    }
+    return seenNotesPromise;
   };
   const loadDir = (dirAbs) => {
     let p = dirCache.get(dirAbs);
@@ -549,7 +557,7 @@ export function createWaitingCopyChecker(archiveDir) {
     return matches[0] === name ? null : matches[0];
   };
 
-  return async function isWaiting(relPath, { checkSiblings = false } = {}) {
+  return async function isWaiting(relPath, { checkSiblings = false, seenNotes = null } = {}) {
     if (!base || !relPath) return false;
     const normRel = normalizeNfcPath(relPath);
     const copyAbs = safeResolve(base, ...normRel.split('/'));
@@ -573,8 +581,12 @@ export function createWaitingCopyChecker(archiveDir) {
     if (!primaryName) {
       if (`${dirRel}/`.startsWith('memory/notes/')) {
         const noteSubdir = dirRel === 'memory/notes' ? '' : dirRel.slice('memory/notes/'.length);
-        const peers = await loadPeers();
-        const copy = await copyOfNoteOnDisk(base, dirAbs, name, dirState.sibLookup, { peers, relPrefix: noteSubdir });
+        const [peers, knownSeen] = await Promise.all([loadPeers(), seenNotes ?? loadSeenNotes()]);
+        const copy = await copyOfNoteOnDisk(base, dirAbs, name, dirState.sibLookup, {
+          peers,
+          relPrefix: noteSubdir,
+          seenNotes: knownSeen,
+        });
         if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
       } else {
         const copy = parseConflictFilename(name, dirState.sibLookup, { allowAmbiguous: false });
@@ -879,25 +891,38 @@ export async function noteLocalFileMove(archiveDir, fromRel, toRel, { isFolder =
   });
 
   let waitingChanged = false;
-  const nextWaiting = state.waiting.map((w) => {
+  const nextWaiting = [];
+  for (const w of state.waiting) {
     let movedCopy = null;
     let movedPrimary = null;
     for (const [f, t, dir] of moves) {
       if (!movedCopy) movedCopy = rewriteMovedRel(w.copyRel, f, t, dir);
       if (!movedPrimary) movedPrimary = rewriteMovedRel(w.primaryRel, f, t, dir);
     }
-    if (!movedCopy) return w;
+    if (!movedCopy) {
+      // If a background reconcile raced the rename and parked the destination path as a waiting copy,
+      // drop that hold: the person just moved their own file to this path.
+      if (moves.some(([_f, t, dir]) => matchesRelPath(w.copyRel, t, dir))) {
+        waitingChanged = true;
+        continue;
+      }
+      nextWaiting.push(w);
+      continue;
+    }
     const nextPrimary = movedPrimary || w.primaryRel;
     const nextCopy = movedCopy;
-    if (nextPrimary === w.primaryRel && nextCopy === w.copyRel) return w;
+    if (nextPrimary === w.primaryRel && nextCopy === w.copyRel) {
+      nextWaiting.push(w);
+      continue;
+    }
     waitingChanged = true;
-    return {
+    nextWaiting.push({
       ...w,
       primaryRel: nextPrimary,
       copyRel: nextCopy,
       pairKey: `${w.kind === 'name-collision' ? 'twin' : 'copy'}|${nextPrimary}|${nextCopy}`,
-    };
-  });
+    });
+  }
 
   if (nextItems.length !== state.items.length || linksChanged || waitingChanged) {
     await writeLedgerState(archiveDir, {
