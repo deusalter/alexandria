@@ -1406,8 +1406,12 @@ function file(P, n) {
     P.follow = async () => {
       await first;
       if (!pre.isConnected) return;
-      const now = await read().catch(() => null);
-      if (now === null || now === was) return;
+      const now = await read().catch(() => undefined);
+      if (now === undefined || now === was) return;
+      if (now === null) {
+        leaf.replaceWith(only(true));
+        return;
+      }
       code.textContent = was = now;
     };
   } else P.leaf.append(only());

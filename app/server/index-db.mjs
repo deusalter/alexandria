@@ -923,7 +923,7 @@ const TOLD_OF = [
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
 /** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
-const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv)$/i;
+const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|excalidraw|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv|py|json|jsonc|js|mjs|cjs|ts|tsx|jsx|css|scss|less|html|htm|xml|yaml|yml|toml|ini|cfg|conf|sh|bash|zsh|ps1|sql|r|rb|go|rs|c|h|cc|cpp|hpp|java|kt|swift|lua|tex|bib|log|diff|patch)$/i;
 /** Whether no table holds it, and it is told of all the same. */
 const isUntabled = (rel) => Boolean(toldOf(rel)) || SHOWN_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
