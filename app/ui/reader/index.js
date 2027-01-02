@@ -124,7 +124,7 @@ export function mount(host, route, ctx) {
   };
 
   const faceId = () => chosenFace(store, 'reading', book.work.id);
-  let specimen;
+  let specimen, previewingFace = false;
   const edge = () => easier(specimen ?? faceId()) ? store.get('face.alignment.' + (specimen ?? faceId()), 'ragged') : type.edge;
   function setFace(id = faceId(), cut = family(id)) {
     if (cut) {
@@ -1255,7 +1255,13 @@ export function mount(host, route, ctx) {
       }
     }
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
-      preview(id, cut) { const here = flow.place(); specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), here); },
+      preview(id, cut) {
+        const here = flow.place();
+        specimen = id ?? '';
+        previewingFace = true;
+        try { setFace(id, cut); flow.setType(tuned(), here); }
+        finally { previewingFace = false; }
+      },
       done(keep) { if (!keep && specimen === undefined) return; const here = flow.place(); specimen = undefined; setFace(); flow.setType(tuned(), here); tellPlace(null, { save: false }); line.fit(); },
     };
   }
@@ -1292,6 +1298,7 @@ export function mount(host, route, ctx) {
     typeShiftTimer = setTimeout(finish, 320);
   }
   function fitTypeSheet(sheetEl) {
+    if (previewingFace || (specimen !== undefined && specimen !== faceId())) return;
     if (!sheetEl || ctx.quote || root.closest('.desk-beside')) {
       sheetEl?.style.removeProperty('--type-w');
       clearTypeSheetLayout(sheetEl, { immediate: true });
