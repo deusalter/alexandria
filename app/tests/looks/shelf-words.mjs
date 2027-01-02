@@ -16,8 +16,9 @@ export async function prepare(dir) {
 export default async ({ page, shot }) => {
   await page.waitForSelector('#book-w-moby-dick');
   if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#reader/"] svg');
+  await page.waitForSelector('.lib-passage[href^="#reader/"]');
+  await page.waitForSelector('.lib-thread svg');
   await shot('book');
   await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#studio/"] svg');
+  await page.waitForSelector('.lib-passage[href^="#studio/"]');
 };
