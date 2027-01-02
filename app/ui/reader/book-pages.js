@@ -668,7 +668,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       measureBox.remove();
       measureBox = null;
     }
-    flow.removeIdleMeasureBox?.();
   }
 
   function ensureMeasureBox() {
@@ -1164,7 +1163,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       return;
     }
     if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey()) {
-      if (myGen === refineGen) refining = false;
+      if (myGen === refineGen) {
+        refining = false;
+        if (!dead && scrollerReady()) {
+          if (layoutKey() !== currentKey) ensureLayout();
+          if (!model.complete && hasIdleWork()) scheduleIdle(false);
+        }
+      }
       return;
     }
     if (isBusy?.()) {
@@ -1205,31 +1210,47 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       }
     };
 
+    const disturbed = () => myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady();
+    const stopAndRetry = () => {
+      if (myGen !== refineGen) return;
+      longJob?.stepper?.abort?.();
+      currentLongJob = null;
+      activeJob = null;
+      longJob = null;
+      refining = false;
+      removeMeasureBox();
+      if (!dead && scrollerReady()) {
+        if (layoutKey() !== currentKey) ensureLayout();
+        if (!model.complete && hasIdleWork()) scheduleIdle(false);
+      }
+    };
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) {
-        if (myGen === refineGen) { longJob?.stepper?.abort?.(); currentLongJob = null; activeJob = null; longJob = null; refining = false; removeMeasureBox(); }
+      if (disturbed()) {
+        stopAndRetry();
         return;
       }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or the person is interacting.
-        longJob?.stepper?.abort?.();
-        currentLongJob = null;
-        activeJob = null;
-        longJob = null;
-        refining = false;
-        removeMeasureBox();
-        scheduleIdle(false);
+        stopAndRetry();
         return;
       }
       const sliceStart = performance.now();
       let didAny = false;
       while (longJob || activeJob || queue.length) {
+        if (disturbed()) {
+          stopAndRetry();
+          return;
+        }
         if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 2)) break;
         if (longJob) {
           const stepRes = longJob.stepper.step(sliceStart, SLICE_BUDGET_MS);
           didAny = true;
           if (stepRes?.done) {
+            if (stepRes.aborted || disturbed()) {
+              stopAndRetry();
+              return;
+            }
             if (stepRes.breaks && !breaks.has(longJob.chId)) {
               breaks.set(longJob.chId, stepRes.breaks);
               breaksMode.set(longJob.chId, 'i');
@@ -1245,7 +1266,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
           const finished = stepMeasureJob(activeJob, sliceStart);
           didAny = true;
           if (finished) {
-            recordIdleResult(activeJob.idx, activeJob.res);
+            if (!disturbed()) recordIdleResult(activeJob.idx, activeJob.res);
             activeJob = null;
           }
           if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
@@ -1270,9 +1291,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
             }
             const wantBreaks = !breaks.has(ch.id) && Boolean(shaped.marks?.length);
             if (flow.startMeasureChapter) {
-              const job = flow.startMeasureChapter(shaped, { wantBreaks });
+              const job = flow.startMeasureChapter(shaped, { wantBreaks, isDead: disturbed });
               if (job) {
                 if (job.done) {
+                  if (job.aborted || disturbed()) { stopAndRetry(); return; }
                   if (job.breaks && !breaks.has(ch.id)) { breaks.set(ch.id, job.breaks); breaksMode.set(ch.id, 'i'); }
                   res = { count: job.count, exact: job.exact };
                 } else {
@@ -1284,16 +1306,18 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
               }
             }
             if (res == null && !longJob) {
-              res = flow.measureChapter(shaped, { wantBreaks });
+              res = flow.measureChapter(shaped, { wantBreaks, isDead: disturbed });
+              if (res?.aborted || disturbed()) { stopAndRetry(); return; }
               if (res && res.breaks && !breaks.has(ch.id)) {
                 breaks.set(ch.id, res.breaks);
                 breaksMode.set(ch.id, 'i');
               }
             }
             if (res == null && !longJob && flow.startMeasureLong) {
-              const job = flow.startMeasureLong(shaped);
+              const job = flow.startMeasureLong(shaped, { isDead: disturbed });
               if (job) {
                 if (job.done) {
+                  if (job.aborted || disturbed()) { stopAndRetry(); return; }
                   res = { count: job.count, exact: job.exact };
                 } else {
                   longJob = { idx, chId: ch.id, stepper: job };
@@ -1305,25 +1329,30 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
             }
           }
         }
+        if (disturbed()) { stopAndRetry(); return; }
         if (res != null) {
           recordIdleResult(idx, res);
           didAny = true;
         } else {
           activeJob = createMeasureJob(idx, blocks);
           if (activeJob?.done) {
-            recordIdleResult(activeJob.idx, activeJob.res);
+            if (!disturbed()) recordIdleResult(activeJob.idx, activeJob.res);
             activeJob = null;
             didAny = true;
           } else if (activeJob) {
             const finished = stepMeasureJob(activeJob, sliceStart);
             didAny = true;
             if (finished) {
-              recordIdleResult(activeJob.idx, activeJob.res);
+              if (!disturbed()) recordIdleResult(activeJob.idx, activeJob.res);
               activeJob = null;
             }
           }
         }
         if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
+      }
+      if (disturbed()) {
+        stopAndRetry();
+        return;
       }
       if ((longJob || activeJob || queue.length) && measuredSinceSave >= 12) {
         writeCache(runKey);

@@ -18,7 +18,7 @@ import { coming, slot } from '../themes.js';
 import { store } from '../store.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
-import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
+import { hasUnsavedPlans, mountFolderHome, settleUnsavedPlans } from '../../studio/home.js';
 import { mountFront } from '../../studio/front.js';
 import { mountLetters } from '../../studio/letter-page.js';
 import { lettersNear } from '../../studio/letters-near.js';
@@ -430,6 +430,7 @@ addEventListener('ax:save', async () => {
   const words = lastWords(), root = document.documentElement;
   if (!words.length && !hasUnsavedPlans()) return;
   root.dataset.saved = 'no';
-  const done = await Promise.all(words).catch(() => [false]);
+  const all = hasUnsavedPlans() ? [...words, settleUnsavedPlans()] : words;
+  const done = await Promise.all(all).catch(() => [false]);
   root.dataset.saved = done.includes(false) || hasUnsavedPlans() ? 'error' : 'yes';
 });

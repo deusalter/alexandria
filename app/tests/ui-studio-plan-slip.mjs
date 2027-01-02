@@ -627,4 +627,159 @@ await studioSuite(({ t, check, open, here, within }) => [
 
     await ctx.close();
   }),
+
+  () => check('slow plan read never steals focus from manuscript and letters typed while waiting survive leaving Studio', async () => {
+    const a = await t.archive({
+      title: 'The Outer Sluice',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'High Water', text: 'The gates held until noon.' },
+        { n: 2, title: 'The Weir', text: 'First words in the weir.' },
+      ],
+    });
+    const plansDir = path.join(a.dir, 'manuscripts', t.MS, 'plans');
+    const planFile = path.join(plansDir, '02-the-weir.md');
+    fs.mkdirSync(plansDir, { recursive: true });
+    fs.writeFileSync(planFile, '---\nstatus: planned\n---\nHold the sluice until slack tide.\n', 'utf8');
+
+    const ctx = await t.context({ viewport: { width: 1440, height: 900 } });
+
+    // 1. Caret stays in the manuscript when a slow plan read answers after you clicked into the draft
+    const pStay = t.watch(await ctx.newPage());
+    let releaseStay;
+    let staySeen;
+    const stayRequested = new Promise((r) => { staySeen = r; });
+    const holdStay = new Promise((r) => { releaseStay = r; });
+    await pStay.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        staySeen();
+        await holdStay;
+      }
+      await route.continue();
+    });
+    await pStay.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/02?panel=plan`, { timeout: 45000 });
+    await stayRequested;
+    await pStay.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    // Type a brief note for the plan while waiting, then click into the manuscript and write prose there
+    await pStay.keyboard.type(' Check the chain.');
+    await pStay.locator('.writing-page .cm-line', { hasText: 'First words in the weir.' }).click();
+    await pStay.waitForFunction(() => Boolean(document.activeElement?.closest('.cm-content')));
+    await pStay.keyboard.type(' Before answer.');
+
+    releaseStay();
+    await pStay.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled])');
+    await pStay.waitForTimeout(150);
+    // Focus MUST still be in the manuscript, never stolen by the plan box
+    ok(await pStay.evaluate(() => Boolean(document.activeElement?.closest('.cm-content'))), 'answering plan read kept focus in manuscript');
+    await pStay.keyboard.type(' After answer.');
+    const docNow = await pStay.evaluate(() => AX.state.page.view.state.doc.toString());
+    ok(docNow.includes('Before answer. After answer.'), 'typing after slow read landed in manuscript: ' + docNow);
+    const planBoxNow = await pStay.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text');
+    equal(planBoxNow, 'Hold the sluice until slack tide. Check the chain.', 'plan box holds loaded plan plus earlier typed note, without manuscript words');
+    ok(!planBoxNow.includes('After answer.'), 'manuscript typing did not leak into plan box');
+    await within(() => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain.'), 'earlier plan note saved to disk while writing in manuscript');
+    await pStay.close();
+
+    // 2. Letters typed while waiting survive leaving Studio to Library before GET /plans answers
+    const pLeave = t.watch(await ctx.newPage());
+    let releaseLeave;
+    let leaveSeen;
+    const leaveRequested = new Promise((r) => { leaveSeen = r; });
+    const holdLeave = new Promise((r) => { releaseLeave = r; });
+    let holdFirstLeaveGet = true;
+    await pLeave.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET' && holdFirstLeaveGet) {
+        holdFirstLeaveGet = false;
+        leaveSeen();
+        await holdLeave;
+      }
+      await route.continue();
+    });
+    await pLeave.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/02?panel=plan`, { timeout: 45000 });
+    await leaveRequested;
+    await pLeave.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pLeave.keyboard.type(' Left for library.');
+    // Leave the Studio before GET /plans answers
+    await pLeave.evaluate(() => { location.hash = '#library'; });
+    await pLeave.waitForSelector('.page.library');
+    // Release GET /plans while on Library: typed letters must land behind the loaded plan on disk
+    releaseLeave();
+    await within(
+      () => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain. Left for library.'),
+      'letters typed before leaving to Library were put behind loaded plan on disk'
+    );
+    const settledLeave = await pLeave.evaluate(async () => {
+      document.documentElement.dataset.saved = '';
+      dispatchEvent(new Event('ax:save'));
+      for (let i = 0; i < 60; i++) {
+        if (document.documentElement.dataset.saved === 'yes' || document.documentElement.dataset.saved === 'error') {
+          return document.documentElement.dataset.saved;
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return document.documentElement.dataset.saved || 'idle';
+    });
+    ok(settledLeave === 'yes' || settledLeave === 'idle', 'ax:save clean after leaving to Library: ' + settledLeave);
+
+    // 3. Letters typed while waiting also survive leaving Studio to its front page (parked) before GET /plans answers
+    await pLeave.unroute(`**/api/manuscripts/${t.MS}/plans`);
+    let releaseHome;
+    let homeSeen;
+    const homeRequested = new Promise((r) => { homeSeen = r; });
+    const holdHome = new Promise((r) => { releaseHome = r; });
+    let holdHomeGet = true;
+    await pLeave.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET' && holdHomeGet) {
+        holdHomeGet = false;
+        homeSeen();
+        await holdHome;
+      }
+      await route.continue();
+    });
+    await pLeave.evaluate((id) => { location.hash = `#studio/${id}/02?panel=plan`; }, t.MS);
+    await homeRequested;
+    await pLeave.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pLeave.keyboard.type(' Left for home.');
+    await pLeave.evaluate((id) => { location.hash = `#studio/${id}/home`; }, t.MS);
+    await pLeave.waitForSelector('.page.studio-front');
+    releaseHome();
+    await within(
+      () => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain. Left for library. Left for home.'),
+      'letters typed before leaving to Studio front page were put behind loaded plan on disk'
+    );
+    await pLeave.close();
+
+    // 4. Letters typed while waiting survive a full page reload to Library before GET /plans answers
+    const pReload = t.watch(await ctx.newPage());
+    let reloadSeen;
+    let releaseReload;
+    const reloadRequested = new Promise((r) => { reloadSeen = r; });
+    const holdReload = new Promise((r) => { releaseReload = r; });
+    let blockReloadGet = true;
+    await pReload.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET' && blockReloadGet) {
+        reloadSeen();
+        await holdReload;
+        await route.abort().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    await pReload.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/02?panel=plan`, { timeout: 45000 });
+    await reloadRequested;
+    await pReload.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pReload.keyboard.type(' Survived reload.');
+    blockReloadGet = false;
+    await pReload.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#library`, { timeout: 45000 });
+    releaseReload();
+    await pReload.waitForSelector('.page.library');
+    await within(
+      () => fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Check the chain. Left for library. Left for home. Survived reload.'),
+      'letters typed before full reload to Library were recovered and put behind loaded plan on disk'
+    );
+    await pReload.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
+    await pReload.close();
+
+    await ctx.close();
+  }),
 ]);
