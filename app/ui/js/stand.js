@@ -18,7 +18,7 @@ import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
-import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
+import { layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
@@ -180,6 +180,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     groupWideCache.set(k, w); return w;
   }
   let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
+  const walk = verticalWalker(() => p);
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
@@ -339,6 +340,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
+    walk.sync(c.selected);
     if (!p) return;
     if (p.mode === 'case' && same && !c.alone) { const r = rowByBook.get(c.selected); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
@@ -354,7 +356,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     rowByBook.clear();
     shown.clear();
   };
-  el._beside = (id, by) => (p ? beside(p, id, by) : null);
+  el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that

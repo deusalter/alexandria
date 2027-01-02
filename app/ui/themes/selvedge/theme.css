@@ -1218,6 +1218,8 @@ html[data-theme=selvedge] .page.book-sheet .bs-head {
 }
 html[data-theme=selvedge] .page.book-sheet .bs-margin {
   position: relative;
+  align-self: start;
+  max-height: calc(100% - 36 * var(--u));
   background: var(--sv-paper);
   border-left: 0;
   border-top: 4px solid var(--ink);
