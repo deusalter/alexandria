@@ -3,61 +3,68 @@
 # cannot restart and lock Alexandria.exe mid-update. Never touches an open
 # Alexandria window or any other program.
 param(
+  [string]$Cfg,
   [switch]$Once,
   [switch]$HasWindow
 )
 
-$cfgPath = Join-Path $PSScriptRoot 'guard-helpers.cfg'
+$cfgPath = if ($Cfg) { $Cfg } else { Join-Path $PSScriptRoot 'guard-helpers.cfg' }
 if (-not (Test-Path -LiteralPath $cfgPath)) { exit 1 }
 
-$cfg = @(Get-Content -LiteralPath $cfgPath -Encoding Unicode)
-if ($cfg.Count -lt 3) { exit 1 }
+$lines = @([System.IO.File]::ReadAllLines($cfgPath, [System.Text.Encoding]::Unicode))
+if ($lines.Count -lt 3) { exit 1 }
 
-$InstDir = [string]$cfg[0]
-$RunFlag = [string]$cfg[1]
+$InstDir = ([string]$lines[0]).Trim().TrimStart([char]0xFEFF)
+$RunFlag = ([string]$lines[1]).Trim()
 $SetupPid = 0
-[void][int]::TryParse([string]$cfg[2], [ref]$SetupPid)
+[void][int]::TryParse(([string]$lines[2]).Trim(), [ref]$SetupPid)
 
 if ([string]::IsNullOrWhiteSpace($InstDir)) { exit 1 }
 
 $prefix = $InstDir.TrimEnd('\') + '\'
 $marker = Join-Path $InstDir '.alexandria-updating'
-$oldExe = Join-Path $InstDir 'Alexandria.exe.old'
-$oldAsar = Join-Path $InstDir 'resources\app.asar.old'
-$searcher = New-Object System.Management.ManagementObjectSearcher(
-  "SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = 'Alexandria.exe' OR Name = 'Alexandria.exe.old'"
-)
+
+function Get-AlexProcesses {
+  @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'Alexandria.exe' OR Name = 'Alexandria.exe.old'" -ErrorAction Stop)
+}
 
 if ($HasWindow) {
   try {
-    foreach ($proc in $searcher.Get()) {
-      $exe = [string]$proc['ExecutablePath']
-      $CommandLine = [string]$proc['CommandLine']
-      if ($exe -and $exe.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not ($CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs')) {
+    foreach ($proc in (Get-AlexProcesses)) {
+      try {
+        $exe = [string]$proc.ExecutablePath
+        if (-not $exe) { $exe = [string]$proc.Path }
+        $CommandLine = [string]$proc.CommandLine
+        if (-not $exe -or -not $exe.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs') { continue }
+        if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+          $live = Get-Process -Id ([int]$proc.ProcessId) -ErrorAction SilentlyContinue
+          if (-not $live -or $live.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        }
         exit 0
+      } catch {
+        continue
       }
     }
-  } catch {}
-  exit 1
+    exit 2
+  } catch {
+    exit 1
+  }
 }
 
 function Stop-Helpers {
   try {
-    foreach ($proc in $searcher.Get()) {
-      $exe = [string]$proc['ExecutablePath']
-      $CommandLine = [string]$proc['CommandLine']
-      if ($exe -and $exe.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and $CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs') {
-        try {
-          Stop-Process -Id ([int]$proc['ProcessId']) -Force -ErrorAction SilentlyContinue
-        } catch {}
-      }
+    foreach ($proc in (Get-AlexProcesses)) {
+      try {
+        $exe = [string]$proc.ExecutablePath
+        if (-not $exe) { $exe = [string]$proc.Path }
+        $CommandLine = [string]$proc.CommandLine
+        if ($exe -and $exe.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and $CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs') {
+          Stop-Process -Id ([int]$proc.ProcessId) -Force -ErrorAction SilentlyContinue
+        }
+      } catch {}
     }
   } catch {}
-  foreach ($stale in @($oldExe, $oldAsar)) {
-    if (Test-Path -LiteralPath $stale) {
-      Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue
-    }
-  }
 }
 
 if ($Once) {

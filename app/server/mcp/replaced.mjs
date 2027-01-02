@@ -50,14 +50,17 @@ export function isUpdatingProgram(entry, {
   } catch {
     return false;
   }
-  const pid = Number.parseInt(text, 10);
-  if (Number.isInteger(pid) && pid > 0) return Boolean(isAlive(pid));
   try {
     const s = stat(marker);
-    return Math.abs(now() - s.mtimeMs) < UPDATING_MAX_AGE_MS;
+    if (!s || !Number.isFinite(s.mtimeMs) || Math.abs(now() - s.mtimeMs) >= UPDATING_MAX_AGE_MS) {
+      return false;
+    }
   } catch {
     return false;
   }
+  const pid = Number.parseInt(text, 10);
+  if (Number.isInteger(pid) && pid > 0) return Boolean(isAlive(pid));
+  return true;
 }
 
 /** entry: the script that runs. Gives a question to ask later: has the program been put anew since now? */

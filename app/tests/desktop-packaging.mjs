@@ -58,7 +58,10 @@ await runner.check('packaging: an update ends the agents\' helpers without a que
   const guardPs1 = await fsp.readFile(path.join(APP_DIR, 'desktop', 'guard-helpers.ps1'), 'utf8');
   const own = /!macro customCheckAppRunning([\s\S]*?)!macroend/.exec(nsh)?.[1] || '';
   assert.match(own, /stopHelpersInInstDir[\s\S]*startHelperGuard[\s\S]*!insertmacro _CHECK_APP_RUNNING/, 'the helper guard stops existing helpers and starts watching before the usual question about a window');
+  assert.match(own, /\$\{If\} \$0 == 2/, 'only skips _CHECK_APP_RUNNING when -HasWindow explicitly confirms no open GUI window');
+  assert.ok(!/Delete "\$INSTDIR\\Alexandria\.exe\.old"\s*\r?\n\s*Delete "\$INSTDIR\\resources\\app\.asar\.old"/.test(own), 'keeps parked .old files intact until customInstall verifies the new version');
   assert.match(guardPs1, /Stop-Process/);
+  assert.match(guardPs1, /exit 2/, '-HasWindow uses distinct exit code 2 for confirmed no-window');
   const pattern = /CommandLine -match '([^']+)'/.exec(guardPs1)[1];
   assert.match('"C:\\x\\Alexandria.exe" "C:\\x\\resources\\app.asar\\server\\mcp\\server.mjs" --external', new RegExp(pattern));
   assert.ok(!new RegExp(pattern).test('"C:\\x\\Alexandria.exe" --archive C:\\a'), 'never the app with its window');
@@ -66,9 +69,14 @@ await runner.check('packaging: an update ends the agents\' helpers without a que
   assert.match(verifyMacro, /GetDllVersion "\$EXEPATH"/);
   assert.match(verifyMacro, /GetDllVersion "\$INSTDIR\\Alexandria\.exe"/);
   assert.match(verifyMacro, /CopyFiles \/SILENT "\$PLUGINSDIR\\7z-out\\\*" "\$INSTDIR"/);
-  assert.match(verifyMacro, /SetErrorLevel 1[\s\S]*Quit/);
+  assert.match(verifyMacro, /CopyFiles \/SILENT "\$PLUGINSDIR\\7z-out\\Alexandria\.exe" "\$INSTDIR\\Alexandria\.exe"/);
+  assert.ok(!/\bQuit\b/.test(verifyMacro), 'verifyInstalledExe must not Quit before the uninstaller, Installed Apps entry, and Start menu shortcuts are written');
+  assert.ok(!/\$\{OrIfNot\} \$\{FileExists\} "\$PLUGINSDIR\\7z-out\\Alexandria\.exe"/.test(verifyMacro), 'must not fail when an unrelated held file triggered fallback extraction and Alexandria.exe already matches');
   assert.match(nsh, /!macro customFiles_x64[\s\S]*!insertmacro verifyInstalledExe/);
-  assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro stopHelperGuard/);
+  const customInstallMacro = /!macro customInstall([\s\S]*?)!macroend/.exec(nsh)?.[1] || '';
+  assert.match(customInstallMacro, /!insertmacro stopHelperGuard/);
+  assert.match(customInstallMacro, /DisplayVersion.*\$R2\.\$R3\.\$R4/, 'records the actual on-disk exe version if Alexandria.exe could not be updated');
+  assert.match(customInstallMacro, /SetErrorLevel 1[\s\S]*Quit/);
 
   const { isUpdatingProgram, replacedProgram } = await import('../server/mcp/replaced.mjs');
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'alx-replaced-'));
@@ -81,8 +89,9 @@ await runner.check('packaging: an update ends the agents\' helpers without a que
   assert.equal(replaced(), false);
   assert.equal(isUpdatingProgram(entry), false, 'no marker: helper runs normally');
   await fsp.writeFile(marker, String(process.pid));
-  assert.equal(isUpdatingProgram(entry), true, 'live setup pid in marker: helper exits quietly');
+  assert.equal(isUpdatingProgram(entry), true, 'live setup pid in fresh marker: helper exits quietly');
   assert.equal(isUpdatingProgram(entry, { isAlive: () => false }), false, 'dead setup pid in stale marker: helper runs normally');
+  assert.equal(isUpdatingProgram(entry, { now: () => Date.now() + 20 * 60 * 1000 }), false, 'old marker (>15 min) with reused live pid: helper runs normally');
   await fsp.rm(marker);
   assert.equal(isUpdatingProgram(entry), false, 'marker removed after setup: helper comes back');
   assert.equal(isUpdatingProgram(path.join(APP_DIR, 'server', 'mcp', 'server.mjs')), false, 'from the source nothing is blocked');
