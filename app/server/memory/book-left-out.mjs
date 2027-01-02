@@ -102,7 +102,7 @@ export async function bookAllowance(archiveDir, workId) {
     if (kind === 'plan' && refs.has('kind:plan')) return 'kind:plan';
     if (kind === 'story' && refs.has('kind:story')) return 'kind:story';
     if (kind === 'question' && refs.has('kind:earlier-questions')) return 'kind:earlier-questions';
-    const base = ref.includes(':') && !ref.startsWith('note:') && !ref.startsWith('kind:')
+    const base = (ref.includes(':') || ref.includes('#')) && !ref.startsWith('note:') && !ref.startsWith('kind:')
       ? ref.split(/[:#]/)[0]
       : '';
     if (base && refs.has(base)) return base;

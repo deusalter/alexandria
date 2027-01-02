@@ -423,7 +423,7 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   equal(focusedTab.selected, 'true', 'Focused part tab is selected');
   ok(focusedTab.text.includes('Part I · Ebb'), 'Focus stayed on Part I tab');
 
-  // 2. Double-pressing + New chapter adds only ONE chapter, even when the PUT is delayed
+  // 2. Double-pressing + New chapter adds only ONE chapter, whether the PUT is delayed or fast
   let putCount = 0;
   await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
     if (route.request().method() === 'PUT') {
@@ -437,8 +437,24 @@ await check('dashboard: status without Step back omits "null", Enter on a part t
   await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 2);
   await p.waitForTimeout(300);
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
-  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT');
-  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter');
+  equal(putCount, 1, 'double-pressing + New chapter sends only one PUT when delayed');
+  equal(a.meta().chapters.length, 3, 'double-pressing + New chapter adds only one chapter when delayed');
+
+  // 2b. Fast un-delayed double-press also adds only ONE chapter
+  await p.waitForTimeout(200);
+  let fastPutCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+    if (route.request().method() === 'PUT') fastPutCount++;
+    await route.continue();
+  });
+  await p.locator('.tb-add-chapter').click();
+  await p.waitForTimeout(50);
+  await p.locator('.tb-add-chapter').click();
+  await p.waitForFunction(() => document.querySelectorAll('.tb-sheet').length >= 3);
+  await p.waitForTimeout(500);
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  equal(fastPutCount, 1, 'fast double-press on + New chapter sends only one PUT');
+  equal(a.meta().chapters.length, 4, 'fast double-press on + New chapter adds only one chapter');
 
   // 3. Status message without Step back never appends the literal word "null"
   await p.route(`**/api/manuscripts/${t.MS}/draft`, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full.' }) }) : route.continue()));
