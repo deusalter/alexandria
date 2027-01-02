@@ -1529,7 +1529,7 @@ html[data-nav="left"] body > #stamp.stamp-floating {
   box-shadow: 0 calc(4 * var(--u)) calc(18 * var(--u)) color-mix(in srgb, #000 14%, transparent);
 }
 /* Keep the floating stamp clear of right-hand panes and top-right close buttons. */
-html[data-nav="left"] body:where(:has(.desk-days:not([hidden]), .people-page:not([hidden]), .type-sheet:not([hidden]))) > #stamp.stamp-floating {
+html[data-nav="left"] body:where(:has(.people-page:not([hidden]), .type-sheet:not([hidden]))) > #stamp.stamp-floating {
   right: calc(var(--s-4) + var(--control-h, 36px) + var(--s-2));
 }
 html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {

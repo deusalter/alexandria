@@ -266,6 +266,9 @@ function scheduleWarm(it, msId, shell) {
 }
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
+  // Days and Versions were two pages once: their addresses lead to History.
+  const was = /^([^/]+)\/(?:days|versions)$/.exec(String(route.arg || ''));
+  if (was) { shell.replace('#studio/' + was[1] + '/history'); route = state.route; }
   const wantProjects = isProjectsRoute(route);
   const wantFolder = isFolderRoute(route);
   const wantTable = isTableRoute(route);
