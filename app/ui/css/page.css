@@ -149,7 +149,9 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-.book .gloss.folded > :not(.gq, .who, .gx) { display: none; }
+.gloss > .gloss-state { display: none; }
+.book .gloss.folded > :not(.gq, .who, .gx, .gloss-state) { display: none; }
+.book .gloss.folded > .gloss-state { display: block; margin-top: 2px; font-size: var(--t-1); text-transform: none; letter-spacing: normal; opacity: .78; }
 .book .gloss.folded:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
 .book .gloss.folded:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
 .book .gloss.folded > .gq { margin: 0 0 2px; }
@@ -535,7 +537,8 @@ html[data-theme] .reading-host .selbar, html[data-theme] .reading-host .selbar b
 .sel-more[aria-expanded=true]::before { transform: rotate(-135deg); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
-.folded-left .margin > .gloss > :not(.gq, .who, .gx) { display: none; }
+.folded-left .margin > .gloss > :not(.gq, .who, .gx, .gloss-state) { display: none; }
+.folded-left .margin > .gloss > .gloss-state { display: block; margin-top: 2px; font-size: var(--t-1); text-transform: none; letter-spacing: normal; opacity: .78; }
 .folded-left .margin > .gloss:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
 .folded-left .margin > .gloss:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
 .folded-left .margin > .gloss > .gq { margin: 0 0 2px; }

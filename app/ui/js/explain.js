@@ -15,7 +15,7 @@ import { go } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
+import { addressedAgent, agentListNow, fetchAgents, isAgentSignedOut, knownAgentList, pickAgent, readyAgents, signedOutNotice, toAgentsSettings, unresolvedHandleNotice, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
 import { rangeOf, wordsIn } from '../reader/offsets.js';
 
@@ -92,11 +92,6 @@ const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
-
-function usualAgent(have) {
-  const last = store.get('lastAgent', null);
-  return have.includes(last) ? last : have[0] || null;
-}
 
 const highlight = typeof Highlight === 'function' ? new Highlight() : null;
 if (highlight) CSS.highlights.set('explain-passage', highlight);
@@ -335,7 +330,13 @@ export function openExplain(opts = {}) {
     footEl: null,
     headEl: null,
     followInput: null,
+    followNoticeEl: null,
+    followNotice: null,
+    signedOutAgent: null,
+    allowOnce: null,
+    resolvingFollow: false,
     noAgent: false,
+    signedInReady: null,
     removed: false,
     passage() {
       if (session.wholePage) return null;
@@ -496,17 +497,34 @@ export function openExplain(opts = {}) {
     const nodes = [];
 
     if (session.noAgent) {
-      nodes.push(
-        h(
-          'p',
-          { class: 'ex-none' },
-          'No agent chosen. ',
-          h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
-        ),
-      );
+      if (session.signedInReady) {
+        const readyId = session.signedInReady;
+        nodes.push(h('p', { class: 'ex-none' },
+          `${agentName(readyId)} is signed in. `,
+          h('button', {
+            type: 'button',
+            class: 'mbt ex-retry-signin',
+            onclick: () => {
+              session.noAgent = false;
+              session.signedInReady = null;
+              session.agent = readyId;
+              sendDepth('brief');
+            },
+          }, 'Explain'),
+        ));
+      } else {
+        nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }), agentListNow(), {
+          onAskAnyway: (id) => {
+            session.noAgent = false;
+            session.signedInReady = null;
+            session.agent = id;
+            sendDepth('brief');
+          },
+        })));
+      }
       preserveAnswerScroll(session.bodyEl, () => {
-      session.bodyEl.replaceChildren(...nodes);
-    });
+        session.bodyEl.replaceChildren(...nodes);
+      });
       place();
       return;
     }
@@ -529,7 +547,7 @@ export function openExplain(opts = {}) {
       if (t.text) {
         renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
-        wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
+        wrap.append(h('span', { class: 'dl-wait ans-pulse', role: 'status' }, session.wholePage ? 'Reads this page' : 'Reads this passage'));
       }
       if (t.status === 'failed') {
         const acts = [];
@@ -585,7 +603,7 @@ export function openExplain(opts = {}) {
             }, 'Put back'));
           } else {
             acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
-            const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
+            const others = readyAgents(agentListNow() || []).filter((id) => id !== t.by);
             for (const otherId of others) {
               acts.push(h('button', {
                 type: 'button',
@@ -604,7 +622,7 @@ export function openExplain(opts = {}) {
           h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No explanation came.', t.at)),
           acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
-      } else if (t.status === 'stopped' && !t.text && !running()) {
+      } else if (t.status === 'stopped' && !running()) {
         wrap.append(
           h('p', { class: 'ex-err' }, 'Stopped.'),
           h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'),
@@ -666,17 +684,97 @@ export function openExplain(opts = {}) {
             'Ask again',
           );
 
-      const submitFollow = () => {
-        const q = session.followInput.value.trim();
+      const updateFollowNotice = () => {
+        if (!session.followNoticeEl) return;
+        const n = session.followNotice;
+        if (!n) {
+          session.followNoticeEl.replaceChildren();
+          session.followNoticeEl.hidden = true;
+        } else {
+          session.followNoticeEl.replaceChildren(typeof n === 'string' ? n : n);
+          session.followNoticeEl.hidden = false;
+        }
+        place();
+      };
+
+      const showFollowSignedOut = (id) => {
+        session.signedOutAgent = id;
+        session.followNotice = signedOutNotice(id, {
+          onLeave: () => close({ reason: 'nav' }),
+          onAskAnyway: (chosenId) => {
+            session.allowOnce = chosenId;
+            session.signedOutAgent = null;
+            session.followNotice = null;
+            updateFollowNotice();
+            submitFollow();
+          },
+        });
+        updateFollowNotice();
+      };
+
+      const submitFollow = async () => {
+        const raw = session.followInput.value.trim();
+        if (!raw) {
+          session.followInput.focus();
+          return;
+        }
+        if (running() || session.resolvingFollow) return;
+        let list = agentListNow();
+        if (!list) {
+          session.resolvingFollow = true;
+          try { list = await fetchAgents(); } catch { list = null; }
+          session.resolvingFollow = false;
+          if (session.closed || running()) return;
+          if (session.followInput && session.followInput.value.trim() !== raw) return;
+        }
+        const allow = session.allowOnce;
+        const addr = addressedAgent(raw, list);
+        if (addr.signedOut && addr.agent !== allow) {
+          showFollowSignedOut(addr.agent);
+          session.followInput?.focus({ preventScroll: true });
+          return;
+        }
+        if (addr.unresolved) {
+          session.signedOutAgent = null;
+          session.followNotice = unresolvedHandleNotice(addr);
+          updateFollowNotice();
+          session.followInput?.focus({ preventScroll: true });
+          return;
+        }
+        const q = addr.text;
         if (!q) {
           session.followInput.focus();
           return;
         }
-        if (running()) return;
+        const targetAgent = addr.agent || session.agent;
+        if (list && isAgentSignedOut(targetAgent, list) && targetAgent !== allow) {
+          showFollowSignedOut(targetAgent);
+          session.followInput?.focus({ preventScroll: true });
+          return;
+        }
+        session.allowOnce = null;
+        session.signedOutAgent = null;
+        session.followNotice = null;
+        updateFollowNotice();
+        if (addr.agent) {
+          session.agent = addr.agent;
+          if (list && !isAgentSignedOut(addr.agent, list)) store.set('lastAgent', addr.agent);
+        }
         session.followInput.value = '';
         setDraft(session.id, '');
         sendDepth('followup', q);
       };
+
+      if (!session.followNoticeEl) {
+        session.followNoticeEl = h('p', { class: 'ex-err ex-follow-notice', role: 'alert', hidden: true });
+      }
+      if (session.followNotice) {
+        session.followNoticeEl.replaceChildren(typeof session.followNotice === 'string' ? session.followNotice : session.followNotice);
+        session.followNoticeEl.hidden = false;
+      } else {
+        session.followNoticeEl.replaceChildren();
+        session.followNoticeEl.hidden = true;
+      }
 
       if (!session.followInput) {
         session.followInput = h('input', {
@@ -685,7 +783,22 @@ export function openExplain(opts = {}) {
           placeholder: isNarrowMargin() ? 'Ask more' : 'Ask a follow-up…',
           'aria-label': 'Follow-up question',
           autocomplete: 'off',
-          oninput: () => setDraft(session.id, session.followInput.value),
+          oninput: () => {
+            setDraft(session.id, session.followInput.value);
+            const listNow = agentListNow();
+            const addr = listNow ? addressedAgent(session.followInput.value, listNow) : { agent: null, signedOut: false, unresolved: false };
+            if (addr.signedOut && addr.agent !== session.allowOnce) {
+              showFollowSignedOut(addr.agent);
+            } else if (addr.unresolved) {
+              session.signedOutAgent = null;
+              session.followNotice = unresolvedHandleNotice(addr);
+              updateFollowNotice();
+            } else if (session.signedOutAgent || session.followNotice) {
+              session.signedOutAgent = null;
+              session.followNotice = null;
+              updateFollowNotice();
+            }
+          },
           onkeydown: (e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
@@ -737,6 +850,7 @@ export function openExplain(opts = {}) {
         },
       }, last.kept ? 'Kept' : 'Keep as note');
       rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, followForm));
+      rows.push(session.followNoticeEl);
     } else if (!busy && (session.id || session.turns.some((t) => t.status === 'failed' || t.status === 'stopped'))) {
       rows.push(h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove')));
     }
@@ -1081,9 +1195,41 @@ export function openExplain(opts = {}) {
     }, { keepAcrossPlaces: true });
   }
 
+  const onFocusNoAgent = async () => {
+    if (session.closed) return;
+    if (session.noAgent && !session.signedInReady) {
+      const list = await fetchAgents({ force: true }).catch(() => null);
+      if (session.closed || !session.noAgent || !list) return;
+      const chosen = pickAgent(usableAgents(list), list);
+      if (chosen) {
+        session.signedInReady = chosen;
+        renderHead();
+        renderBody();
+        renderFoot();
+      }
+      return;
+    }
+    if (session.signedOutAgent && session.followInput) {
+      const list = await fetchAgents({ force: true }).catch(() => null);
+      if (session.closed || !session.signedOutAgent || !list) return;
+      const addr = addressedAgent(session.followInput.value, list);
+      if (!addr.signedOut && !isAgentSignedOut(addr.agent || session.agent, list)) {
+        session.signedOutAgent = null;
+        session.followNotice = null;
+        if (session.followNoticeEl) {
+          session.followNoticeEl.replaceChildren();
+          session.followNoticeEl.hidden = true;
+        }
+        place();
+      }
+    }
+  };
+  addEventListener('focus', onFocusNoAgent);
+
   let handle = null;
   function close({ reason = 'close', outside = false, silent = false, event = null } = {}) {
     if (session.closed) return;
+    removeEventListener('focus', onFocusNoAgent);
     if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
     if (active === handle) active = null;
@@ -1330,11 +1476,11 @@ export function openExplain(opts = {}) {
     return active;
   }
 
-  // Pick the user's chosen agent and start streaming immediately (no typing required!).
+  // Pick a signed-in agent (last used if signed in, else another) and start streaming immediately.
   const startWithAgents = (list) => {
     if (session.closed) return;
     const have = usableAgents(list || []);
-    const chosen = usualAgent(have);
+    const chosen = pickAgent(have, list || []);
     if (!chosen) {
       session.noAgent = true;
       renderHead();

@@ -13,7 +13,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt } from '../no-agent.js';
-import { fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
+import { SIGN_IN_CMD, fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { navMode, setNavMode } from '../rail.js';
@@ -689,7 +689,8 @@ function agents(host) {
       if (a.installed === true) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed && !probeFailed ? 'Installed' : ''])[0];
         const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
-        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
+        const signInNote = a.signedIn === false && (SIGN_IN_CMD[id] ? `Not signed in — run "${SIGN_IN_CMD[id]}" in a terminal to sign in` : 'Not signed in');
+        const notes = [todayText, isNew && 'New', signInNote, a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
         said.classList.toggle('has-usage', Boolean(todayText));
         said.textContent = todayText ? (ver ? `${notes} · ${ver}` : notes) : notes ? (ver ? `${ver}. ${notes}` : notes) : ver;
         const label = onNow ? 'Using' : isNew ? 'Add' : 'Use';
