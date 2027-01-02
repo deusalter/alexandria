@@ -499,7 +499,8 @@ async function run() {
     };
     const agentThat = ({ search = SEARCH, words = 'Writing is not a remedy', quote = PHAEDRUS_QUOTE, relation = 'contradicts', fit = 95, sentence = 'What I have put on paper' } = {}) => {
       const prompts = [];
-      const runner = async ({ prompt }) => {
+      const runner = async ({ prompt, agent, model }) => {
+        if (agent === 'claude') assert.equal(model, 'haiku');
         prompts.push(prompt);
         return isSearch(prompt) ? search : JSON.stringify({ choice: words && numberOf(prompt, words), relation, fit, quote, sentence });
       };
@@ -552,8 +553,15 @@ async function run() {
       assert.equal((await day()).whileWriting.usedToday, 2);
       await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 3 } });
       assert.equal((await day()).whileWriting.allowed, true, 'Changing the number is no answer to the question');
-      assert.equal((await ask(a, { date })).agentSkippedReason, 'ceiling', 'One call left is not enough for a paragraph');
+      assert.equal((await ask(a, { date })).agentSkippedReason, 'ceiling', 'One call left cannot cover search and choice');
       assert.equal(a.prompts.length, 2);
+      const direct = agentThat({ words: null });
+      const paragraph = 'In foggy channels, pilots can read the gravel and mud with depth lines. Why did harbor crews prefer tallow?';
+      await ask(direct, { paragraph, date });
+      assert.equal((await day()).whileWriting.remainingToday, 0);
+      assert.equal(direct.prompts.length, 1);
+      assert.equal(isSearch(direct.prompts[0]), false);
+      assert.match(direct.prompts[0], /Harbor pilots trusted/);
       for (const bad of [{ allowed: 'yes' }, { allowed: null }, { ceiling: 0 }, { ceiling: 2.5 }, null]) {
         await assert.rejects(updateDiscoverySettings(tmpArch, { whileWriting: bad }), { statusCode: 400 });
       }

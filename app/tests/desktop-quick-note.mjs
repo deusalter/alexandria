@@ -1,3 +1,4 @@
+import { openDaybook } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -183,6 +184,9 @@ try {
       const archiveDir = path.join(tempRoot, 'qn-archive');
       const udDir = path.join(tempRoot, 'qn-ud');
       await ensureArchiveLayout(archiveDir);
+      const ordinary = path.join(archiveDir, 'memory', 'notes', 'Harbour.md');
+      await fsp.mkdir(path.dirname(ordinary), { recursive: true });
+      await fsp.writeFile(ordinary, '# Harbour\n\nA boat at anchor.\n');
 
       const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
       delete env.ELECTRON_RUN_AS_NODE;
@@ -241,7 +245,7 @@ try {
         assert.equal(cfgOff.quickNote.enabled, false);
 
         // 1b. Open Notes -> Daybook so we verify live daybook updates without reload.
-        await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
+        await openDaybook(mainPage);
         await mainPage.waitForFunction(
           () => Boolean(document.querySelector('.db')),
           null,
@@ -323,6 +327,10 @@ try {
         const afterSpaces = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
         assert.equal(afterSpaces.length, 2, 'Whitespace-only quick note must not create a file');
 
+        // Keep an ordinary note open while the next slip is written.
+        await mainPage.evaluate(() => { window.location.hash = '#human-memory/n/Harbour.md'; });
+        await mainPage.locator('#main').getByText('A boat at anchor.', { exact: true }).first().waitFor();
+
         // 3b. Closing a long slip with Alt+F4 and calling it back keeps its height.
         const slipHeight = () => appInst.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('quick-note')).getBounds().height);
@@ -369,6 +377,11 @@ try {
         );
         const prefixAll = (await Promise.all(filesAfterPrefixEdit.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
         assert.ok(prefixAll.includes('Inserted beginning, original ending.'), 'Updated prefix text must be saved on disk');
+
+        assert.ok(await mainPage.locator('#main').getByText('A boat at anchor.', { exact: true }).first().isVisible());
+        assert.equal(await fsp.readFile(ordinary, 'utf8'), '# Harbour\n\nA boat at anchor.\n');
+        await openDaybook(mainPage);
+        await mainPage.waitForFunction(() => document.querySelector('.db')?.innerText.includes('Inserted beginning, original ending.'));
 
         // 3b3. Other words put in their place during a slow save are another note: both are kept.
         let releaseOther;

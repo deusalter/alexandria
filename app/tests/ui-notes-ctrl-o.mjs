@@ -86,13 +86,19 @@ try {
     must(hash.startsWith('#studio/ms-harbour'), 'Studio navigated away: ' + hash);
   });
 
-  await runner.check('column Find searches inside the current folder first with one press for all notes, and strips table dashes', async () => {
+  await runner.check('column Find searches all notes, with one press only the folder you are in, and strips table dashes', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/` + encodeURIComponent('Novel/Characters'));
     await page.waitForSelector('.nc-find');
     await page.locator('.nc-find').fill('beacon');
     await page.waitForSelector('.nc-scope');
     await page.waitForSelector('.nc-hit');
+    const everywhere = await page.locator('.nc-hit .nc-t').allInnerTexts();
+    must(everywhere.includes('Clara') && everywhere.includes('Optics') && everywhere.includes('Old Beacon'), 'Find left out notes of other folders: ' + JSON.stringify(everywhere));
+    must((await page.textContent('.nc-scope span')).trim() === 'All notes', 'Find does not say that it looked everywhere');
 
+    // One press narrows to the folder you are in
+    await page.locator('.nc-scope button').click();
+    await page.waitForFunction(() => document.querySelector('.nc-scope span')?.textContent === 'In Characters');
     const scoped = await page.evaluate(() => ({
       scopeText: document.querySelector('.nc-scope span')?.textContent,
       btnText: document.querySelector('.nc-scope button')?.textContent,
@@ -105,7 +111,7 @@ try {
     must(!scoped.titles.includes('Optics') && !scoped.titles.includes('Old Beacon'), 'leaked notes outside folder: ' + JSON.stringify(scoped.titles));
     must(!/---/.test(scoped.text), 'table separator dashes leaked into search snippets: ' + scoped.text);
 
-    // One press on All notes expands to all folders, and clicking a hit in another folder keeps All notes active
+    // One press on All notes goes back to all folders, and clicking a hit in another folder keeps All notes active
     await page.locator('.nc-scope button').click();
     await waitForCondition(async () => {
       const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();

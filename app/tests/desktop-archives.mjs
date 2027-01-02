@@ -1,3 +1,4 @@
+import { openDaybook } from './helpers/daybook.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -490,7 +491,7 @@ try {
         );
 
         // 3. Write on today while it cannot be saved and try switching -> Stay cancels switch and preserves text!
-        await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
+        await openDaybook(mainPage);
         const memBody = mainPage.locator('.today .db-write');
         await memBody.waitFor({ state: 'visible', timeout: 20000 });
         await mainPage.route('**/api/memory', (r) => r.abort());

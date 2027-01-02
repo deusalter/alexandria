@@ -164,16 +164,50 @@ try {
   const drawn = (n) => page.waitForSelector(`.original .orig-page[data-page="${n}"]`);
   const words = '.book[data-text="' + textImp.texts[0] + '"]', scroll = () => page.evaluate(() => { const r = document.querySelector('.page-run'); return [r.scrollWidth <= r.clientWidth, Math.round(r.getBoundingClientRect().right), Math.round(document.querySelector('.original').getBoundingClientRect().left)]; });
 
-  await runner.check('a PDF with its words: each printed page is numbered at the line where it begins, and O brings that page beside them', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${textImp.texts[0]}`); await page.waitForSelector(words + ' .leaf-no');
-    equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
-    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.replaceAll('\u00ad', '').includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
+  const togglePrintPages = async (want) => {
+    await page.keyboard.press('y');
+    const btn = page.locator('.type-line [data-k="printPages"]');
+    await btn.waitFor();
+    if ((await btn.getAttribute('aria-pressed')) !== String(want)) await btn.click();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.type-line', { state: 'hidden' });
+  };
+
+  await runner.check('a PDF with its words: printed page labels stay hidden until Print pages is on, toggle without jumping, and O opens the printed page either way', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${textImp.texts[0]}`); await page.waitForSelector(words + ' .blk');
+    // By default (Print pages off): .leaf-no takes zero room in scrolled & turned pages, and foot shows whole-book page count.
+    const hiddenLeaves = () => page.evaluate(() => [...document.querySelectorAll('.leaf-no')].every((el) => {
+      const r = el.getBoundingClientRect();
+      return getComputedStyle(el).display === 'none' && r.width === 0 && r.height === 0;
+    }));
+    ok(await hiddenLeaves(), 'printed page labels hidden by default in scrolled mode');
+    ok(/^[\d,]+ of ~?[\d,]+$/.test(await page.textContent('.read-n')), 'foot shows whole-book page number by default');
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned');
+    ok(await hiddenLeaves(), 'printed page labels hidden by default on turned pages');
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: false })); await page.waitForSelector('.book:not(.turned)');
+
+    // Original button and O still open the exact printed page you are on even with Print pages off.
     ok(await page.isHidden('.original'), 'closed at first');
-    const seen = () => page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="1"]').getBoundingClientRect(), c = document.querySelector('.book .column').getBoundingClientRect(); return p.width > 0 && p.left >= c.left - 1 && p.right <= c.right + 1; });
-    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned .leaf-no'); ok(await seen(), 'cut off on a turned page'); await page.evaluate(() => AX.state.page.flow.setType({ turned: false })); await page.waitForSelector('.book:not(.turned) .leaf-no');
     await page.keyboard.press('o'); await drawn(1);
     const size = await page.locator('.orig-page').evaluate((c) => [c.width, c.height]); ok(size[0] > 300 && size[1] > size[0], 'too small to read: ' + size);
     const [fits, right, left] = await scroll(); ok(fits && right <= left, 'the page covers words: ' + [fits, right, left]);
+    await page.click('.orig-close'); ok(await page.isHidden('.original'), 'closed');
+
+    // Turning Print pages on shows p. 1 / p. 2 without jumping the text; turning it off hides them again without jumping.
+    const firstWordY = () => page.evaluate(() => Math.round(document.querySelector('.book .blk')?.getBoundingClientRect().top || 0));
+    const yBefore = await firstWordY();
+    await togglePrintPages(true);
+    await page.waitForSelector(words + ' .leaf-no');
+    equal(Math.abs((await firstWordY()) - yBefore) <= 1, true, 'toggling Print pages on does not jump scrolled text');
+    equal(await page.locator('.leaf-no').allTextContents(), ['p.\u00a01', 'p.\u00a02'], 'pages named');
+    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.replaceAll('\u00ad', '').includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
+    const seen = () => page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="1"]').getBoundingClientRect(), c = document.querySelector('.book .column').getBoundingClientRect(); return p.width > 0 && p.left >= c.left - 1 && p.right <= c.right + 1; });
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned .leaf-no'); ok(await seen(), 'cut off on a turned page');
+    await togglePrintPages(false);
+    ok(await hiddenLeaves(), 'toggling Print pages off hides labels on turned pages');
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: false })); await page.waitForSelector('.book:not(.turned)');
+    equal(Math.abs((await firstWordY()) - yBefore) <= 1, true, 'scrolled text stays put with Print pages off again');
+    await page.keyboard.press('o'); await drawn(1);
     const src = `${srv.baseUrl}/api/works/${encodeURIComponent(textImp.work.id)}/source`;
     equal([(await fetch(src, { headers: srv.headers })).status, (await fetch(src, { headers: { ...srv.headers, Range: 'bytes=0-15' } })).status], [200, 206], 'the file itself');
   });
@@ -196,7 +230,9 @@ try {
     await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForFunction(() => document.querySelector('.reading-host.beside.turning .book.turned')); const [, right, left] = await scroll(); const colBox = await page.locator('.book.turned .column').evaluate((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; }); ok(colBox[0] >= 0 && colBox[1] <= left && right <= left, 'turned pages stand cleanly beside original: ' + [colBox, right, left]);
     await page.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     await page.click('.orig-close'); ok(await page.isHidden('.original'), 'closed'); ok(await page.evaluate(() => document.activeElement.closest('.read-foot button, .column')), 'the keyboard is back at the page');
+    await togglePrintPages(true);
     await page.click('.leaf-no[data-leaf="1"]'); await drawn(1); await page.focus('.orig-stage'); await page.keyboard.press('Escape'); ok(await page.isHidden('.original'), 'Esc closes it');
+    await togglePrintPages(false);
   });
 
   await runner.check('it is open again when you come back to the book, and takes the window when there is no room for both', async () => {
@@ -213,14 +249,15 @@ try {
     await page.keyboard.press('Control+f'); ok(await page.isHidden('.page-panel'), 'there are no words to find');
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
-    await page.evaluate((id) => window.AX.go('#library/' + id), scannedImp.work.id); const again = page.locator('.lib-go .primary'); await again.waitFor(); equal(await again.innerText(), 'Read again', 'at its last page'); await again.click(); await drawn(1); await page.keyboard.press('ArrowRight'); await drawn(2);
+    await page.evaluate((id) => window.AX.go('#library/' + id), scannedImp.work.id); const bookEl = page.locator('#book-' + scannedImp.work.id); await bookEl.waitFor(); equal(await page.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), scannedImp.work.id), 'Read again', 'at its last page'); await bookEl.click(); await drawn(1); await page.keyboard.press('ArrowRight'); await drawn(2);
   });
 
   await runner.check('a table stands as one, a line of a cell stays a line, and the page it begins is named at the words after it', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html#reader/${tableImp.texts[0]}`); await page.waitForSelector('.book .table');
     equal(await page.locator('.book .table th').allInnerTexts(), ['Name', 'Boats', 'Remarks'], 'its head');
     equal(await page.locator('.book .table tbody tr').first().locator('td').allInnerTexts(), ['Aber', '12', 'Open\nHas a bridge'], 'a row');
-    equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
+    await togglePrintPages(true);
+    equal(await page.locator('.leaf-no').allTextContents(), ['p.\u00a01', 'p.\u00a02'], 'pages named');
   });
 
   await runner.check('a drawing stands over its caption as it was printed, says its words, and opens the page it is from', async () => {

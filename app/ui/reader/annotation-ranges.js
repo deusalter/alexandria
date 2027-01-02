@@ -40,6 +40,6 @@ export function ranges(a) {
 
 // The page and the archive keep one note. Only the typesetter needs a mark in each block.
 export function marksByBlock(marks) {
-  const all = (marks || []).flatMap(m => m.further ? [m, ...m.further.map(p => ({ ...p, id: m.id, note: m.note, kind: m.kind }))] : [m]);
+  const all = (marks || []).flatMap(m => m.further ? [m, ...m.further.map(p => ({ ...p, id: m.id, note: m.note, kind: m.kind, cont: true }))] : [m]);
   return Map.groupBy(all, m => m.target || m.block);
 }

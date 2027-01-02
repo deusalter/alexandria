@@ -23,6 +23,7 @@ import {
   untilKept,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { cleanClientKey, lookupClientKey, rememberClientKey } from './idempotency.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
 import { chapterNameBeside, fileOwners, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
@@ -1188,8 +1189,38 @@ export async function createMemoryEntry(archiveDir, body) {
   const links = Array.isArray(body.links) ? body.links.map(String) : [];
   const motifs = Array.isArray(body.motifs) ? body.motifs.map(String) : [];
 
+  const cKey = cleanClientKey(body.clientKey);
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
+    if (cKey) {
+      const prev = lookupClientKey(archiveDir, 'memory', cKey);
+      if (prev?.filePath) {
+        const prevRaw = await fs.readFile(prev.filePath, 'utf8').catch(() => null);
+        if (prevRaw !== null) {
+          const sep = prevRaw.indexOf('\n---\n');
+          const fm = sep >= 0 ? prevRaw.slice(0, sep + 5) + '\n' : '';
+          const curBody = sep >= 0 ? prevRaw.slice(sep + 5).replace(/^\r?\n/, '') : prevRaw;
+          const nextBody = body.body && body.body.length >= curBody.length ? body.body : curBody;
+          if (nextBody !== curBody) {
+            await atomicWriteFile(prev.filePath, fm + nextBody, 'utf8');
+          }
+          return {
+            entry: {
+              id: prev.id,
+              date: prev.date,
+              kind: prev.kind,
+              title: prev.title,
+              text: splitParagraphs(nextBody),
+              source: prev.filename,
+              voice: 'human',
+              links,
+              motifs,
+              words: wordCount(nextBody),
+            },
+          };
+        }
+      }
+    }
     const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
     const slug = slugify(given(title), 'entry');
@@ -1238,6 +1269,7 @@ export async function createMemoryEntry(archiveDir, body) {
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
+    if (cKey) rememberClientKey(archiveDir, 'memory', cKey, { id, date, title, kind, filename, filePath });
 
     const paragraphs = splitParagraphs(body.body);
     const words = wordCount(body.body);

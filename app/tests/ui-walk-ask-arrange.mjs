@@ -15,6 +15,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -140,8 +141,8 @@ try {
         { timeout: 6000 }
       );
 
-      // Go to (G) offers Last answer and opens it
-      await pressShortcut(page, 'g', { waitGuard: true });
+      // Search offers Last answer. G in the Reader goes to a page.
+      await page.keyboard.press('Control+k');
       await page.waitForSelector('#finder:not([hidden]) .fi-hit', { timeout: 5000 });
       const gotoText = await page.locator('#finder').innerText();
       if (!/Last answer/i.test(gotoText)) {
@@ -171,7 +172,7 @@ try {
     }));
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
@@ -207,7 +208,7 @@ try {
     }));
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain this line.');
@@ -239,7 +240,7 @@ try {
     });
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain the whole chapter.');
@@ -309,7 +310,7 @@ try {
 
       const beforeLeading = await page.evaluate(() => document.documentElement.style.getPropertyValue('--leading'));
 
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
       const askInput = page.locator('.dl-line');

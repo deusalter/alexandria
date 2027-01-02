@@ -48,45 +48,64 @@ export function moveIn(P) {
     underWay();
   }
 }
-/** Esc: one step back. A copy goes on until you stop it. */
-export function backOut() {
-  if (S && S.run) return;
+/** In-page step back (or hold while copying); returns false when Escape should leave #human-memory/movein. */
+export function closeOne() {
+  if (S && S.run) return true;
   if (S?.in && !S.report) {
     S.hand = idOf(S.in); // the one you were in
     S.in = up(S.in);
-    return redraw();
+    redraw();
+    return true;
   }
   if (S && S.folders && !S.report) {
     S = { path: S.path };
     redraw();
-  } else {
-    S = null;
-    go(HOME);
+    return true;
   }
+  S = null;
+  return false;
+}
+
+/** Esc: one step back. A copy goes on until you stop it. */
+export function backOut() {
+  if (!closeOne()) go(HOME);
 }
 
 // ---------- where it is ----------
-const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 function where(page) {
   const at = S;
+  const hasChooser = typeof window.alexandriaDesktop?.chooseFolder === 'function';
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
-    'aria-label': 'Where your vault is',
+    placeholder: 'Folder',
+    'aria-label': 'Folder of notes',
     'data-unsent': '',
     spellcheck: 'false',
     autocomplete: 'off',
   });
+  const pickFolder = async () => {
+    const chooser = window.alexandriaDesktop?.chooseFolder;
+    if (!chooser) return;
+    const chosenPath = await chooser(box.value);
+    if (chosenPath && box.isConnected) {
+      box.value = chosenPath;
+      look(box);
+    }
+  };
   const foundHost = h('div', { class: 'mv-found', hidden: true });
+  const chooseBtn = hasChooser ? b('Choose a folder', pickFolder, 'main big mv-choose', { disabled: !!S.busy }) : null;
+  const lookBtn = b('Look inside', null, hasChooser ? 'mv-go' : 'main big mv-go', { type: 'submit', hidden: !box.value.trim() });
+  box.addEventListener('input', () => { lookBtn.hidden = !box.value.trim(); });
+  const pathRow = h('div', { class: 'mv-row' }, box, hasChooser ? lookBtn : null);
   const acts = S.busy
-    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
-    : h(
-        'div',
-        { class: 'mv-acts' },
-        chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
-        b('Look inside', null, 'main big', { type: 'submit' }),
-      );
-  const manualHost = h('div', { class: 'mv-manual' }, box, acts);
+    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')
+    : hasChooser
+      ? null
+      : h('div', { class: 'mv-acts' }, lookBtn);
+  const manualHost = hasChooser
+    ? h('div', { class: 'mv-manual has-chooser' }, S.busy ? acts : chooseBtn, pathRow)
+    : h('div', { class: 'mv-manual' }, box, acts);
   const otherBtn = h(
     'button',
     {
@@ -133,7 +152,7 @@ function where(page) {
   const form = h(
     'form',
     { class: 'mind-empty' },
-    h('h1', null, 'Move in from Obsidian'),
+    h('h1', null, 'A folder of notes'),
     foundHost,
     otherBtn,
     manualHost,
@@ -147,10 +166,7 @@ function where(page) {
     look(box);
   });
   form.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && e.target === box) {
-      e.stopPropagation();
-      backOut();
-    } else if (e.key === 'Enter' && manualHost.hidden && Array.isArray(at.found) && at.found.length === 1 && !e.target.closest('button')) {
+    if (e.key === 'Enter' && manualHost.hidden && Array.isArray(at.found) && at.found.length === 1 && !e.target.closest('button')) {
       e.preventDefault();
       box.value = at.found[0].path;
       look(box);
@@ -170,7 +186,7 @@ function where(page) {
         at.found = [];
       });
   }
-  if (!manualHost.hidden) box.focus();
+  if (!manualHost.hidden) (hasChooser && !S.error && !box.value.trim() ? chooseBtn : box)?.focus();
 }
 async function look(box) {
   const at = { path: box.value.trim().replace(/^"|"$/g, ''), busy: true };
@@ -235,6 +251,7 @@ function copy() {
 function arrived(at, report) {
   at.run = null;
   at.report = report;
+  if (!report.stopped && (report.copied || report.updated || report.conflicts?.length)) emit('import:kept');
   forget();
   emit('archive:changed', { changes: [] });
   at.known = refresh().catch(e => console.error(e));
@@ -265,7 +282,7 @@ function fill(run) {
   const n = document.querySelector('.mv-now');
   if (!n) return;
   n.querySelector('b').textContent = run.total ? num(run.done) : '';
-  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading your vault';
+  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading the folder';
   n.querySelector('.mv-bar').style.transform = `scaleX(${run.total ? run.done / run.total : 0})`;
 }
 function copying(page) {
