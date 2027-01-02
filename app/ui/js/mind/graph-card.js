@@ -92,7 +92,8 @@ export function graphCard(stage, tell, opts = {}) {
     from = null, // the thing you came to a link from: it stands on top
     cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
     trail = [],  // node ids walked through, for ArrowLeft back-stepping
-    walking = false; // whether the next selection came from a keyboard walk
+    walking = false, // whether the next selection came from a keyboard walk
+    seq = 0; // guards async card opens so an older note fetch never overwrites a newer selection
 
   const listIndex = () => (typeof opts.index === 'function' ? opts.index() : []) || [];
   const pushTrail = id => { if (id && trail.at(-1) !== id) trail.push(id); if (trail.length > 40) trail.shift(); };
@@ -223,17 +224,19 @@ export function graphCard(stage, tell, opts = {}) {
     );
   }
 
-  /** A note begins to speak: its first passage, between its name and the way into it. */
-  async function begins(n, head) {
-    if (!n.id.startsWith('note:')) return;
-    const from = performance.now();
-    const [got, { passageIn }] = await Promise.all([api('GET', '/api/notes/file?path=' + encodeURIComponent(n.id.slice(5))).catch(() => null), import('../morning.js')]);
-    const words = got?.note?.content && passageIn(got.note.content);
-    if (!words || !head.isConnected) return;
-    const p = h('p', { class: 'gc-words' }, words.replace(/\*{1,3}/g, ''));
-    // Nothing moves under the hand: later than this the button is already there to be pressed.
-    if (performance.now() - from < 140) head.querySelector('.main')?.before(p);
-    else head.append(p);
+  /** Fetch the first passage of a note cleanly (returns plain text or null). */
+  async function fetchBegins(n) {
+    if (!n.id.startsWith('note:')) return null;
+    try {
+      const [got, { passageIn }] = await Promise.all([
+        api('GET', '/api/notes/file?path=' + encodeURIComponent(n.id.slice(5))).catch(() => null),
+        import('../morning.js'),
+      ]);
+      const words = got?.note?.content && passageIn(got.note.content);
+      return words ? words.replace(/\*{1,3}/g, '') : null;
+    } catch {
+      return null;
+    }
   }
 
   function stepKey(key) {
@@ -314,6 +317,7 @@ export function graphCard(stage, tell, opts = {}) {
       return Math.round(parseFloat(s.width) + 2 * parseFloat(s.right)) || 0;
     },
     close() {
+      seq++;
       const was = !card.hidden || !!over;
       const hadFocus = card.contains(document.activeElement) || (over && over.contains(document.activeElement));
       if (over) over.remove();
@@ -326,17 +330,47 @@ export function graphCard(stage, tell, opts = {}) {
       return was;
     },
     node(n) {
+      const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n));
-      card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
-      if (n.id.startsWith('note:')) card.style.setProperty('--cloth', 'transparent');
-      begins(n, head);
-      show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
+      const words = [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', ');
+      const openNow = (firstWords, slot = null) => {
+        if (token !== seq) return;
+        const head = h(
+          'header',
+          { class: 'gc-head' },
+          h('span', { class: 'gc-kind' }, above(n)),
+          h('h2', capitals(split(n)[1]), split(n)[1]),
+          slot || (firstWords ? h('p', { class: 'gc-words' }, firstWords) : null),
+          open(n),
+        );
+        card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
+        show([head, tiesOf(n)], '.main', words);
+      };
+      if (!n.id.startsWith('note:')) return void openNow(null);
+      // Ask for the note's first words at once; wait up to 250 ms before showing the card.
+      // If slower, reserve a fixed four-line room and fade the words in there so nothing below moves.
+      const wordsP = fetchBegins(n);
+      Promise.race([
+        wordsP.then(text => ({ ready: true, text })),
+        new Promise(r => setTimeout(() => r({ ready: false, text: null }), 250)),
+      ]).then(({ ready, text }) => {
+        if (token !== seq) return;
+        if (ready) return void openNow(text);
+        const slot = h('p', { class: 'gc-words gc-words-hold', 'aria-hidden': 'true' });
+        openNow(null, slot);
+        wordsP.then(late => {
+          if (token !== seq || !slot.isConnected || !late) return;
+          slot.textContent = late;
+          slot.removeAttribute('aria-hidden');
+          slot.classList.add('arrived');
+        });
+      });
     },
     /** A link: both ends, and why. One that is a discovery is shown with both passages. */
     link(l) {
+      seq++;
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
       const [top, foot] = l.target.id === from ? [l.target, l.source] : [l.source, l.target];

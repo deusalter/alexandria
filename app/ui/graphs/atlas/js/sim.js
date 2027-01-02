@@ -111,9 +111,12 @@ function hold() {
   }
   for (let i = 0; i < n; i++) if (LAND[i] < 0 && !HELD[i]) (VX[i] -= X[i] * 0.0012 * alpha), (VY[i] -= Y[i] * 0.0012 * alpha);
 }
-/** Lands never lie over each other: the one you do not hold makes room, and goes home when there is room again. */
+/** Lands never lie over each other: the one you do not hold makes room, and goes home when there is room again.
+    Once you have let go, the one you put down stays, and where the others have made room is their home. */
 function settle() {
   let moved = false;
+  const holding = lands.some(l => l.held),
+    push = (l, dx, dy) => { carry(l, dx, dy); if (!holding) (l.hx += dx), (l.hy += dy); };
   for (const l of lands) {
     if (l.held) continue;
     const p = l.parent < 0 ? null : lands[l.parent],
@@ -124,19 +127,20 @@ function settle() {
   }
   for (let a = 0; a < lands.length; a++)
     for (let b = a + 1; b < lands.length; b++) {
-      const A = lands[a], B = lands[b];
-      if (A.parent !== B.parent || (!A.held && !B.held && !busyLands)) continue;
+      const A = lands[a], B = lands[b], aStays = A.held || a === put, bStays = B.held || b === put;
+      if (A.parent !== B.parent || (!aStays && !bStays && !busyLands)) continue;
       const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, over = (between ? between[a * lands.length + b] : A.r + B.r + A.gap) - d;
-      if (over <= 0) continue;
+      if (over < 0.05) continue;
       moved = true;
-      const w = A.held ? 1 : B.held ? 0 : A.r / (A.r + B.r);
+      const w = aStays ? 1 : bStays ? 0 : A.r / (A.r + B.r);
       const s = (over * 0.35) / d;
-      if (!A.held) carry(A, -dx * s * (1 - w), -dy * s * (1 - w));
-      if (!B.held) carry(B, dx * s * w, dy * s * w);
+      if (!aStays) push(A, -dx * s * (1 - w), -dy * s * (1 - w));
+      if (!bStays) push(B, dx * s * w, dy * s * w);
     }
   return moved;
 }
-let busyLands = false, between = null;
+let busyLands = false, between = null,
+  put = -1; // the land you have just put down
 /** While you hold a land the others make room for it, but nobody is moved further apart than they lay before. */
 function asTheyLie() {
   const L = lands.length;
@@ -181,15 +185,15 @@ const does = {
   start,
   hold(m) { HELD[m.i] = 1; X[m.i] = m.x; Y[m.i] = m.y; goal = 0.22; warm(0.12); },
   drop(m) { HELD[m.i] = 0; goal = 0; run(); },
-  land(m) { const l = lands[m.k]; if (!l.held) asTheyLie(); l.held = true; busyLands = true; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
+  land(m) { const l = lands[m.k]; if (!l.held) asTheyLie(); l.held = true; busyLands = true; put = -1; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
   landDrop(m) {
     const l = lands[m.k];
-    l.held = false; goal = 0;
+    l.held = false; goal = 0; put = m.k;
     // It stays where you put it, and the others where they made room.
     for (const o of lands) if (o.parent === l.parent) { const p = o.parent < 0 ? null : lands[o.parent]; o.hx = o.x - (p ? p.x : 0); o.hy = o.y - (p ? p.y : 0); }
     run();
   },
-  homes(m) { lands.forEach((l, k) => { [l.hx, l.hy] = m.homes[k]; }); run(); },
+  homes(m) { busyLands = false; put = -1; lands.forEach((l, k) => { [l.hx, l.hy] = m.homes[k]; }); run(); },
   heat: m => warm(m.to),
   back: m => void (m.places.length === (n + lands.length) * 2 && spare.length < 3 && spare.push(m.places)),
   sleep(m) { asleep = m.on; if (!asleep) run(); },
