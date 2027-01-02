@@ -930,7 +930,7 @@ function leave(o, { soft = false } = {}) {
       leaf.destroy();
     }
   }
-  if (o.out) o.out.remove();
+  if (o.out) { o.out.remove(); document.getElementById('main')?.classList.remove('has-dl-out'); }
   o.out = null;
   if (!open) document.body.classList.remove('asking');
   const stays = (!!o.id || !!o.run) && !o.removed, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
@@ -1079,7 +1079,7 @@ export function askOnRedraw(stays) {
     leave(o);
   };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
-  if (o.out) o.out.remove();
+  if (o.out) { o.out.remove(); document.getElementById('main')?.classList.remove('has-dl-out'); }
   o.out = null;
   o.mark = unmark(o.mark);
   if (o.at.item && o.id) o.at.item.summons = o.id;
@@ -2350,7 +2350,7 @@ async function openOut(o, show = true) {
   const now = o.unfolding = {}; // going back meanwhile, or opening it again, is what counts
   if (show && !sides) try { await openedOut(); } catch { toast('That did not open. Try again.'); return; }
   if (open !== o || o.unfolding !== now) return;
-  if (o.out) o.out.remove();
+  if (o.out) { o.out.remove(); document.getElementById('main')?.classList.remove('has-dl-out'); }
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
@@ -2361,7 +2361,9 @@ async function openOut(o, show = true) {
   if (o.at.dock) { o.at.dock.remove(); o.at.dock = null; }
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
-  document.getElementById('main').append(o.out);
+  const mainEl = document.getElementById('main');
+  mainEl.append(o.out);
+  mainEl.classList.add('has-dl-out');
   draw(o);
   o.view.focus();
 }
