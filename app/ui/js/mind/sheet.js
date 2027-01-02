@@ -906,7 +906,6 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   const pendingMarks = [];
 
   const settleHeld = () => {
-    if (!el.isConnected) { offMenu(); offSearch(); return; }
     queueMicrotask(() => {
       if (!el.isConnected || !open || document.activeElement === open.box) return;
       if (document.getElementById('main')?.inert || document.activeElement?.closest?.('.menu-list')) return;
@@ -1320,6 +1319,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       return true;
     },
     destroy() {
+      offMenu();
+      offSearch();
       pressing = false;
       composing = false;
       hide();
