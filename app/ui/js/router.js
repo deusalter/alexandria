@@ -419,6 +419,10 @@ export function replace(hash, { state: finer = null, picked } = {}) { // also wh
     `from` updates the entry you jumped from (hash and/or finer state) before pushing the destination. */
 export function push(hash, { state: finer = null, from = null } = {}) {
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
+  if (shouldReplacePicked(hash)) {
+    replace(hash, { state: finer, picked: false });
+    return;
+  }
   const cur = trail.entries[trail.at];
   if (cur && from) {
     if (from.hash) cur.hash = still(from.hash.startsWith('#') ? from.hash : '#' + from.hash);
