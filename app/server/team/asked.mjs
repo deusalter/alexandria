@@ -42,7 +42,7 @@ import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, r
 import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
-import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
+import { answerCheck, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { compareNoteOrder, couldBe, everyNote, folderRenamed, foldersOf, inFolders, isOldPaper, lineOf, markBeyond, namingThem, novelOf, parseMentionedChapters, placesIn, reachOf, renamed, textMentionsNoteTitle, threadOf } from './novel.mjs';
 import { safeRejectedForChapter } from './rejected.mjs';
 
@@ -399,7 +399,15 @@ export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const source = body.source && { threadId: body.source.threadId, replyToTurnId: body.source.replyToTurnId };
-  if (source && !await answerOpen(archiveDir, source)) throw httpError(403, 'This answer is private.');
+  if (source) {
+    const ans = await answerCheck(archiveDir, source);
+    if (!ans.allowed) {
+      if (ans.leftOut) {
+        throw Object.assign(httpError(409, `${ans.leftOut.label || 'This'} is left out for this book.`), { code: 'left_out', leftOut: ans.leftOut });
+      }
+      throw httpError(403, 'This answer is private.');
+    }
+  }
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body, false, prior);
   const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends, source, about: p.about });
   const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
@@ -452,7 +460,12 @@ async function run(archiveDir, ms, id, controller, begun) {
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
-    if (r.source && !await answerOpen(archiveDir, r.source)) throw new Error(SHUT);
+    if (r.source) {
+      const ans = await answerCheck(archiveDir, r.source);
+      if (!ans.allowed) {
+        throw new Error(ans.leftOut ? `${ans.leftOut.label || 'This'} is left out for this book.` : SHUT);
+      }
+    }
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against || (own?.checkNotes && own.calls) ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
     const rejectedForChapter = async (asks, at) => {

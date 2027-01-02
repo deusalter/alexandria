@@ -173,21 +173,25 @@ export async function readRules(archiveDir, { asWritten = false } = {}) {
 export async function settleRules(archiveDir) {
   const { file, rules, copies, two } = await readAll(archiveDir);
   if (!copies.length && !two) return false;
+  const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
   await copyToTrash(archiveDir, file).catch(() => {});
   await atomicWriteJson(file, rules);
   await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
   for (const copy of copies) await moveToTrash(archiveDir, copy);
+  if (before?.ready) {
+    await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+  }
   return true;
 }
 
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
-    const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     // A copy that cannot be put away now still counts at reading.
-    const settled = await settleRules(archiveDir).catch(() => false);
+    await settleRules(archiveDir).catch(() => false);
+    const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     const result = await work();
-    if (!settled && before?.ready) {
+    if (before?.ready) {
       await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
     }
     return result;

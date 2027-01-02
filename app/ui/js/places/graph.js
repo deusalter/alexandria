@@ -502,6 +502,7 @@ async function markReady(gid) {
       tell({ op: 'goLand', land: pressed.land });
     }
   }
+  if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
 }
 
