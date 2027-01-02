@@ -1318,10 +1318,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           if (bi >= c.start && bi < hi) {
             const cStartPage = c.globalColStart + c.showStart;
             const cPages = Math.max(1, c.ownedPages || 1);
+            const off = Math.max(0, Number(place.at ?? place.start) || 0);
             let beforeChars = 0, totalChars = 0;
             for (let k = c.start; k < hi; k++) {
               const len = blockText(blocks[k]).length;
               if (k < bi) beforeChars += len;
+              else if (k === bi) beforeChars += Math.min(len, off);
               totalChars += len;
             }
             const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * cPages));
@@ -1351,7 +1353,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       const blocks = book.blocksOf?.(place.textId);
       let blockIdx = blocks ? blocks.findIndex((b) => b?.id === place.block) : -1;
       if (blockIdx < 0) {
-        const blkNum = parseInt(String(place.block).split(':')[1] || '', 10);
+        const blkRaw = String(place.block).split(':')[1] || '';
+        const blkNum = parseInt(blkRaw.replace(/^b/i, ''), 10);
         if (Number.isFinite(blkNum) && blkNum > 0) blockIdx = blkNum - 1;
       }
       if (blockIdx >= 0) {

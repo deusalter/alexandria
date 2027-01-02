@@ -222,6 +222,7 @@ try {
     const q = asked.at(-1);
     must(q.agent === 'codex' && q.blind === true && !q.prompt && q.threadId, `sent ${JSON.stringify(q)}`);
     await reopen();
+    must((await line.inputValue()) === '', 'a question that has an answer is in the field again: ' + (await line.inputValue()));
     next = { text: 'It says that a coast is a habit.' + LONG, crux: 'A decision, or a habit?' };
     await page.click('.dl-again button');
     await page.waitForSelector('.dl-crux');
