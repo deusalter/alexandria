@@ -1,15 +1,15 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
-   in what order, the strip below it holds the book you chose. */
+   in what order; pressing a book shows its details beside the shelf, and pressing it again opens it. */
 import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
-import { besideBooks, shelfAccess } from '../library-passage.js';
-import { bind, findBook, journal } from '../library-leaf.js';
+import { shelfAccess } from '../library-passage.js';
+import { bind, findBook } from '../library-leaf.js';
 import { openMenu } from '../menu.js';
-import { A, defaultWork } from '../archive.js';
+import { A, defaultWork, known } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick, shelfSaid } from '../pieces.js';
-import { lastLineChoice, stillReading, tellAll } from '../read.js';
+import { tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals, runs } from '../script.js';
@@ -125,7 +125,7 @@ function groupsOf(list, nameOf) {
 function plainShelf(el, ctx) {
   const list = h('div', { class: 'plain-shelf' });
   el._update = () => list.replaceChildren(...ctx.all.map(w => h('button', {
-    type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
+    type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), 'data-cursor': w.id === (ctx.selected || ctx.cursor) ? 'true' : null, class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
     onclick: e => (ctx.press ? ctx.press(w.id, e) : ctx.select(w.id)),
     ondblclick: () => { if (!ctx.press) ctx.open(w.id); },
     oncontextmenu: e => ctx.menu?.(w.id, e) }, w.title || w.id)));
@@ -172,10 +172,10 @@ export function fitTitle(strip) {
 const U = () => scale * textZoom(); // one unit, as the styles have it (--u)
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-export function shelve(page, shelf, app, ctx, held, label, more) {
+export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false } = {}) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
-  page.append(index);
+  indexHost.append(index);
   index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
     if (!e.deltaY || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     const dy = e.deltaY * [1, 32, shelf.clientHeight || 600][e.deltaMode || 0];
@@ -185,27 +185,45 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const groupById = new Map();
   groups.forEach((g, i) => { for (const id of g.ids) groupById.set(id, i); });
   const groupAt = id => groupById.get(id) ?? -1;
-  const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };
+  const activeId = () => ctx.selected || ctx.cursor || groups[0]?.ids[0] || null;
+  const jump = i => { const id = groups[(i + groups.length) % groups.length].ids[0]; ctx.first = true; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); ctx.first = false; };
   function showIndex(on) {
     index.hidden = !on;
     if (!on) return 0;
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
-    const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
+    const every = Math.ceil(groups.length * 19 * U() / Math.max(1, index.clientHeight)); // as many as there is room to read
     index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, ...runs(g.name), onclick: () => jump(i) }, g.name)));
     for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent; // cut short: the whole name
     markIndex();
     return index.offsetWidth;
   }
   function markIndex() {
-    const at = groupAt(ctx.selected), marks = [...index.children], here = marks.filter(b => Number(b.dataset.from) <= at).at(-1);
+    const at = groupAt(activeId()), marks = [...index.children], here = marks.filter(b => Number(b.dataset.from) <= at).at(-1);
     marks.forEach(b => b.classList.toggle('on', b === here));
   }
 
-  const hold = () => { if (!index.hidden) markIndex(); held(); };
-  const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
+  const syncCursor = () => {
+    const cur = ctx.cursor || ctx.selected;
+    for (const opt of shelf.querySelectorAll('[role=option][data-cursor]')) {
+      if (opt.id !== 'book-' + cur) opt.removeAttribute('data-cursor');
+    }
+    if (cur) {
+      const el = document.getElementById('book-' + cur);
+      if (el) el.dataset.cursor = 'true';
+    }
+  };
+  const hold = () => { if (!index.hidden) markIndex(); held(); syncCursor(); };
+  const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); syncCursor(); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
-    // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
+    // The height there is for one row of books, and for a case of several. Without a bottom strip, the shelf uses its full host height.
+    room() {
+      if (noStrip) {
+        const h = Math.max(shelf.clientHeight || (page.clientHeight - shelf.offsetTop), innerWidth < 560 * textZoom() ? 140 * U() : 0);
+        return { row: h, case: h };
+      }
+      const free = page.clientHeight - shelf.offsetTop;
+      return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) };
+    },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
@@ -218,22 +236,31 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   }
   hold();
 
-  // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
+  // One Tab stop for the shelf, however many books a theme draws: arrows move, Enter shows then opens.
   const order = stood = groups.flatMap(g => g.ids);
   const byId = new Map(ctx.all.map(w => [w.id, w]));
   const orderAt = new Map(order.map((id, i) => [id, i]));
-  const said = shelfSaid(shelf, label, () => ({ id: ctx.selected, ids: order, more: more(byId.get(ctx.selected)) }));
-  const step = by => ctx.select(order[((orderAt.get(ctx.selected) ?? -1) + by + order.length) % order.length]);
-  const across = by => { const id = shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
+  const said = shelfSaid(shelf, label, () => {
+    const id = activeId(), w = byId.get(id);
+    return { id, ids: order, more: w ? more(w) : '' };
+  });
+  const move = id => { if (!id) return; if (ctx.moveCursor) ctx.moveCursor(id); else ctx.select(id); };
+  const step = by => {
+    const cur = activeId();
+    const idx = orderAt.get(cur);
+    const nextIdx = idx == null ? (by > 0 ? 0 : order.length - 1) : (idx + by + order.length) % order.length;
+    move(order[nextIdx]);
+  };
+  const across = by => { const id = shelf._beside && shelf._beside(activeId(), by); if (id) move(id); };
   app.onKey(['ArrowRight', ']'], () => step(1));
   app.onKey(['ArrowLeft', '['], () => step(-1));
   app.onKey(['ArrowDown'], () => across(1));
   app.onKey(['ArrowUp'], () => across(-1));
-  app.onKey(['PageDown'], () => jump(groupAt(ctx.selected) + 1));
-  app.onKey(['PageUp'], () => jump(groupAt(ctx.selected) - (ctx.selected === groups[groupAt(ctx.selected)].ids[0] ? 1 : 0)));
-  app.onKey(['Home'], () => ctx.select(order[0]));
-  app.onKey(['End'], () => ctx.select(order.at(-1)));
-  app.onKey(['Enter'], () => ctx.enter ? ctx.enter() : ctx.open(ctx.selected));
+  app.onKey(['PageDown'], () => jump(groupAt(activeId()) + 1));
+  app.onKey(['PageUp'], () => { const cur = activeId(), gi = groupAt(cur); jump(gi - (gi >= 0 && cur === groups[gi].ids[0] ? 1 : 0)); });
+  app.onKey(['Home'], () => move(order[0]));
+  app.onKey(['End'], () => move(order.at(-1)));
+  app.onKey(['Enter'], () => ctx.enter ? ctx.enter() : ctx.open(activeId()));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
 let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
@@ -259,11 +286,35 @@ export function prepare(r) {
     if (!come.classics) return import('./classics.js').then(m => { come.classics = m; });
   } else if (!come.details && r.arg?.split('/')[1] === 'details') {
     return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
+  } else if (!come.flap && r.arg && !r.arg.includes('/') && A.get(r.arg)) {
+    return import('../library-details.js').then(m => { come.flap = m; });
   }
 }
 
 let closed = null; // the book whose details you are just leaving
 let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
+let keepChosenOnRedraw = undefined; // preserves chosen state across Library redraws (sort/filter/theme)
+
+on('library:choose', id => { keepChosenOnRedraw = id; });
+on('route', () => {
+  if (state.route?.surface !== 'library') keepChosenOnRedraw = undefined;
+});
+
+function bookFromPrevRoute() {
+  const prev = state.prevRoute;
+  if (!prev || !prev.arg) return null;
+  if (prev.surface === 'reader') {
+    const obj = known(prev.arg);
+    const workId = obj ? (obj.workId || obj.id) : prev.arg;
+    return workId && A.get(workId) ? workId : null;
+  }
+  if (prev.surface === 'studio') {
+    const msId = String(prev.arg).split('/')[0];
+    return msId && A.get(msId) ? msId : null;
+  }
+  return null;
+}
+
 export function mount(main, r, app) {
   tellAll();
   const page = h('div', { class: 'page library even' });
@@ -300,12 +351,30 @@ export function mount(main, r, app) {
   if (shelves || roomOrder) { const byId = new Map(all.map(w => [w.id, w])); all = groups.flatMap(g => g.ids).map(id => byId.get(id)).filter(Boolean); } // every theme draws them in this order
   const first = groups[0].ids[0], since = (sort === 'opened' || roomOrder) && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
   const restoredSel = r.restored && r.state?.selected && all.some(w => w.id === r.state.selected) ? r.state.selected : null;
-  let selected = [restoredSel, named, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
-  if (selected === named || selected === restoredSel || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
+  const cameFromId = bookFromPrevRoute();
+  const cameFromBook = cameFromId && all.some(w => w.id === cameFromId) ? cameFromId : null;
+  const closedBook = closed && all.some(w => w.id === closed) ? closed : null;
+  const cursorInit = [restoredSel, named, closedBook, cameFromBook, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  // Returning from a book, opening #library/<id>, or redrawing while a book is open keeps that book chosen.
+  // A fresh visit to #library starts with nothing chosen so the first press on any book pulls up its details.
+  let initialChosen = null;
+  if (named && all.some(w => w.id === named)) {
+    initialChosen = named;
+  } else if (keepChosenOnRedraw !== undefined) {
+    initialChosen = keepChosenOnRedraw && all.some(w => w.id === keepChosenOnRedraw) ? keepChosenOnRedraw : null;
+  } else if (closedBook) {
+    initialChosen = closedBook;
+  } else if (cameFromBook) {
+    initialChosen = cameFromBook;
+  } else if (r.restored && r.state && 'chosen' in r.state) {
+    initialChosen = r.state.chosen && all.some(w => w.id === r.state.chosen) ? r.state.chosen : null;
+  }
+  keepChosenOnRedraw = undefined;
+  if (initialChosen) store.set('libSel', initialChosen);
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
-  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
+  const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); keepChosenOnRedraw = ctx.selected; was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
   const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
@@ -316,30 +385,96 @@ export function mount(main, r, app) {
     h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...orders.map(id => [id, ORDERS[id][0]])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
     h('div', { class: 'lib-do' }, adding.el, addFrom(web.open, { files: true })));
   lead.querySelector('h1').after(h('a', { class: 'word lib-reading', href: '#your-reading' }, 'Your reading'));
-  const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
-  page.append(lead, web.el, shelf, strip);
-  emit('library:strip', strip);
+
+  const shelf = h('div', { class: 'shelf' });
+  const shelfPane = h('div', { class: 'lib-shelf-pane' }, shelf);
+  const flapEl = h('aside', { class: 'lib-flap', 'aria-label': 'Book details', hidden: true });
+  const body = h('div', { class: 'lib-body' + (initialChosen ? ' has-flap' : '') }, shelfPane, flapEl);
+  page.append(lead, web.el, body);
+  emit('library:strip', body);
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
-  let rules, hovered = null, preview;
+  let rules;
+  let stillPress = null; // keeps second press opening the shown book while the pointer stays still, however long after
   const access = () => rules ||= shelfAccess();
-  const shownId = () => (hovered && A.get(hovered) ? hovered : ctx.selected);
   const aboutHref = id => '#library/' + id + '/details';
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
-    select(id) { if (!A.get(id)) return; clearTimeout(preview); hovered = null; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
-    enter() { ctx.press(shownId()); },
-    press(id, e) {
-      clearTimeout(preview);
-      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { ctx.select(id); return; }
+    all, groups, works: all.filter(w => !isManuscript(w)), sort,
+    selected: initialChosen,
+    cursor: initialChosen || cursorInit,
+    still: true,
+    unseen: cameFromBook ? null : unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
+    select(id, { keepStillPress = false } = {}) {
       if (!A.get(id)) return;
-      hovered = null;
+      if (!keepStillPress) stillPress = null;
       if (id !== named) unname();
+      const other = id !== ctx.selected;
       ctx.selected = id;
+      ctx.cursor = id;
       store.set('libSel', id);
-      ctx.open(id);
+      body.classList.add('has-flap');
+      draw();
+      const w = A.get(id);
+      if (other) told(w.title || w.id, linesOf(w).by);
+    },
+    moveCursor(id) {
+      if (!A.get(id)) return;
+      stillPress = null;
+      ctx.cursor = id;
+      if (ctx.selected) {
+        ctx.select(id);
+      } else {
+        draw();
+        const w = A.get(id);
+        told(w.title || w.id, linesOf(w).by);
+      }
+    },
+    clear() {
+      if (!ctx.selected) return;
+      stillPress = null;
+      unname();
+      ctx.selected = null;
+      body.classList.remove('has-flap');
+      draw();
+    },
+    open(id) {
+      const targetId = id || ctx.selected || ctx.cursor;
+      if (!targetId) return;
+      stillPress = null;
+      store.set('libSel', targetId);
+      const to = openTarget(targetId);
+      if (to) opens(document.getElementById('book-' + targetId), () => app.go(to));
+    },
+    enter() {
+      const id = ctx.selected || ctx.cursor;
+      if (!id || !A.get(id)) return;
+      if (ctx.selected === id) ctx.open(id);
+      else ctx.select(id);
+    },
+    press(id, e) {
+      if (!A.get(id)) return;
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) { stillPress = null; ctx.select(id); return; }
+      if (e && e.detail >= 2) { stillPress = null; ctx.open(id); return; }
+      if (ctx.selected === id) {
+        stillPress = null;
+        ctx.open(id);
+        return;
+      }
+      const wasClosed = !ctx.selected;
+      if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
+        stillPress = { id, x: e.clientX, y: e.clientY };
+      } else {
+        stillPress = null;
+      }
+      if (wasClosed) {
+        const bookEl = document.getElementById('book-' + id);
+        if (bookEl && shelf.isConnected) {
+          ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
+        }
+      }
+      ctx.select(id, { keepStillPress: true });
+      ctx.anchorY = null;
     },
     menu(id, e) {
       const w = A.get(id);
@@ -355,91 +490,131 @@ export function mount(main, r, app) {
     },
   };
 
+  // As long as the pointer stays still after the first press, the next press opens the shown book,
+  // even if narrowing the shelf moved books or slid the details flap beneath the cursor.
+  const onPointerMove = e => {
+    if (!stillPress) return;
+    if (Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y) > 8) stillPress = null;
+  };
+  const onStillClear = () => { stillPress = null; };
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('keydown', onStillClear, { capture: true });
+  shelf.addEventListener('wheel', onStillClear, { passive: true });
+  page.addEventListener('click', e => {
+    if (!stillPress || ctx.selected !== stillPress.id) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) { stillPress = null; return; }
+    if (e.clientX === 0 && e.clientY === 0 && e.detail === 0) return;
+    const dist = Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y);
+    if (dist <= 8) {
+      const id = stillPress.id;
+      stillPress = null;
+      e.preventDefault();
+      e.stopPropagation();
+      ctx.open(id);
+    } else {
+      stillPress = null;
+    }
+  }, true);
+
+  const flapOpts = {
+    open: id => ctx.open(id),
+    aboutHref,
+    close: () => {
+      ctx.clear();
+      shelf.focus({ preventScroll: true });
+    },
+    access,
+    filterCollection: name => {
+      if (shows.some(([id]) => id === 'in:' + name)) choose('libShow')('in:' + name);
+    },
+    redraw: () => { keepChosenOnRedraw = ctx.selected; redraw(); },
+  };
+  let flapInstance = come.flap ? come.flap.createBookFlap(flapEl, flapOpts) : null;
+  let flapPending = null, flapDead = false;
+  const flap = {
+    show(w, opts) {
+      flapPending = { w, opts };
+      if (flapInstance) { flapInstance.show(w, opts); return; }
+      import('../library-details.js').then(m => {
+        come.flap = m;
+        if (flapDead) return;
+        if (!flapInstance) flapInstance = m.createBookFlap(flapEl, flapOpts);
+        if (flapPending) flapInstance.show(flapPending.w, flapPending.opts);
+      }).catch(e => console.error(e));
+    },
+    hide() {
+      flapPending = null;
+      if (flapInstance) flapInstance.hide();
+      else { flapEl.hidden = true; flapEl.replaceChildren(); }
+    },
+    destroy() {
+      flapDead = true;
+      flapPending = null;
+      flapInstance?.destroy();
+    },
+  };
+
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
-  const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
-  const leaf = journal();
-  const aboutLink = w => isManuscript(w) ? naming(w) : h('a', { class: 'word lib-about lib-title-action', 'aria-label': 'About ' + (w.title || w.id), href: aboutHref(w.id) }, 'About');
-  const readLink = w => {
-    if (isManuscript(w) || everything().filter(x => !x.guide).length !== 1) return null;
-    const to = openTarget(w.id);
-    if (!to) return null;
-    return h('a', {
-      class: 'word lib-read lib-title-action',
-      'aria-label': 'Read ' + (w.title || w.id),
-      href: to,
-      onfocus: () => clearTimeout(preview),
-      onclick: e => {
-        if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-        e.preventDefault();
-        ctx.open(w.id);
-      },
-    }, 'Read');
+
+  const hold = () => {
+    const w = ctx.selected ? A.get(ctx.selected) : null;
+    if (w) {
+      state.about = { ref: w.id, title: A.label(w.id) };
+      body.classList.add('has-flap');
+      flap.show(w);
+    } else {
+      const fallback = ctx.cursor ? A.get(ctx.cursor) : null;
+      state.about = fallback ? { ref: fallback.id, title: A.label(fallback.id) } : null;
+      body.classList.remove('has-flap');
+      flap.hide();
+    }
   };
-  const hold = (id = shownId()) => {
-    const w = A.get(id) || A.get(ctx.selected);
-    if (!w) return;
-    state.about = { ref: w.id, title: A.label(w.id) }; // Ask is about the book you point at or have chosen
-    const at = document.activeElement, keepWord = strip.contains(at) && at.matches('.word');
-    const title = w.title || w.id, { by, of } = linesOf(w), said = isManuscript(w) ? w.premise || w.synopsis : w.note;
-    const read = readLink(w), about = aboutLink(w);
-    const titleRun = runs(title, w.lang), byRun = runs(by, w.lang);
-    const titleEl = h('h2', { class: 'lib-title', ...capitals(title), ...titleRun }, title);
-    const undo = !isManuscript(w) && lastLineChoice(w) === 'read' ? h('button', {
-      type: 'button', class: 'word still-reading lib-title-action', 'data-book': w.id, 'aria-label': 'Still reading ' + title,
-      onfocus: () => clearTimeout(preview),
-      onclick() { stillReading(w); redraw(); },
-    }, 'Still reading') : null;
-    const headRow = h('div', { class: 'lib-title-row', dir: titleRun.dir === 'rtl' ? 'rtl' : null }, titleEl, read, about, undo);
-    const book = h('div', { class: 'lib-book' }, h('p', { class: 'lib-by', ...byRun }, wholes(by)), headRow, of ? h('p', { class: 'lib-of' }, of) : null);
-    const saidEl = said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null;
-    if (sample) sample.show(w);
-    const { thread, draw, margin, ties } = leaf(w);
-    const large = page.clientHeight - shelf.offsetTop >= 445 * U();
-    strip.classList.toggle('lib-journal', large);
-    if (large) book.append(thread);
-    strip.replaceChildren(...[book, saidEl || large && margin, large && ties].filter(Boolean));
-    fitTitle(strip);
-    if (large) draw();
-    if (keepWord) (undo && at.dataset.book === w.id ? undo : read && at.classList.contains('lib-read') ? read : about)?.focus({ preventScroll: true });
-  };
-  // Preview only after the pointer settles. Crossing other spines on the way
-  // to About, or a redraw under a stationary mouse, must not change its target.
-  shelf.addEventListener('pointermove', e => {
-    clearTimeout(preview);
-    if (e.pointerType === 'touch' || e.buttons) return;
-    const opt = e.target.closest?.('[role=option][id^="book-"]');
-    const id = opt?.id.slice(5);
-    if (!id || id === shownId()) return;
-    preview = setTimeout(() => {
-      if (!opt.isConnected || !opt.matches(':hover') || !A.get(id)) return;
-      hovered = id;
-      hold();
-    }, 150);
-  });
-  shelf.addEventListener('pointerleave', () => clearTimeout(preview));
-  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
+
+  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true });
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
-  if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0) {
+  if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0 && !cameFromBook && !closedBook && !named) {
     const savedTop = r.state.shelfTop;
     delete r.state.shelfTop;
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
-  if (closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
+  if (closed && closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
   const offRules = on('elsewhere', ({ changes }) => {
-    if (changes?.some(c => c.kind === 'rules')) redraw();
+    if (changes?.some(c => c.kind === 'rules')) { keepChosenOnRedraw = ctx.selected; redraw(); }
   });
   const unhear = on('archive:named', () => hold()); // the chapter you left off at has its name now
-  const size = new ResizeObserver(() => {
-    if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
-    else if (page.isConnected) fitTitle(strip);
-  });
-  size.observe(strip); size.observe(page); size.observe(lead);
 
   // ----- keys -----
-  app.onKey(['e', 'E'], () => { const id = shownId(); if (!isManuscript(A.get(id))) app.go(aboutHref(id)); });
+  app.onKey(['e', 'E'], () => { const id = ctx.selected || ctx.cursor; if (id && A.get(id) && !isManuscript(A.get(id))) app.go(aboutHref(id)); });
+  app.onKey(['Escape'], () => {
+    if (ctx.selected) {
+      ctx.clear();
+      shelf.focus({ preventScroll: true });
+    }
+  });
   return {
-    snapshot: () => ({ state: { selected: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
-    destroy: () => { clearTimeout(preview); if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
+    snapshot: () => ({ state: { selected: ctx.selected || ctx.cursor, chosen: ctx.selected, shelfTop: shelfScrollEl().scrollTop } }),
+    closeOne: () => {
+      if (ctx.selected) {
+        ctx.clear();
+        shelf.focus({ preventScroll: true });
+        return true;
+      }
+      return false;
+    },
+    destroy: () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('keydown', onStillClear, { capture: true });
+      const nextArg = state.route?.arg || '';
+      const stayingOnShelf = state.route?.surface === 'library' && !nextArg.includes('/') && !['waiting', 'calibre', 'classics'].includes(nextArg);
+      if (stayingOnShelf && keepChosenOnRedraw === undefined) keepChosenOnRedraw = ctx.selected;
+      flap.destroy();
+      unseen = !shelf.dataset.mode ? ctx.unseen : (ctx.selected && movedOn(shelf, ctx.selected) ? ctx.selected : null);
+      setTimeout(() => { unseen = null; });
+      adding.leave();
+      leave();
+      unhear();
+      offRules();
+    },
     focus: () => shelf,
   };
 }

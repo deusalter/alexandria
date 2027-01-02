@@ -14,6 +14,7 @@ const hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
 const MAX_PLATES = 240;
 const PLATE_EVICT_MS = 60_000;
 const plateCache = new Map();
+const coverStatsCache = new Map();
 let evictTimer = 0;
 
 function getPlate(key) {
@@ -34,6 +35,7 @@ export function clearPlateCache() {
   clearTimeout(evictTimer);
   evictTimer = 0;
   plateCache.clear();
+  coverStatsCache.clear();
 }
 
 export function plateCacheSize() { return plateCache.size; }
@@ -42,7 +44,7 @@ kit.onRoute(r => {
   clearTimeout(evictTimer);
   evictTimer = 0;
   if (r?.surface && r.surface !== 'library' && plateCache.size) {
-    evictTimer = setTimeout(() => { evictTimer = 0; plateCache.clear(); }, PLATE_EVICT_MS);
+    evictTimer = setTimeout(() => { evictTimer = 0; plateCache.clear(); coverStatsCache.clear(); }, PLATE_EVICT_MS);
   }
 });
 
@@ -75,15 +77,51 @@ function print(c, tone, night, pal = paletteOf(night), cacheKey = null) {
   g.putImageData(out, 0, 0);
   if (key) setPlate(key, out);
 }
+/** Compute luminance bounds once per cover image at a canonical size so inks never shift when covers resize. */
+function coverStatsOf(img, coverKey) {
+  const key = coverKey || img.currentSrc || img.src || '';
+  if (key && coverStatsCache.has(key)) return coverStatsCache.get(key);
+  const sw = 96, sh = 144;
+  const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+  const sg = sc.getContext('2d', { willReadFrequently: true });
+  const k = Math.max(sw / img.naturalWidth, sh / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+  sg.imageSmoothingQuality = 'high'; sg.drawImage(img, (sw - w) / 2, (sh - h) / 2, w, h);
+  const d = sg.getImageData(0, 0, sw, sh).data, l = new Float32Array(sw * sh);
+  for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
+  const by = [...l].sort((a, b) => a - b);
+  const lo = by[Math.floor(by.length * .03)], hi = Math.max(lo + .15, by[Math.floor(by.length * .97)]);
+  const stats = { lo, hi };
+  if (key) {
+    coverStatsCache.set(key, stats);
+    while (coverStatsCache.size > MAX_PLATES) coverStatsCache.delete(coverStatsCache.keys().next().value);
+  }
+  return stats;
+}
+
 /** The tones of a cover, its own black and white taken as the ends of the scale: blue for the dark (at night for the light) and vermilion for the warm. */
-export function tonesOf(img, W, H, night) {
+export function tonesOf(img, W, H, night, coverKey = '') {
+  const { lo, hi } = coverStatsOf(img, coverKey);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true }), k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
   g.imageSmoothingQuality = 'high'; g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   const d = g.getImageData(0, 0, W, H).data, l = new Float32Array(W * H);
   for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
-  const by = [...l].sort((a, b) => a - b), lo = by[Math.floor(by.length * .03)], hi = Math.max(lo + .15, by[Math.floor(by.length * .97)]);
   return (x, y) => { const i = y * W + x, v = Math.max(0, Math.min(1, (l[i] - lo) / (hi - lo))); const warm = Math.max(0, (d[i * 4] - (d[i * 4 + 1] + d[i * 4 + 2]) / 2) / 255 * 1.5); return night ? [v, warm * (.4 + .6 * v)] : [1 - v, warm]; };
+}
+
+/** Paint a book or manuscript's drawn Proof plate into any canvas (used by the Library details flap too). */
+export function paintCoverPlate(canvas, w, night = document.documentElement.dataset.light === 'night') {
+  if (!canvas || !w) return;
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth || 128;
+  const cssH = canvas.clientHeight || Math.round(cssW * 1.5);
+  const dotPx = Math.max(2, Math.round(2 * dpr));
+  const q = Math.round(dpr * 4), gcd = (a, z) => (z ? gcd(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / gcd(q, dotPx * 4) : 1;
+  const fit = px => Math.max(step, Math.round(px / step) * step);
+  canvas.width = fit(cssW * dpr / dotPx);
+  canvas.height = fit(cssH * dpr / dotPx);
+  const seedId = w.offered ? w.id + ' pull' : w.id;
+  print(canvas, sheet(seedId, canvas.width, canvas.height), night, paletteOf(night), `sheet:${seedId}`);
 }
 /** A book without a picture gets a sheet of its own by its name: a coast, hills, rings on water, rain or a rising sun. */
 export function sheet(id, W, H) {
@@ -281,7 +319,9 @@ kit.registerTheme({
           : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
           const dpr = window.devicePixelRatio || 1;
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dotPx = b.h > 260 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr)), wide = plate(b.w / u, b.h / u) * u;
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), wide = plate(b.w / u, b.h / u) * u;
+          // Keep the press screen grain stable when the shelf makes room for book details so covers keep their colours.
+          const dotPx = wide >= 64 * u ? Math.max(2, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
           const q = Math.round(dpr * 4), g = (a, z) => (z ? g(z, a % z) : a), step = Math.abs(dpr - q / 4) < .01 ? q / g(q, dotPx * 4) : 1;
           const fit = (px) => Math.max(step, Math.round(px / step) * step);
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: fit(wide * dpr / dotPx), height: fit(wide * 1.5 * dpr / dotPx) });
@@ -309,12 +349,14 @@ kit.registerTheme({
             print(c, getOwn(), night, p, `sheet:${seedId}`);
           }
           if (hasPic && !cachedCover) {
-            const img = kit.picture(coverUrl, {
-              onload: () => {
-                if (!c.isConnected) return;
-                print(c, tonesOf(img, c.width, c.height, night), night, p, coverKey);
-              },
-            });
+            let painted = false;
+            const paintImg = img => {
+              if (painted || !el.isConnected || !img.naturalWidth) return;
+              painted = true;
+              print(c, tonesOf(img, c.width, c.height, night, coverKey), night, p, coverKey);
+            };
+            const img = kit.picture(coverUrl, { onload: () => paintImg(img) });
+            if (img.complete && img.naturalWidth > 0) paintImg(img);
           }
           const authorText = (w.authorSort || w.author || '').split(',')[0];
           return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];

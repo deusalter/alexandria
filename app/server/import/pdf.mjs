@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import hyphenEnUs from 'hyphen/en-us/index.js';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { extractPdfDescription } from './description.mjs';
 import {
   httpError,
   stripSoftHyphens,
@@ -216,6 +217,7 @@ function parsePdfMetadata(metaObj, filename) {
   }
   if (info.Keywords) addSubjects(info.Keywords);
   addSubjects(getXmp('dc:subject', 'pdf:keywords'));
+  const description = extractPdfDescription(info, getXmp);
 
   // Never fabricate a publication year from CreationDate or ModDate!
   // Only accept an explicitly marked original publication year/date in Custom or XMP.
@@ -269,6 +271,7 @@ function parsePdfMetadata(metaObj, filename) {
     rawLang,
     language: normalizeLanguage(rawLang),
     subjects: [...subjectSet],
+    description,
     year,
     yearLabel,
   };
@@ -3720,7 +3723,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     const pageOneTitle = !scanned ? inferPageOneTitle(pages, bodyFontSize) : '';
     const title = parsedMeta.rawTitle || pageOneTitle || parsedMeta.fallbackFilenameTitle;
     const short = parseShortTitle(title);
-    const { author, authorSort, rawLang, language, subjects, year, yearLabel } = parsedMeta;
+    const { author, authorSort, rawLang, language, subjects, description, year, yearLabel } = parsedMeta;
 
     // Collision-safe workId (never overwrite a different book or steal a trashed book's id/notes).
     const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
@@ -4015,6 +4018,8 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       dir: workDir,
       kind,
       subjects,
+      ...(description ? { description } : {}),
+      descriptionChecked: true,
       tags: [],
       collections: Array.isArray(options.collections) ? [...options.collections] : [],
       motifs: [],

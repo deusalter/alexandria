@@ -30,7 +30,7 @@ try {
   const { manuscript } = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Lamps', kind: 'novel' }) })).json();
 
   await runner.check('Ask leads to Settings when none is chosen, and has a line without a chooser row once one arrives', async () => {
-    here = []; await open('library'); await page.waitForSelector('.lib-title'); await page.locator('#head').getByText('Ask', { exact: true }).click(); const dlg = page.locator('.dlg');
+    here = []; await open('library'); await page.waitForSelector('.shelf [role=option]'); await page.locator('#head').getByText('Ask', { exact: true }).click(); const dlg = page.locator('.dlg');
     await toSettings(dlg); ok(!await dlg.locator('.dl-line').isVisible(), 'a line that takes no words is shown');
     await back(); await page.waitForTimeout(200); ok(!await dlg.locator('.dl-line').isVisible(), 'nothing was installed');
     here = ['codex']; await back(); await page.waitForSelector('.dl-line:focus'); ok(await dlg.locator('.dl-who').isHidden(), 'one agent shows no chooser row');

@@ -5,10 +5,11 @@ import { A, agentName, api, coverOf, nameless, newCover, refresh } from '../arch
 import { marksGo } from '../adding.js';
 import { askOpen, showQuestion } from '../ask.js';
 import { bookQuestions, questionHref } from '../book-questions.js';
+import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadReadingSessions, renderDescription } from '../book-summary.js';
 import { emit, on } from '../bus.js';
 import '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
-import { iso as localIso, localDate } from '../mind/dates.js';
+import { iso as localIso } from '../mind/dates.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
@@ -60,13 +61,6 @@ function ocrLanguageLabel(raw) {
   return s;
 }
 
-const fmtDate = raw => {
-  if (!raw) return '';
-  const d = localDate(raw);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-};
-
 const classifyHour = raw => {
   if (!raw || (typeof raw === 'string' && /^\d{4}-\d\d-\d\d$/.test(raw.trim()))) return 'lamp';
   const d = new Date(raw);
@@ -77,23 +71,6 @@ const classifyHour = raw => {
   if (hr >= 18 && hr < 23) return 'lamp';
   return 'night';
 };
-
-function cleanChapterLabel(label) {
-  let s = String(label || '').replace(/^CHAPTER\s+(\d+)\.\s*/i, 'Ch. $1 · ').trim();
-  const letters = s.replace(/[^A-Za-z]/g, '');
-  // Tone down shouting ALL-CAPS headings from old sources while preserving Roman numerals
-  if (letters.length >= 4 && s === s.toUpperCase() && s !== s.toLowerCase()) {
-    const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
-    const ROMAN = /^[IVXLCDM]+$/;
-    s = s.replace(/[A-Za-z]+/g, (word, offset) => {
-      if (ROMAN.test(word) && word.length <= 5) return word;
-      const low = word.toLowerCase();
-      if (offset > 0 && MINOR.has(low)) return low;
-      return low.charAt(0).toUpperCase() + low.slice(1);
-    });
-  }
-  return s;
-}
 const wrapQuote = s => {
   const t = String(s || '').trim();
   return /^[“"‘'«]/.test(t) ? t : `“${t}”`;
@@ -338,6 +315,7 @@ export function mountDetails(page, app, w) {
   let dead = false;
   let pageModel = createBookPageModel(w);
   let sessions = [];
+  let overallPace = cachedReadingSessions()?.overallPace || null;
   let excerpt = { kind: '', textId: '', title: '', lines: [], loaded: false };
   let activeSlipIndex = -1;
   let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
@@ -887,9 +865,10 @@ export function mountDetails(page, app, w) {
         }, 'Step back')));
   }
 
+  const descSlot = h('div', { class: 'bs-desc-slot', hidden: true });
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, noteWrap, addedRow, movedRow, mendedRow, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, descSlot, noteWrap, addedRow, movedRow, mendedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });
@@ -912,6 +891,7 @@ export function mountDetails(page, app, w) {
   const renderer = createFlatBookRenderer(canvas, page, model, () => drawBook());
 
   // ---- Header & Left Under-Table Rendering ----
+  let renderedDesc = null;
   function renderHeader() {
     const by = (w.author || '') + (w.translator ? ` · translated by ${w.translator}` : '');
     byEl.textContent = by;
@@ -919,25 +899,17 @@ export function mountDetails(page, app, w) {
     titleEl.textContent = w.title || w.id;
     Object.assign(titleEl.dataset, capitals(w.title || w.id).dataset || {});
 
+    const sum = bookSummary(w, { sessions, overallPace, pageModel });
     const progress = model.progress;
-    const totalChars = pageModel.chapters.reduce((n, c) => n + (c.chars || 0), 0);
-    const totalWords = pageModel.hasPages
-      ? (totalChars ? Math.round(totalChars / 5.2) : Math.round(pageModel.total * 285))
-      : 0;
-    const wordsLeft = Math.round(totalWords * (1 - progress));
-    const minsLeft = totalWords ? Math.max(1, Math.round(wordsLeft / 205)) : 0;
-    const leftPhrase = minsLeft >= 60 ? count(Math.round(minsLeft / 60), 'hour') : count(minsLeft, 'minute');
-    const pageWord = pageModel.hasPages ? ((pageModel.complete ? '' : '~') + count(pageModel.total, 'page')) : null;
     const isFresh = progress === 0 && !w.lastOpened && !sessions.length && reading(w) === 'unread';
 
     const facts = [
       w.yearLabel || w.year,
-      pageWord,
+      sum.pageWord,
       pageModel.scanOnly ? 'Pictures only' : null,
-      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${Math.min(99, Math.round(progress * 100))}% read` : null,
+      !pageModel.scanOnly && progress > 0 && progress < 1 ? `${sum.pct}% read` : null,
       !pageModel.scanOnly && progress >= 1 ? 'Read' : null,
-      !pageModel.scanOnly && minsLeft && progress > 0 && progress < 1 ? `about ${leftPhrase} left` : null,
-      !pageModel.scanOnly && minsLeft && progress === 0 ? `about ${leftPhrase}` : null,
+      sum.timePhrase || null,
       isFresh && w.acquired ? (w.acquired === localIso() ? 'Added today' : `Added ${fmtDate(w.acquired)}`) : null,
     ].filter(Boolean);
 
@@ -948,9 +920,17 @@ export function mountDetails(page, app, w) {
       h('button', { type: 'button', class: 'word still-reading', onclick() {
         stillReading(w); rebuildData(); renderAll(); openBtn.focus({ preventScroll: true });
       } }, 'Still reading'));
-    const label = openLabel(w);
+    const label = sum.openWord;
     openBtn.textContent = label;
     openBtn.setAttribute('aria-label', `${label} ${w.title || w.id}`);
+
+    const rawDesc = typeof w.description === 'string' ? w.description.trim() : '';
+    if (rawDesc !== renderedDesc) {
+      renderedDesc = rawDesc;
+      const descEl = renderDescription(w, { maxParas: 3, maxChars: 640, className: 'bk-desc bs-desc' });
+      descSlot.hidden = !descEl;
+      descSlot.replaceChildren(...(descEl ? [descEl] : []));
+    }
 
     // Sync writable note + reversible action rows + quiet metadata + Edit details at foot of left side
     followNote();
@@ -1759,12 +1739,19 @@ export function mountDetails(page, app, w) {
     }).catch(() => {});
   }
 
-  api('GET', '/api/reading/sessions?book=' + encodeURIComponent(w.id)).then(res => {
+  Promise.all([
+    api('GET', '/api/reading/sessions?book=' + encodeURIComponent(w.id)).catch(() => null),
+    loadReadingSessions().catch(() => null),
+  ]).then(([res, all]) => {
     if (dead) return;
-    sessions = Array.isArray(res?.rows) ? res.rows : [];
+    const nextSessions = Array.isArray(res?.rows) ? res.rows : [];
+    const nextPace = all?.overallPace || null;
+    if (!nextSessions.length && !sessions.length && nextPace?.wpm === overallPace?.wpm) return;
+    sessions = nextSessions;
+    overallPace = nextPace;
     rebuildData();
     renderAll();
-  }).catch(() => {});
+  });
 
   if (!model.slips.length && !pageModel.scanOnly && pageModel.chapters.length) {
     const pausedId = model.progress > 0 ? (store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId) : null;
