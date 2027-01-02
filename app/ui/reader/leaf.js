@@ -7,7 +7,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const EPS = 1e-6;
 const SVG = 'http://www.w3.org/2000/svg';
 export const LEAF_TIMING = Object.freeze({ duration: 350, maxDuration: 430 });
-const SKIP_TARGET = 'a, button:not(.turner), input, textarea, select, [contenteditable], .note, .gloss, .fnote, .fnref, .selbar, .page-panel, .type-line, .read-foot, .read-thread, .near-plate, .orig-pane';
+const SKIP_TARGET = 'a, button:not(.turner), input, textarea, select, [contenteditable], .note, .gloss, .fnote, .fnref, .selbar, .page-panel, .at-leaf, .type-line, .read-foot, .read-thread, .near-plate, .orig-pane';
 
 /** Clips a convex polygon against half-plane (p - m) · n <= 0 (keepSide = -1) or >= 0 (keepSide = 1). */
 function clipHalfPlane(poly, mx, my, nx, ny, keepSide) {

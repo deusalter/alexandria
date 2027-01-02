@@ -6,17 +6,73 @@ const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44,
 export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
 const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
 const ink = () => tok('--p-you', '#2B3BD9');
+const hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+
+// Bounded LRU cache of printed shelf plates (ImageData). Pixel-for-pixel identical to a fresh pull,
+// keyed by source (book id or cover URL), pixel dimensions, light mode and ink tokens; cleared after leaving Library.
+const MAX_PLATES = 240;
+const PLATE_EVICT_MS = 60_000;
+const plateCache = new Map();
+let evictTimer = 0;
+
+function getPlate(key) {
+  const hit = plateCache.get(key);
+  if (!hit) return null;
+  plateCache.delete(key);
+  plateCache.set(key, hit);
+  return hit;
+}
+
+function setPlate(key, imageData) {
+  if (plateCache.has(key)) plateCache.delete(key);
+  plateCache.set(key, imageData);
+  while (plateCache.size > MAX_PLATES) plateCache.delete(plateCache.keys().next().value);
+}
+
+export function clearPlateCache() {
+  clearTimeout(evictTimer);
+  evictTimer = 0;
+  plateCache.clear();
+}
+
+export function plateCacheSize() { return plateCache.size; }
+
+kit.onRoute(r => {
+  clearTimeout(evictTimer);
+  evictTimer = 0;
+  if (r?.surface && r.surface !== 'library' && plateCache.size) {
+    evictTimer = setTimeout(() => { evictTimer = 0; plateCache.clear(); }, PLATE_EVICT_MS);
+  }
+});
+
+function paletteOf(night) {
+  const cs = getComputedStyle(document.documentElement);
+  const paperHex = cs.getPropertyValue('--leaf').trim() || '#E9E9E3';
+  const blueHex = cs.getPropertyValue('--p-you').trim() || '#2B3BD9';
+  const redHex = cs.getPropertyValue('--s-claude').trim() || '#E03516';
+  const paper = hex(paperHex), blue = hex(blueHex), red = hex(redHex);
+  const both = night ? red : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  return { paper, blue, red, both, key: `${night ? 1 : 0}|${paperHex}|${blueHex}|${redHex}` };
+}
 
 // A book as a press would print it: two screens, blue and vermilion. tone(x, y) says how much of each there is.
 // At night the inks are the light, and blue makes room for vermilion: the two together would be pink.
-function print(c, tone, night) {
-  const { width: W, height: H } = c, g = c.getContext('2d'), out = g.createImageData(W, H), hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
-  const paper = hex(tok('--leaf', '#E9E9E3')), blue = hex(ink()), red = hex(tok('--s-claude', '#E03516')), both = night ? red : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+function print(c, tone, night, pal = paletteOf(night), cacheKey = null) {
+  const { width: W, height: H } = c;
+  if (!W || !H) return;
+  const g = c.getContext('2d');
+  const key = cacheKey ? `${cacheKey}|${W}x${H}|${pal.key}` : null;
+  if (key) {
+    const cached = getPlate(key);
+    if (cached) { g.putImageData(cached, 0, 0); return; }
+  }
+  const out = g.createImageData(W, H), { paper, blue, red, both } = pal;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const [dark, warm] = tone(x, y), a = (night ? dark * Math.max(0, 1 - warm * 1.4) : dark) > bayer(x, y), b = warm > bayer(x + 3, y + 5), v = a && b ? both : a ? blue : b ? red : paper, i = (y * W + x) * 4;
     out.data[i] = v[0]; out.data[i + 1] = v[1]; out.data[i + 2] = v[2]; out.data[i + 3] = 255;
   }
   g.putImageData(out, 0, 0);
+  if (key) setPlate(key, out);
 }
 /** The tones of a cover, its own black and white taken as the ends of the scale: blue for the dark (at night for the light) and vermilion for the warm. */
 export function tonesOf(img, W, H, night) {
@@ -108,8 +164,32 @@ function ditherTitle(h1) {
   });
 }
 
+const DM_X = 6 / 11; // Departure Mono native grid: 11 device px (1100 UPEM, 100 units/dot, x-height 6/11)
+function snapPixel(want, dpr, least = 13, maxUp = .12) {
+  const base = Math.max(least, want), k = Math.max(1, Math.round(base * dpr / 11)), cand = (k * 11) / dpr;
+  return cand >= least && (cand - base) / base <= maxUp && (base - cand) / base <= .12 ? +cand.toFixed(4) : +base.toFixed(2);
+}
+function syncPixelType() {
+  const root = document.documentElement;
+  if (root.dataset.theme !== 'proof') {
+    for (const p of ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3']) root.style.removeProperty(p);
+    return;
+  }
+  const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
+  root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
+  root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-rt3', snapPixel(17 * k, dpr, 13, .005) + 'px');
+}
+syncPixelType();
+new MutationObserver(syncPixelType).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+
 let resizeTimer = null;
 addEventListener('resize', () => {
+  syncPixelType();
   if (document.documentElement.dataset.theme !== 'proof') return;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
@@ -147,20 +227,60 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
+    // With 1-4 books, give the shelf a broadsheet setting where titles stand at display size beside balanced plates.
     shelf(el, ctx) {
-      const { h } = kit, bare = ctx.alone && !ctx.bare, beside = bare ? 0 : 104, plate = (w, high) => Math.min(w - beside, high / 1.5);
+      const { h } = kit, bare = ctx.alone && !ctx.bare, few = !bare && (ctx.all?.length || 0) >= 1 && ctx.all.length <= 4;
+      el.classList.toggle('p-few', few);
+      const beside = bare ? 0 : 104;
+      const plate = few ? (w, high) => Math.min(w * .44, high / 1.5) : (w, high) => Math.min(w - beside, high / 1.5);
+      let pal = null, palTag = '';
+      const palette = night => {
+        const tag = `${night ? 1 : 0}|${document.documentElement.dataset.light || ''}|${document.documentElement.dataset.theme || ''}`;
+        if (pal && palTag === tag) return pal;
+        palTag = tag;
+        return (pal = paletteOf(night));
+      };
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: w => (w - beside) * 1.2, good: plate, // the larger pictures, then the wider words
-        title: (w, high) => ({ wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 }),
+        least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 14, head: few ? 10 : 7, grow: 1.25,
+        tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
+        good: plate, // the larger pictures, then the wider words
+        title: (w, high) => few
+          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 19, 16, 14] }
+          : { wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 },
         draw(w, b, { u, night, size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
           const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
-          const own = sheet(w.offered ? w.id + ' pull' : w.id, c.width, c.height);
+          const p = palette(night);
+          const seedId = w.offered ? w.id + ' pull' : w.id;
+          const hasPic = kit.hasPicture(w);
+          const coverUrl = hasPic ? kit.coverOf(w) : null;
+          const coverKey = coverUrl ? `cover:${coverUrl}` : null;
+          const cachedCover = !w.offered && coverKey ? getPlate(`${coverKey}|${c.width}x${c.height}|${p.key}`) : null;
+          let own = null;
+          const getOwn = () => (own ||= sheet(seedId, c.width, c.height));
           // A book you may add is a first pull, thin and in one ink. The one you choose is printed. Of one nobody knows there is only the plate.
-          if (w.offered && !kit.unknown(w)) { let was = null; c.pull = (full) => { if (full !== was) print(c, (was = full) ? own : (x, y) => [own(x, y)[0] * .42, 0], night); }; }
-          else if (!w.offered) print(c, own, night);
-          if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height, night), night) }); }
+          if (w.offered && !kit.unknown(w)) {
+            let was = null;
+            c.pull = (full) => {
+              if (full !== was) {
+                was = full;
+                print(c, full ? getOwn() : (x, y) => [getOwn()(x, y)[0] * .42, 0], night, p, `sheet:${seedId}:${full ? 'full' : 'dim'}`);
+              }
+            };
+          } else if (cachedCover) {
+            c.getContext('2d').putImageData(cachedCover, 0, 0);
+          } else if (!w.offered) {
+            print(c, getOwn(), night, p, `sheet:${seedId}`);
+          }
+          if (hasPic && !cachedCover) {
+            const img = kit.picture(coverUrl, {
+              onload: () => {
+                if (!c.isConnected) return;
+                print(c, tonesOf(img, c.width, c.height, night), night, p, coverKey);
+              },
+            });
+          }
           return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
@@ -183,6 +303,7 @@ kit.registerTheme({
     },
   },
   decorate(main) {
+    syncPixelType();
     if (/^f\//.test(kit.state.route?.arg || '')) import('./range.js').then((m) => m.range(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
     if (main.querySelector('.nts.days')) import('./halftone.js').then((m) => m.halftone(main), () => {});

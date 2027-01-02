@@ -4,7 +4,7 @@ import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
 import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
-import { cleanExcerpt } from './table-plan.js';
+import { cleanExcerpt, renderFormattedInline } from './table-plan.js';
 import { nn, UNTITLED } from './text.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -262,7 +262,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
       'a',
       { class: `tb-proj-pile ${p.isThought ? 'is-slip' : 'is-paper'} ${p.isThought ? '' : `layers-${projectLayersOf(p.words)}`}`.trim(), href: p.href },
       h('span', { class: 'tb-proj-name' }, p.title),
-      p.lastLine ? h('span', { class: 'tb-proj-line' }, cleanExcerpt(p.lastLine, 92)) : null
+      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true })) : null
     )))
   );
 }
