@@ -52,6 +52,9 @@ export function mount(main, route, ctx) {
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
+      store.set('pharos.draft', null);
+      store.set('pharos.quoted', null);
+      try { sessionStorage.removeItem('pharos.draft'); sessionStorage.removeItem('pharos.quoted'); } catch {}
     }
     softArrival();
     if (toLibrary) { ctx.go('#library', { replace: true }); return; }
