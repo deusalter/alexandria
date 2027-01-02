@@ -40,6 +40,7 @@ export function standCard(el, { P, anchor, agent, label, role = 'dialog', dockCl
 export function unfolds({ P, item }) {
   const { el } = item;
   item.open = false;
+  item.rise = undefined;
   const unfold = e => {
     if (item.el !== el || !el.classList.contains('folded') || (e.key && (e.target !== el || !['Enter', ' '].includes(e.key)))) return;
     item.open = true;
@@ -60,7 +61,7 @@ export function takeCardAway({ P, item, dock }) {
     a place to be: Space would press it again. */
 export function cameFrom() {
   const at = document.activeElement;
-  return at && at !== document.body && at.id !== 'main' && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
+  return at && at !== document.body && at.id !== 'main' && !at.closest?.('#finder') && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
 }
 /** Puts the keyboard back there, or on the page you read or write on. Only if closing left it nowhere. */
 export function giveBack(from) {

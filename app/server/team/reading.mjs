@@ -89,7 +89,7 @@ function whole(raw) { const l = objects(raw); if (l.some((o) => o.end)) return l
 export function find(text, words, near = 0) {
   words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
   const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
-  return best && anchor(text, best.index, best.index + best[0].length);
+  return best && anchor(text, best.index, best.index + best[0].length, false);
 }
 export function readNotes(raw, list, textOf) {
   const out = list.map(() => []); for (const o of whole(raw)) { const i = Number(o.in) - 1, p = list[i]; if (!p || out[i].length >= MOST_NOTES || typeof o.says !== 'string' || typeof o.who !== 'string') continue; const all = textOf(p.ref), at = find(all, o.words, all.indexOf(p.text)); if (at) out[i].push({ who: tidy(o.who, 80), kind: KINDS.includes(o.kind) ? o.kind : 'has', says: tidy(o.says, 160), ...at }); } return out;

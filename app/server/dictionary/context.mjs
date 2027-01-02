@@ -22,7 +22,7 @@ const REFLEXIVE = new Set(`myself yourself himself herself itself ourselves your
 const BE_AUX = new Set(`am is are was were be been being`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away round around about over under through down back together tight fast apart`.split(' '));
 const DIRECTION_BEFORE = new Set(`whither where homeward eastward westward northward southward outward inward seaward landward upward downward`.split(' '));
-const INTRANS_AFTER = new Set(`down still there here low back asleep awake dead hidden open quiet flat bare idle silent motionless`.split(' '));
+const INTRANS_AFTER = new Set(`down still there here low back asleep awake dead hidden open quiet flat bare idle silent motionless ill sick short`.split(' '));
 const ADV_AFTER = new Set(`early late soon down up out off away back fast hard far near still alone apart together behind aside ahead home here there again once twice well`.split(' '));
 const CARDINALS = new Set(`one two three four five six seven eight nine ten`.split(' '));
 const PAST_MODIFIERS = new Set(`broken lost found made taken given left held kept gained won drawn cut burnt torn worn bent spent sent built felt heard seen known shown grown thrown blown cleared`.split(' '));
@@ -31,6 +31,10 @@ const CLAUSE_END_SUBJ = new Set(`man woman person child boy girl king queen frie
 const LET_SUBJ_EXTRA = new Set(`no one none nobody everyone everybody someone somebody anyone anybody nothing`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
 const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
+const OLD_BOOK_VERBS = new Set(`hove hove-to heave-to`.split(' '));
+const NUMBERS = new Set(`two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand dozen score`.split(' '));
+const MEASURE_AFTER = new Set(`deep long wide high tall broad thick away off apart`.split(' '));
+const IMP_NEXT = new Set([...TO_DET_OBJ, ...REFLEXIVE, 'here', 'not', 'unto']);
 
 const CLOSED = new Set([...DET, ...MODALS, ...HAVE, ...LINK, ...PREPS, ...CONJ, ...PRON, 'to', 'not', 'there', 'here', 'then', 'now']);
 
@@ -152,6 +156,7 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
 
   const inflectedVerb = Boolean(opts?.inflectedVerb);
   const participleForm = Boolean(opts?.participle);
+  const oldBook = Boolean(opts?.oldBook);
   const { tokens, hasComma } = beforeTokens(before);
   const { next, nextPunct } = afterInfo(after);
   const prev = tokens.at(-1) || '';
@@ -163,7 +168,7 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
   if ((w.endsWith("'s") || w.endsWith("s'")) && prev !== 'to' && can.has('noun')) {
     return { pos: 'noun', sure: true };
   }
-  if ((/(?:eth|'st|'dst|edst)$/.test(w) || ARCHAIC_VERBS.has(w)) && can.has('verb')) {
+  if ((/(?:eth|'st|'dst|edst)$/.test(w) || ARCHAIC_VERBS.has(w) || (oldBook && OLD_BOOK_VERBS.has(w))) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
   const prevBase = skipAdverbsBefore(tokens, hasComma, hasPos);
@@ -174,7 +179,10 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
 
   // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including modal + adverb + verb
   // ("I would fain return", "will oftenest leave") and inverted questions ("What does this word mean in Greek?").
-  if (!hasComma && MODALS.has(prev) && can.has('adverb') && !can.has('verb') && next && !CLOSED.has(next) && hasPos(next, 'v')) {
+  if (!hasComma && MODALS.has(prev) && can.has('adverb') && !can.has('verb') && next && ((!CLOSED.has(next) && hasPos(next, 'v')) || (oldBook && (BE_AUX.has(next) || HAVE.has(next) || MID_ADV.has(next) || DEGREE.has(next))))) {
+    return { pos: 'adverb', sure: true };
+  }
+  if (oldBook && !hasComma && (SUBJ_STRICT.has(prev) || SUBJ_PLURAL.has(prev)) && can.has('adverb') && !can.has('verb') && MODALS.has(next)) {
     return { pos: 'adverb', sure: true };
   }
   if (!hasComma && MODALS.has(prevBase) && can.has('verb')) {
@@ -216,6 +224,9 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
 
   // 3. Perfect auxiliary ("had victualled", "has cleaved", "had my head with horror bound").
   if (!hasComma && HAVE.has(prevBase) && (participleForm || /(?:ed|en|'d)$/.test(w)) && can.has('verb')) {
+    return { pos: 'verb', sure: true };
+  }
+  if (oldBook && !hasComma && prev.endsWith('ly') && HAVE.has(prev2) && /(?:ed|en|'d)$/.test(w) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
   // A past participle or -ing verb right before a noun ("has broken ground", "had daily lost ground", "upon first breaking ground")
@@ -290,11 +301,18 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
   }
 
   // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "a stopped nose").
+  if (oldBook && prev === 'the' && can.has('adjective') && /^\s*and\s+(?:the\s+)?dead\b/i.test(clean(after))) {
+    return { pos: 'adjective', sure: true };
+  }
   const isParticiple = /(?:ed|'d|ing)$/.test(w);
   if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos, rawBeforeTrim)) {
     if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
     if (nextIsNoun && can.has('adjective') && (!isParticiple || opts?.ownAdj)) return { pos: 'adjective', sure: true };
     if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
+  }
+  // Cardinal number + measure noun ("twenty fathom deep", "three score") in pre-1950 books.
+  if (oldBook && !hasComma && NUMBERS.has(prev) && can.has('noun') && (nextClosesNp || MEASURE_AFTER.has(next))) {
+    return { pos: 'noun', sure: true };
   }
 
   // 9. After a preposition ("of spleen", "in sallow light", "with countenance", "on level ground", "at one bound").
@@ -320,6 +338,12 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
   }
 
   // 12. Coordinated verb, passive/postnominal participle, and subject NP + finite verb.
+  if (oldBook && can.has('verb') && !tokens.length && !hasComma && IMP_NEXT.has(next)) {
+    return { pos: 'verb', sure: true };
+  }
+  if (oldBook && can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && (next === 'you' || next === 'thou' || next === 'ye') && (hasComma || !prev)) {
+    return { pos: 'verb', sure: false };
+  }
   if (inflectedVerb && can.has('noun') && !hasComma && hasNounModifierBefore(word, tokens, before, next, nextClosesNp, hasPos)) {
     return { pos: 'noun', sure: false };
   }
@@ -347,12 +371,12 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
         && (hasPos(prevBase, 'n') || isPluralNounSubject(tokens.slice(0, -1), hasPos)) && (nextPunct || PREPS.has(next) || TO_OBJ.has(next) || ADV_AFTER.has(next) || DET.has(next) || PRON.has(next))) {
       return { pos: 'verb', sure: false };
     }
-    if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n') || pluralSubj) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next))) {
+    if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n') || pluralSubj) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next) || (oldBook && /(?:ed|'d)$/.test(w) && hasPos(next, 'a')))) {
       return { pos: 'verb', sure: false };
     }
     if (!hasComma && inflectedVerb && prev && !CONJ.has(prev) && !hasDeterminerInPhrase(tokens, hasPos)
         && (prevCap || pluralSubj || (hasPos(prev, 'n') && !(hasPos(prev, 'a') && !DET.has(prev2) && !PRON.has(prev2))))
-        && (next === 'to' || PREPS.has(next) || TO_OBJ.has(next) || DET.has(next) || PRON.has(next) || ADV_AFTER.has(next) || /(?:ing)$/.test(next) || (next.endsWith('ly') && hasPos(next, 'r')))) {
+        && (next === 'to' || PREPS.has(next) || TO_OBJ.has(next) || DET.has(next) || PRON.has(next) || ADV_AFTER.has(next) || INTRANS_AFTER.has(next) || /(?:ing)$/.test(next) || (next.endsWith('ly') && hasPos(next, 'r')))) {
       return { pos: 'verb', sure: false };
     }
   }

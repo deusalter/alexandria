@@ -311,7 +311,7 @@ try {
 
   await runner.check('short note sheet fits its content with a centered column at 1920, while a long note grows and scrolls', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=mordant&light=day#human-memory/n/${encodeURIComponent('Reading/Harpoon Logs.md')}`);
-    await page.waitForSelector('.ns-body');
+    await page.waitForSelector('.ns[data-held="note Reading/Harpoon Logs.md"] .ns-body');
     const shortGeom = await page.evaluate(() => {
       const leaf = document.querySelector('.nt-leaf').getBoundingClientRect();
       const body = document.querySelector('.ns-body').getBoundingClientRect();
@@ -327,7 +327,7 @@ try {
     must(Math.abs(shortGeom.leftGap - shortGeom.rightGap) <= 2, 'note column should be centered inside the sheet: ' + JSON.stringify(shortGeom));
 
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=mordant&light=day#human-memory/n/${encodeURIComponent('Reading/Long Passage.md')}`);
-    await page.waitForSelector('.ns-body');
+    await page.waitForSelector('.ns[data-held="note Reading/Long Passage.md"] .ns-body');
     const longGeom = await page.evaluate(() => {
       const leaf = document.querySelector('.nt-leaf').getBoundingClientRect();
       const sc = document.querySelector('.ns.scroller');

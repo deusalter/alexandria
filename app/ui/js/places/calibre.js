@@ -56,8 +56,11 @@ const byAuthor = (a, b) => a.authorSort.localeCompare(b.authorSort);
 
 /** Where the library is: for a browser, or when it was not there. */
 function where(page, close) {
-  const box = h('input', { class: 'cal-where', value: S?.folder || store.get('calibre.folder', '') || '', placeholder: /Win/.test(navigator.userAgent) ? 'C:\\Users\\you\\Calibre Library' : /Mac/.test(navigator.userAgent) ? '/Users/you/Calibre Library' : '/home/you/Calibre Library', 'aria-label': 'Where your Calibre library is', spellcheck: 'false', autocomplete: 'off', disabled: S?.busy });
-  if (!box.value) known().then(at => { if (at && !box.value) box.value = at; });
+  S ||= { folder: store.get('calibre.folder', '') || '' };
+  const mine = S;
+  const box = h('input', { class: 'cal-where', value: mine.folder || '', placeholder: /Win/.test(navigator.userAgent) ? 'C:\\Users\\you\\Calibre Library' : /Mac/.test(navigator.userAgent) ? '/Users/you/Calibre Library' : '/home/you/Calibre Library', 'aria-label': 'Where your Calibre library is', spellcheck: 'false', autocomplete: 'off', disabled: S?.busy });
+  box.addEventListener('input', () => { if (S === mine) { mine.folder = box.value; mine.typed = true; } });
+  if (!box.value && !mine.typed) known().then(at => { if (S === mine && at && !box.value && !mine.typed) { box.value = at; mine.folder = at; } });
   const open = folder => { if (!folder) return box.focus(); S = { folder }; look(); redraw(); };
   page.append(h('form', { class: 'cal-ask', onsubmit: e => { e.preventDefault(); open(box.value.trim().replace(/^"|"$/g, '')); } },
     h('h1', null, 'A Calibre library'), box, S?.error ? h('p', { role: 'alert' }, S.error) : null,

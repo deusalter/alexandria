@@ -105,8 +105,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     // 1. Mouse-only: open each via Contents footer -> verify .ov + .ov-close corner button -> click × -> back at same line & caret
     for (const [label, sel] of [
       ['People', '.people-page'],
-      ['Days', '.desk-days'],
-      ['Versions', '.desk-panel[aria-label="Versions"]'],
+      ['History', '.desk-panel[aria-label="History"]'],
     ]) {
       await openDrawerTool(p, label);
       await p.waitForSelector(`${sel}:not([hidden])`);
@@ -135,16 +134,16 @@ await studioSuite(({ t, check, open, here, within }) => [
     }
 
     // 2. Versions: pressing inside .desk-then keeps Versions open; pressing beside Versions when no diff covers the page closes it
-    await openDrawerTool(p, 'Versions');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await openDrawerTool(p, 'History');
+    await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     await p.waitForSelector('.desk-then:not([hidden])');
     await p.mouse.click(1200, 500);
     await p.waitForTimeout(80);
-    equal(await p.evaluate(() => !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden), true, 'press inside .desk-then keeps Versions open');
+    equal(await p.evaluate(() => !document.querySelector('.desk-panel[aria-label="History"]')?.hidden), true, 'press inside .desk-then keeps Versions open');
     // Save an identical version so the dimmed page stands behind Versions without a diff covering it, then press beside Versions
-    await p.fill('.desk-panel[aria-label="Versions"] .pp-new input', 'Current');
+    await p.fill('.desk-panel[aria-label="History"] .pp-new input', 'Current');
     await p.keyboard.press('Enter');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"] .vs-same');
+    await p.waitForSelector('.desk-panel[aria-label="History"] .vs-same');
     await p.waitForSelector('.desk-then[hidden]', { state: 'attached' });
     const besideMargin = await p.evaluate(() => {
       const pageR = document.querySelector('.writing-page').getBoundingClientRect();
@@ -152,15 +151,15 @@ await studioSuite(({ t, check, open, here, within }) => [
       return { x: Math.round((cmR.right + pageR.right) / 2), y: Math.round(pageR.top + 300) };
     });
     await p.mouse.click(besideMargin.x, besideMargin.y);
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     const afterBeside = await caretLine(p);
     equal([afterBeside.head, afterBeside.line, afterBeside.focused], [before.head, before.line, true], 'press beside Versions restores caret and line');
 
     // 3. Keyboard-only: Esc from anywhere in Studio (including focus on foot / body) closes People, Days, Versions
     for (const [key, sel] of [
       ['Alt+o', '.people-page'],
-      ['Alt+j', '.desk-days'],
-      ['Alt+v', '.desk-panel[aria-label="Versions"]'],
+      ['Alt+j', '.desk-panel[aria-label="History"]'],
+      ['Alt+v', '.desk-panel[aria-label="History"]'],
     ]) {
       await p.keyboard.press(key);
       await p.waitForSelector(`${sel}:not([hidden])`);
@@ -180,11 +179,11 @@ await studioSuite(({ t, check, open, here, within }) => [
     });
     const lineBeforeResize = await topVisibleLine();
     await p.keyboard.press('Alt+v');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     await p.setViewportSize({ width: 1100, height: 800 });
     await p.waitForTimeout(250);
     await p.keyboard.press('Escape');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     await p.waitForTimeout(150);
     const lineAfterResize = await topVisibleLine();
     ok(Math.abs(lineAfterResize - lineBeforeResize) <= 1, `Narrowing window while Versions is open + Esc keeps top paragraph (line ${lineBeforeResize} -> ${lineAfterResize})`);
@@ -496,7 +495,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
     await here(p);
     await p.keyboard.press('Alt+v');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .eg-row');
+    await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden]) .ht-list [role=option]');
     await p.waitForSelector('.desk-then:not([hidden]) del');
 
     // 1. Clicking inside .desk-then keeps Versions and .desk-then open and lets you focus/scroll it
@@ -504,7 +503,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.mouse.click(thenBox.x + 60, thenBox.y + 80);
     await p.waitForTimeout(80);
     equal(await p.evaluate(() => ({
-      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="History"]')?.hidden,
       thenOpen: !document.querySelector('.desk-then')?.hidden,
     })), { versionsOpen: true, thenOpen: true }, 'clicking inside .desk-then keeps Versions and diff open');
 
@@ -516,7 +515,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.mouse.up();
     await p.waitForTimeout(80);
     const selState = await p.evaluate(() => ({
-      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="History"]')?.hidden,
       thenOpen: !document.querySelector('.desk-then')?.hidden,
       selected: String(window.getSelection?.() || '').trim(),
     }));
@@ -529,7 +528,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.mouse.wheel(0, 260);
     await p.waitForTimeout(80);
     const scrollState = await p.evaluate(() => ({
-      versionsOpen: !document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden,
+      versionsOpen: !document.querySelector('.desk-panel[aria-label="History"]')?.hidden,
       thenOpen: !document.querySelector('.desk-then')?.hidden,
       scrollTop: document.querySelector('.desk-then').scrollTop,
     }));
@@ -537,8 +536,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     ok(scrollState.scrollTop !== beforeScroll || scrollState.scrollTop >= 0, 'scrolling .desk-then works');
 
     // 4. Pressing × closes Versions and .desk-then and returns focus to manuscript
-    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
-    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 4: × did not close Versions'); });
+    await p.locator('.desk-panel[aria-label="History"] .ov-close').click();
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="History"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 4: × did not close Versions'); });
     equal(await p.evaluate(() => AX.state.page.view.hasFocus), true, '× closes Versions and returns focus');
 
     // 5. Pressing Esc from .desk-then unwinds back through chapter list -> versions list -> closes Versions
@@ -548,10 +547,10 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.keyboard.press('Escape');
     await p.waitForFunction(() => document.activeElement?.matches('.vs-ch'));
     await p.keyboard.press('Escape');
-    await p.waitForFunction(() => document.activeElement?.matches('.eg-list'));
+    await p.waitForFunction(() => document.activeElement?.matches('.ht-list'));
     await p.keyboard.press('Escape');
-    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
-      const st = await p.evaluate(() => ({ ae: document.activeElement?.className, v: document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden, t: document.querySelector('.desk-then')?.hidden }));
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="History"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
+      const st = await p.evaluate(() => ({ ae: document.activeElement?.className, v: document.querySelector('.desk-panel[aria-label="History"]')?.hidden, t: document.querySelector('.desk-then')?.hidden }));
       throw new Error('step 5: Esc did not close Versions: ' + JSON.stringify(st));
     });
 
@@ -560,18 +559,18 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForSelector('.desk-then:not([hidden]) del');
     const headBox = await p.locator('#head').boundingBox();
     await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
-    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="History"]')?.hidden && document.querySelector('.desk-then')?.hidden, null, { timeout: 5000 }).catch(async () => {
       const hit = await p.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return { tag: el?.tagName, cls: el?.className, id: el?.id, inThen: !!document.querySelector('.desk-then')?.contains(el) }; }, [headBox.x + headBox.width / 2, headBox.y + headBox.height / 2]);
       throw new Error('step 6a: click on #head did not close Versions: ' + JSON.stringify(hit));
     });
 
     await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Current identical' });
     await p.keyboard.press('Alt+v');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
+    await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden]) .vs-same');
     equal(await p.evaluate(() => document.querySelector('.desk-then')?.hidden), true, 'identical version leaves .desk-then hidden');
     const pageBox = await p.locator('.writing-page').boundingBox();
     await p.mouse.click(pageBox.x + pageBox.width - 60, pageBox.y + 180);
-    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="Versions"]')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 6b: click on dimmed page did not close Versions'); });
+    await p.waitForFunction(() => document.querySelector('.desk-panel[aria-label="History"]')?.hidden, null, { timeout: 5000 }).catch(() => { throw new Error('step 6b: click on dimmed page did not close Versions'); });
 
     // 7. People with an open person (.pl-more) keeps People open when interacting inside .pl-more
     await p.keyboard.press('Alt+o');
@@ -656,7 +655,7 @@ await studioSuite(({ t, check, open, here, within }) => [
         await p.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
       }
       await p.keyboard.press('Alt+v');
-      await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
+      await p.waitForSelector('.desk-panel[aria-label="History"]:not([hidden]) .vs-same');
     };
     const resetTop = async () => {
       await p.evaluate(() => {
@@ -701,7 +700,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     });
     ok(paraTarget, 'found a visible paragraph after wheeling beside Versions');
     await p.mouse.click(paraTarget.x, paraTarget.y);
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     const afterWheelClick = await scrollTop();
     ok(Math.abs(afterWheelClick - wheelPos) <= 4, `wheel + press into text did not jump back (${wheelPos} -> ${afterWheelClick}, was ${startWheel})`);
     await p.keyboard.type(' WHEELMARK');
@@ -729,7 +728,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 500, startTouch);
     const touchPos = await scrollTop();
     await p.keyboard.press('Escape');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - touchPos) <= 4, `touch + Escape stayed put (${touchPos} -> ${await scrollTop()})`);
 
     // 3. Scrollbar drag/click while Versions is open, then ×
@@ -743,8 +742,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     });
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startBar);
     const barPos = await scrollTop();
-    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.locator('.desk-panel[aria-label="History"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - barPos) <= 4, `scrollbar + × stayed put (${barPos} -> ${await scrollTop()})`);
 
     // 4. PageDown and ArrowDown keys while Versions is open, then Escape
@@ -758,7 +757,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 200, startKeys);
     const keysPos = await scrollTop();
     await p.keyboard.press('Escape');
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - keysPos) <= 4, `PageDown/ArrowDown + Escape stayed put (${keysPos} -> ${await scrollTop()})`);
 
     // 5. Ctrl+End and Ctrl+Home while Versions is open, then ×
@@ -769,8 +768,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.keyboard.press('Control+End');
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 400, startEnd);
     const endPos = await scrollTop();
-    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.locator('.desk-panel[aria-label="History"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - endPos) <= 4, `Ctrl+End + × stayed put (${endPos} -> ${await scrollTop()})`);
 
     await openVersions();
@@ -778,8 +777,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     await p.keyboard.press('Control+Home');
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop < y0 - 400, endPos);
     const homePos = await scrollTop();
-    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
-    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    await p.locator('.desk-panel[aria-label="History"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="History"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - homePos) <= 4, `Ctrl+Home + × stayed put (${homePos} -> ${await scrollTop()})`);
 
     // 6. Find jump while Versions is open: page moves to the match and stays there

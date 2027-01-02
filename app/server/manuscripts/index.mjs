@@ -50,3 +50,5 @@ export {
   saveUndo,
   restoreVersion,
 } from './draft.mjs';
+
+export { getManuscriptGait } from './gait.mjs';

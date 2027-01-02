@@ -248,7 +248,7 @@ try {
       };
     }, lastLine);
     const compactLast = await checkOffWord();
-    ok(['margin', 'facing', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, or above: ' + compactLast.side);
+    ok(['margin', 'facing', 'clear', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, clear zone, or above: ' + compactLast.side);
     equal(compactLast.overlaps, false, 'compact leaf never covers the last-line word: ' + JSON.stringify(compactLast));
     ok(compactLast.inViewport, 'compact leaf stays in viewport');
     if (await p.locator(`${leaf} .lw-more`).count()) {
@@ -308,7 +308,7 @@ try {
       const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
       return { side: el.dataset.side, bodyH: body.height, onFacing, overlaps };
     }, lowWord);
-    equal(lowInfo.side, 'facing', 'narrow 1280x800 facing spread opens word leaf on the facing page');
+    ok(['facing', 'clear'].includes(lowInfo.side), 'narrow 1280x800 facing spread opens word leaf on the facing page or its free space: ' + JSON.stringify(lowInfo));
     ok(lowInfo.onFacing, 'word leaf stays on the facing page away from the word');
     equal(lowInfo.overlaps, false, 'word leaf never covers the chosen word');
     ok(lowInfo.bodyH >= 70, 'definition body has real reading height: ' + lowInfo.bodyH);
@@ -524,11 +524,17 @@ try {
     equal((await p.locator(`${leaf} .lw-plain`).textContent()).trim(), '· VIT-l');
     await p.keyboard.press('Escape');
 
-    // A book from 1851 shows Webster 1913's living distinct sense as a second line with its year,
-    // and skips [Obs.] senses like "To set forth. [Obs.]" on "propose to write" while putting "propose or intend" first.
+    // A book from 1851 leads with the old meaning on "fain" ("Well-pleased; glad", not "having made preparations"),
+    // shows Webster 1913's living distinct sense as a second line on "prevent", and skips [Obs.] senses like
+    // "To set forth. [Obs.]" on "propose to write" while putting "propose or intend" first.
     await lookUp(p, 't-old-1:1', 'fain');
+    const fainDef = await p.locator(`${leaf} .lw-def`).first().textContent();
+    ok(/Well-pleased; glad/i.test(fainDef), 'fain leads with old meaning: ' + fainDef);
+    await p.keyboard.press('Escape');
+
+    await lookUp(p, 't-old-1:1', 'prevent');
     const hist = await p.locator(`${leaf} .lw-hist`).textContent();
-    ok(hist.startsWith('1913:') && /Well-pleased; glad/i.test(hist), '1913 line shown: ' + hist);
+    ok(hist.startsWith('1913:') && /intercept|hinder|go before/i.test(hist), '1913 line shown on prevent: ' + hist);
     await p.keyboard.press('Escape');
 
     await lookUp(p, 't-old-1:1', 'propose');

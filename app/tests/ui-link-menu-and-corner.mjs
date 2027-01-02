@@ -169,7 +169,7 @@ try {
             const br = btn.getBoundingClientRect();
             if (br.width < 1 || br.height < 1) return null;
             const hits = [];
-            for (const el of document.querySelectorAll('#main h1, #main h2, #main .bs-title, #main .ns-title, #main .text-head, #main .tb-title-text, #main .sh-work-title')) {
+            for (const el of document.querySelectorAll('#main h1, #main h2, #main .bs-title, #main .ns-title, #main .text-head, #main .sf-title, #main .sh-work-title')) {
               const ecs = getComputedStyle(el);
               if (el.hidden || ecs.display === 'none' || ecs.visibility === 'hidden' || ecs.clipPath === 'inset(50%)') continue;
               const er = el.getBoundingClientRect();

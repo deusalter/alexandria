@@ -5,8 +5,8 @@ import path from 'node:path';
 import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setExclusion } from '../server/memory/index.mjs';
 import { bothPoetics, oneLetter } from '../server/readers/both.mjs';
-import { inWords, measure } from '../server/readers/measure.mjs';
-import { answerFrom, corrected, notInPages, placeOf, readingFrom, settled } from '../server/readers/reading.mjs';
+import { countOf, inWords, measure } from '../server/readers/measure.mjs';
+import { answerFrom, byWords, corrected, notInPages, placeOf, readingFrom, settled, sides, trials, tried } from '../server/readers/reading.mjs';
 import { nearAndFar, OLD_ONES } from '../server/readers/touchstones.mjs';
 import { ONE, LOVED, READING, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
 
@@ -18,15 +18,32 @@ await check('a quotation is found whatever its marks, and one that is not there 
   const r = readingFrom('Here it is:\n```json\n' + JSON.stringify({ ...READING, remarks: [{ p: 1, quote: 'sea was', kind: 'works', says: 'x y', rests_on: 'heaven' }, { p: 1, quote: 'sea was', kind: 'bad', says: 'z' }] }) + '\n```', P);
   equal([r.remarks.length, r.remarks[0].rests, readingFrom('No.', P), readingFrom({ bet: 'x' }, P)], [1, 'guess', null, null]);
 });
-await check('what the doubter drops is gone, and what it missed is added', () => {
+await check('what the doubter drops is gone, what it missed is added, and what a letter proposes it cannot strike', () => {
   const P = [{ n: 1, text: 'One two three four five six.' }], r = { remarks: [{ p: 1, from: 0, to: 3, quote: 'One', kind: 'works', says: 'a' }, { p: 1, from: 4, to: 7, quote: 'two', kind: 'less', says: 'b' }], possibility: { says: 'p', cost: 'c' }, kin: { work: 'w', says: 's' }, bet: 'old', standing: 'old' };
   const s = settled(r, { remarks: [{ id: 1, verdict: 'dropped', why: 'no' }, { id: 2, verdict: 'sharper', says: 'B' }], possibility: { verdict: 'dropped' }, kin: 'dropped', bet: 'new', missed: { p: 1, quote: 'five six', kind: 'more', says: 'd' } }, P);
-  equal([s.remarks.map((x) => x.says), s.dropped.map((x) => x.why), s.possibility, s.kin, s.bet, s.standing], [['B', 'd'], ['no'], null, null, 'new', 'old']);
+  equal([s.remarks.map((x) => x.says), s.dropped.map((x) => x.why), s.possibility, s.kin, s.bet, s.standing], [['B', 'd'], ['no'], { says: 'p', cost: 'c' }, null, 'new', 'old']);
 });
 await check('the letter is put right only where its words stand once, and what it quotes is looked up', () => {
   const c = corrected('The sea is red. The sea is wide.\n\nIt is over now.', { places: [{ words: 'The sea is red.', instead: 'The sea is grey.', why: 'w' }, { words: 'The sea is', instead: 'x', why: 'twice' }, { words: 'It is over now.', instead: '', why: 'gone' }] });
   equal([c.letter, c.changed.length], ['The sea is grey. The sea is wide.', 2]);
   equal(notInPages('He says “the sea is always red tonight” and “the sea was there”.', [{ n: 1, text: 'And the sea was there.' }]), ['the sea is always red tonight']);
+});
+await check('what an editor calls by a number is called by its first words, unless the pages count themselves', () => {
+  const P = [{ n: 1, text: '*The* sea was there, and it was red.' }, { n: 2, text: 'Seven.' }, { n: 3, text: 'In paragraph 2 of the act it says [4].' }];
+  equal([byWords('Paragraph 1 opens late; [2] is short. In paragraphs 1 and 2 nothing moves.', P), byWords('See paragraph 2, and [4], and paragraph 9.', P)],
+    ['The paragraph “The sea was there, and …” opens late; “Seven” is short. In the paragraphs “The sea was there, and …” and “Seven” nothing moves.', 'See paragraph 2, and [4], and paragraph 9.']);
+  equal(answerFrom({ says: 'Paragraph 2 holds.' }, P).says, 'The paragraph “Seven” holds.');
+  equal(corrected('It all holds here.', { places: [{ words: 'It all holds here.', instead: 'Paragraph 2 holds alone.', why: 'w' }] }, P).letter, 'The paragraph “Seven” holds alone.');
+});
+await check('a plain slip follows the letter in a P.S., only when both places say it and no letter has named it', () => {
+  const P = [{ n: 1, text: 'There are two long windows in the hall.' }, { n: 2, text: 'I pulled down the blinds of the three long windows. Nothing else was done.' }], ps = 'You have “two long windows” early on, and later “the three long windows”.';
+  const slip = (more) => ({ places: [], slips: [{ one: 'two long windows', other: 'the three long windows', ps, ...more }] }), of = (raw, before) => corrected('It holds.', raw, P, before).letter;
+  equal(corrected('You say “two long windows”, and “three long windows” in the evening.', slip(), P).letter, 'You say “two long windows”, and “three long windows” in the evening.', 'The letter has said it itself');
+  equal([of(slip()), of(slip({ other: 'the four long windows' })), of(slip({ ps: 'The windows do not agree.' })), of(slip({ other: 'two long windows' })), of(slip(), `P.S. ${ps}`), corrected('It holds.', slip()).letter], [`It holds.\n\nP.S. ${ps}`, 'It holds.', 'It holds.', 'It holds.', 'It holds.', 'It holds.']);
+});
+await check('a possibility can be made better or changed for another, with what it puts at risk', () => {
+  const P = [{ n: 1, text: 'One two.' }], r = { remarks: [], possibility: { says: 'p', cost: 'c' }, kin: null, bet: 'b', standing: 's' }, of = (possibility) => settled(r, { remarks: [], possibility }, P).possibility;
+  equal([of({ verdict: 'sharper', says: 'q' }), of({ verdict: 'other', says: 'q', cost: 'd' }), of({ verdict: 'other', says: 'q' }), of({ verdict: 'stands' }), of(null)], [{ says: 'q', cost: 'c' }, { says: 'q', cost: 'd' }, { says: 'q', cost: '' }, r.possibility, r.possibility]);
 });
 await check('an editor is not moved by insistence', () => equal([answerFrom({ brought: 'insistence', stand: 'held', says: 'No.', meant: 'x', remark: 'withdrawn' }), answerFrom('nothing')], [{ brought: 'insistence', stand: 'held', says: 'No.', meant: null, remark: 'stays' }, null]));
 await check('prose is measured, and remarks are tried against passages that go differently', () => {
@@ -43,13 +60,43 @@ await check('two computers: everything said on either stays, the last decision c
   equal(p.entries.map((e) => [e.id, Boolean(e.gone)]), [['m-1', true], ['m-2', false], ['m-3', false]]);
 });
 
+await check('a cut is tried in its place: whole sentences with the words and without them, and a sign in the pages', () => {
+  const pages = [{ n: 3, text: 'He came in. The sea, grey and endless as sorrow, lay down. He sat.' }, { n: 4, text: 'Nobody spoke. Nobody ever does. The lamp went out.' }, { n: 5, text: 'Then it was day. He left.' }];
+  const cut = (from, to, kind = 'less') => ({ p: 3, quote: 'He came in.', kind, says: 'Too long.', rests_on: 'page', take: { from, to } });
+  const of = (...remarks) => { const r = readingFrom({ bet: 'Something given up.', standing: 'It is won.', remarks }, pages); return { r, ...trials(r, pages) }; };
+  const one = of(cut('grey and endless', 'as sorrow'), cut('Nobody ever does', 'ever does.'));
+  equal(one.places.map((p) => [p.ids, p.longer, p.shorter]), [[[0], 'The sea, grey and endless as sorrow, lay down.', 'The sea lay down.'], [[1], 'Nobody ever does.', '']]);
+  equal(one.pages.map((p) => p.text), ['He came in. [place 1] He sat.', 'Nobody spoke. [place 2] The lamp went out.', 'Then it was day. He left.']);
+  const far = of(cut('He sat', 'Nobody spoke.'), cut('grey and', 'as sorrow,'), cut('The sea', 'The sea,')); equal(far.places.map((p) => [p.ids, p.shorter]), [[[2, 1], 'lay down.'], [[0], '']]);
+  equal(far.pages.map((p) => p.text), ['He came in. [place 1] [place 2] Nobody ever does. The lamp went out.', 'Then it was day. He left.']);
+  // Praise takes nothing out, and neither does a place that is not there.
+  equal(of(cut('He sat', 'He sat', 'works'), cut('He stood', 'up.')).places, []);
+  // Which version stands first goes back and forth; where the words are missed the remark goes, and without an answer only the cut does.
+  equal(sides(one.places).map((s) => s.A.length > s.B.length), [true, false]);
+  const end = (better) => tried(one.r, { places: [{ n: 1, longer_has: 'the grey', better: better[0] }, { n: 2, longer_has: 'nothing', better: better[1] }] }, one.places);
+  equal([end('AA'), end('BB'), end('A '), tried(one.r, 'Hm.', one.places)].map((x) => [x.remarks.map((r) => Boolean(r.take)), x.dropped.length]), [[[true], 1], [[true], 1], [[false], 1], [[false, false], 0]]);
+  equal(end('AA').dropped[0].why.endsWith('better with them: the grey'), true);
+  // Words that stand twice: the ones at the remark are meant, and the end is looked for behind the beginning.
+  const bell = [{ n: 1, text: 'The bell rang twice. He waited by the iron stove. The bell rang twice, like a forgotten coin in eternity.' }, { n: 2, text: 'She said nothing at all when he arrived, and then she added a grand hollow speech about time that said nothing at all' }];
+  const twice = (p, quote, from, to) => trials(readingFrom({ bet: 'Something given up.', standing: 'It is won.', remarks: [{ p, quote, kind: 'less', says: 'Too long.', rests_on: 'page', take: { from, to } }] }, bell), bell).places.map((x) => [x.longer, x.shorter]);
+  equal(twice(1, 'like a forgotten coin in eternity', 'The bell rang twice', 'coin in eternity.'), [['The bell rang twice, like a forgotten coin in eternity.', '']]);
+  equal(twice(2, 'a grand hollow speech', 'and then she added', 'said nothing at all'), [[bell[1].text, 'She said nothing at all when he arrived,']]);
+  // Where no spaces are written, a sentence ends at its sign.
+  const moon = [{ n: 1, text: '彼は来た。海は灰色で、悲しみのように果てしなく、横たわっていた。「もう遅い。」彼は座った。' }], night = trials(readingFrom({ bet: 'Something given up.', standing: 'It is won.', remarks: [{ p: 1, quote: '悲しみのように', kind: 'less', says: 'Too long.', rests_on: 'page', take: { from: '悲しみのように', to: '果てしなく、' } }] }, moon), moon);
+  equal([night.places.map((x) => [x.longer, x.shorter]), night.pages[0].text], [[['海は灰色で、悲しみのように果てしなく、横たわっていた。', '海は灰色で、横たわっていた。']], '彼は来た。[place 1]「もう遅い。」彼は座った。']);
+});
+
+await check('words are counted where none are parted by spaces', () => {
+  equal([countOf('He came in, twice.'), countOf(''), countOf('彼は来た。海は灰色で、果てしなく横たわっていた。') > 8, countOf('海'.repeat(3) + ' and two') >= 3], [4, 0, true, true]);
+});
+
 // ---------- a whole reading ----------
 
 await check('a reading goes through five hands, and each remark stands at its words', async () => {
   const a = await open(), calls = standIn(), was = [1, 2].map((n) => fs.readFileSync(a.file(n)));
   const plan = await a.ms('POST', '/letters/plan', { agent: 'claude', about: { chapters: [1] } });
   const l = await a.read();
-  equal([steps(calls), plan.calls, l.state, l.made, l.problem ?? null], ['cold reading doubting writing checking', 5, 'done', 5, null]);
+  equal([steps(calls), plan.calls, l.state, l.made, l.problem ?? null], ['cold reading doubting writing checking', 6, 'done', 5, null]);
   equal(l.reading.remarks.map((r) => [r.kind, r.place.words, r.n, r.there]), [['fails', 'like a forgotten coin in the purse of eternity', 1, true], ['works', 'I counted seven. There are eight.', 1, true]]);
   equal([l.reading.remarks[1].says, l.reading.dropped.map((d) => d.says), l.loose], ['The tense moves, and the missing one is missing now.', ['This is too long.'], []]);
   ok(l.letter.includes('The eighth vent comes last.') && !l.letter.includes('third thing'), l.letter);
@@ -99,6 +146,19 @@ await check('stopped, it goes on where it was; written on since, it begins again
   // The other one: stopped after the stranger, and a word is added.
   const stops = standIn({ reading: () => { throw new Error('The line is down.'); } }); const two = await a.read(); equal([two.state, two.problem, steps(stops)], ['stopped', 'The line is down.', 'cold reading']);
   fs.writeFileSync(a.file(1), ONE + '\n\nAnd then it rose.'); calls = standIn(); await a.ms('POST', `/letters/${two.id}/go-on`); equal([(await a.done(two.id)).state, steps(calls)], ['done', 'cold reading doubting writing checking']);
+});
+await check('no cut is asked for that was not tried; where the words are missed, the remark goes', async () => {
+  const a = await open(), cuts = { ...READING, remarks: [{ ...READING.remarks[0], take: { from: 'like a forgotten coin', to: 'purse of eternity' } }, { ...READING.remarks[2], take: { from: 'We all took it', to: 'for patience,' } }] };
+  const both = (moon, patience) => ({ reading: () => cuts, doubting: () => ({ remarks: [] }), trying: () => ({ places: [{ n: 1, longer_has: 'the father’s word', better: patience }, { n: 2, longer_has: 'nothing', better: moon }] }) });
+  let calls = standIn(both('A', 'A')), l = await a.read(); const of = (step) => calls.find((c) => c.step === step)?.prompt || '';
+  equal([l.state, steps(calls), l.made], ['done', 'cold reading doubting trying writing checking', 6]);
+  equal([l.reading.remarks.map((r) => [r.quote, r.take]), l.reading.dropped.map((d) => /better with them: the father’s word/.test(d.why))], [[['like a forgotten coin in the purse of eternity', undefined]].map(([q]) => [l.reading.remarks[0].quote, undefined]), [true]]);
+  const pages = of('trying').split('The places:')[0]; equal([/\[place 1\]/.test(pages), /\[place 2\]/.test(pages), pages.includes('forgotten coin'), pages.includes('We all took it')], [true, true, false, false]);
+  equal([of('trying').includes('A: The moon hung over the yard.\nB: The moon hung over the yard like a forgotten coin'), /"take"/.test(of('writing')), of('writing').includes('This is too long.')], [true, true, false]);
+  calls = standIn(both('even', 'B')); l = await a.read(); equal([l.reading.remarks.length, /"from": "We all took it"/.test(of('writing')), /"from": "like a forgotten coin"/.test(of('writing'))], [2, true, false]);
+  // Broken off in the trial, it goes on with the trial.
+  standIn({ ...both('A', 'A'), trying: () => { throw new Error('The line is down.'); } }); l = await a.read(); equal(l.state, 'stopped');
+  calls = standIn(both('A', 'A')); await a.ms('POST', `/letters/${l.id}/go-on`); l = await a.done(l.id); equal([l.state, steps(calls), l.reading.remarks.length], ['done', 'trying writing checking', 1]);
 });
 await check('an answer that cannot be read is asked for once more, and then it says so', async () => {
   const a = await open(); let calls = standIn({ reading: (_, n) => (n === 1 ? 'I would rather not.' : READING) }); equal([(await a.read()).state, steps(calls)], ['done', 'cold reading reading doubting writing checking']);

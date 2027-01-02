@@ -4,6 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { getCachedSourcesIndex, invalidateSourcesIndex, loadSourcesIndex, replaceCitationsInText } from './cite-plain.js';
 import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
@@ -130,7 +131,7 @@ export function asSpoken(s) {
       if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(line)) return '';
       const ord = /^[ \t]*(\d{1,2}\.[ \t]+)(?=\S)/.exec(line);
       const body = ord ? line.slice(ord[0].length) : line;
-      const clean = plainLine(body, { ellipsis: false });
+      const clean = plainLine(replaceCitationsInText(body), { ellipsis: false });
       return clean ? (ord ? ord[1].replace(/[ \t]+$/, ' ') + clean : clean) : '';
     })
     .filter(Boolean)
@@ -271,8 +272,7 @@ const inside = () => {
     ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
     ...(ms ? [
       ['People', ms.title || 'Studio', () => openStudioTool(ms, 'people'), 'characters places cast glossary'],
-      ['Days', ms.title || 'Studio', () => openStudioTool(ms, 'days'), 'writing pace streak word count'],
-      ['Versions', ms.title || 'Studio', () => openStudioTool(ms, 'versions'), 'snapshots drafts history'],
+      ['History', ms.title || 'Studio', () => openStudioTool(ms, 'history'), 'days versions snapshots drafts writing pace streak word count'],
     ] : []),
     ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
     ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
@@ -404,7 +404,7 @@ async function notes(words, signal, offset = 0, files = false) {
   const taskAsked = openTaskQuery(words), terms = termsOf(taskAsked ? taskAsked.rest : words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
-    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !openTasks && (!n.match || (!n.near && holds(title, loose))), said = asRead(n.match ? n.match.text : n.opening || '');
+    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !openTasks && (!n.match || (!n.near && holds(title, loose))), said = replaceCitationsInText(asRead(n.match ? n.match.text : n.opening || ''));
     return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
@@ -471,9 +471,12 @@ async function readNote(x, was) {
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed, tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
-    const parts = preview(n.data, sure), at = n.parentElement;
+    const at = n.parentElement;
+    if (at.closest('[data-math], [data-lang=mermaid]')) continue;
+    const display = at.closest('code, pre') ? n.data : replaceCitationsInText(n.data);
+    const parts = preview(display, sure);
     if (parts.some(p => p.nodeType)) for (let c = at.closest('.md-call-body'); c; c = c.parentElement.closest('.md-call-body')) c.parentElement.classList.remove('is-folded'); // what was found is not folded away
-    if (!at.closest('[data-math], [data-lang=mermaid]')) n.replaceWith(...parts);
+    n.replaceWith(...parts);
   }
   for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className, 'data-task': n.dataset.task }, ...n.childNodes));
   x.drawn = h('div', { class: 'mind fi-note' }, el);
@@ -483,7 +486,7 @@ async function readNote(x, was) {
 async function earlier(words, signal) {
   const { found } = await api('GET', '/api/history/cut?q=' + encodeURIComponent(words), null, signal ? { signal } : {});
   return found.map(f => {
-    const file = f.path.split('/').pop(), on = f.domain === 'memory' && /^\d{4}-\d\d-\d\d/.exec(file)?.[0], said = f.passages.map(p => (f.domain === 'manuscript' ? p : asRead(p)));
+    const file = f.path.split('/').pop(), on = f.domain === 'memory' && /^\d{4}-\d\d-\d\d/.exec(file)?.[0], said = f.passages.map(p => (f.domain === 'manuscript' ? asSpoken(p) : replaceCitationsInText(asRead(p))));
     return { group: 'earlier', name: f.name || (on ? longDate(on) : stem(file)), under: joined([f.of, date(f.day)]), hash: daysHref(f.path, f.versionId) + '&q=' + encodeURIComponent(words), you: true, line: said[0], text: said };
   });
 }
@@ -1525,7 +1528,7 @@ function showIt(x, failed) {
       const cls = 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : '');
       const ag = (!quote && x.agent) || null;
       if (rawSlice && rawSlice[i]) {
-        const rendered = inlineMarkdownHtml(rawSlice[i], { ellipsis: false });
+        const rendered = inlineMarkdownHtml(replaceCitationsInText(rawSlice[i]), { ellipsis: false });
         if (rendered) return h('p', { class: cls, 'data-agent': ag, html: rendered });
       }
       return h('p', { class: cls, 'data-agent': ag }, passageText(p, around?.[i], sure));
@@ -1625,6 +1628,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
   emit('search:visibility', show);
   if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; listbox = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
+  if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && searching()) { things = null; look(false); } });
   host.hidden = false;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits-options', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -1717,7 +1721,15 @@ function refreshResults() {
   if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
-on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
+on('elsewhere', ({ changes }) => {
+  if (!changes || changes.some(c => c.kind === 'sources' || c.kind === 'research')) {
+    invalidateSourcesIndex();
+    things = null;
+    if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); });
+  }
+  if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study();
+});
+on('sources:changed', () => { invalidateSourcesIndex(); things = null; if (searching()) loadSourcesIndex(api).then(() => { if (searching()) look(false); }); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
-on('route', () => { if (searching()) searchFor(false, true); });
+on('route', (detail) => { if (searching() && !detail?.redraw) searchFor(false, true); });
 on('place:focus', () => { if (searching()) searchFor(false, true); });

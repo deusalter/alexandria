@@ -372,7 +372,7 @@ export function createEvidencePicker({ A, api, store, go }) {
   return {
     action: (info) => {
       if (info?.say) lastSay = info.say;
-      return { label: 'Evidence', key: 'Shift+E', run: (runInfo) => open(runInfo) };
+      return { label: 'Evidence', key: 'Shift E', run: (runInfo) => open(runInfo) };
     },
     isOpen: () => Boolean(pop),
     key(e, reader) {

@@ -5,6 +5,7 @@
 //
 //   { kind: 'chapter', ref: 'ms-x/03' }
 //   { kind: 'plan', ref: 'kind:plan' }                          what was planned for the chapters
+//   { kind: 'after', ref: 'ms-x:after' }                       what you said the work is after
 //   { kind: 'mark', ref: 'a-…', work, text, blocks: [...] }     a passage you marked while you read
 //   { kind: 'note', ref: 'note:…' }                            a page of yours that holds as a rule for this work
 import { formatChapterId } from '../manuscripts/paths.mjs';
@@ -16,6 +17,7 @@ import { isFiledRefPresent, isNoteAllowedForAgents } from '../notes/privacy.mjs'
 
 export const ofChapter = (ms, n) => ({ kind: 'chapter', ref: formatChapterId(ms, n) });
 export const PLANNED = { kind: 'plan', ref: 'kind:plan' };
+export const afterIt = (ms) => ({ kind: 'after', ref: `${ms}:after` });
 export const ofMark = (s) => ({ kind: 'mark', ref: s.ref, work: s.workId, text: s.textId, blocks: s.blocks || [] });
 
 export const ofNote = (ref) => ({ kind: 'note', ref });
@@ -35,6 +37,7 @@ export function lookAgain(archiveDir, ms) {
   const allows = new Map(), known = new Map(), allowOf = (work) => { if (!allows.has(work)) allows.set(work, bookAllowance(archiveDir, work)); return allows.get(work); };
   const one = async (r) => {
     if (r?.kind === 'plan') return (await allowOf(ms)).mayGo('kind:plan', 'plan');
+    if (r?.kind === 'after') return (await allowOf(ms)).mayGo(`${ms}:after`, 'after');
     if (r?.kind === 'chapter' && isText(r.ref)) return (await allowOf(ms)).mayGo(r.ref, 'chapter') && passes([{ ref: r.ref, manuscriptId: ms, kind: 'chapter', text: '' }]);
     if (r?.kind === 'note' && isText(r.ref)) {
       // Under the name it has now. Where it went nobody knows when it is gone altogether: then it counts as closed.

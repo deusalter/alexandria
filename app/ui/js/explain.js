@@ -7,7 +7,7 @@ import { emit } from './bus.js';
 import { h, lead } from './dom.js';
 import { plainLine } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
-import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
+import { preserveAnswerScroll, quietKnows, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, toast, whyNow } from './pieces.js';
@@ -864,6 +864,8 @@ export function openExplain(opts = {}) {
         {
           type: 'button',
           class: 'ex-knows-toggle',
+          title: `What it read: ${k.summary}`,
+          'aria-label': `What it read: ${k.summary}`,
           'aria-expanded': String(session.knowsOpen),
           onclick: () => {
             session.knowsOpen = !session.knowsOpen;
@@ -871,7 +873,7 @@ export function openExplain(opts = {}) {
             renderFoot({ focusToggle: true });
           },
         },
-        `knows: ${k.summary}`,
+        quietKnows(k.summary),
       );
       let list = null;
       if (session.knowsOpen && items.length > 0) {

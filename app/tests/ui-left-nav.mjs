@@ -340,8 +340,16 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
 
     // 4. Press on #rail-edge opens the bar by mouse, touch, and keyboard; next press beside closes it without turning the page
+    const beforeTurn = await page.evaluate(() => ({ id: window.AX.state.page.id, sheet: window.AX.state.page.flow.sheetIndex }));
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    await page.waitForFunction(
+      (b) => document.body.classList.contains('book-away')
+        && !document.documentElement.dataset.railPeek
+        && !window.AX.state.page.flow.leafBusy
+        && (window.AX.state.page.id !== b.id || window.AX.state.page.flow.sheetIndex !== b.sheet),
+      beforeTurn,
+      { timeout: 5000 },
+    );
     const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
     // Mouse: move slowly to edge, wait for bar to slide out under resting pointer, click there over a row ->
@@ -375,8 +383,16 @@ try {
     // and pressing the outer left margin outside the compact handle still turns the page back.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(150);
+    const beforeTurn1280 = await page.evaluate(() => ({ id: window.AX.state.page.id, sheet: window.AX.state.page.flow.sheetIndex }));
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    await page.waitForFunction(
+      (b) => document.body.classList.contains('book-away')
+        && !document.documentElement.dataset.railPeek
+        && !window.AX.state.page.flow.leafBusy
+        && (window.AX.state.page.id !== b.id || window.AX.state.page.flow.sheetIndex !== b.sheet),
+      beforeTurn1280,
+      { timeout: 5000 },
+    );
     const chY = await page.evaluate(() => {
       const other = [...document.querySelectorAll('#rail-here .rh-ch:not(.on)')].find((el) => {
         const r = el.getBoundingClientRect();
@@ -539,51 +555,28 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
-  await runner.check('Studio dashboard hides duplicate header links while open, restores them on fold, and aligns Notes in Project', async () => {
+  await runner.check('Studio front page keeps title and Write on one line, shows Studio tools in the bar, and folds on blank sheet', async () => {
     await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
-    await page.waitForSelector('.page.studio-table .tb-head .tb-write-btn', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-front .sf-head .sf-write', { timeout: 15000 });
     const homeOpen = await page.evaluate(() => {
-      const vis = sel => {
-        const el = document.querySelector(sel);
-        if (!el) return false;
-        const cs = getComputedStyle(el);
-        return cs.display !== 'none' && cs.clipPath !== 'inset(50%)';
-      };
-      const title = document.querySelector('.tb-title-text')?.getBoundingClientRect();
-      const stats = document.querySelector('.tb-stats')?.getBoundingClientRect();
-      const cont = document.querySelector('.tb-write-btn')?.getBoundingClientRect();
-      const head = document.querySelector('.tb-head')?.getBoundingClientRect();
+      const title = document.querySelector('.sf-title')?.getBoundingClientRect();
+      const cont = document.querySelector('.sf-write')?.getBoundingClientRect();
+      const head = document.querySelector('.sf-head')?.getBoundingClientRect();
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
-        toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].some(el => getComputedStyle(el).display !== 'none'),
-        sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
+        sameLine: !!title && !!cont && Math.abs(title.top - cont.top) < 28 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
-    assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
+    assert.equal(homeOpen.sameLine, true, 'Studio front title and Write must stay on one line');
     for (const needed of ['People', 'Notes', 'History', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
     for (const gone of ['Days', 'Versions', 'All projects']) assert.equal(homeOpen.railItems.includes(gone), false, `Studio rail still says ${gone}`);
 
-    // With no notes folder attached yet, clicking Notes in the bar opens the folder chooser leaf and attaches cleanly
-    await page.waitForSelector('.page.studio-table .tb-way-notes', { state: 'attached', timeout: 8000 });
-    await page.locator('#rail-here .rh-studio-notes').click();
-    await page.waitForSelector('.page.studio-table .tb-notes-leaf:not([hidden]) .tb-new-folder-input', { timeout: 8000 });
-    assert.equal(await page.locator('#rail-here .rh-studio-notes').getAttribute('aria-expanded'), 'true');
-    await page.fill('.tb-new-folder-input', 'Harbour Dossier');
-    await page.click('.tb-new-folder-btn');
-    await page.waitForSelector('.tb-notes-leaf', { state: 'hidden', timeout: 8000 });
-    await page.waitForFunction(() => document.querySelector('#rail-here .rh-studio-notes')?.getAttribute('href')?.includes('Harbour%20Dossier'), null, { timeout: 8000 });
-
-    // Folding restores .tb-ways links
+    // Folding and unfolding the rail keeps the front page unobstructed
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-    const homeFolded = await page.evaluate(() => ({
-      toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].every(el => getComputedStyle(el).display !== 'none'),
-    }));
-    assert.deepEqual(homeFolded, { toolsVis: true });
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
 
@@ -612,7 +605,7 @@ try {
 
     // Focusing #ask inside #head while Studio writing opens slowly keeps #head usable & focused (never inert) until focus leaves
     await page.evaluate(id => window.AX.go(`#studio/${id}/home`), ms1.id);
-    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 10000 });
+    await page.waitForSelector('.page.studio-front .sf-write', { timeout: 10000 });
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
     let releaseSlow = null;
     let slowHit = null;
@@ -795,8 +788,8 @@ try {
     await page.locator('#rail-here .rh-pinned button:has-text("People")').click();
     await assertBesideRail('#main .people-page:not([hidden])', 'Studio People');
     await page.keyboard.press('Escape');
-    await page.locator('#rail-here .rh-pinned button:has-text("History")').click();
-    await assertBesideRail('#main .desk-days:not([hidden])', 'Studio History');
+    await page.locator('#rail-here .rh-pinned a:has-text("History")').click();
+    await assertBesideRail('#main .desk-panel[aria-label="History"]:not([hidden])', 'Studio History');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Alt+v');
     await assertBesideRail('#main .ver-panel:not([hidden]), #main .desk-panel:not([hidden])', 'Studio Versions');

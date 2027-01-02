@@ -491,7 +491,7 @@ export function shelf(el, ctx) {
       };
     });
     look = { u, night: night(), index: 0, painted: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide, preferRow: now.flapLock?.mode === 'row' });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide, preferRow: now.flapLock?.mode === 'row', preferRowH: now.flapLock?.rowH || 0 });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     el.classList.toggle('lib-paired', !!p.paired);
@@ -765,6 +765,7 @@ export function shelf(el, ctx) {
   el._cursor = ctx.cursor;
   el._beside = (id, by) => walk.step(id, by);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
+  el._rowH = () => p?.rowH || 0;
 
   const ready = facesLoaded || !document.fonts ? Promise.resolve() : Promise.all(FACES.map((f) => document.fonts.load(f))).catch(() => {});
   ready.then(() => {

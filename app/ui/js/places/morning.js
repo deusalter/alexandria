@@ -7,6 +7,7 @@ import { inlineMarkdownHtml } from '../plain-markdown.js';
 import { hand } from '../hand.js';
 import { keepSettled } from '../mind/join.js';
 import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
+import { getCachedSourcesIndex, loadSourcesIndex, replaceCitationsInText } from '../cite-plain.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -17,7 +18,7 @@ const of = (name, part) => h('span', { class: 'mn-of' }, h('b', null, name), par
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
 /** Your words, *italics* as italics, with the caret in them where there is one. */
-const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text));
+const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, replaceCitationsInText(r.text)) : replaceCitationsInText(r.text)));
 /** What you wrote today, in the evening: paragraphs, in two columns when there is much of it. What was there before is soft. */
 function leaf(t, most) {
   const pars = t.leaf(most), long = pars.reduce((n, p) => p.runs.reduce((n, r) => n + lengthOf(r.words), n), 0) > 100;
@@ -26,7 +27,7 @@ function leaf(t, most) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => (big && t.leaf ? leaf(t, most * 3) : [
-    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(replaceCitationsInText(t.before)) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(w.words, w.at)),
     of(t.name, t.part),
   ]),
@@ -43,7 +44,7 @@ const DRAW = {
   // An agent's own, and beside it the words it is about, as they stand where you or a book wrote them.
   question: (t, big) => [
     t.beside ? h('span', { class: 'mn-beside' }, h('span', { class: 'mn-words ' + (t.beside.yours ? 'mk-you' : 'mk-book') }, t.beside.yours ? set(t.beside.words) : t.beside.words), of(t.beside.name, t.beside.part)) : null,
-    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: inlineMarkdownHtml(t.words, { curlyQuotes: Boolean(t.agent), ellipsis: false }) }),
+    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: inlineMarkdownHtml(replaceCitationsInText(t.words), { curlyQuotes: Boolean(t.agent), ellipsis: false }) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };
@@ -59,7 +60,7 @@ let back = false;
 /** What stands beside a mark: your note, what you answered, and what you can do with it. grown: it needs more or less room than before. */
 function beside(t, big, grown) {
   const m = t.kept, el = h('div', { class: 'mn-margin' }), acts = h('div', { class: 'mn-acts' }), key = t.work.id + '/' + t.id, own = m.answer && A.get(m.answer);
-  const hand = (words, href) => { const x = h(href ? 'a' : 'p', { class: 'mn-note mk-you', href, dir: 'auto' }); x._most = n => { x.innerHTML = inlineMarkdownHtml(head(words, n), { maxWords: n }); }; x._most(big ? 60 : 30); return x; };
+  const hand = (words, href) => { const x = h(href ? 'a' : 'p', { class: 'mn-note mk-you', href, dir: 'auto' }); x._most = n => { x.innerHTML = inlineMarkdownHtml(replaceCitationsInText(head(words, n)), { maxWords: n }); }; x._most(big ? 60 : 30); return x; };
   // Words you have not sent yet are kept, also when you leave: { words, open }.
   const begun = () => store.get('morning.answers', {})[key], keep = x => { const all = { ...store.get('morning.answers', {}) }; if (x && x.words) all[key] = x; else delete all[key]; store.set('morning.answers', all); };
   const act = (label, run) => h('button', { type: 'button', class: 'word', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await run(); } catch (x) { toast(x.message); } b.disabled = false; } }, label);
@@ -141,6 +142,16 @@ export function mount(main, route, ctx) {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i));
       return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
+    const needsSources = made.things.some((t) =>
+      String(t.before || '').includes('@')
+      || String(t.words || '').includes('@')
+      || String(t.note || '').includes('@')
+      || String(t.beside?.words || '').includes('@')
+      || (t.kind === 'writing' && typeof t.leaf === 'function')
+    );
+    if (!getCachedSourcesIndex()?.size && needsSources) {
+      loadSourcesIndex(api).then((idx) => { if (idx?.size && !gone && state.route.surface === 'morning') again(); });
+    }
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
     const drawing = month(page, sheet, now, made.side);

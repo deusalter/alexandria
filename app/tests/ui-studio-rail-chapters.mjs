@@ -15,7 +15,7 @@ for (const [width, height, desk, write] of [[1280, 800, 11, 7], [1920, 1080, 11,
     for (const [hash, most] of [['home', desk], ['01', write]]) {
       await p.goto('about:blank');
       await p.goto(`${a.base}/ui/index.html?nav=left&theme=proof&light=night&nohint#studio/${t.MS}/${hash}`, { timeout: 45000 });
-      await p.waitForSelector(hash === 'home' ? '.page.studio-table' : '.writing-page .cm-content');
+      await p.waitForSelector(hash === 'home' ? '.page.studio-front' : '.writing-page .cm-content');
       if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
       await p.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
       await p.waitForFunction(() => document.querySelectorAll('#rail-here.is-studio :is(.rh-ch, .pp-row.chapter)').length === 40);
@@ -49,7 +49,7 @@ await check('in every theme the words under the chapters stand on no more lines 
   for (const theme of ['mordant', ...themes.filter((x) => x !== 'mordant')]) {
     await p.goto('about:blank');
     await p.goto(`${a.base}/ui/index.html?nav=left&theme=${theme}&light=day&nohint#studio/${t.MS}/home`, { timeout: 45000 });
-    await p.waitForSelector('.page.studio-table');
+    await p.waitForSelector('.page.studio-front');
     if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
     await p.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
     await p.evaluate(() => document.fonts.ready);

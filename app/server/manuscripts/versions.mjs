@@ -201,6 +201,19 @@ export async function storeVersionText(archiveDir, msId, n, buf) {
   return { textFile: shortFile, rev };
 }
 
+const LEGACY_SNAP = /^snap-[0-9a-f]{16}\.md$/i;
+
+/** Removes any `versions/text/snap-*.md` files written by earlier trial builds so no whole copies remain on disk. */
+export async function removeLegacySnapFiles(archiveDir) {
+  const msRoot = safeResolve(archiveDir, 'manuscripts');
+  const dirs = await fs.readdir(msRoot, { withFileTypes: true }).catch(() => []);
+  await Promise.all(dirs.filter((d) => d.isDirectory()).map(async (d) => {
+    const textDir = safeResolve(msRoot, d.name, 'versions', 'text');
+    const files = await fs.readdir(textDir).catch(() => []);
+    await Promise.all(files.filter((f) => LEGACY_SNAP.test(f)).map((f) => fs.unlink(safeResolve(textDir, f)).catch(() => {})));
+  }));
+}
+
 async function allocateVersionId(versionsDir, nowMs) {
   const baseId = new Date(nowMs)
     .toISOString()

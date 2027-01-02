@@ -29,10 +29,10 @@ await check('opening chapter 2 from the dashboard leaves its Chapter 2 label who
   const ctx = await t.context({ viewport: { width: 1280, height: 800 } });
   const p = t.watch(await ctx.newPage());
 
-  // Open Chapter 2 from the Studio dashboard.
+  // Open Chapter 2 from the Studio front page.
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`);
-  await p.waitForSelector('.tb-sheet[data-n="2"] .tb-sheet-open');
-  await p.click('.tb-sheet[data-n="2"] .tb-sheet-open');
+  await p.waitForSelector('.page.studio-front .sf-sheet');
+  await p.click('#rail-here a[data-ch="2"]');
   await p.waitForSelector('.writing-page .cm-content');
   await p.waitForFunction(() => {
     const ch2El = [...document.querySelectorAll('.cm-line.ed-opening')].find((l) => l.textContent.includes('Lanterns'));
@@ -158,14 +158,7 @@ await check('wikilinks do not show raw brackets in chapter plan cards, plan slip
   const ctx = await t.context({ viewport: { width: 1280, height: 800 } });
   const p = t.watch(await ctx.newPage());
 
-  // 1. Studio dashboard plan card in the margin beside the open chapter.
-  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table`);
-  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
-  const cardText = await p.locator('.tb-plan-card .tb-card-readonly').innerText();
-  ok(cardText.includes('Bram') && cardText.includes('Harbour Lighthouse'), `expected clean wikilink labels in plan card: ${cardText}`);
-  ok(!cardText.includes('[[') && !cardText.includes(']]'), `raw brackets found in dashboard plan card: ${cardText}`);
-
-  // 2. Folded chapter plan slip above the chapter in Studio.
+  // 1. Folded chapter plan slip above the chapter in Studio (no raw [[ ]] brackets).
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/01`);
   await p.waitForSelector('.ch-plan-snippet');
   await p.waitForFunction(() => (document.querySelector('.ch-plan-snippet')?.textContent || '').trim().length > 0);

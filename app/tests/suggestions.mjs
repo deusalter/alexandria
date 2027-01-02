@@ -103,4 +103,52 @@ await check('PATCH places updates a suggestion’s saved chapter and anchor, and
   equal(bad.status, 400, 'rejects non-positive chapter');
 });
 
+await check('a suggestion never jumps onto a look-alike block when its own block is gone or duplicated', () => {
+  const bramLine = 'Bram stood by the north wall gate with grey eyes and age nineteen in the dark wool coat of Northgate.';
+  const coraLine = 'Cora stood by the north wall gate with grey eyes and age nineteen in the dark wool coat of Northgate.';
+  const bothLines = bramLine + '\n\n' + coraLine + '\n';
+  const p = proposal({ words: bramLine, instead: bramLine.replace('nineteen', 'twenty') }, bothLines, 0, bothLines.length);
+  ok(p && locate(bothLines, p) === bothLines.indexOf('nineteen'), 'finds Bram when both paragraphs exist');
+  equal(locate(coraLine + '\n', p), -1, 'never jumps to Cora when Bram is cut');
+  equal(locate(bramLine + '\n\n' + bramLine + '\n\n' + coraLine + '\n', p), -1, 'refuses when Bram is duplicated beside itself');
+  const bram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+  const cora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+  const both = bram + '\n' + cora, at = both.indexOf('nineteen');
+  const a = anchor(both, at, at + 8);
+  equal([locate(both, a), locate(cora, a)], [at, -1], 'anchored suggestion from multi-line sheet never jumps to Cora');
+  // Mira/Tobit/Sal Case A and Case B for suggestions.
+  const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+  const sug = proposal({ words: '- Eyes: grey', instead: '- Eyes: green' }, miraTobit, 0, miraTobit.length);
+  ok(sug && sug.tr && typeof sug.tr.s === 'string' && sug.tr.s.length === 12 && Array.isArray(sug.tr.lh), 'suggestion records salted trace');
+  const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
+  equal(locate(caseA, sug), caseA.indexOf('grey'), 'Case A suggestion stays on Mira when Hair is edited and Sal is added');
+  const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
+  equal(locate(caseB, sug), -1, 'Case B suggestion never jumps to Sal when Mira is cut');
+  const dupMira = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  equal(locate(dupMira, sug), -1, 'suggestion refuses when two matching copies stand under the same heading');
+  // Rewritten line with a different label before ":" or dropped words refuses.
+  const fieldReplaced = miraTobit.replace('- Eyes: grey', '- Coat: grey');
+  equal(locate(fieldReplaced, sug), -1, 'suggestion refuses when line label before colon changed');
+
+  // Plain prose whose paragraphs begin with "She": suggestion survives adding a paragraph below, adding a sentence at end, editing or cutting the next paragraph.
+  const prose = 'The ferry came in late that evening.\n\nShe had meant to be at the quay before dark.\n\nShe counted the ropes twice and found one short.\n\nHe said nothing about the ledger.\n\nShe went home by the long way.';
+  const pSug = proposal({ words: 'before dark.', instead: 'before nightfall.' }, prose, 0, prose.length);
+  for (const [name, cur] of [
+    ['add paragraph below', prose.replace('before dark.', 'before dark.\n\nA cold wind rose from the estuary.')],
+    ['add sentence at end', prose.replace('before dark.', 'before dark. The mist was already thick.')],
+    ['edit next start', prose.replace('She counted', 'Mira checked')],
+    ['cut next paragraph', prose.replace('\n\nShe counted the ropes twice and found one short.', '')],
+  ]) {
+    equal(locate(cur, pSug), cur.indexOf('dark.'), 'prose suggestion found after ' + name);
+  }
+
+  // A passage with unique text on one side and >2000 chars of repeated text on the other still locates cleanly.
+  const repeatedTail = 'Nobody came that day either, and the pans lay white.\n\n'.repeat(60);
+  const withTail = 'The carts stood ready.\n\nHis brown eyes went to the door.\n\n' + repeatedTail;
+  const tailAt = withTail.indexOf('His brown eyes went to the door.');
+  const tailAnchor = anchor(withTail, tailAt, tailAt + 32);
+  equal(locate(withTail, tailAnchor), tailAt, 'unique left locates cleanly beside a >2000-char repeated tail');
+});
+
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
