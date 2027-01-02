@@ -282,7 +282,7 @@ try {
       question: 'What did the mortar smell like?',
     });
     says.doubting = () => ({ remarks: [1, 2].map((rid) => ({ id: rid, verdict: 'stands', why: 'Rests squarely on the page.' })) });
-    says.writing = () => `The detail of “${SPAN_QUOTE}” works cleanly. Also look at “Cold iron remembers every blow”.`;
+    says.writing = () => `You let the work of the foundry do the speaking, and it holds. The detail of “${SPAN_QUOTE}” works cleanly right through the measure.\n\nKeep “Cold iron remembers every blow” where it stands, and stay on the lime mortar a beat longer before turning away.`;
     try {
       draft(id, { texts: [DRESSED, CART] });
       const letter = await ask(id, 1, false);
