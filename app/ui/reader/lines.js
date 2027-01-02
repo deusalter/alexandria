@@ -131,7 +131,13 @@ export function makeLines() {
       let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0;
     };
     const needRedo = [];
-    let all = els.map((el, idx) => { missed = false; const res = placesIn(el, ask); if (missed) needRedo.push(idx); return res; });
+    let all = new Array(els.length), since = performance.now();
+    for (let idx = 0; idx < els.length; idx++) {
+      if (performance.now() - since > 12) { yield; since = performance.now(); }
+      missed = false;
+      all[idx] = placesIn(els[idx], ask);
+      if (missed) needRedo.push(idx);
+    }
     if (want.size) {                                       // what is not known yet is measured in one go
       const boxes = [], TALL = 80;                         // every piece a line of its own: a thousand of them are one text, set once and asked once
       for (const [key, { chain: [el, ...chain], all }] of want) {
@@ -146,10 +152,22 @@ export function makeLines() {
       }
       for (const b of boxes) b[1].remove();
       cacheKey = ''; cacheMap = null;
-      for (const idx of needRedo) all[idx] = placesIn(els[idx], ask);
+      since = performance.now();
+      for (const idx of needRedo) {
+        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        all[idx] = placesIn(els[idx], ask);
+      }
     }
     yield;
-    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) }; }).filter((x) => x?.W > 0 && x.em > 0);
+    const jobs = [];
+    since = performance.now();
+    for (let i = 0; i < els.length; i++) {
+      if (performance.now() - since > 12) { yield; since = performance.now(); }
+      if (!all[i]) continue;
+      const el = els[i], c = getComputedStyle(el);
+      const em = parseFloat(c.fontSize), W = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+      if (W > 0 && em > 0) jobs.push({ el, em, W, P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) });
+    }
     const r = document.createRange(), letter = (el, n, at) => {
       if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
         const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
@@ -189,7 +207,13 @@ export function makeLines() {
         const a = letter(el, n, at - 1), b = letter(el, n, at + skip);
         return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
       };
-      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => sameLine(el, n, at, skip))); free(odd.map((x) => x.el));
+      const odd = [];
+      since = performance.now();
+      for (const job of done) {
+        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
+      }
+      free(odd.map((x) => x.el));
       // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
       for (const job of done) {
         if (odd.includes(job) || !job.first) continue;

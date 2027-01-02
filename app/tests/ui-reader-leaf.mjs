@@ -433,6 +433,49 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   ok(perf.stats.poseCount >= 1 && perf.stats.maxPoseMs < 16 && perf.stats.poseLongTasks === 0 && perf.stats.longTasks === 0, `no leaf-caused long tasks or over-budget frames (${JSON.stringify(perf.stats)})`);
   ok(turnLayouts <= 60, `20,000-word turn does not layout-thrash per frame (layouts=${turnLayouts}, poses=${perf.stats.poseCount})`);
   equal(perf.sheet, 2, '20,000-word turn landed on sheet 2');
+
+  // 3. Idle warm-up stays in short slices (< 30ms), pressing before warm never stalls on keypress, and resizing re-warms smoothly.
+  ok(perf.stats.warmSlices >= 1 && perf.stats.maxWarmSliceMs < 30, `idle leaf warm-up stays in short slices (${JSON.stringify({ warmSlices: perf.stats.warmSlices, maxWarmSliceMs: perf.stats.maxWarmSliceMs })})`);
+
+  // Pressing immediately after resize (before idle re-warm completes) switches cleanly without blocking the press, then re-warms for the next turn.
+  const beforeResize = await p.evaluate(() => AX.state.page.flow.place());
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.waitForFunction(() => AX.state.page?.flow?.geo?.W === 1440);
+  const afterResize = await p.evaluate(() => AX.state.page.flow.place());
+  ok(afterResize.textId === beforeResize.textId && afterResize.sheet >= 1, `resize preserves chapter and place (${JSON.stringify(afterResize)})`);
+  const earlyTurn = await p.evaluate(async () => {
+    const startSheet = AX.state.page.flow.place().sheet;
+    const t0 = performance.now();
+    await AX.state.page.flow.turn(1);
+    const syncMs = Math.round((performance.now() - t0) * 100) / 100;
+    const st = document.querySelector('.leaf-stage');
+    if (st?.classList.contains('active')) {
+      await new Promise((r) => {
+        const obs = new MutationObserver(() => { if (!st.classList.contains('active')) { obs.disconnect(); r(); } });
+        obs.observe(st, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
+    return { syncMs, startSheet, endSheet: AX.state.page.flow.place().sheet, stats: AX.state.page.flow.leafStats };
+  });
+  ok(earlyTurn.syncMs < 35 && earlyTurn.stats.initMs < 35, `turn right after resize never clones synchronously on press (${JSON.stringify(earlyTurn)})`);
+  equal(earlyTurn.endSheet, earlyTurn.startSheet + 1, 'turn right after resize advances one spread');
+
+  await p.waitForFunction(() => document.querySelector('.leaf-stage.warm .leaf-col') !== null);
+  const warmedTurn = await p.evaluate(async () => {
+    const startSheet = AX.state.page.flow.place().sheet;
+    await AX.state.page.flow.turn(1);
+    const st = document.querySelector('.leaf-stage');
+    const active = Boolean(st?.classList.contains('active'));
+    if (active) {
+      await new Promise((r) => {
+        const obs = new MutationObserver(() => { if (!st.classList.contains('active')) { obs.disconnect(); r(); } });
+        obs.observe(st, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
+    return { active, startSheet, endSheet: AX.state.page.flow.place().sheet, stats: AX.state.page.flow.leafStats };
+  });
+  ok(warmedTurn.active && warmedTurn.stats.initMs < 30 && warmedTurn.stats.longTasks === 0, `turn after resize re-warm animates cleanly (${JSON.stringify(warmedTurn)})`);
+  equal(warmedTurn.endSheet, warmedTurn.startSheet + 1, 'turn after resize re-warm advances one spread');
 });
 
 await t.finish();
