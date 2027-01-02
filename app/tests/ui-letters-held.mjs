@@ -106,7 +106,7 @@ try {
   await runner.check('in History of a book you write', () => sheetHolds('#studio/ms-long-tide/01', async () => {
     await page.waitForSelector('.cm-content');
     await page.keyboard.press('Alt+j');
-  }, '.desk-days', 'History of the Studio'));
+  }, '.desk-panel.history:not([hidden])', 'History of the Studio'));
 
   await runner.check('in Type where you write', () => sheetHolds('#studio/ms-long-tide/01', async () => {
     await page.waitForSelector('.cm-content');
@@ -122,10 +122,10 @@ try {
   }, '.type-line', 'Type in the Reader'));
 
   await runner.check('in Choose a notes folder', () => sheetHolds('#studio/ms-long-tide/home', async () => {
-    await page.waitForSelector('.tb-way-notes', { state: 'attached' }); // in the left bar it is the bar's word that you press
-    await page.locator('#rail-here .rh-studio-notes:visible, .tb-way-notes:visible').first().click();
-    await page.waitForSelector('.tb-notes-leaf-item');
-  }, '.tb-notes-leaf', 'the folder chooser'));
+    await page.waitForSelector('#rail-here .rh-studio-notes');
+    await page.locator('#rail-here .rh-studio-notes:visible').first().click();
+    await page.waitForSelector('.rh-notes-leaf-item');
+  }, '.rh-notes-leaf', 'the folder chooser'));
 
   await runner.check('in the sheet of a book’s details', async () => {
     await open('#library');
