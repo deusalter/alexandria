@@ -80,6 +80,42 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+let atlasPreload = null;
+function prefetchAtlas() {
+  const token = localStorage.getItem('alexandria.token') || '';
+  const headers = token ? { 'X-Alexandria-Token': token } : undefined;
+  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store', headers })
+    .then(async r => {
+      if (!r.ok) throw new Error('The graph could not be read.');
+      return {
+        data: await r.json(),
+        stale: r.headers.get('x-graph-stale') === '1',
+        revision: Number(r.headers.get('x-graph-revision') || 0) || 0,
+      };
+    });
+  const placesP = fetch('/api/graph/places?graph=atlas', { cache: 'no-store', headers })
+    .then(r => (r.status === 200 ? r.json() : null))
+    .catch(() => null);
+  const stateP = fetch('/api/state', { cache: 'no-store', headers })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+  const freshP = graphP.then(
+    res => (res.stale
+      ? fetch('/api/graph?shape=atlas', { cache: 'no-store', headers })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : null),
+    () => null,
+  );
+  return { graphP, placesP, stateP, freshP, view: null };
+}
+if (typeof window !== 'undefined') {
+  window.__axTakeAtlasPreload = () => {
+    const p = atlasPreload;
+    atlasPreload = null;
+    return p;
+  };
+}
 /** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
 function cover(covered) {
   host.classList.toggle('on', G.shown && !covered);
@@ -123,6 +159,7 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
+  if (gid === 'atlas' && !G.frames[gid] && !atlasPreload) atlasPreload = prefetchAtlas();
   const seen = veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
@@ -601,6 +638,7 @@ function drop() {
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
+  if (id === 'atlas') atlasPreload = null;
   cancelShadow(id);
   const rec = G.frames[id];
   if (rec) {
@@ -795,6 +833,9 @@ const shownNow = () => {
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
 export function mount(main, route, app) {
+  if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
+    atlasPreload = prefetchAtlas();
+  }
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
   if (bare) {
     if (written === null) {

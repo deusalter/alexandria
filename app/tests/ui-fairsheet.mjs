@@ -27,7 +27,7 @@ try {
       equal([many > 5, bands === many], [true, true], 'offered chart bindings');
     }),
     ...[[23, 1280, 800], [26, 1920, 1080], [4, 1920, 1080]].map(([n, w, h]) => runner.check(`${n} books at ${w}: every book stands as a chart-bound volume on a graduated shelf`, async () => {
-      const page = await open(full, 'library', w, h, n); await page.waitForSelector('.st-book[aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End');
+      const page = await open(full, 'library', w, h, n); await page.waitForSelector('.st-book[data-cursor=true], .st-book[aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End');
       await page.waitForFunction(() => document.querySelectorAll('.st-book').length > 0 && document.querySelectorAll('.fs-shelf-rule').length > 0);
       const okCount = await page.evaluate(() => [...document.querySelectorAll('.st-book')].every((b) => b.getBoundingClientRect().height > 80 && (b.textContent.trim().length > 0 || b.querySelector('img'))));
       equal(okCount, true, 'standing books with readable titles or covers');
