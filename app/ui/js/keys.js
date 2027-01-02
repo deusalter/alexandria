@@ -106,7 +106,7 @@ document.addEventListener('keydown', e => {
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
-  if (name === 'Esc' && closeOne()) return; // else it is the open place's
+  if (name === 'Esc' && closeOne()) { e.preventDefault(); return; } // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }

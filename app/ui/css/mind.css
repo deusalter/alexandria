@@ -1128,6 +1128,96 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
 html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6em; }
+/* Shared Markdown block typography across Ask, Explain, and Quick Ask answers. */
+:is(.ans-body, .ex-turn, .qk-ans) { min-width: 0; overflow-wrap: anywhere; }
+:is(.ans-body, .ex-turn, .qk-ans) > :where(:not(:first-child)) { margin-top: .6em; }
+:is(.ans-body, .ex-turn, .qk-ans) > :last-child { margin-bottom: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) a { color: inherit; text-decoration: underline; text-underline-offset: .18em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-h { font-weight: 600; color: inherit; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list { margin: 0; padding-inline-start: 1.25em; overflow-wrap: anywhere; color: inherit; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list .ans-list { margin-top: .28em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list .ans-pre { margin-top: .35em; }
+:is(.ans-body, .ex-turn, .qk-ans) ul.ans-list { list-style: disc; }
+:is(.ans-body, .ex-turn, .qk-ans) ol.ans-list { list-style: decimal; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list > li { margin: 0; color: inherit; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list > li::marker { color: color-mix(in srgb, currentColor 72%, transparent); }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list > li + li { margin-top: .28em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote {
+  margin: 0;
+  padding: calc(2 * var(--u)) 0 calc(2 * var(--u)) var(--s-3);
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 42%, transparent);
+  color: color-mix(in srgb, currentColor 88%, transparent);
+  font-style: italic;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote > p { margin: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-quote > :not(:first-child) { margin-top: .45em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table-wrap[data-scroll-right]:not([data-scroll-left]) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table-wrap[data-scroll-left]:not([data-scroll-right]) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px);
+  mask-image: linear-gradient(to right, transparent, #000 22px);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table-wrap[data-scroll-left][data-scroll-right] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: inherit;
+  font-size: .92em;
+  line-height: 1.38;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table :is(th, td) {
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  color: inherit;
+  text-align: left;
+  vertical-align: top;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table th {
+  font-weight: 600;
+  border-bottom-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-table tbody tr:last-child td { border-bottom: 0; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-inline-code {
+  color: inherit;
+  font-family: var(--f-mono);
+  font-size: .88em;
+  padding: 0 .28em;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-pre {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+  scrollbar-width: thin;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-family: var(--f-mono);
+  font-size: .86em;
+  line-height: 1.45;
+}
+:is(.ans-body, .ex-turn, .qk-ans) .ans-hr {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  margin: .7em 0;
+}
+.at-leaf.is-narrow :is(.ans-body, .ex-turn, .qk-ans) .ans-list { padding-inline-start: 1.1em; }
+.at-leaf.is-narrow :is(.ans-body, .ex-turn, .qk-ans) .ans-table :is(th, td) { padding: calc(3 * var(--u)) calc(5 * var(--u)); }
 :is(.dl-again, .dl-unforgotten, .dl-kept) { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
 /* What an answer kept of you, or forgot: your words, and the way back beside them. */
@@ -1587,7 +1677,7 @@ html[data-theme=mordant] .qk-ans.mk-agent { padding: var(--s-2) var(--s-3); }
 /* ---------- Explain in the Reader (js/explain.js) ---------- */
 .book::highlight(explain-passage) { background-color: color-mix(in srgb, var(--accent) 16%, transparent); }
 .book .margin > .ex-card {
-  position: absolute; box-sizing: border-box; text-align: left; color: var(--ink);
+  position: absolute; box-sizing: border-box; text-align: left; color: inherit;
   max-height: 60vh; overflow: auto; overscroll-behavior: contain;
   padding: 2px 4px; scrollbar-width: thin; overflow-wrap: anywhere;
 }
@@ -1634,7 +1724,7 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
   text-decoration: underline 1px; text-underline-offset: .2em; cursor: pointer;
 }
 .ex-stop:hover, .ex-stop:focus-visible, .ex-retry:hover, .ex-retry:focus-visible { color: var(--ink); }
-.ex-body, .ex-leaf > .lf-body { font: var(--t-3)/1.58 var(--f-body); color: var(--ink); }
+.ex-body, .ex-leaf > .lf-body { font: var(--t-3)/1.58 var(--f-body); color: inherit; }
 .ex-turn > p { margin: 0; }
 .ex-turn .ans-pulse { display: inline-block; width: .4em; height: .4em; background: currentColor; }
 @media (prefers-reduced-motion: no-preference) {

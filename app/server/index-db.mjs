@@ -24,17 +24,16 @@ import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from 
 import { wordsIn } from '../ui/studio/count.js';
 import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
-import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
-import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 13; // discovered chapter headings cache for page-range/single-entry books
+export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -1300,7 +1299,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '13' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1308,7 +1307,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '13';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1421,7 +1420,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 13 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }

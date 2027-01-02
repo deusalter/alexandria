@@ -21,6 +21,8 @@ import { mergeText } from './merge.js';
 import { attachPictureDrop } from './drop-picture.js';
 import { attachLinkHover } from './link-hover.js';
 import { attachNoteFind } from './find-in-note.js';
+import { plain as plainEnds } from './line-ends.js';
+import { attachSplitMenu, pickedSlice, relocateSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -29,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -997,7 +1000,9 @@ export async function note(P, at) {
                 const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
+            const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
+              ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
               ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
@@ -1060,7 +1065,93 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  function adoptSplitAnswer(after, expectedRev) {
+    if (!after || !P.page.isConnected || P.path !== after.path) return;
+    // If a newer save already completed while the split/undo was in flight, never step back over it.
+    if (expectedRev != null && rev !== expectedRev) {
+      P.follow?.();
+      return;
+    }
+    const res = adopt(after, { schedule: true });
+    if (res === 'merged' || res === 'same') {
+      learn(after);
+      aside.say(after);
+    } else if (res === 'wait') {
+      afterYou(400, () => {
+        if (!left && P.page.isConnected && rev === expectedRev) inTurn(() => adoptSplitAnswer(after, expectedRev));
+      });
+    } else if (body.text() !== saved) {
+      clearTimeout(timer);
+      timer = setTimeout(save, 300);
+    }
+  }
+  async function runSplit(slice) {
+    if (!slice || !P.path) return;
+    const wantedText = plainEnds(body.text()).slice(slice.start, slice.end);
+    const attemptSplit = async () => {
+      await P.save();
+      if (!P.path || !P.page.isConnected) return null;
+      const curSlice = relocateSlice(body.text(), slice, wantedText);
+      if (!curSlice) throw new Error('The chosen text is no longer there.');
+      const revBefore = rev;
+      const done = await api('POST', '/api/notes/split', {
+        path: P.path,
+        start: curSlice.start,
+        end: curSlice.end,
+        title: curSlice.title,
+        topHeading: curSlice.topHeading,
+        ...(rev ? { expectedRev: rev } : {}),
+      });
+      return { done, revBefore, curSlice };
+    };
+    try {
+      let res;
+      try {
+        res = await attemptSplit();
+      } catch (err) {
+        if (err?.status !== 409 || !P.page.isConnected || !P.path) throw err;
+        if (P.follow) await P.follow();
+        res = await attemptSplit();
+      }
+      if (!res) return;
+      const { done, revBefore: revBeforeSplit, curSlice } = res;
+      if (done.sourceNote && P.page.isConnected) {
+        await inTurn(() => adoptSplitAnswer(done.sourceNote, revBeforeSplit));
+      }
+      forget(P.folder);
+      nowOpen()?.redrawColumn?.(true);
+      const count = (done.updatedFiles || []).length;
+      const msg =
+        `Moved to “${done.newNote?.title || curSlice.title || 'new note'}”.` +
+        (count ? ` ${count === 1 ? 'One link follows.' : `${count} links follow.`}` : '');
+      let stepped = false;
+      toast(msg, 12000, {
+        label: 'Step back',
+        run: async () => {
+          if (stepped) return;
+          stepped = true;
+          try {
+            if (P.page.isConnected && P.path === done.sourceNote?.path) await P.save();
+            const revBeforeUndo = rev;
+            const back = await api('POST', '/api/notes/split/undo', { splitId: done.splitId });
+            if (back.sourceNote && P.page.isConnected && P.path === back.sourceNote.path) {
+              await inTurn(() => adoptSplitAnswer(back.sourceNote, revBeforeUndo));
+            }
+            forget(P.folder);
+            nowOpen()?.redrawColumn?.(true);
+            toast('Put back.');
+          } catch (err) {
+            stepped = false;
+            failed(err);
+          }
+        },
+      });
+    } catch (err) {
+      failed(err);
+    }
+  }
   if (!P.beside) {
+    P.stop.push(attachSplitMenu(body, runSplit));
     const finder = attachNoteFind(scroll, body);
     P.stop.push(finder.destroy);
     P.key = e => {

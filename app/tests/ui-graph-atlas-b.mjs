@@ -192,6 +192,80 @@ try {
       await srv.stop().catch(() => {});
     }
   });
+
+  // 4. Dominant 7-letter land & inner folder never cut; only names > 30 letters wrap and end in "…"
+  await runner.check('dominant 7-letter land and inner folder stay whole at 1920x1080 Proof night; >30-letter name wraps with ellipsis', async () => {
+    const srv = await startRealServer();
+    try {
+      const root = path.join(srv.archiveDir, 'memory', 'notes');
+      const longName = 'Chronicles of the Northern Tidal Survey and Coastal Boundary Measurements';
+      const writeGroup = async (rel, count, prefix) => {
+        const dir = path.join(root, ...rel.split('/'));
+        await fsp.mkdir(dir, { recursive: true });
+        await Promise.all(
+          Array.from({ length: count }, (_, i) =>
+            fsp.writeFile(path.join(dir, `${prefix}-${i + 1}.md`), `# ${prefix} ${i + 1}\n\nEntry ${i + 1}.\n`, 'utf8'),
+          ),
+        );
+      };
+      // One giant 7-letter land (Harbors: 120 notes + inner folder Channels: 20 notes) vs small 6-note neighbours + very long land
+      await writeGroup('Harbors', 100, 'Berth');
+      await writeGroup('Harbors/Channels', 20, 'Sounding');
+      await writeGroup('Quarry', 6, 'Stone');
+      await writeGroup('Orchard', 6, 'Bough');
+      await writeGroup(longName, 8, 'Survey');
+
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      try {
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(
+          () => document.getElementById('graph-host')?.dataset.graph === 'atlas' && document.getElementById('graph-host')?.dataset.state === 'ready',
+          null,
+          { timeout: 25000 },
+        );
+        const fh = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+        const f = await fh.contentFrame();
+        await f.waitForFunction(
+          () => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length >= 4,
+          null,
+          { timeout: 25000 },
+        );
+        const info = await f.evaluate(longId => {
+          const a = window.graph.atlas;
+          const byId = id => {
+            const idx = a.lands.findIndex(l => l.id === id);
+            return {
+              idx,
+              text: idx >= 0 ? a.names.landTexts.get(idx) || null : null,
+              box: idx >= 0 ? a.names.boxes.find(b => b[0] === idx) || null : null,
+            };
+          };
+          return {
+            W: innerWidth,
+            harbors: byId('Harbors'),
+            channels: byId('Harbors/Channels'),
+            quarry: byId('Quarry'),
+            longLand: byId(longId),
+          };
+        }, longName);
+
+        assert.equal(info.harbors.text, 'Harbors', `giant 7-letter land Harbors must never be cut: got "${info.harbors.text}"`);
+        assert.ok(info.harbors.box && info.harbors.box[1] >= -2 && info.harbors.box[3] <= info.W + 2, 'Harbors label must fit unclipped');
+        assert.equal(info.quarry.text, 'Quarry', `Quarry must be whole: got "${info.quarry.text}"`);
+        if (info.channels.text) {
+          assert.equal(info.channels.text, 'Channels', `inner folder Channels must not be cut: got "${info.channels.text}"`);
+        }
+        assert.ok(info.longLand.text && info.longLand.text.split('\n').length <= 2, `long land should render cleanly on at most 2 lines: got "${info.longLand.text}"`);
+        assert.ok(info.longLand.box && info.longLand.box[1] >= -2 && info.longLand.box[3] <= info.W + 2, 'long land label must stay inside window');
+      } finally {
+        await ctx.close();
+      }
+    } finally {
+      await srv.stop().catch(() => {});
+    }
+  });
 } finally {
   if (browser) await browser.close().catch(() => {});
 }

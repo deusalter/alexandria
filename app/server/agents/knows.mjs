@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from '../archive.mjs';
 import { displayBook, displayChapter } from '../book-title.mjs';
+import { displayHeadingTitle } from '../book-headings.mjs';
 import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
@@ -292,9 +293,10 @@ function resolveBlockIdx(blocks, textId, blockSpec, quote = '', { defaultEnd = f
 function bookHasAnyExclusion(exclusions, workId, chaptersUpToHorizon, archiveMap, storyUpdatedAt = null) {
   if (!exclusions || !Array.isArray(exclusions.items) || exclusions.items.length === 0) return false;
   if (matchExclusion(exclusions, workId, { workId, kind: 'work' }, archiveMap)) return true;
-  const textIdSet = new Set(chaptersUpToHorizon.map((c) => c.id));
+  const textIdSet = new Set(chaptersUpToHorizon.map((c) => c.textId || c.id));
   for (const ch of chaptersUpToHorizon) {
-    if (matchExclusion(exclusions, ch.id, { workId, textId: ch.id, kind: 'text' }, archiveMap)) return true;
+    const tid = ch.textId || ch.id;
+    if (matchExclusion(exclusions, tid, { workId, textId: tid, kind: 'text' }, archiveMap)) return true;
   }
   const rulesChangedAfterStory = !storyUpdatedAt || !exclusions.updated || exclusions.updated > storyUpdatedAt;
   for (const ex of exclusions.items) {
@@ -2358,6 +2360,7 @@ export async function gatherContext(
 
     const chapters = idx.getWorkTexts(workId, { includeBlocks: false });
     if (!chapters || chapters.length === 0) return null;
+    const bookHeadings = typeof idx.getBookHeadings === 'function' ? idx.getBookHeadings(workId) : [];
 
     const chapterIdxById = new Map(chapters.map((c, i) => [c.id, i]));
     const effectiveAnchorTextId = anchorTextId && chapterIdxById.has(anchorTextId) ? anchorTextId : chapters[0].id;
@@ -2457,6 +2460,7 @@ export async function gatherContext(
       workId,
       work,
       chapters,
+      bookHeadings,
       chapterIdxById,
       anchorChap,
       anchorChapIdx,
@@ -2493,6 +2497,7 @@ export async function gatherContext(
     workId,
     work,
     chapters,
+    bookHeadings,
     chapterIdxById,
     anchorChap,
     anchorChapIdx,
@@ -2517,14 +2522,46 @@ export async function gatherContext(
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, { workId, ...meta }, archiveMap))
   );
 
+  const headingForPos = (textId, blockIdx, blockId = null) => {
+    if (!Array.isArray(bookHeadings) || !bookHeadings.length || !textId) return null;
+    const ti = chapterIdxById.get(textId);
+    if (ti == null) return null;
+    if (blockId) {
+      const exact = bookHeadings.find((h) => h.textId === textId && h.blockId === blockId);
+      if (exact) {
+        if (isRefExcluded(exact.textId, { textId: exact.textId, kind: 'text' })) return null;
+        if (exact.blockId && isRefExcluded(exact.blockId, { textId: exact.textId, kind: 'block' })) return null;
+        return exact;
+      }
+    }
+    let best = null;
+    for (const hd of bookHeadings) {
+      const hti = chapterIdxById.get(hd.textId);
+      if (hti == null) continue;
+      const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : 0;
+      if (hti < ti || (hti === ti && hbi <= Math.max(0, blockIdx))) best = hd;
+      else if (hti > ti) break;
+    }
+    if (best) {
+      if (isRefExcluded(best.textId, { textId: best.textId, kind: 'text' })) return null;
+      if (best.blockId && isRefExcluded(best.blockId, { textId: best.textId, kind: 'block' })) return null;
+    }
+    return best;
+  };
+  const chapterTitleAt = (doc, blockIdx, blockId = null) => {
+    const hd = doc ? headingForPos(doc.id, blockIdx, blockId) : null;
+    if (hd) return displayHeadingTitle(hd.title);
+    return doc ? (displayChapter(doc, work).title || doc.id) : '';
+  };
+
   const metaDisplay = displayBook(work);
   const bookTitle = metaDisplay?.title || work.title || workId;
   const bookAuthor = metaDisplay?.author || work.author || '';
-  const anchorChapDisplay = displayChapter(anchorChap, work);
-  const anchorChapTitle = anchorChapDisplay.title || anchorChap.id;
+  const anchorChapTitle = chapterTitleAt(anchorChap, anchorStartPos.blockIdx, anchorStartPos.blockId) || anchorChap.id;
   const anchorParagraphN = anchorChap.blocks?.[anchorStartPos.blockIdx]?.n ?? (anchorStartPos.blockIdx + 1);
-  const horizonChapDisplay = horizonChapter ? displayChapter(horizonChapter, work) : null;
-  const horizonChapTitle = horizonChapDisplay?.title || horizon.textId;
+  const horizonChapTitle = horizonChapter
+    ? (chapterTitleAt(horizonChapter, horizon.blockIdx, horizon.blockId) || horizon.textId)
+    : horizon.textId;
   const horizonParagraphN = horizonChapter?.blocks?.[horizon.blockIdx]?.n ?? (horizon.blockIdx + 1);
 
   // Short-circuit if book or anchored passage is private (previewOutbound produces standard 403).
@@ -2572,10 +2609,23 @@ export async function gatherContext(
 
   // Chapter titles ONLY up to horizon (never leak later titles!).
   const chaptersUpToHorizon = [];
-  for (let i = 0; i <= horizon.chapterIdx; i++) {
-    const c = chapters[i];
-    if (isRefExcluded(c.id, { textId: c.id, kind: 'text' })) continue;
-    chaptersUpToHorizon.push({ id: c.id, n: c.n ?? i + 1, title: c.title || c.id });
+  if (Array.isArray(bookHeadings) && bookHeadings.length > 0) {
+    for (let i = 0; i < bookHeadings.length; i++) {
+      const hd = bookHeadings[i];
+      const hti = chapterIdxById.get(hd.textId);
+      if (hti == null) continue;
+      const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : 0;
+      if (hti > horizon.chapterIdx || (hti === horizon.chapterIdx && hbi > horizon.blockIdx)) break;
+      if (isRefExcluded(hd.textId, { textId: hd.textId, kind: 'text' })) continue;
+      if (hd.blockId && isRefExcluded(hd.blockId, { textId: hd.textId, kind: 'block' })) continue;
+      chaptersUpToHorizon.push({ id: hd.blockId || hd.textId, textId: hd.textId, n: i + 1, title: displayHeadingTitle(hd.title) });
+    }
+  } else {
+    for (let i = 0; i <= horizon.chapterIdx; i++) {
+      const c = chapters[i];
+      if (isRefExcluded(c.id, { textId: c.id, kind: 'text' })) continue;
+      chaptersUpToHorizon.push({ id: c.id, n: c.n ?? i + 1, title: c.title || c.id });
+    }
   }
 
   const clipBlock = (rawText, keepQuote = '') => {
@@ -2642,13 +2692,14 @@ export async function gatherContext(
       if (aChars + text.length > aCoreShare && passageBlocks.length > 0) break;
       aChars += text.length;
       passageBlockRefs.add(ref);
+      const blkTitle = bookHeadings.length ? chapterTitleAt(doc, i, ref) : chTitle;
       passageBlocks.push({
         ref,
         workId,
         textId: doc.id,
         kind: 'block',
-        title: `${bookTitle} · ${chTitle} · ¶${b?.n ?? i + 1}`,
-        chapterTitle: chTitle,
+        title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: blkTitle,
         paragraphN: b?.n ?? i + 1,
         isAnchored: true,
         text,
@@ -2690,13 +2741,14 @@ export async function gatherContext(
       if (aChars + text.length > charCap) break;
       aChars += text.length;
       windowStartIdxInAnchorChap = i;
+      const blkTitle = bookHeadings.length ? chapterTitleAt(anchorChap, i, ref) : anchorChapTitle;
       beforeBlocksReversed.push({
         ref,
         workId,
         textId: anchorChap.id,
         kind: 'block',
-        title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
-        chapterTitle: anchorChapTitle,
+        title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: blkTitle,
         paragraphN: b?.n ?? i + 1,
         isAnchored: false,
         text,
@@ -2738,13 +2790,14 @@ export async function gatherContext(
         }
         afterChars += text.length;
         aChars += text.length;
+        const blkTitle = bookHeadings.length ? chapterTitleAt(endDoc, i, ref) : endChapTitle;
         afterBlocks.push({
           ref,
           workId,
           textId: endDoc.id,
           kind: 'block',
-          title: `${bookTitle} · ${endChapTitle} · ¶${b?.n ?? i + 1}`,
-          chapterTitle: endChapTitle,
+          title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
+          chapterTitle: blkTitle,
           paragraphN: b?.n ?? i + 1,
           isAnchored: false,
           text,
@@ -2935,13 +2988,14 @@ export async function gatherContext(
       const text = clipBlock(rawText);
       if (aChars + text.length > charCap) break;
       aChars += text.length;
+      const blkTitle = bookHeadings.length ? chapterTitleAt(prevChapter, i, ref) : prevTitle;
       beforeBlocksReversed.push({
         ref,
         workId,
         textId: prevChapter.id,
         kind: 'block',
-        title: `${bookTitle} · ${prevTitle} · ¶${b?.n ?? i + 1}`,
-        chapterTitle: prevTitle,
+        title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
+        chapterTitle: blkTitle,
         paragraphN: b?.n ?? i + 1,
         isAnchored: false,
         text,
@@ -3007,7 +3061,8 @@ export async function gatherContext(
         seenHitRefs.add(hit.ref);
         const m = String(hit.under || hit.ref || '').match(/(\d+)$/);
         const bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
-        const chTitle = titleById.get(hit.textId) || hit.subtitle || hit.textId;
+        const hd = headingForPos(hit.textId, bIdx, hit.under || hit.ref);
+        const chTitle = hd ? displayHeadingTitle(hd.title) : (titleById.get(hit.textId) || hit.textId);
         const lowSnip = String(hit.snippet || '').toLowerCase();
         let focusBonus = extraBonus;
         if (searchTerms.focusNamesLower?.size) {
@@ -3057,6 +3112,7 @@ export async function gatherContext(
         if (!rawText) continue;
         const score = matcher.score(rawText);
         if (score <= 0) continue;
+        const blkTitle = bookHeadings.length ? chapterTitleAt(anchorChap, i, ref) : anchorChapTitle;
         rawEarlier.push({
           ref,
           workId,
@@ -3064,8 +3120,8 @@ export async function gatherContext(
           kind: 'block',
           chapterIdx: anchorChapIdx,
           blockIdx: i,
-          place: `${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
-          title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
+          place: `${blkTitle} · ¶${b?.n ?? i + 1}`,
+          title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
           text: clipText(matcher.excerpt(rawText, 240), 260),
           score,
         });
@@ -3104,13 +3160,14 @@ export async function gatherContext(
         if (aChars + text.length > cap) break;
         aChars += text.length;
         windowStartIdxInAnchorChap = i;
+        const blkTitle = bookHeadings.length ? chapterTitleAt(anchorChap, i, ref) : anchorChapTitle;
         beforeBlocksReversed.push({
           ref,
           workId,
           textId: anchorChap.id,
           kind: 'block',
-          title: `${bookTitle} · ${anchorChapTitle} · ¶${b?.n ?? i + 1}`,
-          chapterTitle: anchorChapTitle,
+          title: `${bookTitle} · ${blkTitle} · ¶${b?.n ?? i + 1}`,
+          chapterTitle: blkTitle,
           paragraphN: b?.n ?? i + 1,
           isAnchored: false,
           text,
