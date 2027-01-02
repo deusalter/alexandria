@@ -88,4 +88,48 @@ await check('the old addresses and the old keys lead here', async () => {
   }
 });
 
+await check('a writing target laid or stepped back while History is open redraws, and breaks nothing', async () => {
+  const a = await archive(), p = await open(a, 'history');
+  await here(p);
+  await p.evaluate(async (ms) => {
+    const { hand } = await import('/ui/js/hand.js');
+    hand.layout.laid.aim = { manuscript: ms, words: 500 };
+    AX.state.place.again();
+    delete hand.layout.laid.aim;
+    AX.state.place.again();
+  }, t.MS);
+  ok(await p.isVisible('.desk-panel.history'), 'History stays open');
+});
+
+await check('History opened from the front page, with the writing kept behind it, has the keyboard', async () => {
+  const a = await archive(), p = await open(a, '01');
+  await p.waitForSelector('.cm-content');
+  await p.waitForFunction(() => location.hash.endsWith('/01'));
+  await p.waitForTimeout(600);
+  await p.keyboard.press('Alt+h');
+  await p.waitForSelector('.page.studio-front .sf-sheet');
+  await p.locator('#rail-here a:text-is("History")').click();
+  await here(p);
+  await p.waitForFunction(() => document.activeElement?.classList.contains('ht-list'), null, { timeout: 10000 });
+});
+
+await check('going straight to a chapter puts History away', async () => {
+  const a = await archive(), p = await open(a, 'history');
+  await here(p);
+  await p.evaluate((ms) => { location.hash = '#studio/' + ms + '/01'; }, t.MS);
+  await p.waitForSelector('.desk-panel.history', { state: 'hidden' });
+  ok(await p.isHidden('.desk-then'), 'and the page as it stood with it');
+});
+
+await check('the three words at the foot stand on one row in Proof at 1280 wide', async () => {
+  const a = await archive(), p = await open(a, 'history');
+  await here(p);
+  await p.click('.ht-named:has-text("Before the gulls")');
+  await p.waitForSelector('.desk-panel.history .pp-foot:not([hidden])');
+  await p.evaluate(() => document.fonts.ready);
+  const tops = await p.$$eval('.desk-panel.history .pp-foot button:not([hidden])', (l) => l.map((x) => Math.round(x.getBoundingClientRect().top)));
+  equal(tops.length, 3);
+  equal(new Set(tops).size, 1, `one row: ${tops}`);
+});
+
 await t.finish();
