@@ -14,6 +14,7 @@ import { settleDraft } from './chapters.mjs';
 import { listOfDraft } from './drafts.mjs';
 import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
+import { joinArchiveMeta } from './archive-meta.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
 const OF_GIT = /\.conflict-\d{8}-\d{6}-git\.json$/;
@@ -26,6 +27,7 @@ const PLACES = [
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
   ['draft', /^manuscripts\/(ms-[a-z0-9-]+)\/manuscript\.json$/i],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
+  ['archive', /^(archive)\.json$/],
 ];
 /** What you and the app write in one file, and where both of two versions can stay. */
 const writtenOf = (rel) => listOfDraft(rel) || researchOf(rel);
@@ -231,6 +233,14 @@ async function settleMorning(base, file, mine, theirs) {
   return true;
 }
 
+async function settleArchive(base, file, mine, theirs) {
+  const merged = mine ? joinArchiveMeta(mine, theirs) : theirs;
+  if (mine && JSON.stringify(merged) === JSON.stringify(mine)) return true;
+  if (mine) await copyToTrash(base, file);
+  await atomicWriteJson(file, merged);
+  return true;
+}
+
 /**
  * Makes `rel` right when another computer's version of it lies in `copyAbs`, or git wrote both into it (`sides`, two
  * texts). True when it is done, false when it cannot be done now, null when it is nothing that is settled here.
@@ -265,7 +275,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
       await atomicWriteJson(copyAbs, theirs);
       await atomicWriteJson(file, mine);
     }
-    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
+    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings, archive: settleArchive }[kind];
     if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, path.basename(copyAbs)))) return Boolean(sides);
     await moveToTrash(base, copyAbs);
     return true;

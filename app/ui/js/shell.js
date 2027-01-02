@@ -82,7 +82,8 @@ function drawHead({ light = false } = {}) {
     ...keyed(p.key, p.name),
     onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
   }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
+  const placeLinks = bar.querySelectorAll('.place');
+  PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
@@ -247,6 +248,10 @@ function render(options = {}) {
     state.about = null;
     clearPlaceKeys();
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    // Sync the left bar's fold/open state for the coming place before mounting it so neither
+    // Reader nor Library lays out at the previous place's width and then redraws once drawHead() runs.
+    if (r.surface !== 'reader') document.documentElement.classList.remove('book-pages', 'book-edge');
+    if (isLeft()) syncRailState();
     try { state.place = screen(name).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
     if (asking) move(main, asking);
@@ -280,7 +285,10 @@ function render(options = {}) {
         if (done) return;
         const box = main.querySelector('.scroller');
         if (box && box._pin) { stop(); return; }
-        if (box && box.scrollHeight > box.clientHeight + 2) { putBack(box, scroll); box._placed = box.scrollTop; stop(); }
+        if (box && box.scrollHeight > box.clientHeight + 2) {
+          if (!box.hasAttribute('data-held') && !box.scrollTop) { putBack(box, scroll); box._placed = box.scrollTop; }
+          stop();
+        }
       };
       const watch = new MutationObserver(tryPut);
       watch.observe(main, { childList: true, subtree: true });

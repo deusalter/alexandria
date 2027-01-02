@@ -1,6 +1,7 @@
 // Shared Alt+P project switcher menu and Alt+T quick cross-project thought controller
 // used by both Studio Home (home.js) and the Studio Dashboard (table.js).
 import { enc } from '../js/address.js';
+import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './text.js';
@@ -100,8 +101,8 @@ export function makeStudioSwitcher({
   }
 
   function handleKey(e) {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      const k = e.key.toLowerCase();
+    const k = altKey(e);
+    if (k && !e.shiftKey) {
       if (k === 'p') {
         e.preventDefault();
         e.stopImmediatePropagation();
