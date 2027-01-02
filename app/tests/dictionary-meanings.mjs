@@ -151,8 +151,7 @@ await check('pre-1930 books carry a distinct Webster 1913 sense matching the par
   assert.equal(lookup('prevent', { before: 'to', after: 'it', year: 2020 })[0].historical, undefined);
 
   const cleaveOld = lookup('cleave', { before: 'Laurel crowns', after: 'to deserts', year: 1841 })[0];
-  assert.equal(cleaveOld.historical?.year, 1913);
-  assert.match(cleaveOld.historical?.definition || '', /adhere|stick/i);
+  assert.match(cleaveOld.groups[0].senses[0].definition, /stick or hold together/i, 'cleave to puts adhere/stick sense first');
   // When nearby "together" already selects WordNet's "stick or hold together", 1913 does not duplicate it.
   const cleaveTogether = lookup('cleave', { before: 'they', after: 'together', year: 1851 })[0];
   assert.match(cleaveTogether.groups[0].senses[0].definition, /stick or hold together/i);
@@ -248,11 +247,15 @@ await check('old forms, contractions, aphaeresis and dialect spellings reach the
 });
 
 await check('cross-references name only real dictionary headwords and ignore quotation proper nouns', () => {
-  assert.deepEqual(lookup("o'er")[0].refs, ['Over']);
+  // Bare Webster pointers ("o'er", "durst", "spake") put the resolved base word first and keep the pointer entry with its refs below.
+  assert.equal(lookup("o'er")[0].word.toLowerCase(), 'over');
+  assert.deepEqual(lookup("o'er").find((e) => e.refs?.includes('Over'))?.refs, ['Over']);
   assert.deepEqual(lookup("ain't")[0].refs, ["An't"]);
-  assert.deepEqual(lookup('durst')[0].refs, ['Dare']);
-  assert.equal(lookup('spake')[0].brief, 'archaic imp. of Speak.');
-  assert.deepEqual(lookup('spake')[0].refs, ['Speak']);
+  assert.equal(lookup('durst')[0].word.toLowerCase(), 'dare');
+  assert.deepEqual(lookup('durst').find((e) => e.refs?.includes('Dare'))?.refs, ['Dare']);
+  assert.equal(lookup('spake')[0].word.toLowerCase(), 'speak');
+  assert.equal(lookup('spake').find((e) => e.brief === 'archaic imp. of Speak.')?.brief, 'archaic imp. of Speak.');
+  assert.deepEqual(lookup('spake').find((e) => e.refs?.includes('Speak'))?.refs, ['Speak']);
   // Quotation proper nouns ("of England", "of Italy") are not cross-references.
   assert.ok(!(lookup("they've")[0].refs || []).includes('Italy'));
   assert.ok(!(lookup("we've")[0].refs || []).includes('England'));

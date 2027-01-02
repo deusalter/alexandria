@@ -88,6 +88,7 @@ const SECONDS = {
   'ui-said-studio': 41, 'ui-aloud-draft': 40, 'ui-graph-days': 38, 'ui-note-follows': 38, 'ui-composed': 37, 'ui-desk-questions': 37, 'ui-desk-quoting': 37,
   'ui-target': 37, 'ui-writing-days': 37, 'ui-desk-table': 36, 'speed-budget': 34, 'ui-graph-titles': 34, 'ui-unsent': 34, 'ui-agents-own': 33,
   'ui-first-line-mark': 33, 'ui-said-journey': 33, 'ui-said-notes': 33, 'ui-said-agents': 29, 'ui-obsidian-canvas': 28, 'ui-walk-library': 28,
+  'data-week-two-computers-1': 55, 'data-week-two-computers-2': 55, 'data-week-two-computers-3': 55, 'data-week-two-computers-4': 55, 'data-week-two-computers-5': 55, 'data-week-two-computers-6': 65,
   'notes-overwrite': 27, 'studio-draft': 27, 'ui-graph-picture': 27, 'ui-graph-night': 26, 'ui-two-versions': 26, 'ui-reader-blocks': 25, 'ui-word-lookup': 25,
   'agents-closed-names': 24, 'self-check': 24, 'ui-faces': 24, 'ui-said-answers': 24, 'data-copies-private': 23, 'ui-first-weeks': 23, 'ui-graph-rest-a': 23,
   'ui-reader-pdf': 23, 'ui-reader-scripts': 23, 'connections-while-writing': 22, 'ui-library-import': 22, 'ui-movein': 22,
